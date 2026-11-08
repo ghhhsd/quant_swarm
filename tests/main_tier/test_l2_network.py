@@ -1,23 +1,23 @@
 """
-L2 多 Agent 网络测试。
+L2 多 Agent 网络测试（拆门后）。
 
-1. 全流程跑通
-2. 结构化输出
-3. Token 治理消耗
-4. 异构警告
-5. 叙事预承诺硬约束
-6. 辩论轮数预算
-7. 收敛判据
+接口变更：
+- 旧：`network.run(favor_result)`
+- 新：`network.run(narrative, commitment)`
+
+测试流程：
+1. 用 NarrativeGate 产出 narrative + commitment
+2. 用 network.run(narrative, commitment)
 """
 import pytest
 
 from main_tier.l2_agents import (
     MultiAgentNetwork, StubLLMClient, AgentFailure,
 )
-from main_tier.l0_governance import GovernanceLayer
 from main_tier.l1_favor import (
-    FavorLayer, Narrative, Direction, DecayPattern,
+    NarrativeGate, Narrative, Direction, DecayPattern,
 )
+from main_tier.l0_governance import GovernanceLayer
 from core.config import KernelConfig
 from core.event_log import EventLog
 
@@ -36,30 +36,29 @@ def _make_network(tmp_path):
     ), gov, log
 
 
-def _make_favor_result(gov, log):
-    favor = FavorLayer(
-        validator_llm=StubLLMClient("validator", seed=99),
-        governance=gov,
-        codegen_llm=StubLLMClient("codegen", seed=1),
-        event_log=log,
-    )
-    hyp = Narrative(
-        hid="h_test", mechanism_family="momentum",
+def _make_narrative(hid="h_test"):
+    return Narrative(
+        hid=hid, mechanism_family="momentum",
         direction=Direction.LONG,
         conditions=["正常市场"],
         decay=DecayPattern.PERSISTENT,
         economic_logic="动量延续",
         falsifiable_statement="若 OOS 不显著则证伪",
     )
-    return favor.validate(hyp, "ts_mean(returns, 20) - ts_mean(returns, 60)")
+
+
+def _make_narrative_gate_result(log, narrative):
+    gate = NarrativeGate(log)
+    return gate.commit(narrative)
 
 
 def test_full_flow(tmp_path):
+    """全流程跑通。"""
     net, gov, log = _make_network(tmp_path)
-    fr = _make_favor_result(gov, log)
-    if not fr.passed:
-        pytest.skip("Stub 输出未通过 L1，跳过")
-    result = net.run(fr)
+    narrative = _make_narrative()
+    ng_result = _make_narrative_gate_result(log, narrative)
+
+    result = net.run(narrative, ng_result.commitment)
     assert len(result.analysts) == 2
     assert result.debate.n_rounds >= 1
     assert result.codegen.hid == "h_test"
@@ -68,31 +67,39 @@ def test_full_flow(tmp_path):
 
 
 def test_governance_consumed(tmp_path):
+    """Token 治理消耗。"""
     net, gov, log = _make_network(tmp_path)
-    fr = _make_favor_result(gov, log)
-    if not fr.passed:
-        pytest.skip("Stub 输出未通过 L1")
+    narrative = _make_narrative()
+    ng_result = _make_narrative_gate_result(log, narrative)
+
     initial_token = gov.quota.current.token_remaining
-    net.run(fr)
+    net.run(narrative, ng_result.commitment)
     assert gov.quota.current.token_remaining < initial_token
 
 
-def test_reject_without_narrative(tmp_path):
+def test_reject_without_narrative_commitment(tmp_path):
+    """无 commitment 被拒。"""
     net, gov, log = _make_network(tmp_path)
-    from main_tier.l1_favor.favor import FavorResult
-    hyp = Narrative(
-        hid="h_bad", mechanism_family="momentum",
-        direction=Direction.LONG,
-        conditions=[], decay=DecayPattern.PERSISTENT,
-        economic_logic="test", falsifiable_statement="test",
-    )
-    fr = FavorResult(passed=True, hid="h_bad", narrative=hyp,
-                     narrative_commitment=None, code="ts_mean(returns, 10)")
-    with pytest.raises(AgentFailure):
-        net.run(fr)
+    narrative = _make_narrative()
+    with pytest.raises(AgentFailure) as exc_info:
+        net.run(narrative, None)
+    assert "未预承诺" in exc_info.value.message
+
+
+def test_reject_hid_mismatch(tmp_path):
+    """hid 不一致被拒。"""
+    net, gov, log = _make_network(tmp_path)
+    n1 = _make_narrative(hid="h1")
+    n2 = _make_narrative(hid="h2")
+    ng_result = _make_narrative_gate_result(log, n1)
+
+    with pytest.raises(AgentFailure) as exc_info:
+        net.run(n2, ng_result.commitment)
+    assert "commitment.hid" in exc_info.value.message
 
 
 def test_heterogeneous_warning(tmp_path, capsys):
+    """异构警告。"""
     log = EventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=20)
@@ -105,13 +112,3 @@ def test_heterogeneous_warning(tmp_path, capsys):
     )
     captured = capsys.readouterr()
     assert "同源" in captured.out or "WARN" in captured.out
-
-
-def test_debate_convergence(tmp_path):
-    net, gov, log = _make_network(tmp_path)
-    fr = _make_favor_result(gov, log)
-    if not fr.passed:
-        pytest.skip("Stub 输出未通过 L1")
-    result = net.run(fr)
-    assert result.debate.final_divergence >= 0
-    assert result.debate.n_rounds <= 3

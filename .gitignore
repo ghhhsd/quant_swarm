@@ -1,14 +1,44 @@
-# Python-generated files
+# Python
 __pycache__/
-*.py[oc]
+*.py[cod]
+*$py.class
+*.so
+.Python
 build/
 dist/
-wheels/
-*.egg-info
+*.egg-info/
+.eggs/
 
-# Virtual environments
-.venv
+# 虚拟环境
+.venv/
+venv/
+env/
 
-extensions-generated files
-.history
+# 测试
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# 运行期生成
+events.jsonl
+audit_events.jsonl
+approval_events.jsonl
+report.md
+capacity.json
+
+# IDE
 .idea/
+.vscode/
+.history/
+*.swp
+*.swo
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# uv（不要忽略 uv.lock）
+# uv.lock   ← 保留

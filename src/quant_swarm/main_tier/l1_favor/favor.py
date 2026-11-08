@@ -1,71 +1,37 @@
 """
-L1 门面：组合叙事预承诺 + 事实校验 + LLM 校验 + 失败分流。
-"""
-from dataclasses import dataclass, field
-from typing import Optional, List, Dict, Any
+FavorLayer 兼容层。
 
-from main_tier.l1_favor.narrative import (
-    Narrative, NarrativeCommitment, NarrativeCommitter,
-)
-from main_tier.l1_favor.facts import FactChecker, FactCheckResult
-from main_tier.l1_favor.validator import (
-    HeterogeneousValidator, ValidatorVerdict,
-)
-from main_tier.l1_favor.failure import (
-    FailureType, FailureTrace,
-)
+保留旧的原子接口 `validate(narrative, code)`，内部委托给两个门。
+新代码应该直接用 `NarrativeGate` + `FactorGate`，不要用这个兼容层。
+
+旧接口的问题：
+- `validate(narrative, code)` 需要 code，但 code 是 L2 的产出，
+  而 L2 又需要"叙事已预承诺"才能运行。
+- 这个接口把"叙事预承诺"和"因子校验"混在一个原子调用里，
+  导致 L1/L2 循环依赖。
+
+新接口：
+- `NarrativeGate.commit(narrative)` → NarrativeGateResult
+- L2 编码
+- `FactorGate.validate(narrative, commitment, code)` → FavorResult
+"""
+from typing import Optional
+
+from main_tier.l1_favor.narrative import Narrative
+from main_tier.l1_favor.narrative_gate import NarrativeGate, NarrativeGateResult
+from main_tier.l1_favor.factor_gate import FactorGate, FavorResult
 from main_tier.l0_governance import GovernanceLayer
 from main_tier.l2_agents.llm_client import LLMClient
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
-@dataclass
-class FavorResult:
-    """L1 校验结果。"""
-    passed: bool
-    hid: str
-    narrative: Optional[Narrative] = None
-    narrative_commitment: Optional[NarrativeCommitment] = None
-    code: Optional[str] = None
-    failure_type: Optional[FailureType] = None
-    failure_trace: Optional[FailureTrace] = None
-    fact_results: List[FactCheckResult] = field(default_factory=list)
-    validator_verdict: Optional[ValidatorVerdict] = None
-
-    @property
-    def narrative_hash(self) -> Optional[str]:
-        return (self.narrative_commitment.hash
-                if self.narrative_commitment else None)
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "passed": self.passed,
-            "hid": self.hid,
-            "narrative": self.narrative.to_dict() if self.narrative else None,
-            "narrative_hash": self.narrative_hash,
-            "code": self.code,
-            "failure_type": (self.failure_type.value
-                             if self.failure_type else None),
-            "failure_trace": (self.failure_trace.to_dict()
-                              if self.failure_trace else None),
-            "fact_results": [
-                {"ok": r.ok, "constraint": r.constraint, "reason": r.reason}
-                for r in self.fact_results
-            ],
-            "validator_verdict": (
-                {
-                    "llm_pass": self.validator_verdict.llm_pass,
-                    "mechanism_valid": self.validator_verdict.mechanism_valid,
-                    "data_observable": self.validator_verdict.data_observable,
-                    "counterexamples": self.validator_verdict.counterexamples,
-                    "reason": self.validator_verdict.reason,
-                } if self.validator_verdict else None
-            ),
-        }
-
-
 class FavorLayer:
-    """FaVOR 门面。"""
+    """
+    FaVOR 门面（兼容层）。
+
+    内部委托给 NarrativeGate + FactorGate。
+    新代码应该直接用两个门，不要用这个类。
+    """
 
     def __init__(self,
                  validator_llm: LLMClient,
@@ -73,82 +39,29 @@ class FavorLayer:
                  codegen_llm: Optional[LLMClient] = None,
                  event_log: Optional[EventLog] = None):
         log = event_log or GLOBAL_EVENT_LOG
-        self.committer = NarrativeCommitter(log)
-        self.fact_checker = FactChecker()
-        self.validator = HeterogeneousValidator(
-            validator_llm, governance, codegen_llm=codegen_llm,
+        self.narrative_gate = NarrativeGate(log)
+        self.factor_gate = FactorGate(
+            validator_llm, governance,
+            codegen_llm=codegen_llm, event_log=log,
         )
-        self.gov = governance
-        self.event_log = log
 
     def validate(self, narrative: Narrative, code: str) -> FavorResult:
-        hid = narrative.hid
+        """
+        兼容旧接口：一次性完成叙事 commit + 因子校验。
 
-        try:
-            commitment = self.committer.commit(narrative)
-        except ValueError as e:
-            return self._fail(hid, FailureType.LOGIC, "narrative",
-                              f"叙事提交失败: {e}")
-
-        fact_results = self.fact_checker.check_all(narrative, code)
-        for r in fact_results:
-            if not r.ok:
-                ftype = (FailureType.DATA if r.constraint == "data_observability"
-                         else FailureType.LOGIC)
-                return self._fail(hid, ftype, "fact_check", r.reason,
-                                  commitment=commitment,
-                                  fact_results=fact_results)
-
-        try:
-            verdict = self.validator.run(narrative, code)
-        except Exception as e:
-            return self._fail(hid, FailureType.LOGIC, "llm_validate",
-                              f"LLM 校验失败: {e}",
-                              commitment=commitment,
-                              fact_results=fact_results)
-
-        if not verdict.llm_pass:
-            ftype = (FailureType.DATA if not verdict.data_observable
-                     else FailureType.LOGIC)
-            return self._fail(
-                hid, ftype, "llm_validate",
-                f"LLM 校验失败: {verdict.reason}; "
-                f"反例: {verdict.counterexamples}",
-                commitment=commitment, fact_results=fact_results,
-                verdict=verdict,
+        注意：这仍然假设"先有 code"。
+        如果你的流程是"叙事 → L2 → code → 校验"，
+        请直接用两个门，不要用这个接口。
+        """
+        ng_result = self.narrative_gate.commit(narrative)
+        if not ng_result.passed:
+            return FavorResult(
+                passed=False,
+                hid=narrative.hid,
+                narrative=narrative,
+                failure_type=ng_result.failure_type,
+                failure_trace=ng_result.failure_trace,
             )
-
-        self.event_log.append("favor_passed", {
-            "hid": hid,
-            "narrative_hash": commitment.hash,
-        })
-        return FavorResult(
-            passed=True,
-            hid=hid,
-            narrative=narrative,
-            narrative_commitment=commitment,
-            code=code,
-            fact_results=fact_results,
-            validator_verdict=verdict,
-        )
-
-    def _fail(self, hid: str, failure_type: FailureType, stage: str,
-              message: str,
-              commitment: Optional[NarrativeCommitment] = None,
-              fact_results: Optional[List[FactCheckResult]] = None,
-              verdict: Optional[ValidatorVerdict] = None) -> FavorResult:
-        trace = FailureTrace(
-            hid=hid, failure_type=failure_type, stage=stage,
-            message=message,
-            context={"narrative_hash": commitment.hash if commitment else None},
-        )
-        self.event_log.append("favor_failed", trace.to_dict())
-        return FavorResult(
-            passed=False, hid=hid,
-            narrative=commitment.narrative if commitment else None,
-            narrative_commitment=commitment,
-            failure_type=failure_type,
-            failure_trace=trace,
-            fact_results=fact_results or [],
-            validator_verdict=verdict,
+        return self.factor_gate.validate(
+            narrative, ng_result.commitment, code,
         )

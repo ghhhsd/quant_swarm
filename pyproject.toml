@@ -25,6 +25,9 @@ dev = [
     "mypy>=1.0",
     "ruff>=0.1",
 ]
+embedding = [
+    "sentence-transformers>=6.2.0",
+]
 
 [project.scripts]
 quant-swarm-verify = "scripts.verify_chain:main"
@@ -58,3 +61,11 @@ python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.4",
+]

@@ -1,13 +1,20 @@
 """
 策略研究员编码 Agent。
+
+关键变更：
+- 旧接口：`run(favor: FavorResult, debate_summary)` —— 依赖 L1 的"通过状态"
+- 新接口：`run(narrative, commitment, debate_summary)` —— 只依赖叙事 + 承诺
+
+硬约束：
+- 必须已有 `narrative_commitment`（叙事预承诺）
+- LLM 输出必须通过 AST 白名单
 """
-import ast
 from dataclasses import dataclass
 from typing import Dict, Any, List
 
 from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
 from main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA
-from main_tier.l1_favor.favor import FavorResult
+from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
 from main_tier.l1_favor.failure import FailureType
 from core.dsl import check_ast, ALLOWED_FIELDS
 
@@ -41,21 +48,40 @@ class CodegenAgent(BaseAgent):
     max_tokens = 512
     default_temperature = 0.3
 
-    def run(self, favor: FavorResult,
+    def run(self,
+            narrative: Narrative,
+            narrative_commitment: NarrativeCommitment,
             debate_summary) -> CodegenReport:
-        hyp = favor.narrative
-        if not favor.narrative_commitment:
+        """
+        编码。
+
+        前置条件：
+        - narrative 由 NarrativeGate 产出
+        - narrative_commitment 由 NarrativeGate 产出
+        """
+        # 硬约束 1：必须已有叙事预承诺
+        if narrative_commitment is None:
             raise AgentFailure(
                 FailureType.LOGIC,
                 "叙事未预承诺：L2 拒绝处理未哈希锁定的假设",
             )
+
+        # 硬约束 2：hid 一致
+        if narrative_commitment.narrative.hid != narrative.hid:
+            raise AgentFailure(
+                FailureType.LOGIC,
+                f"commitment.hid != narrative.hid",
+            )
+
+        # 硬约束 3：辩论至少 1 轮
         if debate_summary.n_rounds < 1:
             raise AgentFailure(FailureType.LOGIC, "辩论轮数为 0，无法编码")
 
-        prompt = self._build_prompt(favor, debate_summary)
+        prompt = self._build_prompt(narrative, debate_summary)
         record = self._call_llm(prompt, temperature=self.default_temperature)
         obj = self._parse_json_output(record.output, CODEGEN_REPORT_SCHEMA)
 
+        # 编码后必须过 AST 检查
         dsl_result = check_ast(obj["expression"], ALLOWED_FIELDS)
         if not dsl_result.ok:
             raise AgentFailure(
@@ -64,17 +90,16 @@ class CodegenAgent(BaseAgent):
             )
 
         return CodegenReport(
-            hid=hyp.hid,
+            hid=narrative.hid,
             expression=obj["expression"],
-            family=obj.get("family", hyp.mechanism_family),
+            family=obj.get("family", narrative.mechanism_family),
             rationale=obj["rationale"],
             ast_depth=dsl_result.max_depth,
-            narrative_hash=favor.narrative_commitment.hash,
+            narrative_hash=narrative_commitment.hash,
             llm_call_hashes=self.call_hashes(),
         )
 
-    def _build_prompt(self, favor: FavorResult, debate_summary) -> str:
-        narrative = favor.narrative
+    def _build_prompt(self, narrative: Narrative, debate_summary) -> str:
         bull = "\n".join(f"- {p}" for p in debate_summary.bull_points[-2:])
         bear = "\n".join(f"- {p}" for p in debate_summary.bear_points[-2:])
         return (
