@@ -1,3 +1,8 @@
+"""
+core.stats 包入口。
+
+re-export 统计工具的所有公开接口。
+"""
 from core.stats.result import DSRResult, FDRResult, TrialRecord
 from core.stats.trial_counter import SearchBatchCounter
 from core.stats.deflated_sharpe import (

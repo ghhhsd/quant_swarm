@@ -1,9 +1,19 @@
+"""
+core 包入口。
+
+只 re-export 最常用的接口。具体子模块通过显式 import 访问。
+"""
 from core.config import (
-    INVARIANT_CORE, INVARIANT_CORE_HASH, compute_invariant_hash,
-    FrozenThresholds, KernelConfig, GLOBAL_THRESHOLDS, GLOBAL_KERNEL,
+    INVARIANT_CORE, FrozenThresholds, KernelConfig,
+    GLOBAL_THRESHOLDS, GLOBAL_KERNEL,
+    ConfigVersion, ConfigVersionManager,
 )
-from core.event_log import EventLog, Event, GLOBAL_EVENT_LOG
-from core.invariant import InvariantRegistry, InvariantViolation
+from core.event_log import Event, EventLog, GLOBAL_EVENT_LOG
+from core.invariant import (
+    InvariantRegistry, InvariantViolation,
+    compute_hash, canonicalize, canonical_json,
+    diff, DiffResult, InvariantVersion, create_version,
+)
 from core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
     ThresholdViolation,
@@ -11,12 +21,15 @@ from core.threshold_commit import (
 
 __all__ = [
     # config
-    "INVARIANT_CORE", "INVARIANT_CORE_HASH", "compute_invariant_hash",
-    "FrozenThresholds", "KernelConfig", "GLOBAL_THRESHOLDS", "GLOBAL_KERNEL",
+    "INVARIANT_CORE", "FrozenThresholds", "KernelConfig",
+    "GLOBAL_THRESHOLDS", "GLOBAL_KERNEL",
+    "ConfigVersion", "ConfigVersionManager",
     # event_log
-    "EventLog", "Event", "GLOBAL_EVENT_LOG",
+    "Event", "EventLog", "GLOBAL_EVENT_LOG",
     # invariant
     "InvariantRegistry", "InvariantViolation",
+    "compute_hash", "canonicalize", "canonical_json",
+    "diff", "DiffResult", "InvariantVersion", "create_version",
     # threshold_commit
     "ThresholdCommitter", "ThresholdDerivation", "CommittedThreshold",
     "ThresholdViolation",

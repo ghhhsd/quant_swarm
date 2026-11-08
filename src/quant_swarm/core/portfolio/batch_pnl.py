@@ -21,8 +21,6 @@ from core.backtest import PanelData, generate_oos_batches
 class BatchPortfolioBuilder:
     """
     跨 OOS 批次组合构建器。
-
-    对每个 OOS 批次独立构建组合 PnL。
     """
 
     def __init__(self, panel: PanelData, config: PortfolioConfig):
@@ -36,9 +34,7 @@ class BatchPortfolioBuilder:
               step: int = 63,
               regimes: Optional[np.ndarray] = None
               ) -> BatchPortfolioSummary:
-        """
-        跨 OOS 批次构建组合。
-        """
+        """跨 OOS 批次构建组合。"""
         n_obs = len(self.panel.dates)
         batches = generate_oos_batches(
             n_obs, train_window, oos_window, step, regimes,

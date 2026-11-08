@@ -1,19 +1,12 @@
 """
-InvariantViolation 异常（v2.0 冻结）。
-
-关键设计：
-1. 携带 diff 信息（供审计）。
-2. 携带期望哈希和实际哈希（供快速定位）。
-3. 异常消息可读。
+InvariantViolation 异常。
 """
 from typing import Optional
 from core.invariant.diff import DiffResult
 
 
 class InvariantViolation(Exception):
-    """
-    不变核心被篡改。
-    """
+    """不变核心被篡改。"""
 
     def __init__(self,
                  message: str,

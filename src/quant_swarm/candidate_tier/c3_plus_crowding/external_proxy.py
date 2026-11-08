@@ -1,18 +1,11 @@
 """
-外部拥挤代理（v3.1 精确化：单独列，不约束）。
-
-关键设计：
-1. 外部拥挤是本系统"看不见"的——其他资金的同向持仓。
-2. 只能用代理指标间接观测：融券余额、同业披露、因子回撤聚集、
-   换手率分位、收益离散度、成交量集中度等。
-3. 代理指标**写入事件流供审计**，但**不参与 flagged 判定**。
-   - 理由：外部拥挤不可控，强行约束=用不可观测的东西做决策。
-4. 代理指标可被后续层（如 L6 慢环）用于"上线前参考"。
+外部拥挤代理（单独列，不约束）。
 """
-from dataclasses import dataclass, field
-from typing import Dict, Optional, List
+from dataclasses import dataclass
+from typing import Dict
 import numpy as np
-import polars as pl
+
+from core.backtest import PanelData
 
 
 @dataclass
@@ -31,45 +24,22 @@ class ExternalProxyReport:
 
 
 class ExternalProxyExtractor:
-    """
-    外部拥挤代理提取器。
+    """外部拥挤代理提取器。"""
 
-    真实部署应接入：
-    - 融券余额（市场数据）
-    - 同业持仓披露（季度 13F / 龙虎榜等）
-    - 因子收益回撤聚集（多因子同时回撤 = 拥挤信号）
-
-    本实现用可观测的代理：
-    - 换手率 90 分位
-    - 收益截面离散度
-    - 成交量集中度（top 20% 占比）
-    - 波动率分位
-    """
-
-    def extract(self, df: pl.DataFrame) -> ExternalProxyReport:
+    def extract(self, panel: PanelData) -> ExternalProxyReport:
         metrics = {}
         try:
-            turnover = df.pivot(values="turnover", index="date",
-                                on="asset").sort("date")
-            turn_arr = np.array([turnover[c].to_numpy()
-                                 for c in turnover.columns[1:]]).T
+            turn_arr = panel.get("turnover")
             metrics["turnover_q90"] = float(np.nanpercentile(turn_arr, 90))
             metrics["turnover_q50"] = float(np.nanpercentile(turn_arr, 50))
 
-            returns = df.pivot(values="returns", index="date",
-                               on="asset").sort("date")
-            ret_arr = np.array([returns[c].to_numpy()
-                                for c in returns.columns[1:]]).T
+            ret_arr = panel.get("returns")
             cross_dispersion = np.nanstd(ret_arr, axis=1)
             metrics["return_dispersion"] = float(np.nanmean(cross_dispersion))
             metrics["return_dispersion_q90"] = float(np.nanpercentile(
                 cross_dispersion, 90))
 
-            volume = df.pivot(values="volume", index="date",
-                              on="asset").sort("date")
-            vol_arr = np.array([volume[c].to_numpy()
-                                for c in volume.columns[1:]]).T
-            # 集中度：每行 top 20% 成交量占比
+            vol_arr = panel.get("volume")
             concentration = []
             for row in vol_arr:
                 total = np.nansum(row)
@@ -79,13 +49,10 @@ class ExternalProxyExtractor:
                     concentration.append(top_sum / total)
             metrics["volume_concentration"] = float(np.nanmean(concentration))
 
-            # 波动率分位（市场波动状态）
             market_vol = np.nanstd(ret_arr, axis=1)
             metrics["market_vol_q90"] = float(np.nanpercentile(market_vol, 90))
 
         except Exception:
             pass
 
-        return ExternalProxyReport(
-            metrics=metrics, n_metrics=len(metrics),
-        )
+        return ExternalProxyReport(metrics=metrics, n_metrics=len(metrics))

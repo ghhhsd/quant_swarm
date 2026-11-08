@@ -1,7 +1,7 @@
 """
 所有 Agent 输出的 JSON Schema。
-v3.1 要求全流程结构化报告，因此每个 Agent 输出必须通过 schema 校验。
 """
+
 ANALYST_REPORT_SCHEMA = {
     "type": "object",
     "required": ["analyst", "view", "confidence", "evidence"],
@@ -27,7 +27,8 @@ DEBATE_TURN_SCHEMA = {
 
 DEBATE_SUMMARY_SCHEMA = {
     "type": "object",
-    "required": ["n_rounds", "final_divergence", "converged", "bull_points", "bear_points"],
+    "required": ["n_rounds", "final_divergence", "converged",
+                 "bull_points", "bear_points"],
     "properties": {
         "n_rounds": {"type": "integer", "minimum": 1},
         "final_divergence": {"type": "number", "minimum": 0, "maximum": 1},
@@ -53,8 +54,8 @@ CODEGEN_REPORT_SCHEMA = {
 }
 
 
-def validate_schema(obj: dict, schema: dict) -> tuple[bool, str]:
-    """轻量 schema 校验（不引入 jsonschema 依赖，仅校验 required + type + enum）。"""
+def validate_schema(obj: dict, schema: dict) -> tuple:
+    """轻量 schema 校验。"""
     for key in schema.get("required", []):
         if key not in obj:
             return False, f"缺少必填字段: {key}"

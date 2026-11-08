@@ -1,11 +1,5 @@
 """
 叙事结构与哈希预承诺（v3.1 修正③核心）。
-
-关键设计：
-1. 叙事必须在回测前生成，含三要素：预测方向 / 生效条件 / 预期衰减特征。
-2. 叙事哈希写入不可变日志，回测后无法修改。
-3. 叙事是"承诺"，不是"解释"——它的作用是让 L5 能判"结果与承诺是否一致"。
-4. 哈希锁定的是完整叙事结构（含三要素），不是自由文本。
 """
 from dataclasses import dataclass, asdict, field
 from enum import Enum
@@ -17,37 +11,28 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class Direction(str, Enum):
-    """预测方向。"""
-    LONG = "long"       # 因子值高 → 未来收益高
-    SHORT = "short"     # 因子值高 → 未来收益低
-    NEUTRAL = "neutral" # 方向不确定（需额外论证）
+    LONG = "long"
+    SHORT = "short"
+    NEUTRAL = "neutral"
 
 
 class DecayPattern(str, Enum):
-    """预期衰减特征。"""
-    PERSISTENT = "persistent"   # 长期有效（如价值）
-    FAST_DECAY = "fast_decay"   # 快速衰减（如短期反转）
-    REGIME_DEPENDENT = "regime_dependent"  # 市场状态依赖
+    PERSISTENT = "persistent"
+    FAST_DECAY = "fast_decay"
+    REGIME_DEPENDENT = "regime_dependent"
     UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
 class Narrative:
-    """
-    叙事预承诺。frozen=True，生成后不可修改。
-
-    三要素（v3.1 修正③）：
-    - direction：预测方向
-    - conditions：生效条件（列表，每条是可观测的市场/数据条件）
-    - decay：预期衰减特征
-    """
+    """叙事预承诺。"""
     hid: str
-    mechanism_family: str          # 机制族（momentum/value/volatility/liquidity/other）
+    mechanism_family: str
     direction: Direction
-    conditions: List[str]          # 生效条件
+    conditions: List[str]
     decay: DecayPattern
-    economic_logic: str            # 经济学机制描述（自由文本，但需过非LLM事实校验）
-    falsifiable_statement: str     # 可证伪陈述（"若 X 则假设被证伪"）
+    economic_logic: str
+    falsifiable_statement: str
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -61,9 +46,9 @@ class Narrative:
         }
 
     def content_hash(self) -> str:
-        """确定性哈希：排序键 + 枚举转值。"""
         return hashlib.sha256(
-            json.dumps(self.to_dict(), sort_keys=True, ensure_ascii=False).encode()
+            json.dumps(self.to_dict(), sort_keys=True,
+                       ensure_ascii=False).encode()
         ).hexdigest()
 
 
@@ -72,7 +57,7 @@ class NarrativeCommitment:
     """叙事提交凭据。"""
     narrative: Narrative
     hash: str
-    commit_event_hash: str   # 事件流中对应事件的哈希（用于审计链）
+    commit_event_hash: str
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -83,14 +68,7 @@ class NarrativeCommitment:
 
 
 class NarrativeCommitter:
-    """
-    叙事预承诺器。
-
-    使用纪律：
-    - 必须在回测前调用 commit()。
-    - 一旦 commit，禁止对同一 hid 二次 commit（防止回测后改写叙事）。
-    - commit 事件写入不可变日志，返回 event hash 供审计。
-    """
+    """叙事预承诺器。"""
 
     def __init__(self, event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
@@ -100,7 +78,6 @@ class NarrativeCommitter:
         if narrative.hid in self._committed:
             raise ValueError(
                 f"叙事已 commit（hid={narrative.hid}），禁止二次 commit"
-                "（v3.1 修正③：防止回测后改写叙事）"
             )
         n_hash = narrative.content_hash()
         ev = self.event_log.append("narrative_committed", {

@@ -1,12 +1,5 @@
 """
 策略研究员编码 Agent。
-
-设计要点：
-1. 接收已通过 L1 的 FavorResult（带 narrative_hash），拒绝未预承诺的假设。
-2. LLM 输出必须是受限 DSL 表达式，经 AST 检查后才能进沙箱。
-3. 与 L1 validator 异构：codegen client 与 validator client 应不同源/不同温度
-   （由外部注入不同 LLMClient 实例实现，代码层面不硬编码）。
-4. 输出结构化报告，含 narrative_hash + 所有 LLM 调用哈希，供 L6 内容哈希。
 """
 import ast
 from dataclasses import dataclass
@@ -14,8 +7,9 @@ from typing import Dict, Any, List
 
 from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
 from main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA
-from main_tier.l1_favor import Hypothesis, FavorResult, FailureType
-from core.dsl import check_ast
+from main_tier.l1_favor.favor import FavorResult
+from main_tier.l1_favor.failure import FailureType
+from core.dsl import check_ast, ALLOWED_FIELDS
 
 
 @dataclass
@@ -41,10 +35,7 @@ class CodegenReport:
 
 
 class CodegenAgent(BaseAgent):
-    """
-    策略研究员：把假设 + 辩论结论编码成受限 DSL 表达式。
-    温度略低（0.3），鼓励确定性输出；与辩手（0.8）形成对比。
-    """
+    """策略研究员编码 Agent。"""
 
     role = "codegen"
     max_tokens = 512
@@ -52,23 +43,20 @@ class CodegenAgent(BaseAgent):
 
     def run(self, favor: FavorResult,
             debate_summary) -> CodegenReport:
-        # 硬约束 1：必须已有叙事预承诺
-        hyp = favor.hypothesis
-        if not hyp.narrative_hash:
+        hyp = favor.narrative
+        if not favor.narrative_commitment:
             raise AgentFailure(
                 FailureType.LOGIC,
-                "叙事未预承诺：L2 拒绝处理未哈希锁定的假设（v3.1 L1 纪律）",
+                "叙事未预承诺：L2 拒绝处理未哈希锁定的假设",
             )
-        # 硬约束 2：辩论必须已收敛或达到轮数上限
         if debate_summary.n_rounds < 1:
             raise AgentFailure(FailureType.LOGIC, "辩论轮数为 0，无法编码")
 
-        prompt = self._build_prompt(hyp, debate_summary)
+        prompt = self._build_prompt(favor, debate_summary)
         record = self._call_llm(prompt, temperature=self.default_temperature)
         obj = self._parse_json_output(record.output, CODEGEN_REPORT_SCHEMA)
 
-        # 编码后必须过 AST 检查（防 LLM 输出非法 DSL）
-        dsl_result = check_ast(obj["expression"])
+        dsl_result = check_ast(obj["expression"], ALLOWED_FIELDS)
         if not dsl_result.ok:
             raise AgentFailure(
                 FailureType.SYNTAX,
@@ -78,21 +66,22 @@ class CodegenAgent(BaseAgent):
         return CodegenReport(
             hid=hyp.hid,
             expression=obj["expression"],
-            family=obj.get("family", hyp.family),
+            family=obj.get("family", hyp.mechanism_family),
             rationale=obj["rationale"],
             ast_depth=dsl_result.max_depth,
-            narrative_hash=hyp.narrative_hash,
+            narrative_hash=favor.narrative_commitment.hash,
             llm_call_hashes=self.call_hashes(),
         )
 
-    def _build_prompt(self, hyp: Hypothesis, debate_summary) -> str:
+    def _build_prompt(self, favor: FavorResult, debate_summary) -> str:
+        narrative = favor.narrative
         bull = "\n".join(f"- {p}" for p in debate_summary.bull_points[-2:])
         bear = "\n".join(f"- {p}" for p in debate_summary.bear_points[-2:])
         return (
             f"你是量化策略研究员。基于以下信息生成一个受限 DSL 因子表达式：\n"
-            f"假设：{hyp.raw_text}\n"
-            f"机制族：{hyp.family}\n"
-            f"可证伪条件：{hyp.falsifiable_chain}\n"
+            f"假设：{narrative.economic_logic}\n"
+            f"机制族：{narrative.mechanism_family}\n"
+            f"可证伪条件：{narrative.falsifiable_statement}\n"
             f"辩论共识（分歧度 {debate_summary.final_divergence:.2f}）：\n"
             f"多头观点：\n{bull}\n"
             f"空头观点：\n{bear}\n"

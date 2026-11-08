@@ -3,12 +3,12 @@ DSL 检查门面（三层组合）。
 
 关键设计：
 1. 三层顺序执行：AST → 语义 → 契约。
-2. 任一层失败即返回，但带 stage 标记哪层失败。
+2. 任一层失败即返回，带 stage 标记哪层失败。
 3. 失败时带 failure_type，供 L1 自愈分流：
    - AST 失败 → SYNTAX
    - 语义失败 → BACKTEST
    - 契约失败 → DATA
-4. 纯函数：不依赖外部状态。
+4. 纯函数，不依赖外部状态。
 """
 from typing import Optional
 
@@ -22,11 +22,7 @@ from core.dsl.result import DSLCheckResult
 
 
 class DSLChecker:
-    """
-    DSL 检查器（三层组合）。
-
-    构造时注入数据契约，运行期纯函数。
-    """
+    """DSL 检查器（三层组合）。"""
 
     def __init__(self, contract=None,
                  semantic_config: Optional[SemanticConfig] = None):
@@ -39,11 +35,6 @@ class DSLChecker:
         self.contract_checker = ContractChecker(self.field_types)
 
     def check(self, code: str) -> DSLCheckResult:
-        """
-        三层检查。
-
-        返回 DSLCheckResult，失败时 stage 标记哪层失败。
-        """
         # 1) AST 层
         ast_result = check_ast(code, self.allowed_fields)
         if not ast_result.ok:

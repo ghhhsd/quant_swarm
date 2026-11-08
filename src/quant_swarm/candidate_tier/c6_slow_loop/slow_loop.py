@@ -1,17 +1,9 @@
-# 门面：前向 + 盲样 + 审批
 """
 C6 慢环门面：前向验证 + 双向盲样 + 审批协议 + shadow mode。
-
-关键设计：
-1. shadow mode：产出不进主干决策链，只进消融比较。
-2. 慢环是"异步"的——它不阻塞快环。
-3. 输出结构含：前向验证结果 + 盲样结果 + 审批结果。
-4. 与 L6 的关系：L6 是主干基础慢环，C6 是候选层增强慢环（含审批协议）。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 import numpy as np
-import polars as pl
 
 from candidate_tier.c6_slow_loop.forward_test import (
     ForwardTester, ForwardTestResult,
@@ -51,14 +43,7 @@ class SlowLoopRoundResult:
 
 
 class SlowLoop:
-    """
-    C6 慢环（shadow mode）。
-
-    流程：
-    1. 前向验证（周/月滚动）
-    2. 双向盲样抽检
-    3. 审批协议（风控 + PM 双签）
-    """
+    """C6 慢环（shadow mode）。"""
 
     def __init__(self,
                  forward_tester: Optional[ForwardTester] = None,
@@ -76,20 +61,11 @@ class SlowLoop:
                   capacity_tiers: Dict[str, str],
                   marginal_gains: Dict[str, float],
                   test_period: str = "monthly") -> SlowLoopRoundResult:
-        """
-        执行一轮慢环。
-
-        forward_returns_per_fid：{fid: 前向收益}
-        capacity_tiers：{fid: 容量档位}（来自 C5.5）
-        marginal_gains：{fid: 组合边际增益}（来自 L5）
-        """
         self.round_idx += 1
 
-        # 1) 前向验证
         forward_results = self.forward_tester.batch_test(
             forward_returns_per_fid, test_period)
 
-        # 2) 双向盲样抽检
         audit_input = {
             r.fid: {
                 "forward_sharpe": r.forward_sharpe,
@@ -99,9 +75,6 @@ class SlowLoop:
         }
         audit_result = self.auditor.audit_round(audit_input)
 
-        # 3) 审批协议
-        # 需要知道哪些 fid 通过了盲样——但审计侧不暴露 fid 给生成侧
-        # 本实现简化：直接用 forward_ci_low > 阈值 作为 audit_passed 判定
         n_approved = 0
         n_rejected = 0
         for r in forward_results:
@@ -130,11 +103,11 @@ class SlowLoop:
             audit_aggregate=audit_result.to_aggregate(),
             shadow=True,
         )
-        self.event_log.append("slow_loop_shadow_round", round_result.to_dict())
+        self.event_log.append("slow_loop_shadow_round",
+                              round_result.to_dict())
         return round_result
 
     def shadow_summary(self, results: List[SlowLoopRoundResult]) -> Dict:
-        """shadow 汇总（跨轮）。"""
         if not results:
             return {"n_rounds": 0}
         return {

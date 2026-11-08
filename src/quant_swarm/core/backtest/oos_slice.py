@@ -5,7 +5,6 @@ OOS 批次切片（v3.1 修正②：消融比较需要跨批次）。
 1. walk-forward 切分：多个 OOS 批次。
 2. 每个批次是面板的索引切片。
 3. 批次之间可以有重叠（step < oos_window）。
-4. 消融框架对每个批次独立计算组合 PnL。
 """
 from dataclasses import dataclass
 from typing import List, Optional
@@ -35,9 +34,7 @@ def generate_oos_batches(n_obs: int,
                          step: int = 63,
                          regimes: Optional[np.ndarray] = None
                          ) -> List[OOSBatch]:
-    """
-    生成 walk-forward OOS 批次。
-    """
+    """生成 walk-forward OOS 批次。"""
     batches = []
     start = 0
     idx = 0

@@ -1,12 +1,7 @@
 """
-数据版本管理（v3.1 修正⑥：事件溯源锚定）。
-
-关键设计：
-1. 每次数据加载产生版本号（文件哈希 / API 时间戳 / 快照 ID）。
-2. 版本记录写入事件流。
-3. 事件溯源时用数据版本锚定"当时用的是哪份数据"。
+数据版本（v3.1 修正⑥：事件溯源锚定）。
 """
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from typing import Tuple
 
 

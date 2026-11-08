@@ -1,30 +1,21 @@
 """
-消融编排器（v3.1 修正②：每层以最小内核上的边际增益定去留）。
-
-关键设计：
-1. 对每个候选层，独立跑"最小内核 + 该层"vs"最小内核（不含该层）"。
-2. 用开/关比较器比较组合 PnL。
-3. 用晋升/降级协议决定层去留。
-4. 输出结构化报告：每层是否值得进主干。
-
-与"完整系统 + 该层"的区别：
-- 完整系统里其他层的存在会污染该层的贡献度量。
-- 只有"最小内核 + 单层"才能隔离该层的边际贡献。
+消融编排器（完整横切层）。
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Callable, Any
 import numpy as np
-import polars as pl
 
-from ablation.minimal_kernel import MinimalKernel, KernelResult
-from ablation.falsifiable_baseline import FalsifiableBaseline, BaselineBuilder
+from core.backtest import PanelData, generate_oos_batches
+from core.portfolio import PortfolioConfig
+from ablation.minimal_kernel import MinimalKernel
+from ablation.falsifiable_baseline import (
+    FalsifiableBaseline, BaselineBuilder,
+)
 from ablation.comparator import AblationComparator, AblationResult
-from ablation.efficacy_budget import EfficacyBudget, EfficacyBudgetRegistry
+from ablation.efficacy_budget import EfficacyBudgetRegistry
 from ablation.promotion import PromotionProtocol, PromotionDecision
 from ablation.layer_state import LayerStateRegistry, LayerStatus
 from ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
-from ablation.portfolio_config import PortfolioConfig
-from ablation.regime_split import classify_market_regimes
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
@@ -34,7 +25,7 @@ class LayerAblationReport:
     layer: str
     ablation_result: AblationResult
     promotion_decision: PromotionDecision
-    baseline_comparison: Dict[str, Any]  # 与基准的对比
+    baseline_comparison: Dict[str, Any]
 
     def to_dict(self):
         return {
@@ -81,31 +72,21 @@ class CrossCuttingReport:
 
 
 class AblationOrchestrator:
-    """
-    消融编排器。
-
-    流程：
-    1. 构建可证伪基准（最小内核 N 轮）
-    2. 对每个候选层：
-       a. 构造"最小内核 + 该层"的开关
-       b. 跑开/关比较器
-       c. 用晋升/降级协议决策
-    3. 输出完整报告
-    """
+    """消融编排器。"""
 
     def __init__(self,
-                 df: pl.DataFrame,
+                 panel: PanelData,
                  budget_registry: EfficacyBudgetRegistry,
                  state_registry: LayerStateRegistry,
                  portfolio_config: PortfolioConfig,
                  event_log: Optional[EventLog] = None):
-        self.df = df
+        self.panel = panel
         self.budget_registry = budget_registry
         self.state_registry = state_registry
         self.portfolio_config = portfolio_config
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self.comparator = AblationComparator(
-            df=df, portfolio_config=portfolio_config,
+            panel=panel, portfolio_config=portfolio_config,
         )
         self.promotion = PromotionProtocol(state_registry, event_log)
 
@@ -114,37 +95,28 @@ class AblationOrchestrator:
             layer_switches: Dict[str, LayerSwitch],
             code_extractor: Callable[[Dict], str] = lambda c: c["code"],
             regimes: Optional[np.ndarray] = None,
-            baseline_rounds: int = 5,
-            ) -> CrossCuttingReport:
-        """
-        跑完整横切层。
-
-        candidates：全量候选（带元数据，用于开/关筛选）
-        layer_switches：每层的开关定义
-        code_extractor：从候选提取因子代码
-        regimes：市场状态标签
-        baseline_rounds：基准跑几轮
-        """
-        # 1) 构建可证伪基准（最小内核 N 轮）
-        # 这里简化：用同一 df 跑 N 轮最小内核
-        from ablation.minimal_kernel import MinimalKernel
-        from core.config import GLOBAL_KERNEL
-        from core.stats import SearchBatchCounter
-        from core.gate import VaGGate
-        from core.threshold_commit import ThresholdCommitter, ThresholdDerivation
-        from core.config import GLOBAL_THRESHOLDS
-
-        # 构造门控（临时）
-        committer = ThresholdCommitter(self.event_log)
-        derivation = ThresholdDerivation(
-            budget_n=50, acceptable_fdr=0.10, acceptable_dsr=0.95,
-            calibration_note="baseline builder",
+            baseline_rounds: int = 5) -> CrossCuttingReport:
+        from core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+        from core.threshold_commit import (
+            ThresholdCommitter, ThresholdDerivation,
         )
-        committed = committer.commit(GLOBAL_THRESHOLDS, derivation)
-        counter = SearchBatchCounter()
-        gate = VaGGate(counter, committed.thresholds)
+        from core.stats import SearchBatchCounter
+        from main_tier.l5_vag import VaGGate
+        from main_tier.l0_governance import GovernanceLayer
 
-        kernel = MinimalKernel(self.df, GLOBAL_KERNEL, self.event_log)
+        # 1) 构建基准（最小内核）
+        gov = GovernanceLayer(event_log=self.event_log)
+        gov.start_round(budget_n=50, triggered_by="orchestrator")
+
+        def portfolio_sharpe_fn(codes):
+            if not codes:
+                return 0.0
+            builder = self.comparator.portfolio_builder
+            result = builder.build(codes)
+            return result.net_sharpe
+
+        gate = VaGGate(gov, portfolio_sharpe_fn, event_log=self.event_log)
+        kernel = MinimalKernel(self.panel, GLOBAL_KERNEL, self.event_log)
         kernel.attach_gate(gate)
         baseline = BaselineBuilder(kernel, self.event_log).build(baseline_rounds)
 
@@ -152,10 +124,9 @@ class AblationOrchestrator:
         layer_reports = []
         for layer_name, switch in layer_switches.items():
             if not self.budget_registry.is_declared(layer_name):
-                continue  # 未声明功效预算的层跳过
+                continue
             budget = self.budget_registry.get(layer_name).budget
 
-            # 用开/关比较器比较
             ablation_result = self.comparator.compare(
                 budget=budget,
                 layer_switch=switch,
@@ -164,7 +135,6 @@ class AblationOrchestrator:
                 regimes=regimes,
             )
 
-            # 与基准对比
             baseline_comparison = {
                 "baseline_sharpe_mean": baseline.overall_sharpe_mean,
                 "baseline_sharpe_std": baseline.overall_sharpe_std,
@@ -172,7 +142,6 @@ class AblationOrchestrator:
                 "delta": ablation_result.overall_power.observed_effect,
             }
 
-            # 晋升/降级决策
             decision = self.promotion.evaluate(ablation_result)
 
             layer_reports.append(LayerAblationReport(
@@ -182,7 +151,6 @@ class AblationOrchestrator:
                 baseline_comparison=baseline_comparison,
             ))
 
-        # 3) 收集最终状态
         final_states = {
             layer: state.value
             for layer, state in self.state_registry.get_all_states().items()

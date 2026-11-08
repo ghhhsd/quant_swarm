@@ -1,12 +1,11 @@
 """
-core/threshold_commit.py — 冻结阈值 commit（唯一实现，v3.1）。
+冻结阈值 commit（v3.1 修正①：推导依据 + 二次拒绝）。
 
-职责：
+关键设计：
 1. commit 不是"提交数字"，而是"提交数字 + 推导依据"。
-2. commit hash = sha256(thresholds + derivation)，防止"事后改推导依据"。
-3. 二次 commit 被拒（防事后调参）。
-4. verify_integrity() 可校验内存层面未被篡改。
-
+2. commit hash = sha256(thresholds + derivation)，防"事后改推导依据"。
+3. 二次 commit 被拒。
+4. verify_integrity() 校验内存层面未被篡改。
 """
 from dataclasses import dataclass, asdict
 from typing import Dict, Any, Optional
@@ -25,11 +24,7 @@ class ThresholdViolation(Exception):
 
 @dataclass(frozen=True)
 class ThresholdDerivation:
-    """
-    阈值推导依据（必须显式声明）。
-
-    禁止"阈值是拍脑袋的但没记录为什么"。
-    """
+    """阈值推导依据。"""
     budget_n: int
     acceptable_fdr: float
     acceptable_dsr: float
@@ -41,9 +36,7 @@ class ThresholdDerivation:
 
 @dataclass
 class CommittedThreshold:
-    """
-    commit 后的阈值快照。frozen=True，运行期不可改。
-    """
+    """commit 后的阈值快照。"""
     thresholds: FrozenThresholds
     derivation: ThresholdDerivation
     commit_hash: str
@@ -58,7 +51,6 @@ class CommittedThreshold:
         }
 
     def verify_integrity(self) -> bool:
-        """校验 commit_hash 与内容一致（防内存篡改）。"""
         expected = self._compute_hash(self.thresholds, self.derivation)
         return expected == self.commit_hash
 
@@ -75,15 +67,7 @@ class CommittedThreshold:
 
 
 class ThresholdCommitter:
-    """
-    阈值 commit 器。
-
-    使用流程：
-    1. 运行前调用 commit(thresholds, derivation)。
-    2. 得到 CommittedThreshold。
-    3. 运行期只读取，任何修改尝试抛 ThresholdViolation。
-    4. 二次 commit 抛 ThresholdViolation。
-    """
+    """阈值 commit 器。"""
 
     def __init__(self, event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
@@ -94,11 +78,6 @@ class ThresholdCommitter:
                derivation: ThresholdDerivation,
                governance_context: Optional[Dict[str, Any]] = None
                ) -> CommittedThreshold:
-        """
-        事前 commit 阈值 + 推导依据。
-
-        governance_context：可选的治理上下文（供 L0 记录轮次语义）。
-        """
         if not thresholds.frozen:
             raise ThresholdViolation("阈值对象必须 frozen=True")
         if self._committed is not None:
@@ -129,7 +108,6 @@ class ThresholdCommitter:
         return self._committed is not None
 
     def verify(self) -> bool:
-        """校验已 commit 的阈值未被篡改（内存层面）。"""
         if self._committed is None:
             return False
         return self._committed.verify_integrity()

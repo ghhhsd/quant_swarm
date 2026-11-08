@@ -1,18 +1,8 @@
 """
-演化树：所有生成过的因子的谱系图。
-
-关键纪律（v3.1 修正⑥）：
-1. 演化树是唯一事实源，精英池是它的"投影视图"。
-2. 树只增不减——即使因子被精英池淘汰，谱系信息不丢失。
-3. 每个节点引用父代 fid + 父代 content_hash（防止版本错配）。
-4. 树的写入进事件流，可重建。
-
-v3.1 修正⑥的事件溯源：演化树节点写入时，同时记录
-"父代 content_hash"，这样若父代被修改（理论上不应发生，但可检测），
-可发现版本错配。
+演化树（唯一事实源）。
 """
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 from main_tier.l3_evolution.factor import Factor
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
@@ -21,9 +11,9 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 class TreeNode:
     """演化树节点。"""
     factor: Factor
-    parent_hashes: List[str]   # 父代 content_hash 列表（版本锚定）
-    generation: int            # 代数（根为 0）
-    event_hash: str = ""       # 写入事件流的哈希
+    parent_hashes: List[str]
+    generation: int
+    event_hash: str = ""
 
     def to_dict(self):
         return {
@@ -39,24 +29,16 @@ class TreeNode:
 
 
 class EvolutionTree:
-    """
-    演化树。只增不减。
-
-    - add()：新增节点，父代必须在树中（除根）。
-    - get_lineage()：回溯谱系。
-    - verify_integrity()：校验所有父代哈希锚定正确（防版本错配）。
-    """
+    """演化树。只增不减。"""
 
     def __init__(self, event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self.nodes: Dict[str, TreeNode] = {}
 
     def add(self, factor: Factor) -> TreeNode:
-        """新增节点。父代必须在树中（根除外）。"""
         if factor.fid in self.nodes:
             raise ValueError(f"因子 {factor.fid} 已在树中（演化树只增不减）")
 
-        # 计算代数 + 父代哈希锚定
         if not factor.parent_fids:
             generation = 0
             parent_hashes = []
@@ -83,7 +65,6 @@ class EvolutionTree:
         return self.nodes.get(fid)
 
     def get_lineage(self, fid: str) -> List[str]:
-        """从根到当前节点的谱系（fid 列表）。"""
         if fid not in self.nodes:
             return []
         chain = []
@@ -98,10 +79,6 @@ class EvolutionTree:
         return len(self.nodes)
 
     def verify_integrity(self) -> List[str]:
-        """
-        校验所有父代哈希锚定正确。
-        返回错误列表（空表示全部正确）。
-        """
         errors = []
         for fid, node in self.nodes.items():
             for pfid, phash in zip(node.factor.parent_fids, node.parent_hashes):

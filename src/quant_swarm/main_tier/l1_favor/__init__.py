@@ -1,3 +1,4 @@
+"""L1 FaVOR 逻辑校验层。"""
 from main_tier.l1_favor.favor import FavorLayer, FavorResult
 from main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment, NarrativeCommitter,

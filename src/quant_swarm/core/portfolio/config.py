@@ -26,7 +26,7 @@ class PortfolioConfig:
 
     - weighting：加权规则
     - cost_scenario：成本场景名
-    - ic_window：IC 加权的滚动窗口（天数）
+    - ic_window：IC 加权的滚动窗口
     - long_threshold / short_threshold：多空阈值
     """
     weighting: str = WeightingScheme.EQUAL.value

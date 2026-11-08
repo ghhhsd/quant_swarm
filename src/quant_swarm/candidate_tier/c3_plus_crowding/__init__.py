@@ -1,3 +1,4 @@
+"""C3+ 持仓拥挤度约束（shadow mode）。"""
 from candidate_tier.c3_plus_crowding.positions import (
     PositionMatrix, PositionExtractor,
 )

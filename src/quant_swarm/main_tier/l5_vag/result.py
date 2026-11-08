@@ -1,13 +1,5 @@
 """
-门控决策数据结构（v3.1 修正③：失败分流 + 回灌目标）。
-
-关键设计：
-1. failure_stage 标记哪一道检查失败：
-   - "statistical"：统计检查失败 → 回灌负样本库
-   - "marginal"：边际增益失败 → 回灌负样本库
-   - "narrative"：叙事失效 → 回灌机制模板库
-2. 成功时带完整统计信息（DSR、FDR、边际增益、一致性）。
-3. 可序列化（供事件溯源）。
+门控决策数据结构。
 """
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
@@ -16,7 +8,6 @@ from main_tier.l1_favor.failure import FailureType
 
 @dataclass
 class StatisticalResult:
-    """统计检查结果（L5 内部）。"""
     mean_oos_sharpe: float
     sharpe_std: float
     sharpe_sign_stable: bool
@@ -41,7 +32,6 @@ class StatisticalResult:
 
 @dataclass
 class MarginalResult:
-    """边际增益结果。"""
     base_sharpe: float
     new_sharpe: float
     marginal_gain: float
@@ -62,7 +52,6 @@ class MarginalResult:
 
 @dataclass
 class ConsistencyResult:
-    """叙事一致性结果。"""
     consistent: bool
     direction_match: bool
     decay_match: bool
@@ -83,16 +72,6 @@ class ConsistencyResult:
 
 @dataclass
 class GateDecision:
-    """
-    门控决策。
-
-    - admitted：是否准入
-    - failure_stage：哪道检查失败（None 表示准入）
-    - failure_type：失败类型（GATE_REJECTED）
-    - downstream_action：下游回灌目标
-      - "negative_sample"：回灌负样本库（统计/边际失败）
-      - "mechanism_template"：回灌机制模板库（叙事失效）
-    """
     admitted: bool
     fid: str
     failure_stage: Optional[str] = None

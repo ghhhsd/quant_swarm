@@ -6,8 +6,9 @@
 2. 带执行耗时，用于监控。
 3. 带模式标识（subprocess / docker），便于审计。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional, Any
+
 from main_tier.l1_favor.failure import FailureType
 
 

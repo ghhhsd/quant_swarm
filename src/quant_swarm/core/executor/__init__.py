@@ -1,3 +1,8 @@
+"""
+core.executor 包入口。
+
+re-export 受限执行的所有公开接口。
+"""
 from core.executor.result import ExecutorResult
 from core.executor.env import RestrictedEnv
 from core.executor.subprocess_executor import SubprocessExecutor

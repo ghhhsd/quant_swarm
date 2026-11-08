@@ -12,7 +12,7 @@
 - 单一 base 会掩盖极端市场下的成本爆炸。
 - 三档显式化残余乐观：若 stress_100 下 Sharpe 转负，
   说明 base 的乐观不可接受。
-- 入库依据是 stress_100，不是 base——"最坏情况下还能活"比"正常情况好"更重要。
+- 入库依据是 stress_100，不是 base。
 """
 from dataclasses import dataclass, asdict
 from enum import Enum
@@ -46,7 +46,6 @@ class CostScenario:
     description: str = ""
 
     def __post_init__(self):
-        """构造时校验。"""
         if self.commission_bps < 0:
             raise ValueError(f"佣金不能为负: {self.commission_bps}")
         if self.spread_bps < 0:

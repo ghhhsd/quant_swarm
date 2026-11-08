@@ -47,9 +47,6 @@ class CostModel:
     """
 
     def __init__(self, scenario: CostScenario):
-        """
-        scenario：成本情景（冻结）。
-        """
         self.scenario = scenario
 
     # ---- 单期成本 -------------------------------------------------------
@@ -59,13 +56,8 @@ class CostModel:
 
         turnover：换手率矩阵（形状 (N,) 或 (T, N)）
         """
-        # 固定成本：佣金 + 价差
-        fixed_bps = self.scenario.total_fixed_bps() / 1e4
         commission = self.scenario.commission_bps / 1e4 * np.abs(turnover)
         spread = self.scenario.spread_bps / 1e4 * np.abs(turnover)
-
-        # 冲击成本：平方根模型
-        # impact = k * stress * sqrt(|turnover|) / 1e4
         impact_rate = (
             self.scenario.impact_coef
             * self.scenario.impact_stress
@@ -73,22 +65,12 @@ class CostModel:
         )
         impact = impact_rate * np.abs(turnover)
 
-        # 汇总
-        if isinstance(turnover, np.ndarray) and turnover.ndim > 1:
-            # 多期：每期汇总
-            return CostBreakdown(
-                commission=float(np.sum(commission)),
-                spread=float(np.sum(spread)),
-                impact=float(np.sum(impact)),
-                total=float(np.sum(commission + spread + impact)),
-            )
-        else:
-            return CostBreakdown(
-                commission=float(np.sum(commission)),
-                spread=float(np.sum(spread)),
-                impact=float(np.sum(impact)),
-                total=float(np.sum(commission + spread + impact)),
-            )
+        return CostBreakdown(
+            commission=float(np.sum(commission)),
+            spread=float(np.sum(spread)),
+            impact=float(np.sum(impact)),
+            total=float(np.sum(commission + spread + impact)),
+        )
 
     # ---- 多期成本 -------------------------------------------------------
     def compute_costs(self, positions: np.ndarray,
@@ -96,8 +78,8 @@ class CostModel:
         """
         多期成本（每日一个成本值）。
 
-        positions：(T, N) 持仓权重
-        turnover：(T,) 每期组合换手（或 (T, N) 每资产换手）
+        positions：(T, N) 持仓权重（本实现不直接使用，保留接口）
+        turnover：(T,) 或 (T, N) 换手
 
         返回：(T,) 每期成本（收益单位）
         """
@@ -126,13 +108,12 @@ class CostModel:
         成本后收益。
 
         gross_returns：(T,) 毛收益
-        positions：(T, N) 持仓
+        positions：(T, N) 持仓（保留接口）
         turnover：(T,) 或 (T, N) 换手
 
         返回：(T,) 净收益
         """
         costs = self.compute_costs(positions, turnover)
-        # 对齐长度（毛收益可能与成本长度不同）
         min_len = min(len(gross_returns), len(costs))
         return gross_returns[:min_len] - costs[:min_len]
 
@@ -148,7 +129,7 @@ class CostModel:
 
 
 # =============================================================================
-# 便捷函数
+# 便捷函数（兼容旧接口）
 # =============================================================================
 
 def apply_costs(positions: np.ndarray,

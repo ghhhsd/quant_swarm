@@ -1,15 +1,5 @@
 """
-VaG 门控门面（v3.1 修正①③：短路执行 + 失败分流）。
-
-关键设计：
-1. N 来自 L0（唯一真相源），L5 不持有 N。
-2. 阈值来自 L0 的 CommittedThreshold（冻结）。
-3. 三道检查短路执行：
-   - 统计失败 → 立即返回（不回灌机制模板库）
-   - 边际失败 → 立即返回
-   - 叙事失败 → 立即返回（回灌机制模板库）
-4. failure_stage 标记哪道失败，downstream_action 标记回灌目标。
-5. 门控决策进事件流。
+VaG 门控门面（短路执行 + 失败分流）。
 """
 from typing import List, Optional, Callable, Dict, Any
 import numpy as np
@@ -26,13 +16,7 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class VaGGate:
-    """
-    VaG 门控。
-
-    - N 从 L0 取。
-    - 阈值从 L0 的 CommittedThreshold 取。
-    - 三道检查短路执行。
-    """
+    """VaG 门控。"""
 
     def __init__(self,
                  governance: GovernanceLayer,
@@ -48,11 +32,9 @@ class VaGGate:
         self.oos_step = oos_step
         self.event_log = event_log or GLOBAL_EVENT_LOG
 
-        # 从 L0 取已 commit 的阈值（运行期只读）
         self._committed = self.gov.get_committed_thresholds()
         self._th = self._committed.thresholds
 
-        # 初始化检查器
         self.statistical = StatisticalChecker(self._th)
         self.marginal = MarginalGainChecker(
             threshold=self._th.marginal_gain_threshold,
@@ -70,16 +52,11 @@ class VaGGate:
                  narrative_commitment: Optional[NarrativeCommitment] = None,
                  regime_sharpes: Optional[dict] = None,
                  n_obs_per_window: Optional[int] = None) -> GateDecision:
-        """
-        执行三道检查（短路）。
-
-        注意：N 从 L0 取，不由调用方传入。
-        """
-        # 从 L0 取 N 和批次记录
+        """执行三道检查（短路）。"""
         n_trials = self.gov.get_trial_n(batch_id)
-        batch_records = self.gov.trials.get_records(batch_id)
+        batch_records = self.gov.get_batch_records(batch_id)
 
-        # ---- 1) 统计检查 -----------------------------------------------
+        # 1) 统计检查
         windows = walk_forward_split(
             len(net_returns), self.oos_train_window,
             self.oos_window, self.oos_step,
@@ -91,7 +68,6 @@ class VaGGate:
             oos_sharpes, n_trials, batch_records, n_obs,
         )
         if stat_result.reasons:
-            # 统计失败 → 立即返回（不回灌机制模板库）
             decision = GateDecision(
                 admitted=False, fid=fid,
                 failure_stage="statistical",
@@ -103,12 +79,11 @@ class VaGGate:
             self.event_log.append("vag_decision", decision.to_dict())
             return decision
 
-        # ---- 2) 边际增益检查 -------------------------------------------
+        # 2) 边际增益
         marg_result = self.marginal.check(
             existing_codes, new_code, self.portfolio_sharpe_fn,
         )
         if not marg_result.passed:
-            # 边际失败 → 立即返回（不回灌机制模板库）
             decision = GateDecision(
                 admitted=False, fid=fid,
                 failure_stage="marginal",
@@ -121,9 +96,9 @@ class VaGGate:
             self.event_log.append("vag_decision", decision.to_dict())
             return decision
 
-        # ---- 3) 叙事一致性检查 -----------------------------------------
+        # 3) 叙事一致性
+        cons_result = None
         if narrative_commitment is not None:
-            # 计算 factor-returns 与 forward-returns 的相关
             corr = 0.0
             if (len(factor_returns) >= 2
                     and len(forward_returns) == len(factor_returns)
@@ -138,7 +113,6 @@ class VaGGate:
                 regime_sharpes,
             )
             if not cons_result.consistent:
-                # 叙事失效 → 回灌机制模板库（不是负样本库）
                 decision = GateDecision(
                     admitted=False, fid=fid,
                     failure_stage="narrative",
@@ -151,10 +125,7 @@ class VaGGate:
                 )
                 self.event_log.append("vag_decision", decision.to_dict())
                 return decision
-        else:
-            cons_result = None
 
-        # ---- 全部通过 ---------------------------------------------------
         decision = GateDecision(
             admitted=True, fid=fid,
             statistical=stat_result.to_dict(),

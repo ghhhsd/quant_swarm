@@ -1,3 +1,4 @@
+"""L3 进化发育树与精英池。"""
 from main_tier.l3_evolution.factor import Factor
 from main_tier.l3_evolution.tree import EvolutionTree, TreeNode
 from main_tier.l3_evolution.elite_pool import ElitePool, DEFAULT_FAMILY_QUOTA

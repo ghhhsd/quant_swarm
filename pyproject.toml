@@ -1,20 +1,60 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "quant-swarm"
-version = "0.1.0"
-description = "Add your description here"
+version = "3.1.0"
+description = "量化科研多 Agent 自主进化系统"
 readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
 authors = [
-    { name = "yy", email = "isbn9787type1a@qq.com" }
+    {name = "Quant Swarm Team"},
 ]
-requires-python = ">=3.12"
 dependencies = [
-    "numpy>=2.5.4",
-    "polars>=2.1.0",
+    "polars>=0.20",
+    "numpy>=1.24",
+    "scipy>=1.10",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "mypy>=1.0",
+    "ruff>=0.1",
 ]
 
 [project.scripts]
-quant-swarm = "quant_swarm:main"
+quant-swarm-verify = "scripts.verify_chain:main"
+quant-swarm-report = "scripts.export_report:main"
+quant-swarm-calibrate = "scripts.calibrate_capacity:main"
 
-[build-system]
-requires = ["uv_build>=0.13.1,<0.14.0"]
-build-backend = "uv_build"
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["*.md", "*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+markers = [
+    "slow: 慢速测试（集成测试）",
+    "integration: 集成测试",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true

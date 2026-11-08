@@ -1,14 +1,8 @@
 """
-内部持仓重叠（v3.1 口径修正：只算"能看见的"）。
-
-关键设计：
-1. 只对精英池内因子两两计算，不涉及全市场。
-2. 相似度用余弦相似度（归一化持仓的行向量）。
-3. 返回内部重叠均值 + 最大重叠对（用于诊断）。
-4. 增量计算：新因子入池时，只与现有因子两两计算，不重算全部。
+内部持仓重叠。
 """
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, List, Optional
 import numpy as np
 
 from candidate_tier.c3_plus_crowding.positions import (
@@ -21,7 +15,7 @@ class OverlapPair:
     """一对因子的重叠。"""
     fid_a: str
     fid_b: str
-    cosine_similarity: float   # [0, 1]，越高越重叠
+    cosine_similarity: float
 
     def to_dict(self):
         return {
@@ -52,21 +46,13 @@ class InternalOverlapReport:
 
 
 class InternalOverlapChecker:
-    """
-    内部持仓重叠检查器。
-
-    v3.1 精确化：口径为"内部持仓重叠"，不是"拥挤度检测"。
-    """
+    """内部持仓重叠检查器。"""
 
     def __init__(self, max_internal_overlap: float = 0.70):
         self.max_internal_overlap = max_internal_overlap
 
     @staticmethod
     def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
-        """
-        两个持仓矩阵的余弦相似度。
-        展平后计算，值域 [0, 1]（取绝对值）。
-        """
         a_flat = a.flatten()
         b_flat = b.flatten()
         norm = np.linalg.norm(a_flat) * np.linalg.norm(b_flat)
@@ -75,9 +61,6 @@ class InternalOverlapChecker:
         return abs(float(np.dot(a_flat, b_flat) / norm))
 
     def check(self, positions: Dict[str, PositionMatrix]) -> InternalOverlapReport:
-        """
-        计算内部持仓重叠。
-        """
         fids = list(positions.keys())
         n = len(fids)
         if n < 2:
@@ -108,15 +91,10 @@ class InternalOverlapChecker:
             pairwise=pairwise,
         )
 
-    def incremental_check(self,
-                          new_fid: str,
+    def incremental_check(self, new_fid: str,
                           new_position: PositionMatrix,
                           existing_positions: Dict[str, PositionMatrix]
                           ) -> List[OverlapPair]:
-        """
-        增量检查：新因子与现有因子的重叠。
-        不重算现有因子之间的重叠。
-        """
         pairs = []
         for fid, pos in existing_positions.items():
             sim = self.cosine_similarity(new_position.positions, pos.positions)
@@ -124,12 +102,9 @@ class InternalOverlapChecker:
         return pairs
 
     def would_flag(self, report: InternalOverlapReport) -> bool:
-        """是否应 flagged（内部重叠超标）。"""
         return report.mean_overlap > self.max_internal_overlap
 
-    def would_flag_incremental(self,
-                               pairs: List[OverlapPair]) -> bool:
-        """增量检查：新因子是否与现有因子重叠超标。"""
+    def would_flag_incremental(self, pairs: List[OverlapPair]) -> bool:
         if not pairs:
             return False
         max_sim = max(p.cosine_similarity for p in pairs)

@@ -7,14 +7,8 @@
 3. 空 builtins + 白名单函数：环境最小化。
 4. 失败归为 BACKTEST（运行时异常）。
 5. 不宣称"绝对安全"——子进程仍可访问文件系统（除非在容器内）。
-
-局限：
-- 子进程模式不是"安全边界"——代码仍可访问文件系统/网络。
-- 生产环境必须用 Docker 模式。
-- 子进程模式只用于开发/测试。
 """
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -44,12 +38,6 @@ class SubprocessExecutor:
 
     def execute(self, code: str,
                 env_globals: Optional[Dict[str, Any]] = None) -> ExecutorResult:
-        """
-        执行表达式。
-
-        code：因子表达式（已通过 DSL 三层检查）
-        env_globals：受限环境（来自 RestrictedEnv.build_globals()）
-        """
         if env_globals is None:
             return ExecutorResult(
                 ok=False, mode=self.mode,
@@ -57,7 +45,6 @@ class SubprocessExecutor:
                 failure_type=FailureType.BACKTEST,
             )
 
-        # 构造 wrapper：子进程 + 超时 + 资源限制
         wrapper = self._build_wrapper(code, env_globals)
         with tempfile.NamedTemporaryFile("w", suffix=".py",
                                          delete=False) as f:
@@ -102,12 +89,6 @@ class SubprocessExecutor:
 
     def _build_wrapper(self, code: str,
                        env_globals: Dict[str, Any]) -> str:
-        """
-        构造 wrapper：子进程 + 超时 + 资源限制。
-        """
-        # 把 env_globals 的 key 序列化为字符串，子进程重建
-        # 注意：env_globals 里的函数不能跨进程传递，子进程需要重新构建
-        # 所以这里只传 code，子进程从受限环境模块 import
         wrapper = f"""
 import signal
 import sys
@@ -122,12 +103,10 @@ try:
 except (ImportError, ValueError):
     pass
 
-# 超时
 signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(
     TimeoutError("execution timeout")))
 signal.alarm({int(self.timeout_s)})
 
-# 受限环境（子进程重建）
 from core.executor.env import _ts_rolling, _rank_last, _cross_rank, _cross_zscore
 import numpy as np
 

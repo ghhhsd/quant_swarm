@@ -1,3 +1,4 @@
+"""L5 预提交门控 VaG。"""
 from main_tier.l5_vag.gate import VaGGate
 from main_tier.l5_vag.result import (
     GateDecision, StatisticalResult, MarginalResult, ConsistencyResult,

@@ -3,7 +3,7 @@ AST 白名单检查（第 1 层：语法层）。
 
 关键设计：
 1. 只允许声明的节点类型、函数名、字段名。
-2. 拦截的是"不合规"，不是"逃逸"——受限 DSL 下没有通用代码逃逸面。
+2. 拦截的是"不合规"，不是"逃逸"。
 3. 失败归为 SYNTAX（语法错误）。
 4. 纯语法检查，不依赖数据契约。
 """
@@ -15,12 +15,7 @@ from core.dsl.result import ASTCheckResult
 
 
 def check_ast(code: str, allowed_fields: Set[str]) -> ASTCheckResult:
-    """
-    AST 白名单检查。
-
-    code：因子表达式
-    allowed_fields：允许的字段名（来自数据契约）
-    """
+    """AST 白名单检查。"""
     try:
         tree = ast.parse(code, mode="eval")
     except SyntaxError as e:
@@ -33,19 +28,18 @@ def check_ast(code: str, allowed_fields: Set[str]) -> ASTCheckResult:
         node_type = type(node).__name__
         if node_type not in ALLOWED_NODES:
             return ASTCheckResult(
-                False,
-                f"AST 白名单拦截：不允许的节点 {node_type}",
+                False, f"AST 白名单拦截：不允许的节点 {node_type}",
             )
 
         if isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name):
                 return ASTCheckResult(
-                    False, "AST 白名单拦截：函数调用必须是简单名称"
+                    False, "AST 白名单拦截：函数调用必须是简单名称",
                 )
             func_name = node.func.id
             if func_name not in ALLOWED_FUNCS:
                 return ASTCheckResult(
-                    False, f"AST 白名单拦截：未授权函数 {func_name}"
+                    False, f"AST 白名单拦截：未授权函数 {func_name}",
                 )
             used_funcs.add(func_name)
 

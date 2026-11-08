@@ -1,3 +1,4 @@
+"""C1.5 假设新颖性门。"""
 from candidate_tier.c1_5_novelty.known_library import (
     KnownFactorLibrary, KnownFactor, DEFAULT_ACADEMIC_FACTORS,
 )

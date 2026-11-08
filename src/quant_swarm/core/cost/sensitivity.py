@@ -3,19 +3,9 @@
 
 关键设计：
 1. 三档情景分别计算成本后 Sharpe。
-2. 输出：
-   - base_sharpe：正常市场
-   - stress_50_sharpe：中等拥挤
-   - stress_100_sharpe：极端拥挤
-   - sensitivity：base 到 stress_100 的衰减比例
-   - 入库依据：stress_100 下是否达标
+2. 输出：base / stress_50 / stress_100 + 敏感性 + 一阶修正标注。
 3. 一阶修正的诚实标注：三档情景是"残余偏差的显性化"，
    不是"消除残余偏差"。
-
-为什么分三档：
-- 单一 base 会掩盖极端市场下的成本爆炸。
-- stress_100 转负 → base 的乐观不可接受。
-- 敏感性高 → 因子对成本敏感，容量有限。
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -48,15 +38,7 @@ class ScenarioSharpe:
 
 @dataclass
 class SensitivityReport:
-    """
-    情景敏感性报告。
-
-    - scenario_sharpes：三档情景的 Sharpe
-    - sensitivity：base 到 stress_100 的衰减比例
-    - base_net_sharpe：base 成本后 Sharpe
-    - stress_100_net_sharpe：stress_100 成本后 Sharpe
-    - residual_optimism_note：一阶修正的诚实标注
-    """
+    """情景敏感性报告。"""
     scenario_sharpes: Dict[str, ScenarioSharpe]
     sensitivity: float
     base_net_sharpe: float
@@ -81,36 +63,22 @@ class SensitivityReport:
 
 
 class SensitivityAnalyzer:
-    """
-    情景敏感性分析器。
-    """
+    """情景敏感性分析器。"""
 
-    def __init__(self,
-                 scenarios: Optional[Dict] = None):
-        """
-        scenarios：三档情景（默认 DEFAULT_SCENARIOS）。
-        """
+    def __init__(self, scenarios: Optional[Dict] = None):
         self.scenarios = scenarios or all_scenarios()
 
     def analyze(self,
                 gross_returns: np.ndarray,
                 positions: np.ndarray,
                 turnover: np.ndarray) -> SensitivityReport:
-        """
-        分析三档情景。
-
-        gross_returns：(T,) 毛收益
-        positions：(T, N) 持仓
-        turnover：(T,) 或 (T, N) 换手
-        """
-        # 毛 Sharpe（无成本）
+        """分析三档情景。"""
         gross_sharpe = 0.0
         if len(gross_returns) >= 2 and np.std(gross_returns) > 1e-9:
             gross_sharpe = float(
                 np.mean(gross_returns) / np.std(gross_returns) * np.sqrt(252)
             )
 
-        # 三档情景
         scenario_sharpes: Dict[str, ScenarioSharpe] = {}
         for name, scenario in self.scenarios.items():
             model = CostModel(scenario)
@@ -131,7 +99,6 @@ class SensitivityAnalyzer:
                 turnover_mean=turnover_mean,
             )
 
-        # 敏感性：base → stress_100 的衰减比例
         base_sharpe = scenario_sharpes[
             CostScenarioName.BASE.value].net_sharpe
         stress_100_sharpe = scenario_sharpes[

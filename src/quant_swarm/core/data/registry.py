@@ -1,10 +1,5 @@
 """
 数据源注册表（v3.1 修正⑥：数据版本可追溯）。
-
-关键设计：
-1. 注册多个数据源。
-2. 加载时记录版本。
-3. 提供版本历史查询。
 """
 from typing import Dict, List, Optional
 import polars as pl
@@ -15,9 +10,7 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class DataSourceRegistry:
-    """
-    数据源注册表。
-    """
+    """数据源注册表。"""
 
     def __init__(self, event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG

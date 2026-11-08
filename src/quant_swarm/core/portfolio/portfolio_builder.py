@@ -4,7 +4,7 @@
 关键设计：
 1. 输入：N 个因子的持仓 + 收益面板。
 2. 输出：组合持仓 + 组合 PnL + 成本 + 换手分解。
-3. 加权规则显式声明（来自 PortfolioConfig）。
+3. 加权规则显式声明。
 4. 成本模型来自 core.cost。
 5. OOS 切片：在全样本上构建组合，切片计算 PnL。
 """
@@ -45,9 +45,6 @@ class PortfolioBuilder:
               oos_end: Optional[int] = None) -> PortfolioResult:
         """
         构建组合。
-
-        codes：因子表达式列表
-        oos_start / oos_end：OOS 批次切片
         """
         if not codes:
             return self._empty_result(batch_id)
@@ -81,7 +78,6 @@ class PortfolioBuilder:
         combined_positions = sum(
             w * positions_tensor[i] for i, w in enumerate(weights)
         )
-        # 行归一化
         row_sums = np.abs(combined_positions).sum(axis=1, keepdims=True)
         row_sums = np.where(row_sums < 1e-9, 1.0, row_sums)
         combined_positions = combined_positions / row_sums

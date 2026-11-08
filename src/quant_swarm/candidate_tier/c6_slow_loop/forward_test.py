@@ -1,15 +1,8 @@
-# 前向验证（周/月滚动）
 """
-前向验证（v3.1 修正⑤：慢环前向验证，周/月滚动）。
-
-关键设计：
-1. 前向验证是"纸面交易"——因子在候选池中，用真实/模拟数据按周/月滚动出结果。
-2. 前向 Sharpe 的置信区间用 bootstrap 或正态近似。
-3. 输出结构含 CI，供审批协议使用。
-4. 前向验证是"异步"的——它不阻塞快环，快环继续产出新候选。
+前向验证。
 """
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List
 import numpy as np
 from scipy import stats as scipy_stats
 
@@ -23,7 +16,7 @@ class ForwardTestResult:
     forward_ci_high: float
     n_obs: int
     confidence: float
-    test_period: str  # "weekly" / "monthly"
+    test_period: str
 
     def to_dict(self):
         return {
@@ -38,22 +31,14 @@ class ForwardTestResult:
 
 
 class ForwardTester:
-    """
-    前向验证器。
-    """
+    """前向验证器。"""
 
-    def __init__(self,
-                 confidence: float = 0.95,
-                 min_obs: int = 30):
+    def __init__(self, confidence: float = 0.95, min_obs: int = 30):
         self.confidence = confidence
         self.min_obs = min_obs
 
     def test(self, fid: str, forward_returns: np.ndarray,
              test_period: str = "monthly") -> ForwardTestResult:
-        """
-        前向验证。
-        forward_returns：前向模拟盘的日收益序列。
-        """
         n = len(forward_returns)
         if n < self.min_obs:
             return ForwardTestResult(
@@ -80,7 +65,6 @@ class ForwardTester:
     def batch_test(self, returns_per_fid: Dict[str, np.ndarray],
                    test_period: str = "monthly"
                    ) -> List[ForwardTestResult]:
-        """批量前向验证。"""
         return [
             self.test(fid, rets, test_period)
             for fid, rets in returns_per_fid.items()

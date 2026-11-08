@@ -8,12 +8,7 @@
    - 容量曲线用参数化模型，真实容量需 tick 级数据
    - 情景敏感性只覆盖三档，不是"所有可能情景"
 3. 不宣称"消除"——绝对承诺不可证。
-4. 提供"残余偏差的情景分析"（如冲击参数上浮 200% 时 Sharpe 如何）。
-
-为什么需要诚实标注：
-- 第三方批评："用历史成交估冲击，但拥挤时成交结构已变"。
-- 循环依赖：用历史数据标定冲击 → 策略拥挤 → 成交结构变化 → 历史标定失效。
-- 必须显式声明，不能假装"有了成本模型就等于实盘"。
+4. 提供"残余偏差的情景分析"（冲击上浮 200% / 300% 时 Sharpe 如何）。
 """
 from dataclasses import dataclass, field
 from typing import Dict, List
@@ -25,13 +20,7 @@ from core.cost.cost_model import CostModel
 
 @dataclass
 class ResidualOptimismReport:
-    """
-    残余乐观报告。
-
-    - note：诚实标注（文字）
-    - circular_dependency：循环依赖说明
-    - scenario_analysis：残余偏差的情景分析
-    """
+    """残余乐观报告。"""
     note: str
     circular_dependency: str
     scenario_analysis: Dict[str, float]
@@ -45,20 +34,13 @@ class ResidualOptimismReport:
 
 
 class HonestyAnalyzer:
-    """
-    诚实标注分析器。
-
-    提供：
-1. 标准诚实标注（文字）。
-2. 残余偏差的情景分析（冲击参数上浮 200% / 300% 时 Sharpe 如何）。
-    """
+    """诚实标注分析器。"""
 
     def __init__(self, base_scenario: CostScenario = None):
         self.base_scenario = base_scenario or get_scenario(
             CostScenarioName.BASE.value)
 
     def get_note(self) -> str:
-        """返回标准诚实标注。"""
         return (
             "成本模型是对回测乐观的一阶修正，不消除残余偏差。"
             "残余偏差来源："
@@ -69,7 +51,6 @@ class HonestyAnalyzer:
         )
 
     def get_circular_dependency(self) -> str:
-        """返回循环依赖说明。"""
         return (
             "循环依赖：用历史数据标定冲击函数 → 策略拥挤 → "
             "成交结构变化 → 历史标定失效。这是成本模型的根本局限，"
@@ -80,13 +61,7 @@ class HonestyAnalyzer:
                           gross_returns: np.ndarray,
                           positions: np.ndarray,
                           turnover: np.ndarray) -> ResidualOptimismReport:
-        """
-        残余偏差的情景分析。
-
-        在 base 情景基础上，冲击参数上浮 200% / 300%，
-        观察 Sharpe 如何变化。
-        """
-        # 基准情景
+        """残余偏差的情景分析。"""
         base_model = CostModel(self.base_scenario)
         base_net = base_model.net_returns(gross_returns, positions, turnover)
         base_sharpe = (
@@ -95,7 +70,6 @@ class HonestyAnalyzer:
             else 0.0
         )
 
-        # 极端情景：冲击上浮 200% / 300%
         scenarios = {
             "base": self.base_scenario,
             "stress_200": CostScenario(
@@ -103,16 +77,16 @@ class HonestyAnalyzer:
                 commission_bps=self.base_scenario.commission_bps,
                 spread_bps=self.base_scenario.spread_bps,
                 impact_coef=self.base_scenario.impact_coef,
-                impact_stress=3.0,  # +200%
-                description="冲击上浮 200%（极端极端）",
+                impact_stress=3.0,
+                description="冲击上浮 200%",
             ),
             "stress_300": CostScenario(
                 name="stress_300",
                 commission_bps=self.base_scenario.commission_bps,
                 spread_bps=self.base_scenario.spread_bps,
                 impact_coef=self.base_scenario.impact_coef,
-                impact_stress=4.0,  # +300%
-                description="冲击上浮 300%（极端极端极端）",
+                impact_stress=4.0,
+                description="冲击上浮 300%",
             ),
         }
 

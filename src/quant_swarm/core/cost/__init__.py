@@ -1,3 +1,8 @@
+"""
+core.cost 包入口。
+
+re-export 成本模型的所有公开接口。
+"""
 from core.cost.scenario import (
     CostScenario, CostScenarioName,
     get_scenario, all_scenarios, DEFAULT_SCENARIOS,

@@ -1,32 +1,20 @@
 """
-异构 LLM 校验器（v3.1 修正③）。
-
-三阶段拆解：
-1. 机制是否成立（经济学上是否有依据）
-2. 数据是否可观测（与 facts.py 有重叠，但 LLM 可从语义层面补充）
-3. 是否存在已知反例（伪逻辑过滤）
-
-异构纪律：
-- 校验器与编码 Agent 必须不同源/不同温度。
-- 校验器 temperature 应显著低于编码 Agent（编码 0.3，校验 0.1）。
-- 同源时构造器发出警告，但不硬失败（弱独立性，必要不充分）。
-- LLM 校验的结论必须与 facts.py 的非 LLM 校验组合使用——
-  单独 LLM 校验通过不足以判定 L1 通过。
+异构 LLM 校验器。
 """
 import json
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import List, Optional
 
 from main_tier.l1_favor.narrative import Narrative
-from main_tier.l2_agents.llm_client import LLMClient, LLMCallRecord
+from main_tier.l2_agents.llm_client import LLMClient
 from main_tier.l2_agents.base_agent import BaseAgent
 from main_tier.l0_governance import GovernanceLayer
 
 
-# 校验器输出 schema
 VALIDATOR_SCHEMA = {
     "type": "object",
-    "required": ["mechanism_valid", "data_observable", "counterexamples", "verdict"],
+    "required": ["mechanism_valid", "data_observable",
+                 "counterexamples", "verdict"],
     "properties": {
         "mechanism_valid": {"type": "boolean"},
         "data_observable": {"type": "boolean"},
@@ -39,7 +27,6 @@ VALIDATOR_SCHEMA = {
 
 @dataclass
 class ValidatorVerdict:
-    """异构 LLM 校验结果。"""
     llm_pass: bool
     mechanism_valid: bool
     data_observable: bool
@@ -49,16 +36,7 @@ class ValidatorVerdict:
 
 
 class HeterogeneousValidator(BaseAgent):
-    """
-    异构校验器 Agent。
-
-    与 CodegenAgent 的异构性通过以下方式保证：
-    1. 注入不同的 LLMClient 实例（构造时由 network 或外部注入）。
-    2. temperature=0.1（显著低于 codegen 的 0.3）。
-    3. role="validator"，与 codegen 的 role 不同。
-
-    构造时若检测到与 codegen 同实例，发出警告（弱独立性）。
-    """
+    """异构校验器 Agent。"""
 
     role = "validator"
     max_tokens = 768
@@ -69,7 +47,7 @@ class HeterogeneousValidator(BaseAgent):
         super().__init__(llm, governance)
         if codegen_llm is not None and llm is codegen_llm:
             print("[WARN] validator 与 codegen 共用同一 LLMClient 实例，"
-                  "存在同源自证风险（v3.1 修正③：弱独立性，必要不充分）")
+                  "存在同源自证风险")
 
     def run(self, narrative: Narrative, code: str) -> ValidatorVerdict:
         prompt = self._build_prompt(narrative, code)

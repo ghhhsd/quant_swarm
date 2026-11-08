@@ -3,19 +3,9 @@
 
 关键设计：
 1. 容量曲线：Sharpe 随资金规模衰减。
-2. 参数化模型：
-   sharpe(aum) = base_sharpe / (1 + (aum / half_life)^exp)
-3. 档位映射：
-   - TIER_SMALL：< 1000 万
-   - TIER_MEDIUM：1000 万 – 1 亿
-   - TIER_LARGE：> 1 亿
-   - TIER_REJECT：容量不足以覆盖成本
+2. 参数化模型：sharpe(aum) = base_sharpe / (1 + (aum / half_life)^exp)
+3. 档位映射：TIER_SMALL / TIER_MEDIUM / TIER_LARGE / TIER_REJECT。
 4. 档位不是"质量分"，而是"资金规模适配度"。
-
-为什么参数化：
-- 真实容量曲线需要 tick 级数据 + 撮合模拟。
-- 参数化模型提供"可调"的接口，真实部署时替换参数。
-- 参数化模型也能做"敏感性分析"（参数变化时档位变化）。
 """
 from dataclasses import dataclass
 from enum import Enum
@@ -33,8 +23,8 @@ class CapacityTier(str, Enum):
 
 # 档位边界（资金规模，单位：元）
 TIER_BOUNDARIES = {
-    "small_upper": 1e7,    # 1000 万
-    "medium_upper": 1e8,   # 1 亿
+    "small_upper": 1e7,
+    "medium_upper": 1e8,
 }
 
 # 档位 → 衰减监控频率（天）
@@ -98,7 +88,6 @@ class CapacityEstimator:
     容量估计器。
 
     真实部署应用实盘成交数据标定容量曲线参数。
-    本实现用参数化模型 + 简单标定。
     """
 
     def __init__(self, min_sharpe_threshold: float = 0.3):

@@ -1,11 +1,5 @@
 """
 回测结果数据结构。
-
-关键设计：
-1. 单因子回测结果 + 批量回测结果。
-2. 含成本分解（佣金、价差、冲击）。
-3. 含成本后 Sharpe（最终指标）。
-4. 可序列化（供事件溯源）。
 """
 from dataclasses import dataclass, field
 from typing import List, Optional
@@ -17,11 +11,11 @@ class FactorBacktestResult:
     """单因子回测结果。"""
     fid: str
     code: str
-    factor_values: np.ndarray      # (T, A)
-    positions: np.ndarray          # (T, A)
-    gross_returns: np.ndarray      # (T,)
-    net_returns: np.ndarray        # (T,)
-    turnover: np.ndarray           # (T,)
+    factor_values: np.ndarray
+    positions: np.ndarray
+    gross_returns: np.ndarray
+    net_returns: np.ndarray
+    turnover: np.ndarray
     gross_sharpe: float
     net_sharpe: float
     total_cost: float

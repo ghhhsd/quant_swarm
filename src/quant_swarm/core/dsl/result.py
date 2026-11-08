@@ -4,10 +4,11 @@ DSL 检查结果数据结构。
 关键设计：
 1. 三层检查各有独立结果，门面组合成最终结果。
 2. 失败时带 failure_type，供 L1 自愈分流。
-3. 成功时带类型信息和字段使用信息，供下游层使用。
+3. 成功时带类型信息和字段使用信息。
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
+
 from main_tier.l1_favor.failure import FailureType
 
 
@@ -22,8 +23,7 @@ class ASTCheckResult:
 
     def to_dict(self):
         return {
-            "ok": self.ok,
-            "reason": self.reason,
+            "ok": self.ok, "reason": self.reason,
             "max_depth": self.max_depth,
             "used_fields": sorted(self.used_fields),
             "used_funcs": sorted(self.used_funcs),
@@ -41,8 +41,7 @@ class SemanticCheckResult:
 
     def to_dict(self):
         return {
-            "ok": self.ok,
-            "reason": self.reason,
+            "ok": self.ok, "reason": self.reason,
             "violation_type": self.violation_type,
             "max_depth": self.max_depth,
             "estimated_intermediate": self.estimated_intermediate,
@@ -59,8 +58,7 @@ class ContractCheckResult:
 
     def to_dict(self):
         return {
-            "ok": self.ok,
-            "reason": self.reason,
+            "ok": self.ok, "reason": self.reason,
             "inferred_type": self.inferred_type,
             "field_types": dict(self.field_types),
         }
@@ -68,11 +66,7 @@ class ContractCheckResult:
 
 @dataclass
 class DSLCheckResult:
-    """
-    DSL 检查完整结果。
-
-    三层结果组合。失败时 stage 标记哪一层失败。
-    """
+    """DSL 检查完整结果。"""
     ok: bool
     stage: str  # "ast" / "semantic" / "contract" / "ok"
     failure_type: Optional[FailureType] = None
@@ -84,9 +78,9 @@ class DSLCheckResult:
 
     def to_dict(self):
         return {
-            "ok": self.ok,
-            "stage": self.stage,
-            "failure_type": self.failure_type.value if self.failure_type else None,
+            "ok": self.ok, "stage": self.stage,
+            "failure_type": (self.failure_type.value
+                             if self.failure_type else None),
             "reason": self.reason,
             "ast": self.ast_result.to_dict() if self.ast_result else None,
             "semantic": (self.semantic_result.to_dict()

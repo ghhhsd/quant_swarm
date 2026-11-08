@@ -1,20 +1,8 @@
 """
-已知因子库（v3.1 修正④：去重阈值的标定依据）。
-
-关键设计：
-1. 已知因子库是"事前"的——学术因子 + 已入库精英 + 公开 Alpha 集。
-2. 去重阈值的标定依据是"事前已知因子库的分布"，而非运行中命中率。
-3. 已知因子库的"分布"用于计算阈值：
-   - 语义距离阈值 = 已知因子库内部分布的 10 分位（即库内因子之间的
-     最小距离的 10 分位，作为"什么是足够不同"的基准）
-   - AST 距离阈值 = 同理
-4. 这样阈值完全由事前库决定，运行期不漂移。
+已知因子库（去重阈值的标定依据）。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Dict, Optional
-import json
-
-from core.data import DATA_CONTRACT
 
 
 @dataclass(frozen=True)
@@ -23,7 +11,7 @@ class KnownFactor:
     kid: str
     family: str
     code: str
-    source: str          # "academic" / "elite" / "public_alpha"
+    source: str
     description: str = ""
 
     def to_dict(self):
@@ -34,11 +22,12 @@ class KnownFactor:
         }
 
 
-# 内置学术因子库（示例，真实部署应扩展）
 DEFAULT_ACADEMIC_FACTORS: List[KnownFactor] = [
-    KnownFactor("ac_001", "momentum", "ts_mean(returns, 20) - ts_mean(returns, 60)",
+    KnownFactor("ac_001", "momentum",
+                "ts_mean(returns, 20) - ts_mean(returns, 60)",
                 "academic", "12-1 动量"),
-    KnownFactor("ac_002", "momentum", "ts_mean(returns, 5) - ts_mean(returns, 20)",
+    KnownFactor("ac_002", "momentum",
+                "ts_mean(returns, 5) - ts_mean(returns, 20)",
                 "academic", "短期反转"),
     KnownFactor("ac_003", "volatility", "ts_std(returns, 20)",
                 "academic", "20 日波动率"),
@@ -56,13 +45,11 @@ DEFAULT_ACADEMIC_FACTORS: List[KnownFactor] = [
 
 
 class KnownFactorLibrary:
-    """
-    已知因子库。
-    """
+    """已知因子库。"""
 
     def __init__(self, factors: Optional[List[KnownFactor]] = None):
-        self.factors: List[KnownFactor] = list(factors or DEFAULT_ACADEMIC_FACTORS)
-        # 可动态扩展（从精英池、公开 Alpha 集注入）
+        self.factors: List[KnownFactor] = list(
+            factors or DEFAULT_ACADEMIC_FACTORS)
         self._by_family: Dict[str, List[KnownFactor]] = {}
         self._index()
 

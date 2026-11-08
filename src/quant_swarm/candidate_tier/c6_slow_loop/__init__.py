@@ -1,4 +1,4 @@
-# c6_slow_loop package
+"""C6 慢环 + 盲样抽检协议（shadow mode）。"""
 from candidate_tier.c6_slow_loop.forward_test import (
     ForwardTester, ForwardTestResult,
 )

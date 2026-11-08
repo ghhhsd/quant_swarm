@@ -1,20 +1,15 @@
 """
-类型推导（第 3 层：契约层的核心）。
+类型推导（第 3 层：契约层核心）。
 
 关键设计：
-1. 静态类型推导：给定表达式和数据契约，推导表达式的返回类型。
-2. 规则：
-   - 字段 → 契约声明的类型
-   - 字面量 → 推断类型
-   - 函数 → 按函数签名推导
-   - 二元操作 → 按操作符类型规则推导
-   - 比较操作 → 返回 bool
-3. 推导失败时返回 None + 错误原因（供契约层报错）。
-4. 纯函数：不依赖外部状态。
+1. 静态类型推导：给定表达式和数据契约，推导返回类型。
+2. 规则：字段→契约类型，字面量→推断，函数→签名，二元/比较→类型规则。
+3. 推导失败返回 None + 错误原因。
+4. 纯函数，不依赖外部状态。
 """
 import ast
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 
 from core.dsl.functions import (
     FUNCTION_SIGNATURES, BINOP_TYPE_RULES, COMPARE_TYPE_RULES,
@@ -35,18 +30,12 @@ class TypeInferenceResult:
 
 
 class TypeInference:
-    """
-    类型推导器。
-    """
+    """类型推导器。"""
 
     def __init__(self, field_types: Dict[str, str]):
-        """
-        field_types：{字段名: 类型}，来自数据契约。
-        """
         self.field_types = field_types
 
     def infer(self, code: str) -> TypeInferenceResult:
-        """推导表达式类型。"""
         try:
             tree = ast.parse(code, mode="eval")
         except SyntaxError as e:
@@ -64,7 +53,6 @@ class TypeInference:
         )
 
     def _infer_node(self, node) -> str:
-        """递归推导节点类型。"""
         # 字面量
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool):
@@ -76,7 +64,7 @@ class TypeInference:
             elif isinstance(node.value, str):
                 return "string"
             else:
-                raise TypeError(f"不支持的字面量类型: {type(node.value).__name__}")
+                raise TypeError(f"不支持的字面量: {type(node.value).__name__}")
 
         # 字段名
         if isinstance(node, ast.Name):
@@ -93,9 +81,7 @@ class TypeInference:
             operand_type = self._infer_node(node.operand)
             if isinstance(node.op, (ast.USub, ast.UAdd)):
                 if operand_type not in ("float64", "int64"):
-                    raise TypeError(
-                        f"一元操作符不支持类型 {operand_type}"
-                    )
+                    raise TypeError(f"一元操作符不支持类型 {operand_type}")
                 return operand_type
             raise TypeError(f"不支持的一元操作符: {type(node.op).__name__}")
 
@@ -133,9 +119,7 @@ class TypeInference:
             for value in node.values:
                 value_type = self._infer_node(value)
                 if value_type != "bool":
-                    raise TypeError(
-                        f"布尔操作不支持类型 {value_type}"
-                    )
+                    raise TypeError(f"布尔操作不支持类型 {value_type}")
             return "bool"
 
         # 条件表达式
@@ -159,14 +143,12 @@ class TypeInference:
             if func_name not in FUNCTION_SIGNATURES:
                 raise TypeError(f"未授权函数: {func_name}")
             sig = FUNCTION_SIGNATURES[func_name]
-            # 参数个数校验
             n_args = len(node.args)
             if not sig.variadic and n_args != len(sig.param_types):
                 raise TypeError(
                     f"函数 {func_name} 需要 {len(sig.param_types)} 个参数，"
                     f"实际 {n_args} 个"
                 )
-            # 参数类型校验
             for i, arg in enumerate(node.args):
                 arg_type = self._infer_node(arg)
                 if i < len(sig.param_types):
@@ -183,7 +165,6 @@ class TypeInference:
 
     @staticmethod
     def _type_compatible(actual: str, expected: str) -> bool:
-        """类型兼容性：int64 可兼容 float64。"""
         if actual == expected:
             return True
         if expected == "float64" and actual == "int64":

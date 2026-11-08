@@ -1,13 +1,12 @@
 """
-分析师 Agent：技术面 / 基本面。
-每个分析师独立 LLM 调用，输出结构化报告。
+分析师 Agent。
 """
 from dataclasses import dataclass
 from typing import Dict, Any
 
 from main_tier.l2_agents.base_agent import BaseAgent
 from main_tier.l2_agents.schema import ANALYST_REPORT_SCHEMA
-from main_tier.l1_favor import Hypothesis
+from main_tier.l1_favor.narrative import Narrative
 
 
 @dataclass
@@ -28,18 +27,18 @@ class AnalystReport:
 
 
 class AnalystAgent(BaseAgent):
-    """分析师基类，technical / fundamental 共用。"""
+    """分析师 Agent。"""
 
     role = "analyst"
     max_tokens = 512
 
     def __init__(self, llm, governance, specialty: str):
         super().__init__(llm, governance)
-        self.specialty = specialty  # "technical" / "fundamental"
+        self.specialty = specialty
         self.role = f"analyst_{specialty}"
 
-    def run(self, hyp: Hypothesis) -> AnalystReport:
-        prompt = self._build_prompt(hyp)
+    def run(self, narrative: Narrative) -> AnalystReport:
+        prompt = self._build_prompt(narrative)
         record = self._call_llm(prompt, temperature=0.5)
         obj = self._parse_json_output(record.output, ANALYST_REPORT_SCHEMA)
         obj["analyst"] = self.specialty
@@ -51,11 +50,11 @@ class AnalystAgent(BaseAgent):
             llm_call_hash=record.content_hash(),
         )
 
-    def _build_prompt(self, hyp: Hypothesis) -> str:
+    def _build_prompt(self, narrative: Narrative) -> str:
         return (
             f"你是{self.specialty}分析师。请评估以下 Alpha 假设：\n"
-            f"假设：{hyp.raw_text}\n"
-            f"机制：{hyp.economic_logic or '未提供'}\n"
-            f"可证伪条件：{hyp.falsifiable_chain or '未提供'}\n"
+            f"假设：{narrative.economic_logic}\n"
+            f"机制族：{narrative.mechanism_family}\n"
+            f"可证伪条件：{narrative.falsifiable_statement}\n"
             f"请输出 JSON：{{view, confidence, evidence}}"
         )

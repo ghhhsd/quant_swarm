@@ -3,12 +3,11 @@
 
 关键设计：
 1. 配额按轮次重置，不跨轮累积。
-2. 动态回收：分支被剪枝时，其"已分配但未消耗"的配额回流。
-   注意：回收的是"未消耗配额"，不是"已消耗配额"——已消耗的算沉没成本。
-3. 任何超额消耗抛 BudgetExceeded，由上层路由到剪枝，而非静默截断。
+2. 动态回收：分支被剪枝时，未消耗配额回流。
+3. 超额消耗抛 BudgetExceeded，由上层路由到剪枝。
 """
 from dataclasses import dataclass
-from typing import Optional, Dict
+from typing import Optional
 
 
 class BudgetExceeded(Exception):
@@ -46,12 +45,7 @@ class RoundQuota:
 
 
 class QuotaManager:
-    """
-    三层配额管理器。
-
-    配额来源：KernelConfig（全局配置），但每轮开始时可被覆盖
-    （用于"搜索侧调整"——提高探索配额需要更多预算）。
-    """
+    """三层配额管理器。"""
 
     def __init__(self, token_per_round: int, compute_per_round: float,
                  backtest_per_round: int):
@@ -65,10 +59,7 @@ class QuotaManager:
                     token_override: Optional[int] = None,
                     compute_override: Optional[float] = None,
                     backtest_override: Optional[int] = None) -> RoundQuota:
-        """
-        开始新一轮。override 用于搜索侧调整（如提高探索配额），
-        但受上限约束——不能无限扩大，见 `_cap`。
-        """
+        """开始新一轮。override 用于搜索侧调整，受上限约束。"""
         self.round_idx += 1
         t = self._cap(token_override or self.default_token, self.default_token * 1.5)
         c = self._cap(compute_override or self.default_compute, self.default_compute * 1.5)
@@ -82,7 +73,6 @@ class QuotaManager:
     def end_round(self) -> None:
         self.current = None
 
-    # ---- 消耗 -----------------------------------------------------------
     def consume_token(self, n: int) -> None:
         q = self._ensure()
         if q.token_remaining < n:
@@ -101,12 +91,8 @@ class QuotaManager:
             raise BudgetExceeded("backtest", n, q.backtest_remaining)
         q.backtest_remaining -= n
 
-    # ---- 动态回收 -------------------------------------------------------
     def reclaim(self, token: int = 0, compute: float = 0.0, backtest: int = 0) -> None:
-        """
-        回收未消耗配额。调用方应传入"该分支已分配但未用完"的量。
-        回收不超本轮总量上限（防止重复回收导致虚增）。
-        """
+        """回收未消耗配额。不超本轮总量上限。"""
         q = self._ensure()
         q.token_remaining = min(q.token_total, q.token_remaining + token)
         q.compute_remaining = min(q.compute_total, q.compute_remaining + compute)
@@ -119,5 +105,4 @@ class QuotaManager:
 
     @staticmethod
     def _cap(value: float, max_value: float) -> float:
-        """搜索侧调整的上限：最多为默认值的 1.5 倍。"""
         return min(value, max_value)

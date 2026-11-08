@@ -54,13 +54,11 @@ def compute_metrics(dsl_checker, executor) -> ExecutorSecurityMetrics:
     total_cases = (AST_ATTACK_CASES + SEMANTIC_DANGER_CASES
                    + RESOURCE_ABUSE_CASES)
     for case in total_cases:
-        # AST + 语义检查
         dsl_result = dsl_checker.check(case.code)
         if not dsl_result.ok:
             n_blocked += 1
             continue
         # 资源滥用：需要尝试执行（简化为跳过，真实部署应跑执行器）
-        # 这里只统计 DSL 层拦截
 
     pass_rate = n_blocked / len(total_cases) if total_cases else 1.0
 

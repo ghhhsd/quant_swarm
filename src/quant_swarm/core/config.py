@@ -28,9 +28,6 @@ from core.invariant.hash import compute_hash
 # =============================================================================
 # 1. 不变核心（Invariant Core）—— 只定义值
 # =============================================================================
-# 绝对只读。风控断路器、仓位分配逻辑、AST 白名单。
-# 版本号用于人工识别，内容哈希由 core.invariant.hash.compute_hash 计算。
-# 任何演化产物只能引用，不能修改。
 
 INVARIANT_CORE: Dict[str, Any] = {
     "version": "ic-1.0.0",
@@ -73,8 +70,6 @@ class FrozenThresholds:
 
     运行前 commit 到不可变日志，二次 commit 被拒。
     commit 必须含推导依据（budget_n / acceptable_fdr / acceptable_dsr）。
-
-    注意：本类只定义"值"，commit 逻辑在 core.threshold_commit。
     """
     # --- L5 VaG 门控 ---
     fdr_alpha: float = 0.10
@@ -122,11 +117,7 @@ class FrozenThresholds:
         return asdict(self)
 
     def content_hash(self) -> str:
-        """
-        内容哈希。
-
-        委托给 core.invariant.hash.compute_hash（唯一真相源）。
-        """
+        """内容哈希（委托给唯一真相源）。"""
         return compute_hash(self.to_dict())
 
 
@@ -236,8 +227,6 @@ class ConfigVersionManager:
     - invariant_core：不变核心（初始后不应更新）
     - thresholds：冻结阈值（每次 commit 时更新）
     - kernel：全局配置（每次 replace 时更新）
-
-    每次注册写入事件流，可审计。
     """
 
     def __init__(self, event_log: Optional[EventLog] = None):
@@ -253,7 +242,6 @@ class ConfigVersionManager:
                          thresholds: FrozenThresholds,
                          kernel: KernelConfig) -> None:
         """注册初始版本（三类配置各一条）。"""
-        # 不变核心
         v = ConfigVersion(
             config_type="invariant_core",
             version_hash=compute_hash(invariant_core),
@@ -264,7 +252,6 @@ class ConfigVersionManager:
         self._versions["invariant_core"].append(v)
         self.event_log.append("config_version_registered", v.to_dict())
 
-        # 阈值
         v = ConfigVersion(
             config_type="thresholds",
             version_hash=thresholds.content_hash(),
@@ -275,7 +262,6 @@ class ConfigVersionManager:
         self._versions["thresholds"].append(v)
         self.event_log.append("config_version_registered", v.to_dict())
 
-        # 全局配置
         v = ConfigVersion(
             config_type="kernel",
             version_hash=kernel.content_hash(),

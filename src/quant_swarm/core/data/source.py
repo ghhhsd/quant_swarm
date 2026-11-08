@@ -59,15 +59,12 @@ class DataSource(ABC):
 
     @abstractmethod
     def get_version_hash(self, df: pl.DataFrame) -> str:
-        """
-        计算数据版本哈希。
-        实现方式：文件哈希 / API 时间戳 / 数据库快照 ID。
-        """
+        """计算数据版本哈希。"""
         ...
 
     @abstractmethod
     def source_id(self) -> str:
-        """数据源标识（如 "csv_local" / "api_tushare"）。"""
+        """数据源标识。"""
         ...
 
     def validate(self, df: pl.DataFrame) -> None:
@@ -79,7 +76,6 @@ class DataSource(ABC):
         - 时间索引排序
         - 资产集合一致
         - 值域校验
-        - 缺失策略校验
         """
         # 1) 字段名校验
         contract_fields = set(self.contract.get_field_names())
@@ -188,7 +184,6 @@ class CSVDataSource(DataSource):
         )
 
     def get_version_hash(self, df: pl.DataFrame) -> str:
-        # TODO: 真实实现：文件内容哈希
         payload = f"{self.path}|{df.height}|{df[self.contract.time_index_field].min()}"
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 

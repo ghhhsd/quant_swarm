@@ -50,5 +50,4 @@ class Executor:
     def execute(self, code: str,
                 env_globals: Optional[Dict[str, Any]] = None
                 ) -> ExecutorResult:
-        """执行表达式。"""
         return self._impl.execute(code, env_globals)

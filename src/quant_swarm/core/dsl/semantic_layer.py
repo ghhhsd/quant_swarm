@@ -3,13 +3,10 @@
 
 关键设计：
 1. 拦截"合规但计算危险"的表达式。
-2. 三类检查：
-   - 嵌套深度上限
-   - 中间结果规模估算
-   - 全表扫描/笛卡尔积模式
+2. 三类检查：嵌套深度、中间规模、全表扫描。
 3. 失败归为 BACKTEST（回测异常）。
-4. 不拦"运行时异常"（那是 L4 沙箱的职责）。
-5. 不拦"契约不匹配"（那是第 3 层契约层的职责）。
+4. 不拦"运行时异常"（L4 沙箱职责）。
+5. 不拦"契约不匹配"（第 3 层职责）。
 """
 import ast
 from dataclasses import dataclass
@@ -48,7 +45,7 @@ class SemanticChecker:
                 violation_type="depth", max_depth=depth,
             )
 
-        # 2) 全表扫描/笛卡尔积
+        # 2) 全表扫描
         scan_result = self._check_scan_patterns(code, tree)
         if not scan_result.ok:
             return scan_result
@@ -71,10 +68,9 @@ class SemanticChecker:
         for kw in self.config.scan_keywords:
             if kw in code.lower():
                 return SemanticCheckResult(
-                    False, f"检测到疑似全表扫描/笛卡尔积关键词: {kw}",
+                    False, f"检测到疑似全表扫描关键词: {kw}",
                     violation_type="scan",
                 )
-        # AST 结构：Call * Call（两个截面函数相乘，疑似笛卡尔积）
         for node in ast.walk(tree):
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
                 if (isinstance(node.left, ast.Call)
@@ -86,7 +82,7 @@ class SemanticChecker:
                             suspicious = True
                     if suspicious:
                         return SemanticCheckResult(
-                            False, "检测到疑似因子间笛卡尔积（截面函数相乘）",
+                            False, "检测到疑似因子间笛卡尔积",
                             violation_type="scan",
                         )
         return SemanticCheckResult(True)

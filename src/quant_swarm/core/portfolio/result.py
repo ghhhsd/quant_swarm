@@ -1,11 +1,5 @@
 """
 组合结果数据结构。
-
-关键设计：
-1. 单批次组合结果 + 跨批次汇总。
-2. 含成本分解（佣金、价差、冲击）。
-3. 含换手分解（组合换手、单因子换手、抵消效应）。
-4. 可序列化（供事件溯源）。
 """
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict
@@ -18,12 +12,12 @@ class PortfolioResult:
     batch_id: str
     n_factors: int
     weighting: str
-    positions: np.ndarray           # (T, A) 组合持仓
-    gross_returns: np.ndarray       # (T,)
-    net_returns: np.ndarray         # (T,)
-    combined_turnover: np.ndarray   # (T,) 组合换手
-    sum_single_turnover: np.ndarray # (T,) 单因子换手之和
-    offset_ratio: float             # 抵消比例
+    positions: np.ndarray
+    gross_returns: np.ndarray
+    net_returns: np.ndarray
+    combined_turnover: np.ndarray
+    sum_single_turnover: np.ndarray
+    offset_ratio: float
     total_cost: float
     gross_sharpe: float
     net_sharpe: float
@@ -59,11 +53,9 @@ class BatchPortfolioSummary:
         }
 
     def mean_net_sharpe(self) -> float:
-        """跨批次平均净 Sharpe。"""
         sharpes = [r.net_sharpe for r in self.results]
         return float(np.mean(sharpes)) if sharpes else 0.0
 
     def std_net_sharpe(self) -> float:
-        """跨批次净 Sharpe 标准差。"""
         sharpes = [r.net_sharpe for r in self.results]
         return float(np.std(sharpes)) if sharpes else 0.0

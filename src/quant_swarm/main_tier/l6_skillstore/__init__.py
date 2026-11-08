@@ -1,3 +1,4 @@
+"""L6 技能沉淀与独立验收层。"""
 from main_tier.l6_skillstore.skill_store import SkillStore
 from main_tier.l6_skillstore.state_machine import (
     SkillState, SkillStateMachine, StateTransition,

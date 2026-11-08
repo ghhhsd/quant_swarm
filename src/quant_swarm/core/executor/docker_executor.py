@@ -4,16 +4,15 @@ Docker 模式（第 3 层：容器隔离 + seccomp + gVisor）。
 关键设计：
 1. Docker 容器隔离：CPU / 内存 / 网络限额。
 2. seccomp 过滤：限制系统调用。
-3. gVisor / Firecracker：强隔离（即使容器逃逸也碰不到宿主）。
+3. gVisor / Firecracker：强隔离。
 4. 网络禁用：--network=none。
 5. 能力最小化：--cap-drop=ALL。
 
 本实现是接口桩，真实部署需实现：
-- Dockerfile 构建（含 Python + numpy）
-- docker run 参数（--runtime=runsc, --cpus, --memory, --network=none）
-- 结果捕获（stdout / stderr / exit_code）
+- Dockerfile 构建
+- docker run 参数
+- 结果捕获
 """
-import json
 import subprocess
 import time
 from typing import Optional, Dict, Any
@@ -47,11 +46,6 @@ class DockerExecutor:
 
     def execute(self, code: str,
                 env_globals: Optional[Dict[str, Any]] = None) -> ExecutorResult:
-        """
-        执行表达式。
-
-        接口桩：真实部署时实现 docker run 调用。
-        """
         # TODO: 真实实现
         # 1. 构造 Dockerfile（含 Python + numpy + 受限环境）
         # 2. docker run --runtime=runsc --cpus={max_cpu_cores}
@@ -69,11 +63,7 @@ class DockerExecutor:
         )
 
     def _build_seccomp_profile(self) -> Dict[str, Any]:
-        """
-        构造 seccomp profile。
-
-        只允许必要的系统调用（read / write / exit / mmap 等）。
-        """
+        """构造 seccomp profile（只允许必要的系统调用）。"""
         return {
             "defaultAction": "SCMP_ACT_ERRNO",
             "architectures": ["SCMP_ARCH_X86_64", "SCMP_ARCH_AARCH64"],

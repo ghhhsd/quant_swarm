@@ -1,3 +1,4 @@
+"""C5.5 实盘经济性门控（shadow mode）。"""
 from candidate_tier.c5_5_economic.cost_scenarios import (
     CostScenario, CostScenarioName, get_scenario, all_scenarios,
     DEFAULT_SCENARIOS,

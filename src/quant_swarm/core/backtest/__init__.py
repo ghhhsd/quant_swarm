@@ -1,3 +1,8 @@
+"""
+core.backtest 包入口。
+
+re-export 向量化回测的所有公开接口。
+"""
 from core.backtest.panel import PanelData, PanelBuilder
 from core.backtest.factor_eval import FactorEvaluator
 from core.backtest.positions import PositionBuilder

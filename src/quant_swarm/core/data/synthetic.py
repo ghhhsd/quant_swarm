@@ -7,11 +7,6 @@
 3. 可复现：固定种子。
 4. 市场状态：牛/熊/震荡的分布可配置。
 5. 缺失值：按契约的 missing_policy 注入。
-
-为什么参数化重要：
-- 消融时需要控制信号强度，验证"层在弱信号下是否仍然有效"。
-- 固定信号强度会导致"所有层都有效"或"所有层都无效"，
-  无法区分层的贡献。
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
