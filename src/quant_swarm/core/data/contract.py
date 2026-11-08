@@ -1,0 +1,214 @@
+"""
+数据契约（v3.1 修正⑥：唯一真相源）。
+
+关键设计：
+1. 结构化对象（DataContract dataclass），不是 Dict[str, str]。
+2. 显式声明：字段名 + 类型 + 缺失策略 + 值域 + 时间索引 + 资产标识。
+3. 契约带版本号 + 内容哈希，用于事件溯源锚定。
+4. 所有下游层（DSL、回测、成本、组合）引用此契约，不重复定义。
+"""
+from dataclasses import dataclass, asdict
+from typing import Dict, List, Optional, Tuple
+import hashlib
+import json
+
+
+# 缺失值处理策略
+MISSING_POLICY_DROP = "drop"
+MISSING_POLICY_FFILL = "ffill"
+MISSING_POLICY_ZERO = "zero"
+MISSING_POLICY_NAN = "nan"
+MISSING_POLICY_INTERPOLATE = "interpolate"
+
+ALL_MISSING_POLICIES = {
+    MISSING_POLICY_DROP, MISSING_POLICY_FFILL, MISSING_POLICY_ZERO,
+    MISSING_POLICY_NAN, MISSING_POLICY_INTERPOLATE,
+}
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """
+    单字段规格。
+
+    - name：字段名
+    - dtype：类型（"float64" / "int64" / "date" / "string"）
+    - missing_policy：缺失值处理策略
+    - min_value / max_value：值域（可选，用于校验）
+    - description：字段描述
+    """
+    name: str
+    dtype: str
+    missing_policy: str = MISSING_POLICY_NAN
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
+    description: str = ""
+
+    def __post_init__(self):
+        if self.missing_policy not in ALL_MISSING_POLICIES:
+            raise ValueError(
+                f"未知缺失策略: {self.missing_policy}，"
+                f"允许: {ALL_MISSING_POLICIES}"
+            )
+        if (self.min_value is not None and self.max_value is not None
+                and self.min_value > self.max_value):
+            raise ValueError(
+                f"min_value ({self.min_value}) 不能大于 "
+                f"max_value ({self.max_value})"
+            )
+
+    def to_dict(self):
+        return asdict(self)
+
+    def validate_value(self, value: float) -> bool:
+        """校验单个值是否在值域内。"""
+        if self.min_value is not None and value < self.min_value:
+            return False
+        if self.max_value is not None and value > self.max_value:
+            return False
+        return True
+
+
+@dataclass(frozen=True)
+class DataContract:
+    """
+    数据契约。
+
+    - contract_id：契约 ID
+    - version：版本号（如 "dc-1.0.0"）
+    - time_index_field：时间索引字段名
+    - asset_id_field：资产标识字段名
+    - fields：字段列表（Tuple[FieldSpec, ...]）
+    - alignment_rule：对齐规则（"time_asset" / "time_only"）
+    """
+    contract_id: str
+    version: str
+    time_index_field: str
+    asset_id_field: str
+    fields: Tuple[FieldSpec, ...]
+    alignment_rule: str = "time_asset"
+    description: str = ""
+
+    def __post_init__(self):
+        field_names = [f.name for f in self.fields]
+        if self.time_index_field not in field_names:
+            raise ValueError(
+                f"time_index_field '{self.time_index_field}' 不在 fields 中"
+            )
+        if self.asset_id_field not in field_names:
+            raise ValueError(
+                f"asset_id_field '{self.asset_id_field}' 不在 fields 中"
+            )
+        if len(field_names) != len(set(field_names)):
+            raise ValueError("fields 中有重复字段名")
+        if self.alignment_rule not in ("time_asset", "time_only"):
+            raise ValueError(f"未知对齐规则: {self.alignment_rule}")
+
+    def get_field(self, name: str) -> Optional[FieldSpec]:
+        for f in self.fields:
+            if f.name == name:
+                return f
+        return None
+
+    def get_field_names(self) -> List[str]:
+        return [f.name for f in self.fields]
+
+    def get_data_fields(self) -> List[FieldSpec]:
+        """返回非索引字段（即数据字段）。"""
+        return [
+            f for f in self.fields
+            if f.name not in (self.time_index_field, self.asset_id_field)
+        ]
+
+    def content_hash(self) -> str:
+        """契约内容哈希（用于事件溯源锚定）。"""
+        payload = {
+            "contract_id": self.contract_id,
+            "version": self.version,
+            "time_index_field": self.time_index_field,
+            "asset_id_field": self.asset_id_field,
+            "fields": [f.to_dict() for f in self.fields],
+            "alignment_rule": self.alignment_rule,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
+    def to_dict(self):
+        return {
+            "contract_id": self.contract_id,
+            "version": self.version,
+            "time_index_field": self.time_index_field,
+            "asset_id_field": self.asset_id_field,
+            "fields": [f.to_dict() for f in self.fields],
+            "alignment_rule": self.alignment_rule,
+            "description": self.description,
+            "content_hash": self.content_hash(),
+        }
+
+
+# =============================================================================
+# 默认数据契约（系统内置）
+# =============================================================================
+
+DEFAULT_DATA_CONTRACT = DataContract(
+    contract_id="default_equity_daily",
+    version="dc-1.0.0",
+    time_index_field="date",
+    asset_id_field="asset",
+    fields=(
+        FieldSpec(
+            name="date", dtype="date",
+            description="交易日（时间索引）",
+        ),
+        FieldSpec(
+            name="asset", dtype="string",
+            description="资产标识（如 A001）",
+        ),
+        FieldSpec(
+            name="returns", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            description="日收益率（小数，如 0.01 表示 1%）",
+        ),
+        FieldSpec(
+            name="close", dtype="float64",
+            missing_policy=MISSING_POLICY_FFILL,
+            min_value=0.0,
+            description="收盘价",
+        ),
+        FieldSpec(
+            name="volume", dtype="float64",
+            missing_policy=MISSING_POLICY_ZERO,
+            min_value=0.0,
+            description="成交量（股）",
+        ),
+        FieldSpec(
+            name="turnover", dtype="float64",
+            missing_policy=MISSING_POLICY_ZERO,
+            min_value=0.0,
+            description="换手率（小数）",
+        ),
+        FieldSpec(
+            name="pe_ratio", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            description="市盈率（可为负）",
+        ),
+        FieldSpec(
+            name="market_cap", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            min_value=0.0,
+            description="市值（元）",
+        ),
+    ),
+    alignment_rule="time_asset",
+    description="默认股票日频数据契约",
+)
+
+
+def get_field_types(contract: DataContract = DEFAULT_DATA_CONTRACT) -> Dict[str, str]:
+    """返回 {字段名: 类型}，兼容旧 DATA_CONTRACT 接口。"""
+    return {f.name: f.dtype for f in contract.fields}
+
+
+# 兼容旧代码的 DATA_CONTRACT 常量
+DATA_CONTRACT = get_field_types(DEFAULT_DATA_CONTRACT)
