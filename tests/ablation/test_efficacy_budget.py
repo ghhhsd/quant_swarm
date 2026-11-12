@@ -10,7 +10,7 @@ import pytest
 
 from ablation import (
     EfficacyBudget, EfficacyBudgetRegistry, BudgetViolation,
-    EffectSize, MarketRegime, classify_effect_size,
+    EffectSize, classify_effect_size,
 )
 from core.event_log import EventLog
 
@@ -46,3 +46,25 @@ def test_budget_validation():
         EfficacyBudget(layer="test", mde=0.0)
     with pytest.raises(ValueError):
         EfficacyBudget(layer="test", mde=0.15, power=1.5)
+
+def test_mde_derivation_required():
+    """mde_derivation 为空被拒。"""
+    with pytest.raises(ValueError) as exc_info:
+        EfficacyBudget(layer="test", mde=0.15, mde_derivation="")
+    assert "mde_derivation" in str(exc_info.value)
+
+
+def test_mde_derivation_whitespace_rejected():
+    """mde_derivation 只有空白被拒。"""
+    with pytest.raises(ValueError):
+        EfficacyBudget(layer="test", mde=0.15, mde_derivation="   ")
+
+
+def test_valid_budget():
+    """合法预算。"""
+    budget = EfficacyBudget(
+        layer="test", mde=0.15,
+        mde_derivation="从历史数据反推：成本后 Sharpe 通常低 30-50%",
+    )
+    assert budget.mde_derivation
+    assert budget.effect_size == "large"

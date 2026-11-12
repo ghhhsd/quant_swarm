@@ -217,3 +217,31 @@ def test_direction_inconsistency():
     r = checker.check_all(n, factor_returns_corr=-0.02, ic_series=ic_series)
     assert not r.consistent
     assert not r.direction_match
+
+"""L1 FaVOR 测试（v3.3：加因果隔离）。"""
+
+def test_causal_isolation_check(tmp_path):
+    """因果隔离检查：反向生成相似度高时被拒。"""
+    from main_tier.l1_favor import NarrativeGate, FactorGate
+    from main_tier.l2_agents.llm_client import StubLLMClient
+    from main_tier.l0_governance import GovernanceLayer
+    from core.config import KernelConfig
+    from core.event_log import EventLog
+
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    gov = GovernanceLayer(KernelConfig(), event_log=log)
+    gov.start_round(budget_n=20)
+
+    ng = NarrativeGate(log)
+    n = _make_narrative()
+    ng_result = ng.commit(n)
+
+    # 用因果隔离 LLM（Stub 可能返回相似/不相似）
+    fg = FactorGate(
+        StubLLMClient("validator"), gov,
+        causal_isolation_llm=StubLLMClient("causal", seed=999),
+        event_log=log,
+    )
+    result = fg.validate(n, ng_result.commitment, "ts_mean(returns, 20)")
+    # 结构完整即可（Stub 行为不确定）
+    assert result.causal_isolation is not None

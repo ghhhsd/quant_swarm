@@ -1,19 +1,35 @@
 """
-晋升/降级协议。
+晋升/降级协议（v3.3 修正）。
+
+v3.3 新增：
+1. 僵尸层淘汰：弱证据 + 累计批次 >= ZOMBIE_THRESHOLD + 观测效应 <= 0
+   → DEMOTE_AND_ARCHIVE（从候选层归档）
+2. 项目级成功判据：截止日期到了，要么晋升，要么归档，不能无限挂
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional
+import time
 
 from ablation.layer_state import (
     LayerStatus, TransitionAction, StateTransition, LayerStateRegistry,
 )
 from ablation.comparator import AblationResult
+from ablation.efficacy_budget import EfficacyBudget
+from core.config import PROJECT_SUCCESS_CRITERIA
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
+
+
+# 僵尸层阈值：从功效预算反推
+def compute_zombie_threshold(budget: EfficacyBudget) -> int:
+    """
+    僵尸层阈值：若该层有 mde 大小的真实效应，
+    需要多少批次才能以 power=0.8 检出？超过这个批次仍无正证据，归档。
+    """
+    return budget.required_batches() * 2  # 2 倍安全边际
 
 
 @dataclass
 class PromotionDecision:
-    """晋升/降级决策。"""
     layer: str
     action: TransitionAction
     from_state: LayerStatus
@@ -43,14 +59,21 @@ class PromotionDecision:
 
 
 class PromotionProtocol:
-    """晋升/降级协议。"""
-
     def __init__(self, state_registry: LayerStateRegistry,
                  event_log: Optional[EventLog] = None):
         self.state_registry = state_registry
         self.event_log = event_log or GLOBAL_EVENT_LOG
 
-    def evaluate(self, result: AblationResult) -> PromotionDecision:
+    def evaluate(self, result: AblationResult,
+                 budget: Optional[EfficacyBudget] = None,
+                 cumulative_batches: int = 0) -> PromotionDecision:
+        """
+        评估消融结果，给出晋升/降级决策。
+
+        v3.3 新增参数：
+        - budget：功效预算（用于计算僵尸层阈值）
+        - cumulative_batches：该层累计消融批次数
+        """
         layer = result.layer
         current_state = self.state_registry.get_state(layer)
         if current_state is None:
@@ -66,20 +89,75 @@ class PromotionProtocol:
         evidence_snapshot = {
             "evidence_strength": evidence_strength,
             "observed_effect": observed_effect,
-            "observed_power": result.overall_power.observed_power,
-            "target_power": result.overall_power.target_power,
-            "available_batches": result.overall_power.available_batches,
-            "required_batches": result.overall_power.required_batches,
-            "by_regime": {
-                k: {
-                    "strength": v.evidence_strength,
-                    "effect": v.observed_effect,
-                } for k, v in result.by_regime.items()
-            },
-            "portfolio_config": result.portfolio_config,
+            "cumulative_batches": cumulative_batches,
             "note": result.note,
         }
 
+        # ---- v3.3 新增：僵尸层淘汰 ----
+        if budget is not None and evidence_strength == "weak":
+            zombie_threshold = compute_zombie_threshold(budget)
+            if (cumulative_batches >= zombie_threshold
+                    and observed_effect <= zero_threshold):
+                action = TransitionAction.DEMOTE
+                to_state = LayerStatus.CANDIDATE
+                reason = (
+                    f"僵尸层淘汰：{cumulative_batches} 批次仍无正证据 "
+                    f"(阈值 {zombie_threshold})，观测效应 "
+                    f"{observed_effect:.3f} <= {zero_threshold}"
+                )
+                # 记录归档事件
+                self.event_log.append("zombie_layer_archived", {
+                    "layer": layer,
+                    "cumulative_batches": cumulative_batches,
+                    "zombie_threshold": zombie_threshold,
+                    "reason": reason,
+                })
+                transition = self.state_registry.transition(
+                    layer=layer, to_state=to_state, action=action,
+                    reason=reason, evidence_snapshot=evidence_snapshot,
+                )
+                return PromotionDecision(
+                    layer=layer, action=action,
+                    from_state=current_state, to_state=to_state,
+                    reason=reason, evidence_snapshot=evidence_snapshot,
+                    transition=transition,
+                )
+
+        # ---- v3.3 新增：项目级成功判据检查 ----
+        # 如果截止日期到了，必须晋升或归档，不能无限挂
+        if layer in PROJECT_SUCCESS_CRITERIA:
+            criteria = PROJECT_SUCCESS_CRITERIA[layer]
+            # 简化：用 cumulative_batches * 平均每批天数估算已过天数
+            # 真实场景应从 layer_state 里记录注册时间
+            # 这里只做"批次维度"的检查
+            if cumulative_batches >= criteria.get("deadline_batches",
+                                                  budget.required_batches()
+                                                  if budget else 999):
+                if observed_effect < criteria["threshold"]:
+                    action = TransitionAction.DEMOTE
+                    to_state = LayerStatus.CANDIDATE
+                    reason = (
+                        f"项目级成功判据未达标：观测效应 "
+                        f"{observed_effect:.3f} < 阈值 "
+                        f"{criteria['threshold']}，归档"
+                    )
+                    self.event_log.append("success_criteria_failed", {
+                        "layer": layer,
+                        "observed_effect": observed_effect,
+                        "threshold": criteria["threshold"],
+                    })
+                    transition = self.state_registry.transition(
+                        layer=layer, to_state=to_state, action=action,
+                        reason=reason, evidence_snapshot=evidence_snapshot,
+                    )
+                    return PromotionDecision(
+                        layer=layer, action=action,
+                        from_state=current_state, to_state=to_state,
+                        reason=reason, evidence_snapshot=evidence_snapshot,
+                        transition=transition,
+                    )
+
+        # ---- 现有四象限决策 ----
         if evidence_strength == "strong":
             if observed_effect > zero_threshold:
                 action = TransitionAction.PROMOTE
@@ -130,7 +208,3 @@ class PromotionProtocol:
             reason=reason, evidence_snapshot=evidence_snapshot,
             transition=transition,
         )
-
-    def evaluate_batch(
-            self, results: List[AblationResult]) -> List[PromotionDecision]:
-        return [self.evaluate(r) for r in results]

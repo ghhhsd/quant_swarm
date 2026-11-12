@@ -1,5 +1,11 @@
 """
-功效预算声明（v3.1 修正②）。
+功效预算声明（v3.3 修正：mde 必须由经济先验反推）。
+
+关键变更：
+- 新增 `mde_derivation` 必填字段。
+- 如果 mde_derivation 为空，构造时抛 ValueError。
+- 第三方批评：mde 是自我申报的、很可能为叙事反推。
+  修正：mde 必须由经济先验反推，不能由作者宣布。
 """
 from dataclasses import dataclass, asdict
 from enum import Enum
@@ -34,9 +40,16 @@ def classify_effect_size(mde: float) -> EffectSize:
 
 @dataclass(frozen=True)
 class EfficacyBudget:
-    """功效预算（事前声明）。"""
+    """
+    功效预算（事前声明）。
+
+    v3.3 新增：
+    - mde_derivation：mde 的推导依据，必填。
+      必须是可审计的经济逻辑，不能是"我觉得"。
+    """
     layer: str
     mde: float
+    mde_derivation: str  # 【v3.3 新增】必填
     power: float = 0.80
     alpha: float = 0.05
     n_obs_per_batch: int = 252
@@ -57,6 +70,14 @@ class EfficacyBudget:
             )
         if self.mde <= 0:
             raise ValueError(f"mde 必须 > 0，实际 {self.mde}")
+        # 【v3.3 新增】mde_derivation 必填
+        if not self.mde_derivation or not self.mde_derivation.strip():
+            raise ValueError(
+                f"层 {self.layer} 的 mde 必须提供推导依据（mde_derivation），"
+                f"不能自我申报。示例："
+                f"'从历史数据反推：成本后 Sharpe 通常比成本前低 30-50%，"
+                f"故 mde=0.15 是合理的'"
+            )
         if not (0 < self.power < 1):
             raise ValueError(f"power 必须在 (0,1)，实际 {self.power}")
         if not (0 < self.alpha < 1):

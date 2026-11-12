@@ -3,19 +3,25 @@ AST 白名单检查（第 1 层：语法层）。
 
 关键设计：
 1. 只允许声明的节点类型、函数名、字段名。
-2. 拦截的是"不合规"，不是"逃逸"。
+2. v3.5：特征名也允许（EXTENDED_ALLOWED_FIELDS）。
 3. 失败归为 SYNTAX（语法错误）。
 4. 纯语法检查，不依赖数据契约。
 """
 import ast
-from typing import Set
+from typing import Set, Optional
 
-from core.dsl.functions import ALLOWED_NODES, ALLOWED_FUNCS
+from core.dsl.functions import (
+    ALLOWED_NODES, ALLOWED_FUNCS, EXTENDED_ALLOWED_FIELDS,
+)
 from core.dsl.result import ASTCheckResult
 
 
-def check_ast(code: str, allowed_fields: Set[str]) -> ASTCheckResult:
+def check_ast(code: str,
+              allowed_fields: Optional[Set[str]] = None) -> ASTCheckResult:
     """AST 白名单检查。"""
+    if allowed_fields is None:
+        allowed_fields = EXTENDED_ALLOWED_FIELDS
+
     try:
         tree = ast.parse(code, mode="eval")
     except SyntaxError as e:

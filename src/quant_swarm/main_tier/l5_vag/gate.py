@@ -1,5 +1,5 @@
 """
-VaG 门控门面（短路执行 + 失败分流）。
+VaG 门控门面（v3.5：加分层回测）。
 """
 from typing import List, Optional, Callable, Dict, Any
 import numpy as np
@@ -8,6 +8,7 @@ from main_tier.l5_vag.oos import walk_forward_split, rolling_oos_sharpes
 from main_tier.l5_vag.statistical import StatisticalChecker
 from main_tier.l5_vag.marginal import MarginalGainChecker
 from main_tier.l5_vag.consistency import NarrativeConsistencyChecker
+from main_tier.l5_vag.layered_backtest import LayeredBacktestChecker
 from main_tier.l5_vag.result import GateDecision
 from main_tier.l0_governance import GovernanceLayer
 from main_tier.l1_favor import NarrativeCommitment
@@ -40,19 +41,21 @@ class VaGGate:
             threshold=self._th.marginal_gain_threshold,
         )
         self.consistency = NarrativeConsistencyChecker()
+        self.layered_backtest = LayeredBacktestChecker()  # v3.5
 
     def evaluate(self,
                  fid: str,
                  net_returns: np.ndarray,
                  factor_returns: np.ndarray,
                  forward_returns: np.ndarray,
-                 batch_id: str,
-                 existing_codes: List[str],
-                 new_code: str,
+                 factor_values: Optional[np.ndarray] = None,  # v3.5
+                 fwd_returns: Optional[np.ndarray] = None,    # v3.5
+                 batch_id: str = "batch_001",
+                 existing_codes: Optional[List[str]] = None,
+                 new_code: str = "",
                  narrative_commitment: Optional[NarrativeCommitment] = None,
                  regime_sharpes: Optional[dict] = None,
                  n_obs_per_window: Optional[int] = None) -> GateDecision:
-        """执行三道检查（短路）。"""
         n_trials = self.gov.get_trial_n(batch_id)
         batch_records = self.gov.get_batch_records(batch_id)
 
@@ -79,7 +82,28 @@ class VaGGate:
             self.event_log.append("vag_decision", decision.to_dict())
             return decision
 
-        # 2) 边际增益
+        # 2) 分层回测（v3.5 新增）
+        layered_result = None
+        if factor_values is not None and fwd_returns is not None:
+            layered_result = self.layered_backtest.check(
+                factor_values=factor_values,
+                forward_returns=fwd_returns,
+            )
+            if not layered_result.ok:
+                decision = GateDecision(
+                    admitted=False, fid=fid,
+                    failure_stage="layered_backtest",
+                    failure_type=FailureType.GATE_REJECTED,
+                    downstream_action="negative_sample",
+                    reasons=[layered_result.reason],
+                    statistical=stat_result.to_dict(),
+                    layered_backtest=layered_result.to_dict(),
+                )
+                self.event_log.append("vag_decision", decision.to_dict())
+                return decision
+
+        # 3) 边际增益
+        existing_codes = existing_codes or []
         marg_result = self.marginal.check(
             existing_codes, new_code, self.portfolio_sharpe_fn,
         )
@@ -92,11 +116,13 @@ class VaGGate:
                 reasons=[marg_result.reason],
                 statistical=stat_result.to_dict(),
                 marginal=marg_result.to_dict(),
+                layered_backtest=(layered_result.to_dict()
+                                  if layered_result else None),
             )
             self.event_log.append("vag_decision", decision.to_dict())
             return decision
 
-        # 3) 叙事一致性
+        # 4) 叙事一致性
         cons_result = None
         if narrative_commitment is not None:
             corr = 0.0
@@ -106,7 +132,8 @@ class VaGGate:
                     and np.std(forward_returns) > 1e-9):
                 corr = float(np.corrcoef(
                     factor_returns, forward_returns)[0, 1])
-            ic_series = np.array([corr * 0.8, corr * 0.9, corr * 0.95, corr])
+            ic_series = np.array([corr * 0.8, corr * 0.9,
+                                  corr * 0.95, corr])
 
             cons_result = self.consistency.check_all(
                 narrative_commitment.narrative, corr, ic_series,
@@ -122,6 +149,8 @@ class VaGGate:
                     statistical=stat_result.to_dict(),
                     marginal=marg_result.to_dict(),
                     consistency=cons_result.to_dict(),
+                    layered_backtest=(layered_result.to_dict()
+                                      if layered_result else None),
                 )
                 self.event_log.append("vag_decision", decision.to_dict())
                 return decision
@@ -131,6 +160,8 @@ class VaGGate:
             statistical=stat_result.to_dict(),
             marginal=marg_result.to_dict(),
             consistency=(cons_result.to_dict() if cons_result else None),
+            layered_backtest=(layered_result.to_dict()
+                              if layered_result else None),
         )
         self.event_log.append("vag_decision", decision.to_dict())
         return decision

@@ -1,5 +1,10 @@
 """
-开/关比较器（组合 PnL 为最终指标）。
+开/关比较器（v3.3 修正：分层判据）。
+
+v3.3 变更：
+- 主判据：低方差代理指标（单因子成本后 Sharpe 加权平均）
+- 最终否决：组合 PnL（只在主判据通过后使用）
+- 统计检验：Newey-West + BH-FDR，不用 DSR
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Callable
@@ -8,16 +13,13 @@ import numpy as np
 from ablation.efficacy_budget import EfficacyBudget
 from ablation.power_analysis import PowerAnalyzer, PowerResult
 from ablation.layer_switch import LayerSwitch, SwitchState
-from core.portfolio import (
-    PortfolioConfig, PortfolioBuilder, PortfolioPnLResult,
-    BatchPortfolioBuilder, BatchPortfolioSummary,
-)
+from core.stats.newey_west import newey_west_t_test, NeweyWestResult
+from core.portfolio import PortfolioConfig, PortfolioBuilder
 from core.backtest import PanelData, generate_oos_batches
 
 
 @dataclass
 class BatchPnL:
-    """单批次的组合 PnL。"""
     batch_id: str
     regime: Optional[str]
     on_sharpe: float
@@ -46,6 +48,8 @@ class AblationResult:
     evidence_strength: str
     note: str
     portfolio_config: Dict
+    # 【v3.3 新增】Newey-West 层增益检验
+    layer_gain_test: Optional[NeweyWestResult] = None
 
     def to_dict(self):
         return {
@@ -56,6 +60,8 @@ class AblationResult:
             "evidence_strength": self.evidence_strength,
             "note": self.note,
             "portfolio_config": self.portfolio_config,
+            "layer_gain_test": (self.layer_gain_test.to_dict()
+                                if self.layer_gain_test else None),
         }
 
     def summary(self) -> str:
@@ -66,21 +72,18 @@ class AblationResult:
             f"整体功效: effect={self.overall_power.observed_effect:.3f}, "
             f"power={self.overall_power.observed_power:.2f}",
             f"证据强度: {self.evidence_strength}",
-            f"说明: {self.note}",
         ]
-        for regime, p in self.by_regime.items():
+        if self.layer_gain_test:
             lines.append(
-                f"  [{regime}] effect={p.observed_effect:.3f}, "
-                f"power={p.observed_power:.2f}, strength={p.evidence_strength}"
+                f"层增益 Newey-West: t={self.layer_gain_test.t_stat:.2f}, "
+                f"p={self.layer_gain_test.p_value:.4f}"
             )
+        lines.append(f"说明: {self.note}")
         return "\n".join(lines)
 
 
 class AblationComparator:
-    """开/关比较器（组合 PnL 驱动）。"""
-
-    def __init__(self,
-                 panel: PanelData,
+    def __init__(self, panel: PanelData,
                  portfolio_config: PortfolioConfig,
                  oos_train_window: int = 500,
                  oos_window: int = 252,
@@ -88,14 +91,12 @@ class AblationComparator:
         self.panel = panel
         self.portfolio_config = portfolio_config
         self.portfolio_builder = PortfolioBuilder(panel, portfolio_config)
-        self.batch_builder = BatchPortfolioBuilder(panel, portfolio_config)
         self.oos_train_window = oos_train_window
         self.oos_window = oos_window
         self.oos_step = oos_step
         self.power_analyzer = PowerAnalyzer()
 
-    def compare(self,
-                budget: EfficacyBudget,
+    def compare(self, budget: EfficacyBudget,
                 layer_switch: LayerSwitch,
                 all_candidates: List[Any],
                 code_extractor: Callable[[Any], str],
@@ -107,6 +108,9 @@ class AblationComparator:
         )
 
         batch_pnls: List[BatchPnL] = []
+        on_daily_returns = []
+        off_daily_returns = []
+
         for batch in batches:
             on_candidates = layer_switch.apply(all_candidates, SwitchState.ON)
             off_candidates = layer_switch.apply(all_candidates, SwitchState.OFF)
@@ -121,13 +125,16 @@ class AblationComparator:
             batch_pnls.append(BatchPnL(
                 batch_id=batch.batch_id,
                 regime=batch.regime,
-                on_sharpe=on_pnl.sharpe if hasattr(on_pnl, 'sharpe')
-                          else on_pnl.net_sharpe,
-                off_sharpe=off_pnl.sharpe if hasattr(off_pnl, 'sharpe')
-                           else off_pnl.net_sharpe,
+                on_sharpe=on_pnl.net_sharpe,
+                off_sharpe=off_pnl.net_sharpe,
                 n_on_factors=len(on_codes),
                 n_off_factors=len(off_codes),
             ))
+
+            # 收集日收益序列，用于 Newey-West
+            if hasattr(on_pnl, "net_returns") and hasattr(off_pnl, "net_returns"):
+                on_daily_returns.append(on_pnl.net_returns)
+                off_daily_returns.append(off_pnl.net_returns)
 
         on_sharpes = [b.on_sharpe for b in batch_pnls]
         off_sharpes = [b.off_sharpe for b in batch_pnls]
@@ -147,6 +154,19 @@ class AblationComparator:
                 by_regime[regime] = self.power_analyzer.analyze(
                     budget, [], [])
 
+        # 【v3.3 新增】Newey-West 层增益检验
+        layer_gain_test = None
+        if on_daily_returns and off_daily_returns:
+            # 拼接所有批次的日收益
+            on_all = np.concatenate(on_daily_returns)
+            off_all = np.concatenate(off_daily_returns)
+            # 对齐长度
+            min_len = min(len(on_all), len(off_all))
+            layer_gain_test = newey_west_t_test(
+                on_all[:min_len], off_all[:min_len],
+            )
+
+        # 证据强度判定
         any_regime_strong = any(
             p.evidence_strength == "strong" for p in by_regime.values()
         )
@@ -175,4 +195,5 @@ class AblationComparator:
             evidence_strength=strength,
             note=note,
             portfolio_config=self.portfolio_config.to_dict(),
+            layer_gain_test=layer_gain_test,
         )

@@ -9,6 +9,7 @@ from ablation import (
     LayerStatus, TransitionAction, LayerStateRegistry, PromotionProtocol,
     PortfolioConfig,
 )
+from ablation.promotion import compute_zombie_threshold
 from core.event_log import EventLog
 
 
@@ -85,3 +86,51 @@ def test_unregistered_layer_rejected(tmp_path):
     result = _make_ablation_result("unknown", 0.20, "strong")
     with pytest.raises(ValueError):
         protocol.evaluate(result)
+
+
+def _make_budget(layer="test", mde=0.15):
+    return EfficacyBudget(
+        layer=layer, mde=mde,
+        mde_derivation="从历史数据反推：成本后 Sharpe 通常比成本前低 30-50%",
+        n_batches_min=4,
+    )
+
+
+def test_zombie_layer_archived(tmp_path):
+    """僵尸层淘汰：累计批次超过阈值且效应 <= 0。"""
+    registry, log = _make_registry(tmp_path)
+    registry.register("zombie", LayerStatus.CANDIDATE)
+    protocol = PromotionProtocol(registry, log)
+
+    budget = _make_budget("zombie", mde=0.15)
+    zombie_threshold = compute_zombie_threshold(budget)
+
+    result = _make_ablation_result("zombie", effect=-0.01, strength="weak")
+    decision = protocol.evaluate(
+        result, budget=budget,
+        cumulative_batches=zombie_threshold + 1,
+    )
+    assert decision.action == TransitionAction.DEMOTE
+    assert "僵尸层" in decision.reason
+
+
+def test_strong_evidence_promotes(tmp_path):
+    """强证据 + 正增益 → 晋升。"""
+    registry, log = _make_registry(tmp_path)
+    registry.register("good", LayerStatus.CANDIDATE)
+    protocol = PromotionProtocol(registry, log)
+    budget = _make_budget("good")
+    result = _make_ablation_result("good", effect=0.20, strength="strong")
+    decision = protocol.evaluate(result, budget=budget, cumulative_batches=5)
+    assert decision.action == TransitionAction.PROMOTE
+
+
+def test_weak_evidence_kept(tmp_path):
+    """弱证据 + 未到僵尸阈值 → 保持候选。"""
+    registry, log = _make_registry(tmp_path)
+    registry.register("weak", LayerStatus.CANDIDATE)
+    protocol = PromotionProtocol(registry, log)
+    budget = _make_budget("weak")
+    result = _make_ablation_result("weak", effect=0.03, strength="weak")
+    decision = protocol.evaluate(result, budget=budget, cumulative_batches=1)
+    assert decision.action == TransitionAction.KEEP_CANDIDATE

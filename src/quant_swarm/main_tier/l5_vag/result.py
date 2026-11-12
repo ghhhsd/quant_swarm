@@ -1,5 +1,5 @@
 """
-门控决策数据结构。
+门控决策数据结构（v3.5：加分层回测字段）。
 """
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
@@ -81,6 +81,7 @@ class GateDecision:
     statistical: Optional[Dict[str, Any]] = None
     marginal: Optional[Dict[str, Any]] = None
     consistency: Optional[Dict[str, Any]] = None
+    layered_backtest: Optional[Dict[str, Any]] = None  # v3.5 新增
 
     def to_dict(self):
         return {
@@ -94,4 +95,5 @@ class GateDecision:
             "statistical": self.statistical,
             "marginal": self.marginal,
             "consistency": self.consistency,
+            "layered_backtest": self.layered_backtest,
         }
