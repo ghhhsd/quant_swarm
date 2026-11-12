@@ -1,5 +1,6 @@
 """
-分析师 Agent。
+分析师 Agent：技术面 / 基本面。
+每个分析师独立 LLM 调用，输出结构化报告。
 """
 from dataclasses import dataclass
 from typing import Dict, Any
@@ -27,14 +28,14 @@ class AnalystReport:
 
 
 class AnalystAgent(BaseAgent):
-    """分析师 Agent。"""
+    """分析师 Agent（technical / fundamental 共用）。"""
 
     role = "analyst"
     max_tokens = 512
 
     def __init__(self, llm, governance, specialty: str):
         super().__init__(llm, governance)
-        self.specialty = specialty
+        self.specialty = specialty  # "technical" / "fundamental"
         self.role = f"analyst_{specialty}"
 
     def run(self, narrative: Narrative) -> AnalystReport:

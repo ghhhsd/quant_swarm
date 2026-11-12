@@ -22,6 +22,9 @@ from core.data.source import (
 )
 from core.data.version import DataVersion
 from core.data.registry import DataSourceRegistry
+from core.data.index_manager import (
+    MultiIndexManager, IndexStandardizationResult,
+)
 
 __all__ = [
     # 契约
@@ -39,4 +42,6 @@ __all__ = [
     "CSVDataSource", "APIDataSource",
     # 版本 / 注册表
     "DataVersion", "DataSourceRegistry",
+    # v3.6 新增：MultiIndex 标准化
+    "MultiIndexManager", "IndexStandardizationResult",
 ]

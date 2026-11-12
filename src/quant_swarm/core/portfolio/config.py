@@ -1,11 +1,12 @@
 """
-组合配置（v3.1 修正③：加权规则显式声明）。
+组合配置（v3.5 加约束字段 + v3.6 加 ICIR 加权）。
 
 关键设计：
-1. 加权规则显式声明（equal / ic_weighted / risk_parity）。
+1. 加权规则显式声明（equal / ic_weighted / icir_weighted / risk_parity）。
 2. 成本场景显式声明（base / stress_50 / stress_100）。
 3. frozen=True，开/关必须用同一配置。
 4. IC 加权用 OOS 窗口前的 IC（无未来信息）。
+5. v3.5：组合约束（单票上限 + 换手上限）。
 """
 from dataclasses import dataclass, asdict
 from enum import Enum
@@ -13,19 +14,32 @@ from typing import Dict
 
 
 class WeightingScheme(str, Enum):
+    """加权规则（v3.6：加 ICIR）。"""
     EQUAL = "equal"
     IC_WEIGHTED = "ic_weighted"
+    ICIR_WEIGHTED = "icir_weighted"
     RISK_PARITY = "risk_parity"
 
 
 @dataclass(frozen=True)
 class PortfolioConfig:
+    """
+    组合配置（冻结）。
+
+    - weighting：加权规则
+    - cost_scenario：成本场景名
+    - ic_window：IC 加权的滚动窗口
+    - long_threshold / short_threshold：多空阈值
+    - max_single_position：单票上限（v3.5）
+    - max_turnover_per_rebalance：单次调仓换手上限（v3.5）
+    - constraint_iterations：约束优化迭代次数（v3.5）
+    """
     weighting: str = WeightingScheme.EQUAL.value
     cost_scenario: str = "base"
     ic_window: int = 60
     long_threshold: float = 1.0
     short_threshold: float = -1.0
-    # v3.5 新增
+    # v3.5 约束
     max_single_position: float = 0.05
     max_turnover_per_rebalance: float = 0.30
     constraint_iterations: int = 10

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quant-swarm"
-version = "3.1.0"
+version = "3.6.0"
 description = "量化科研多 Agent 自主进化系统"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,12 +12,15 @@ license = {text = "MIT"}
 authors = [
     {name = "Quant Swarm Team"},
 ]
+
+# 运行时依赖（必须）
 dependencies = [
     "polars>=0.20",
     "numpy>=1.24",
     "scipy>=1.10",
 ]
 
+# 开发依赖（可选）
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
@@ -25,10 +28,17 @@ dev = [
     "mypy>=1.0",
     "ruff>=0.1",
 ]
-embedding = [
-    "sentence-transformers>=6.2.0",
+
+# v3.6 新增：ML 合成依赖
+ml = [
+    "lightgbm>=4.0",
 ]
 
+# 可选功能依赖
+ast-tree-edit = ["zhang-shasha>=1.0"]
+embedding = ["sentence-transformers>=2.0"]
+
+# CLI 入口
 [project.scripts]
 quant-swarm-verify = "scripts.verify_chain:main"
 quant-swarm-report = "scripts.export_report:main"
@@ -61,11 +71,3 @@ python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
-
-[dependency-groups]
-dev = [
-    "mypy>=2.4.1",
-    "pytest>=9.2.0",
-    "pytest-cov>=7.1.0",
-    "ruff>=0.17.4",
-]

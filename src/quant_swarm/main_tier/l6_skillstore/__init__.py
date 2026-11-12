@@ -14,6 +14,9 @@ from main_tier.l6_skillstore.slow_loop import SlowLoop, SlowLoopRoundResult
 from main_tier.l6_skillstore.blind_audit import (
     BlindAuditor, SlowLoopResult, AuditDecision, AuditRoundResult,
 )
+from main_tier.l6_skillstore.hypothesis_pool import (
+    HypothesisPool, HypothesisEntry,
+)
 
 __all__ = [
     "SkillStore",
@@ -23,4 +26,6 @@ __all__ = [
     "FastLoop", "FastLoopResult",
     "SlowLoop", "SlowLoopRoundResult",
     "BlindAuditor", "SlowLoopResult", "AuditDecision", "AuditRoundResult",
+    # v3.7 新增：假设池
+    "HypothesisPool", "HypothesisEntry",
 ]

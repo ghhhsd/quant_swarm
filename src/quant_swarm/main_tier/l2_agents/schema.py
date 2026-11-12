@@ -1,5 +1,6 @@
 """
 所有 Agent 输出的 JSON Schema。
+v3.1 要求全流程结构化报告，因此每个 Agent 输出必须通过 schema 校验。
 """
 
 ANALYST_REPORT_SCHEMA = {
@@ -53,9 +54,23 @@ CODEGEN_REPORT_SCHEMA = {
     },
 }
 
+PLAN_SCHEMA = {
+    "type": "object",
+    "required": ["target_functions", "target_fields",
+                 "expected_direction", "out_of_scope", "rationale"],
+    "properties": {
+        "target_functions": {"type": "array", "items": {"type": "string"}},
+        "target_fields": {"type": "array", "items": {"type": "string"}},
+        "expected_direction": {"type": "string",
+                               "enum": ["long", "short", "neutral"]},
+        "out_of_scope": {"type": "array", "items": {"type": "string"}},
+        "rationale": {"type": "string"},
+    },
+}
+
 
 def validate_schema(obj: dict, schema: dict) -> tuple:
-    """轻量 schema 校验。"""
+    """轻量 schema 校验（不引入 jsonschema 依赖，仅校验 required + type + enum）。"""
     for key in schema.get("required", []):
         if key not in obj:
             return False, f"缺少必填字段: {key}"

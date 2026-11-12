@@ -5,9 +5,10 @@
 1. 输入：PanelData（含原始字段）+ 特征名列表
 2. 输出：{特征名: 面板矩阵 (T, A)}
 3. 缓存：已构造的特征缓存在内存，避免重复计算
+4. v3.6：加增量模式（配合 FeatureCache）
 """
-from dataclasses import dataclass, field
-from typing import Dict, List, Set, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 import numpy as np
 
 from core.backtest import PanelData
@@ -17,7 +18,7 @@ from core.features.library import FEATURE_LIBRARY, FeatureSpec
 @dataclass
 class FeaturePanel:
     """特征面板。"""
-    features: Dict[str, np.ndarray]     # 特征名 → (T, A)
+    features: Dict[str, np.ndarray]
     feature_names: List[str]
     source_panel_hash: str
 
@@ -37,9 +38,11 @@ class FeaturePanel:
 class FeatureBuilder:
     """特征构造器。"""
 
-    def __init__(self, panel: PanelData):
+    def __init__(self, panel: PanelData,
+                 cache: Optional["FeatureCache"] = None):
         self.panel = panel
         self._cache: Dict[str, np.ndarray] = {}
+        self._external_cache = cache  # v3.6：外部缓存（磁盘）
 
     def build(self, feature_names: List[str]) -> FeaturePanel:
         """构造指定特征。"""
@@ -61,6 +64,29 @@ class FeatureBuilder:
     def build_all(self) -> FeaturePanel:
         """构造所有特征。"""
         return self.build(list(FEATURE_LIBRARY.keys()))
+
+    def build_with_cache(self, feature_names: List[str],
+                         force_full: bool = False) -> FeaturePanel:
+        """
+        v3.6：带缓存的构造。
+
+        1. 尝试外部磁盘缓存
+        2. 命中则返回
+        3. 未命中则全量构造 + 保存
+        """
+        if self._external_cache is None:
+            return self.build(feature_names)
+
+        features = self._external_cache.build_incremental(
+            self.panel, feature_names, self, force_full=force_full,
+        )
+        # 同步到内存缓存
+        self._cache.update(features)
+        return FeaturePanel(
+            features=features,
+            feature_names=feature_names,
+            source_panel_hash=self.panel.contract_hash,
+        )
 
     def available_features(self) -> List[str]:
         return list(FEATURE_LIBRARY.keys())

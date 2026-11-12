@@ -1,13 +1,12 @@
 """
 策略研究员编码 Agent。
 
-关键变更：
-- 旧接口：`run(favor: FavorResult, debate_summary)` —— 依赖 L1 的"通过状态"
-- 新接口：`run(narrative, commitment, debate_summary)` —— 只依赖叙事 + 承诺
-
-硬约束：
-- 必须已有 `narrative_commitment`（叙事预承诺）
-- LLM 输出必须通过 AST 白名单
+设计要点：
+1. 接收已通过 L1 的叙事预承诺，拒绝未哈希锁定的假设。
+2. LLM 输出必须是受限 DSL 表达式，经 AST 检查后才能进沙箱。
+3. 与 L1 validator 异构：codegen client 与 validator client 应不同源/不同温度。
+4. 输出结构化报告，含 narrative_hash + 所有 LLM 调用哈希，供 L6 内容哈希。
+5. v3.2：接口改为 run(narrative, commitment, debate)，只依赖数据对象。
 """
 from dataclasses import dataclass
 from typing import Dict, Any, List
@@ -42,7 +41,10 @@ class CodegenReport:
 
 
 class CodegenAgent(BaseAgent):
-    """策略研究员编码 Agent。"""
+    """
+    策略研究员：把假设 + 辩论结论编码成受限 DSL 表达式。
+    温度略低（0.3），鼓励确定性输出；与辩手（0.8）形成对比。
+    """
 
     role = "codegen"
     max_tokens = 512
@@ -70,7 +72,8 @@ class CodegenAgent(BaseAgent):
         if narrative_commitment.narrative.hid != narrative.hid:
             raise AgentFailure(
                 FailureType.LOGIC,
-                f"commitment.hid != narrative.hid",
+                f"commitment.hid ({narrative_commitment.narrative.hid}) "
+                f"!= narrative.hid ({narrative.hid})",
             )
 
         # 硬约束 3：辩论至少 1 轮
@@ -111,6 +114,9 @@ class CodegenAgent(BaseAgent):
             f"多头观点：\n{bull}\n"
             f"空头观点：\n{bear}\n"
             f"可用字段：returns/close/volume/turnover/pe_ratio/market_cap\n"
+            f"可用特征：skewness_20/skewness_60/kurtosis_20/"
+            f"vwap_deviation_20/oib_proxy/amihud/turnover_acceleration/"
+            f"ema_20/ema_60\n"
             f"可用函数：ts_mean/ts_std/ts_sum/ts_max/ts_min/ts_rank/"
             f"abs/log/sqrt/sign/clip/rank/zscore\n"
             f"请输出 JSON：{{expression, family, rationale}}"

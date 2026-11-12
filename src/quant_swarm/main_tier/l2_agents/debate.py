@@ -1,14 +1,19 @@
 """
-多空辩论。
+多空辩论：轮数预算 + 共识收敛判据。
+
+收敛判据：每轮计算 Bull/Bear 的 strength 之差作为分歧度；
+分歧度 < convergence_threshold 时提前终止。
+轮数上限由 L0 治理层配置提供。
 """
 from dataclasses import dataclass, field
 from typing import Dict, Any, List
 
-from main_tier.l2_agents.base_agent import BaseAgent
+from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
 from main_tier.l2_agents.schema import (
     DEBATE_TURN_SCHEMA, DEBATE_SUMMARY_SCHEMA,
 )
 from main_tier.l1_favor.narrative import Narrative
+from main_tier.l1_favor.failure import FailureType
 
 
 @dataclass
@@ -50,15 +55,18 @@ class DebateSummary:
 
 
 class DebateAgent(BaseAgent):
-    """单方辩手。"""
+    """
+    单方辩手（bull 或 bear）。每轮独立调用。
+    与另一个辩手共享历史，但各自 LLM 调用。
+    """
 
     role = "debate"
     max_tokens = 512
-    default_temperature = 0.7
+    default_temperature = 0.8  # 辩手温度略高，鼓励不同角度
 
     def __init__(self, llm, governance, side: str):
         super().__init__(llm, governance)
-        self.side = side
+        self.side = side  # "bull" / "bear"
         self.role = f"debate_{side}"
 
     def run(self, narrative: Narrative, round_idx: int,
@@ -91,7 +99,9 @@ class DebateAgent(BaseAgent):
 
 
 class DebateSession:
-    """辩论会话。"""
+    """
+    辩论会话：编排 Bull/Bear 多轮，带轮数预算 + 收敛判据。
+    """
 
     def __init__(self, bull: DebateAgent, bear: DebateAgent,
                  max_rounds: int, convergence_threshold: float):
@@ -108,12 +118,15 @@ class DebateSession:
         converged = False
 
         for r in range(self.max_rounds):
+            # Bull 发言
             b_turn = self.bull.run(narrative, r, turns)
             turns.append(b_turn)
             bull_points.append(b_turn.argument)
+            # Bear 发言（看到 Bull 本轮论点后反驳）
             s_turn = self.bear.run(narrative, r, turns)
             turns.append(s_turn)
             bear_points.append(s_turn.argument)
+            # 收敛判据：strength 之差
             final_divergence = abs(b_turn.strength - s_turn.strength)
             if final_divergence < self.convergence_threshold:
                 converged = True

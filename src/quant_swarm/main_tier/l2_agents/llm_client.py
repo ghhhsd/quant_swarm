@@ -1,5 +1,11 @@
 """
 LLM 客户端抽象。
+
+设计要点：
+1. 所有 Agent 通过此接口调用 LLM，不直接依赖 SDK。
+2. 异构校验靠"给不同 Agent 注入不同 client 实例"实现，而非硬编码模型名。
+3. 每次调用返回完整记录（prompt/model/temperature/output/tokens），
+   供 L6 事件溯源（路 A）使用。
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -10,8 +16,8 @@ import json
 
 @dataclass
 class LLMCallRecord:
-    """单次 LLM 调用的完整记录（路 A）。"""
-    agent_role: str
+    """单次 LLM 调用的完整记录（路 A：写入事件流，物化视图不重跑）。"""
+    agent_role: str            # analyst_technical / analyst_fundamental / debate_bull / ...
     model: str
     temperature: float
     prompt: str
@@ -46,11 +52,15 @@ class LLMClient(ABC):
                  temperature: float = 0.7,
                  max_tokens: int = 1024,
                  seed: Optional[int] = None) -> LLMCallRecord:
+        """返回完整调用记录。"""
         ...
 
 
 class StubLLMClient(LLMClient):
-    """零成本桩客户端。"""
+    """
+    零成本桩客户端：用确定性规则模拟 LLM 输出。
+    测试与合成数据跑通时使用；真实部署替换为 OpenAIClient 等。
+    """
 
     def __init__(self, model: str = "stub", seed: int = 42):
         self.model = model
@@ -66,6 +76,7 @@ class StubLLMClient(LLMClient):
         h = int(hashlib.md5(
             f"{prompt}{role}{s}{self._counter}".encode()).hexdigest(), 16)
 
+        # 按角色生成确定性输出（真实 LLM 的输出格式在此模拟）
         if role.startswith("analyst"):
             output = json.dumps({
                 "view": "bullish" if h % 3 != 0 else "bearish",
@@ -80,6 +91,7 @@ class StubLLMClient(LLMClient):
                 "rebuttal_target": f"point_{h % 5}",
             }, ensure_ascii=False)
         elif role == "codegen":
+            # 从 prompt 中提取 family 关键词，生成受限 DSL 表达式
             family = "momentum"
             for f in ("momentum", "volatility", "value", "liquidity"):
                 if f in prompt:
@@ -98,12 +110,33 @@ class StubLLMClient(LLMClient):
                 "family": family,
                 "rationale": f"{family} mechanism rationale",
             }, ensure_ascii=False)
+        elif role == "planner":
+            output = json.dumps({
+                "target_functions": ["ts_mean"],
+                "target_fields": ["returns"],
+                "expected_direction": "long",
+                "out_of_scope": ["不使用 PE"],
+                "rationale": "动量延续",
+            }, ensure_ascii=False)
+        elif role == "validator":
+            output = json.dumps({
+                "mechanism_valid": True,
+                "data_observable": True,
+                "counterexamples": [],
+                "verdict": "pass",
+                "reason": "机制成立",
+            }, ensure_ascii=False)
+        elif role == "causal_isolation":
+            output = "动量延续效应"
         else:
             output = json.dumps({"raw": "unknown role"}, ensure_ascii=False)
 
         return LLMCallRecord(
-            agent_role=role, model=self.model, temperature=temperature,
-            prompt=prompt, output=output,
+            agent_role=role,
+            model=self.model,
+            temperature=temperature,
+            prompt=prompt,
+            output=output,
             tokens_in=max(1, len(prompt) // 4),
             tokens_out=max(1, len(output) // 4),
             seed=s,
@@ -111,7 +144,10 @@ class StubLLMClient(LLMClient):
 
 
 class OpenAIClient(LLMClient):
-    """真实 OpenAI 客户端桩。"""
+    """
+    真实 OpenAI 客户端桩（接入时实现）。
+    注意：异构校验要求此 client 与 validator 的 client 不同源/不同温度。
+    """
 
     def __init__(self, api_key: str, model: str = "gpt-4o"):
         self.api_key = api_key
@@ -121,6 +157,7 @@ class OpenAIClient(LLMClient):
                  temperature: float = 0.7,
                  max_tokens: int = 1024,
                  seed: Optional[int] = None) -> LLMCallRecord:
+        # TODO: 接入真实 SDK。以下为接口签名占位。
         raise NotImplementedError(
             "接入真实 LLM 时实现：调用 SDK，返回 LLMCallRecord"
         )

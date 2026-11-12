@@ -6,6 +6,13 @@ from main_tier.l3_evolution.diversity import DiversityChecker, DiversityVerdict
 from main_tier.l3_evolution.crowding import CrowdingChecker, CrowdingReport
 from main_tier.l3_evolution.evolution import EvolutionOperator
 from main_tier.l3_evolution.engine import EvolutionEngine
+from main_tier.l3_evolution.ml_synthesizer import (
+    MLSynthesizer, MLSynthesisResult,
+)
+from main_tier.l3_evolution.trajectory import (
+    TrajectoryRecorder, Trajectory, TrajectoryEvent,
+    TrajectorySegment, TrajectoryStep,
+)
 
 __all__ = [
     "Factor", "EvolutionTree", "TreeNode",
@@ -13,4 +20,9 @@ __all__ = [
     "DiversityChecker", "DiversityVerdict",
     "CrowdingChecker", "CrowdingReport",
     "EvolutionOperator", "EvolutionEngine",
+    # v3.6 新增：ML 非线性合成
+    "MLSynthesizer", "MLSynthesisResult",
+    # v3.7 新增：轨迹记录器
+    "TrajectoryRecorder", "Trajectory", "TrajectoryEvent",
+    "TrajectorySegment", "TrajectoryStep",
 ]
