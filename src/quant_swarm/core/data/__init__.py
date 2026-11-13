@@ -25,6 +25,17 @@ from core.data.registry import DataSourceRegistry
 from core.data.index_manager import (
     MultiIndexManager, IndexStandardizationResult,
 )
+# v3.9 新增：Parquet 数据源 + manifest + dtype 强制
+from core.data.parquet_source import (
+    ParquetDataSource, migrate_csv_to_parquet,
+)
+from core.data.manifest import (
+    DataManifest, ManifestBuilder, BatchCommitRecord,
+    BatchCommitLog, compute_version_hash,
+)
+from core.data.dtype_contract import (
+    DTypeValidator, DTypeCheckResult, EXPECTED_DTYPES,
+)
 
 __all__ = [
     # 契约
@@ -42,6 +53,11 @@ __all__ = [
     "CSVDataSource", "APIDataSource",
     # 版本 / 注册表
     "DataVersion", "DataSourceRegistry",
-    # v3.6 新增：MultiIndex 标准化
+    # MultiIndex 标准化
     "MultiIndexManager", "IndexStandardizationResult",
+    # v3.9 新增：Parquet
+    "ParquetDataSource", "migrate_csv_to_parquet",
+    "DataManifest", "ManifestBuilder", "BatchCommitRecord",
+    "BatchCommitLog", "compute_version_hash",
+    "DTypeValidator", "DTypeCheckResult", "EXPECTED_DTYPES",
 ]

@@ -1,11 +1,18 @@
 """
-VaG 门控门面（v3.5：加分层回测）。
+VaG 门控门面（v4.1：集成经济性硬门）。
+
+关键变更：
+1. 新增经济性硬门（成本后 Sharpe / 容量 / 衰减）。
+2. 经济性硬门在统计检查之后、边际增益之前。
+3. 三道检查变为四道：统计 → 经济性 → 边际 → 叙事。
+4. 主干读取经济性判据，不再只进消融比较。
 """
 from typing import List, Optional, Callable, Dict, Any
 import numpy as np
 
 from main_tier.l5_vag.oos import walk_forward_split, rolling_oos_sharpes
 from main_tier.l5_vag.statistical import StatisticalChecker
+from main_tier.l5_vag.economic_gate import EconomicGate, EconomicGateResult
 from main_tier.l5_vag.marginal import MarginalGainChecker
 from main_tier.l5_vag.consistency import NarrativeConsistencyChecker
 from main_tier.l5_vag.layered_backtest import LayeredBacktestChecker
@@ -17,17 +24,16 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class VaGGate:
-    """VaG 门控。"""
-
-    def __init__(self,
-                 governance: GovernanceLayer,
+    def __init__(self, governance: GovernanceLayer,
                  portfolio_sharpe_fn: Callable[[List[str]], float],
+                 portfolio_returns_fn: Optional[Callable[[List[str]], np.ndarray]] = None,
                  oos_train_window: int = 500,
                  oos_window: int = 252,
                  oos_step: int = 63,
                  event_log: Optional[EventLog] = None):
         self.gov = governance
         self.portfolio_sharpe_fn = portfolio_sharpe_fn
+        self.portfolio_returns_fn = portfolio_returns_fn
         self.oos_train_window = oos_train_window
         self.oos_window = oos_window
         self.oos_step = oos_step
@@ -37,25 +43,44 @@ class VaGGate:
         self._th = self._committed.thresholds
 
         self.statistical = StatisticalChecker(self._th)
+        # v4.1 新增：经济性硬门（从 C5.5 提为主干）
+        self.economic = EconomicGate(
+            min_stress_sharpe=0.0,
+            max_capacity_utilization=0.8,
+            fdr_alpha=self._th.fdr_alpha,
+            event_log=self.event_log,
+        )
         self.marginal = MarginalGainChecker(
             threshold=self._th.marginal_gain_threshold,
+            weighting="equal",
+            fdr_alpha=self._th.marginal_gain_fdr_alpha,
+            use_fdr=True,
+            event_log=self.event_log,
         )
         self.consistency = NarrativeConsistencyChecker()
-        self.layered_backtest = LayeredBacktestChecker()  # v3.5
+        self.layered_backtest = LayeredBacktestChecker()
 
     def evaluate(self,
                  fid: str,
                  net_returns: np.ndarray,
                  factor_returns: np.ndarray,
                  forward_returns: np.ndarray,
-                 factor_values: Optional[np.ndarray] = None,  # v3.5
-                 fwd_returns: Optional[np.ndarray] = None,    # v3.5
+                 factor_values: Optional[np.ndarray] = None,
+                 fwd_returns: Optional[np.ndarray] = None,
                  batch_id: str = "batch_001",
                  existing_codes: Optional[List[str]] = None,
                  new_code: str = "",
                  narrative_commitment: Optional[NarrativeCommitment] = None,
                  regime_sharpes: Optional[dict] = None,
-                 n_obs_per_window: Optional[int] = None) -> GateDecision:
+                 n_obs_per_window: Optional[int] = None,
+                 batch_marginal_pvalues: Optional[List[float]] = None,
+                 gross_returns: Optional[np.ndarray] = None,
+                 positions: Optional[np.ndarray] = None,
+                 turnover: Optional[np.ndarray] = None,
+                 current_aum: float = 1e8) -> GateDecision:
+        """
+        执行四道检查（v4.1：统计 → 经济性 → 边际 → 叙事）。
+        """
         n_trials = self.gov.get_trial_n(batch_id)
         batch_records = self.gov.get_batch_records(batch_id)
 
@@ -82,7 +107,36 @@ class VaGGate:
             self.event_log.append("vag_decision", decision.to_dict())
             return decision
 
-        # 2) 分层回测（v3.5 新增）
+        # 2) 经济性硬门（v4.1 新增）
+        economic_result = None
+        if (gross_returns is not None
+                and positions is not None
+                and turnover is not None):
+            economic_result = self.economic.evaluate(
+                fid=fid,
+                gross_returns=gross_returns,
+                positions=positions,
+                turnover=turnover,
+                current_aum=current_aum,
+            )
+            if not economic_result.passed:
+                decision = GateDecision(
+                    admitted=False, fid=fid,
+                    failure_stage="economic",
+                    failure_type=FailureType.GATE_REJECTED,
+                    downstream_action="negative_sample",
+                    reasons=economic_result.reasons,
+                    statistical=stat_result.to_dict(),
+                    economic={
+                        "stress_100_sharpe": economic_result.stress_100_sharpe,
+                        "capacity_tier": economic_result.capacity_tier,
+                        "capacity_utilization": economic_result.capacity_utilization,
+                    },
+                )
+                self.event_log.append("vag_decision", decision.to_dict())
+                return decision
+
+        # 3) 分层回测
         layered_result = None
         if factor_values is not None and fwd_returns is not None:
             layered_result = self.layered_backtest.check(
@@ -102,11 +156,18 @@ class VaGGate:
                 self.event_log.append("vag_decision", decision.to_dict())
                 return decision
 
-        # 3) 边际增益
+        # 4) 边际增益
         existing_codes = existing_codes or []
-        marg_result = self.marginal.check(
-            existing_codes, new_code, self.portfolio_sharpe_fn,
-        )
+        if self.portfolio_returns_fn is not None:
+            marg_result = self.marginal.check(
+                existing_codes, new_code, self.portfolio_returns_fn,
+                batch_marginal_gains=batch_marginal_pvalues,
+            )
+        else:
+            marg_result = self._legacy_marginal_check(
+                existing_codes, new_code,
+            )
+
         if not marg_result.passed:
             decision = GateDecision(
                 admitted=False, fid=fid,
@@ -122,7 +183,7 @@ class VaGGate:
             self.event_log.append("vag_decision", decision.to_dict())
             return decision
 
-        # 4) 叙事一致性
+        # 5) 叙事一致性
         cons_result = None
         if narrative_commitment is not None:
             corr = 0.0
@@ -162,6 +223,30 @@ class VaGGate:
             consistency=(cons_result.to_dict() if cons_result else None),
             layered_backtest=(layered_result.to_dict()
                               if layered_result else None),
+            economic=(
+                {
+                    "stress_100_sharpe": economic_result.stress_100_sharpe,
+                    "capacity_tier": economic_result.capacity_tier,
+                    "capacity_utilization": economic_result.capacity_utilization,
+                } if economic_result else None
+            ),
         )
         self.event_log.append("vag_decision", decision.to_dict())
         return decision
+
+    def _legacy_marginal_check(self, existing_codes: List[str],
+                               new_code: str):
+        from main_tier.l5_vag.marginal import MarginalResult
+        base = self.portfolio_sharpe_fn(existing_codes) if existing_codes else 0.0
+        new = self.portfolio_sharpe_fn(existing_codes + [new_code])
+        gain = new - base
+        passed = gain >= self._th.marginal_gain_threshold
+        return MarginalResult(
+            base_sharpe=float(base),
+            new_sharpe=float(new),
+            marginal_gain=float(gain),
+            threshold=self._th.marginal_gain_threshold,
+            passed=passed,
+            reason=("ok" if passed
+                    else f"边际增益 {gain:.4f} < {self._th.marginal_gain_threshold}"),
+        )

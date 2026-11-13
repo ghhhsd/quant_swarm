@@ -1,0 +1,123 @@
+"""Parquet 数据源测试。"""
+import pytest
+import polars as pl
+from pathlib import Path
+from core.data import (
+    ParquetDataSource, DataValidationError, migrate_csv_to_parquet,
+)
+from core.event_log import EventLog
+
+
+def _make_df():
+    """构造测试数据（合规 dtype）。"""
+    return pl.DataFrame({
+        "date": [pl.date(2018, 1, 1), pl.date(2018, 1, 1),
+                 pl.date(2018, 1, 2), pl.date(2018, 1, 2)],
+        "asset": ["A001", "A002", "A001", "A002"],
+        "returns": [0.01, 0.02, -0.01, 0.03],
+        "close": [100.0, 50.0, 101.0, 51.5],
+        "volume": [1000.0, 2000.0, 1100.0, 2100.0],
+        "turnover": [0.01, 0.02, 0.011, 0.021],
+        "pe_ratio": [15.0, 20.0, 15.1, 20.1],
+        "market_cap": [1e9, 2e9, 1.01e9, 2.02e9],
+    })
+
+
+def test_write_and_load(tmp_path):
+    """写入 + 加载。"""
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    source = ParquetDataSource(
+        str(tmp_path / "data"), event_log=log,
+    )
+    df = _make_df()
+    source.write_partitioned(df, batch_id="batch_001")
+
+    # 分区文件存在
+    assert (tmp_path / "data" / "date=2018-01-01" / "data.parquet").exists()
+    assert (tmp_path / "data" / "date=2018-01-02" / "data.parquet").exists()
+
+    # 加载
+    loaded = source.load()
+    assert loaded.height == 4
+
+
+def test_lazy_column_pruning(tmp_path):
+    """lazy scan 列裁剪。"""
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    source = ParquetDataSource(
+        str(tmp_path / "data"), event_log=log,
+    )
+    source.write_partitioned(_make_df())
+
+    # 只读 3 列
+    lazy = source.load_lazy(columns=["date", "asset", "returns"])
+    df = lazy.collect()
+    assert set(df.columns) == {"date", "asset", "returns"}
+
+
+def test_lazy_date_filter(tmp_path):
+    """lazy scan 时间窗过滤。"""
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    source = ParquetDataSource(
+        str(tmp_path / "data"), event_log=log,
+    )
+    source.write_partitioned(_make_df())
+
+    lazy = source.load_lazy(start_date="2018-01-02")
+    df = lazy.collect()
+    assert df.height == 2
+    assert df["date"].min() == pl.date(2018, 1, 2)
+
+
+def test_load_and_validate(tmp_path):
+    """加载 + 校验 + manifest + 版本哈希。"""
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    source = ParquetDataSource(
+        str(tmp_path / "data"), event_log=log,
+    )
+    source.write_partitioned(_make_df())
+
+    df = source.load_and_validate()
+    assert df.height == 4
+
+    version = source.get_last_version()
+    assert version is not None
+    assert len(version.version_hash) == 64  # sha256
+
+
+def test_dtype_validation_on_load(tmp_path):
+    """load_and_validate 时 dtype 校验。"""
+    # 手动写一个 float32 的 Parquet
+    data_dir = tmp_path / "data" / "date=2018-01-01"
+    data_dir.mkdir(parents=True)
+    bad_df = pl.DataFrame({
+        "date": [pl.date(2018, 1, 1)],
+        "asset": ["A001"],
+        "returns": [0.01],
+    }).with_columns(pl.col("returns").cast(pl.Float32))
+    bad_df.write_parquet(data_dir / "data.parquet")
+
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    source = ParquetDataSource(
+        str(tmp_path / "data"), event_log=log,
+    )
+    with pytest.raises(DataValidationError) as exc_info:
+        source.load_and_validate()
+    assert "Float64" in str(exc_info.value) or "dtype" in str(exc_info.value)
+
+
+def test_migrate_csv_to_parquet(tmp_path):
+    """CSV → Parquet 迁移。"""
+    csv_path = tmp_path / "data.csv"
+    df = _make_df()
+    df.write_csv(csv_path)
+
+    parquet_dir = tmp_path / "parquet"
+    migrate_csv_to_parquet(
+        csv_path=str(csv_path),
+        parquet_dir=str(parquet_dir),
+        batch_id="migration_001",
+    )
+
+    assert (parquet_dir / "date=2018-01-01" / "data.parquet").exists()
+    assert (parquet_dir / "date=2018-01-02" / "data.parquet").exists()

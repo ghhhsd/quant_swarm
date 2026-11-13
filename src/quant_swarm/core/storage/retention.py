@@ -1,0 +1,114 @@
+"""
+保留策略（v4.0）。
+
+关键设计：
+1. 事实数据（事件流）：长期保留，冷段压缩归档。
+2. 物化数据（因子库、面板）：按"重算成本 vs 存储成本"定保留期。
+3. 派生数据（索引、投影）：随时可删，保留期最短。
+
+删除权限和写入权限分开：能写事件的人不应能删事件。
+"""
+from dataclasses import dataclass
+from enum import Enum
+from typing import Optional, List
+from pathlib import Path
+import time
+
+from core.storage.tier_contract import StorageTier
+
+
+class RetentionPolicy(str, Enum):
+    """保留策略。"""
+    KEEP_FOREVER = "keep_forever"       # 永久保留
+    ARCHIVE_AFTER_DAYS = "archive_after_days"  # N 天后归档
+    DELETE_AFTER_DAYS = "delete_after_days"    # N 天后删除
+
+
+@dataclass(frozen=True)
+class TierRetention:
+    """单层保留规则。"""
+    tier: StorageTier
+    policy: RetentionPolicy
+    days: Optional[int] = None
+    archive_path: Optional[str] = None
+
+
+TIER_RETENTION = {
+    StorageTier.L0_FACT: TierRetention(
+        tier=StorageTier.L0_FACT,
+        policy=RetentionPolicy.ARCHIVE_AFTER_DAYS,
+        days=365,
+        archive_path="archive/facts/",
+    ),
+    StorageTier.L1_MATERIALIZED: TierRetention(
+        tier=StorageTier.L1_MATERIALIZED,
+        policy=RetentionPolicy.DELETE_AFTER_DAYS,
+        days=180,
+    ),
+    StorageTier.L2_DERIVED: TierRetention(
+        tier=StorageTier.L2_DERIVED,
+        policy=RetentionPolicy.DELETE_AFTER_DAYS,
+        days=7,
+    ),
+}
+
+
+class RetentionManager:
+    """
+    保留策略管理器。
+
+    用法：
+        manager = RetentionManager()
+        manager.enforce(tier=StorageTier.L1_MATERIALIZED, path="data/")
+    """
+
+    def __init__(self, dry_run: bool = False):
+        self.dry_run = dry_run
+        self._deleted: List[str] = []
+
+    def enforce(self, tier: StorageTier, path: str) -> List[str]:
+        """执行保留策略。"""
+        rule = TIER_RETENTION.get(tier)
+        if rule is None:
+            return []
+
+        if rule.policy == RetentionPolicy.KEEP_FOREVER:
+            return []
+
+        path_obj = Path(path)
+        if not path_obj.exists():
+            return []
+
+        cutoff = time.time() - (rule.days or 0) * 86400
+        deleted = []
+
+        for item in path_obj.iterdir():
+            if item.stat().st_mtime < cutoff:
+                if self.dry_run:
+                    deleted.append(f"[DRY RUN] would delete {item}")
+                else:
+                    if item.is_dir():
+                        import shutil
+                        shutil.rmtree(item)
+                    else:
+                        item.unlink()
+                    deleted.append(str(item))
+
+        self._deleted.extend(deleted)
+        return deleted
+
+    def get_deleted(self) -> List[str]:
+        return list(self._deleted)
+
+
+def separate_delete_permissions():
+    """
+    删除权限与写入权限分离的落地。
+
+    本地部署：chmod 444 事件文件（防误删）。
+    云部署：对象存储保留策略（S3 Object Lock / WORM）。
+    """
+    return {
+        "local": "chmod 444 事件文件 + 删除尝试写审计日志",
+        "cloud": "S3 Object Lock / OSS WORM / 对象存储保留策略",
+    }

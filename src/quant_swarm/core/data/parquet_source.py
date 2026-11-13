@@ -1,0 +1,169 @@
+"""
+Parquet 数据源（v4.0：走提交器）。
+
+关键变更：
+1. write_partitioned 改为走 TwoPhaseCommitter，不再直接 write_parquet。
+2. manifest 用 ManifestBuilderV2（含 runtime_fingerprint）。
+3. 版本哈希用 compute_version_hash_v2。
+"""
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import polars as pl
+
+from core.data.source import DataSource, DataSourceError, DataValidationError
+from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from core.data.dtype_contract import DTypeValidator
+from core.data.version import DataVersion
+from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from core.storage.two_phase_commit import TwoPhaseCommitter
+from core.storage.manifest_v2 import (
+    ManifestBuilderV2, DataManifestV2, compute_version_hash_v2,
+)
+
+
+class ParquetDataSource(DataSource):
+    """Parquet 数据源（v4.0）。"""
+
+    def __init__(self, path: str,
+                 contract: Optional[DataContract] = None,
+                 event_log: Optional[EventLog] = None,
+                 partition_key: str = "date",
+                 row_group_size: Optional[int] = None):
+        super().__init__(contract, event_log)
+        self.path = Path(path)
+        self.partition_key = partition_key
+        self.row_group_size = row_group_size
+        self._dtype_validator = DTypeValidator()
+        self._manifest_builder = ManifestBuilderV2()
+        self._committer = TwoPhaseCommitter(
+            target_dir=str(self.path),
+            event_log=event_log,
+        )
+
+    def load(self) -> pl.DataFrame:
+        return self.load_lazy().collect()
+
+    def load_lazy(self, columns: Optional[List[str]] = None,
+                  start_date: Optional[str] = None,
+                  end_date: Optional[str] = None) -> pl.LazyFrame:
+        if not self.path.exists():
+            raise DataSourceError(f"路径不存在: {self.path}")
+
+        if self.path.is_dir():
+            pattern = str(self.path / f"{self.partition_key}=*" / "data.parquet")
+            lazy = pl.scan_parquet(pattern, hive_partitioning=True)
+        else:
+            lazy = pl.scan_parquet(str(self.path))
+
+        if columns is not None:
+            lazy = lazy.select(columns)
+
+        if start_date is not None:
+            lazy = lazy.filter(pl.col(self.partition_key) >= pl.lit(start_date))
+        if end_date is not None:
+            lazy = lazy.filter(pl.col(self.partition_key) <= pl.lit(end_date))
+
+        return lazy
+
+    def load_and_validate(self) -> pl.DataFrame:
+        df = self.load()
+        self.validate(df)
+
+        dtype_result = self._dtype_validator.validate(df.schema)
+        if not dtype_result.ok:
+            raise DataValidationError(dtype_result.reason)
+        date_result = self._dtype_validator.validate_date_tz_naive(df)
+        if not date_result.ok:
+            raise DataValidationError(date_result.reason)
+        null_result = self._dtype_validator.validate_null_consistency(df)
+        if not null_result.ok:
+            raise DataValidationError(null_result.reason)
+
+        contract_hash = self.contract.content_hash()
+        manifest = self._manifest_builder.build(
+            df, contract_hash,
+            partition_key=self.partition_key,
+            row_group_size=self.row_group_size,
+        )
+        version_hash = compute_version_hash_v2(manifest, df)
+
+        import time
+        self._last_version = DataVersion(
+            source_id=self.source_id(),
+            version_hash=version_hash,
+            row_count=df.height,
+            asset_count=df["asset"].n_unique() if "asset" in df.columns else 0,
+            date_range=manifest.date_range,
+            contract_hash=contract_hash,
+            loaded_at=time.time(),
+        )
+        self.event_log.append("data_loaded", {
+            "source_id": self.source_id(),
+            "version_hash": version_hash,
+            "manifest": manifest.to_dict(),
+            "row_count": df.height,
+        })
+        return df
+
+    def get_version_hash(self, df: pl.DataFrame) -> str:
+        contract_hash = self.contract.content_hash()
+        manifest = self._manifest_builder.build(
+            df, contract_hash,
+            partition_key=self.partition_key,
+            row_group_size=self.row_group_size,
+        )
+        return compute_version_hash_v2(manifest, df)
+
+    def source_id(self) -> str:
+        return "parquet"
+
+    def write_partitioned(self, df: pl.DataFrame,
+                          batch_id: str = "batch_001") -> None:
+        """按分区写入（v4.0：走两阶段提交器）。"""
+        if self.partition_key not in df.columns:
+            raise ValueError(f"DataFrame 缺少分区键 {self.partition_key}")
+
+        partitions = df.partition_by(self.partition_key, as_dict=True)
+
+        with self._committer.stage(batch_id) as staging:
+            for key, part_df in partitions.items():
+                date_val = key[0] if isinstance(key, tuple) else key
+                date_str = str(date_val)
+                partition_name = f"{self.partition_key}={date_str}"
+                staging.write_partition(partition_name, part_df)
+
+            contract_hash = self.contract.content_hash()
+            manifest = self._manifest_builder.build(
+                df, contract_hash,
+                partition_key=self.partition_key,
+                row_group_size=self.row_group_size,
+            )
+            staging.set_manifest_hash(manifest.content_hash())
+
+
+def migrate_csv_to_parquet(csv_path: str,
+                           parquet_dir: str,
+                           contract: Optional[DataContract] = None,
+                           batch_id: str = "migration_001") -> None:
+    """CSV → Parquet 迁移（v4.0）。"""
+    contract = contract or DEFAULT_DATA_CONTRACT
+    csv_path = Path(csv_path)
+    parquet_dir = Path(parquet_dir)
+
+    df = pl.read_csv(csv_path, try_parse_dates=True)
+
+    if "date" in df.columns and df.schema["date"] != pl.Date:
+        df = df.with_columns(pl.col("date").cast(pl.Date))
+    for col in ["returns", "close", "volume", "turnover",
+                "pe_ratio", "market_cap", "adj_factor"]:
+        if col in df.columns and df.schema[col] != pl.Float64:
+            df = df.with_columns(pl.col(col).cast(pl.Float64))
+    for col in ["is_suspended", "is_limit_up", "is_limit_down"]:
+        if col in df.columns and df.schema[col] != pl.Boolean:
+            df = df.with_columns(pl.col(col).cast(pl.Boolean))
+
+    source = ParquetDataSource(str(parquet_dir), contract=contract)
+    source.write_partitioned(df, batch_id=batch_id)

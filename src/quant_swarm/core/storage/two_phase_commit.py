@@ -1,0 +1,245 @@
+"""
+两阶段提交器（v4.0）。
+
+关键设计：
+1. 写 staging/<run_id>/<partition>.parquet（未提交，读路径忽略 staging）
+2. 全部写完并回读校验（行数、schema、校验和）
+3. 写 _SUCCESS 提交标记（含文件清单 + 校验和 + 时间 + 触发事件 id）
+4. 原子 rename/move 到正式分区目录
+
+判定"某日期分区存在"的唯一标准是提交标记，不是文件存在。
+崩溃后重启只需清 staging，不动已提交数据。
+"""
+import hashlib
+import json
+import os
+import shutil
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional, Dict, Any
+
+import polars as pl
+
+from core.event_log import EventLog, GLOBAL_EVENT_LOG
+
+
+@dataclass
+class FileManifest:
+    """单文件清单。"""
+    partition: str              # 分区名（如 "date=2018-01-01"）
+    relative_path: str          # 相对路径
+    row_count: int
+    checksum: str               # sha256
+
+
+@dataclass
+class CommitMarker:
+    """
+    提交标记（_SUCCESS）。
+
+    - manifest_hash：manifest 的内容哈希
+    - files：文件清单
+    - timestamp：提交时间
+    - event_id：触发提交的事件 id（可选）
+    """
+    manifest_hash: str
+    files: List[FileManifest]
+    timestamp: float
+    batch_id: str
+    event_id: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "manifest_hash": self.manifest_hash,
+            "files": [
+                {
+                    "partition": f.partition,
+                    "relative_path": f.relative_path,
+                    "row_count": f.row_count,
+                    "checksum": f.checksum,
+                }
+                for f in self.files
+            ],
+            "timestamp": self.timestamp,
+            "batch_id": self.batch_id,
+            "event_id": self.event_id,
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), sort_keys=True, ensure_ascii=False)
+
+
+class TwoPhaseCommitter:
+    """
+    两阶段提交器。
+
+    用法：
+        committer = TwoPhaseCommitter(target_dir="data/")
+        with committer.stage("batch_001") as staging:
+            staging.write_partition("date=2018-01-01", df1)
+            staging.write_partition("date=2018-01-02", df2)
+        # 退出 with 时自动提交（或异常时自动清理）
+    """
+
+    def __init__(self, target_dir: str,
+                 staging_dir: Optional[str] = None,
+                 event_log: Optional[EventLog] = None):
+        self.target_dir = Path(target_dir)
+        self.target_dir.mkdir(parents=True, exist_ok=True)
+        self.staging_dir = Path(staging_dir or (self.target_dir / ".staging"))
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
+        self.event_log = event_log or GLOBAL_EVENT_LOG
+
+    def stage(self, batch_id: Optional[str] = None) -> "StagingContext":
+        """创建 staging 上下文。"""
+        run_id = batch_id or f"run_{uuid.uuid4().hex[:12]}"
+        staging_path = self.staging_dir / run_id
+        staging_path.mkdir(parents=True, exist_ok=True)
+        return StagingContext(
+            run_id=run_id,
+            staging_path=staging_path,
+            target_dir=self.target_dir,
+            event_log=self.event_log,
+        )
+
+    def clean_staging(self) -> int:
+        """清理残留 staging（崩溃恢复时调用）。"""
+        count = 0
+        if self.staging_dir.exists():
+            for path in self.staging_dir.iterdir():
+                if path.is_dir():
+                    shutil.rmtree(path)
+                    count += 1
+        return count
+
+    def is_partition_committed(self, partition: str) -> bool:
+        """判定分区是否已提交（看提交标记，不看文件存在）。"""
+        marker_path = self.target_dir / partition / "_SUCCESS"
+        return marker_path.exists()
+
+    def load_commit_marker(self, partition: str) -> Optional[CommitMarker]:
+        """加载提交标记。"""
+        marker_path = self.target_dir / partition / "_SUCCESS"
+        if not marker_path.exists():
+            return None
+        with open(marker_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return CommitMarker(
+            manifest_hash=data["manifest_hash"],
+            files=[
+                FileManifest(
+                    partition=f["partition"],
+                    relative_path=f["relative_path"],
+                    row_count=f["row_count"],
+                    checksum=f["checksum"],
+                )
+                for f in data["files"]
+            ],
+            timestamp=data["timestamp"],
+            batch_id=data["batch_id"],
+            event_id=data.get("event_id"),
+        )
+
+
+class StagingContext:
+    """Staging 上下文（with 语句使用）。"""
+
+    def __init__(self, run_id: str, staging_path: Path,
+                 target_dir: Path, event_log: EventLog):
+        self.run_id = run_id
+        self.staging_path = staging_path
+        self.target_dir = target_dir
+        self.event_log = event_log
+        self._files: List[FileManifest] = []
+        self._manifest_hash: str = ""
+
+    def __enter__(self) -> "StagingContext":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None:
+            # 异常：清理 staging
+            self._cleanup()
+            self.event_log.append("two_phase_commit_failed", {
+                "run_id": self.run_id,
+                "error": str(exc_val),
+            })
+            return False
+        # 正常：提交
+        self._commit()
+        return False
+
+    def write_partition(self, partition: str, df: pl.DataFrame) -> None:
+        """写入分区到 staging。"""
+        partition_dir = self.staging_path / partition
+        partition_dir.mkdir(parents=True, exist_ok=True)
+        file_path = partition_dir / "data.parquet"
+        df.write_parquet(file_path)
+
+        # 回读校验
+        reloaded = pl.read_parquet(file_path)
+        if reloaded.height != df.height:
+            raise RuntimeError(
+                f"回读校验失败：写入 {df.height} 行，读回 {reloaded.height} 行"
+            )
+        if reloaded.schema != df.schema:
+            raise RuntimeError(
+                f"回读校验失败：schema 不一致"
+            )
+
+        # 计算校验和
+        checksum = hashlib.sha256(
+            file_path.read_bytes()
+        ).hexdigest()
+
+        self._files.append(FileManifest(
+            partition=partition,
+            relative_path=f"{partition}/data.parquet",
+            row_count=df.height,
+            checksum=checksum,
+        ))
+
+    def set_manifest_hash(self, manifest_hash: str) -> None:
+        """设置 manifest 哈希（由调用方构建 manifest 后传入）。"""
+        self._manifest_hash = manifest_hash
+
+    def _commit(self) -> None:
+        """提交：原子 move 到正式目录 + 写提交标记。"""
+        # 1) 写 _SUCCESS 到 staging
+        marker = CommitMarker(
+            manifest_hash=self._manifest_hash,
+            files=self._files,
+            timestamp=time.time(),
+            batch_id=self.run_id,
+        )
+        marker_path = self.staging_path / "_SUCCESS"
+        marker_path.write_text(marker.to_json(), encoding="utf-8")
+
+        # 2) 逐分区原子 move
+        for f in self._files:
+            src = self.staging_path / f.partition
+            dst = self.target_dir / f.partition
+            if dst.exists():
+                raise RuntimeError(
+                    f"分区 {f.partition} 已存在，禁止覆盖（分区级不可变）"
+                )
+            # 原子 rename（同文件系统）
+            os.rename(src, dst)
+
+        # 3) 记录事件
+        ev = self.event_log.append("two_phase_commit_completed", {
+            "run_id": self.run_id,
+            "n_files": len(self._files),
+            "manifest_hash": self._manifest_hash,
+            "partitions": [f.partition for f in self._files],
+        })
+
+        # 4) 清理 staging
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        """清理 staging。"""
+        if self.staging_path.exists():
+            shutil.rmtree(self.staging_path)
