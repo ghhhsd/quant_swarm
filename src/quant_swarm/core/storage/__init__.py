@@ -1,9 +1,9 @@
-"""存储层协议（v4.0）。"""
 from core.storage.tier_contract import (
     StorageTier, TierContract, TIER_CONTRACTS, get_tier_contract,
 )
-from core.storage.two_phase_commit import (
-    TwoPhaseCommitter, StagingContext, CommitMarker, FileManifest,
+# v5.2：AtomicFileCommitter 替代 TwoPhaseCommitter
+from core.storage.atomic_replace import (
+    AtomicFileCommitter, StagingContext, CommitMarker, FileManifest,
 )
 from core.storage.manifest_v2 import (
     DataManifestV2, ManifestBuilderV2, RuntimeFingerprint,
@@ -24,7 +24,7 @@ from core.storage.observability import StorageMetrics, StorageObserver
 
 __all__ = [
     "StorageTier", "TierContract", "TIER_CONTRACTS", "get_tier_contract",
-    "TwoPhaseCommitter", "StagingContext", "CommitMarker", "FileManifest",
+    "AtomicFileCommitter", "StagingContext", "CommitMarker", "FileManifest",
     "DataManifestV2", "ManifestBuilderV2", "RuntimeFingerprint",
     "capture_runtime_fingerprint", "compute_version_hash_v2",
     "SegmentLog", "ChainHead",

@@ -1,0 +1,92 @@
+"""L7.1 SkillStateTracker：从 event_log 投影出每个 Skill 的当前 Learnings。
+
+v3 修正：
+- 新刀2：单一 List[Tuple[proposal_id, content]] 结构，杜绝 List/Set zip 错位。
+- 新刀3：降权查全量 verification_result 事件（含 significant=false），不只查"通过"事件。
+"""
+from __future__ import annotations
+
+from typing import Dict, List, Tuple, Optional
+
+from core.skill.schema import Skill
+from core.skill.registry import SkillRegistry
+
+from .frozen_params import VERIFICATION_PARAMS
+
+
+class SkillStateTracker:
+    def __init__(self, event_log, skill_registry: SkillRegistry):
+        self._event_log = event_log
+        self._skill_registry = skill_registry
+        # 单一结构：skill -> [(proposal_id, content)]
+        self._learnings: Dict[str, List[Tuple[str, str]]] = {}
+
+    # ---- 投影重建 ---------------------------------------------------------
+    def rebuild(self) -> None:
+        self._learnings = {}
+        # 1) 应用 applied 事件（按事件顺序）
+        for event in self._event_log.query("prompt_learning_applied"):
+            p = event.payload
+            self._learnings.setdefault(p["target_skill"], []).append(
+                (p["proposal_id"], p["content"])
+            )
+        # 2) 应用 retracted 事件（按 proposal_id 精确移除，无错位风险）
+        for event in self._event_log.query("prompt_learning_retracted"):
+            p = event.payload
+            skill = p["target_skill"]
+            pid = p["proposal_id"]
+            if skill in self._learnings:
+                self._learnings[skill] = [
+                    (qid, c) for qid, c in self._learnings[skill] if qid != pid
+                ]
+
+    # ---- 原始 Learnings（不过滤降权）-------------------------------------
+    def get_all_learnings(self, skill_name: str) -> List[Tuple[str, str]]:
+        return list(self._learnings.get(skill_name, []))
+
+    # ---- 有效 Learnings（按边际贡献降权，新刀3）--------------------------
+    def get_active_learnings(self, skill_name: str) -> List[Tuple[str, str]]:
+        """
+        返回 (proposal_id, content) 列表，但按边际贡献过滤：
+        - 对每条 Learnings，查它的全量 verification_result 事件
+        - 若最近连续 K 次（默认 K=2）均 significant=False，降权（不注入）
+        - 降权不删除，保留在事件流里供审计
+        """
+        result: List[Tuple[str, str]] = []
+        k = VERIFICATION_PARAMS.retract_after_consecutive_nonsignificant
+        for pid, content in self._learnings.get(skill_name, []):
+            verifications = self._event_log.query(
+                "prompt_learning_verification_result",
+                filter={"proposal_id": pid},
+            )
+            if len(verifications) >= k:
+                recent = verifications[-k:]
+                if not any(v.payload["significant"] for v in recent):
+                    continue  # 连续 K 次不显著，降权（不注入）
+            result.append((pid, content))
+        return result
+
+    # ---- 注入后的 Skill 实例 ---------------------------------------------
+    def get_current_skill(self, skill_name: str, mode: str = "active") -> Optional[Skill]:
+        base = self._skill_registry.get(skill_name)
+        if base is None:
+            return None
+        learnings = "\n".join(c for _, c in self.get_active_learnings(skill_name))
+        if not learnings:
+            return base
+        return self._skill_registry.inject_learnings(skill_name, learnings, mode=mode)
+
+    # ---- 供 PromptGate 使用 ----------------------------------------------
+    def is_pending_verification(self, proposal_id: str) -> bool:
+        """该 proposal 是否已 applied 但未 verified。"""
+        applied = self._event_log.query(
+            "prompt_learning_applied", filter={"proposal_id": proposal_id})
+        if not applied:
+            return False
+        verified = self._event_log.query(
+            "prompt_learning_verification_result", filter={"proposal_id": proposal_id})
+        return len(verified) == 0
+
+    def count_reviews(self, proposal_id: str) -> int:
+        return len(self._event_log.query(
+            "prompt_learning_verification_result", filter={"proposal_id": proposal_id}))

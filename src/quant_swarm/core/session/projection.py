@@ -1,0 +1,32 @@
+"""Session 投影（v5.1：从事件流重建）。"""
+from typing import Dict, Optional
+
+from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from core.session.schema import Session, SessionState
+
+
+class SessionProjection:
+    """Session 投影。"""
+
+    def __init__(self, event_log: Optional[EventLog] = None):
+        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self._sessions: Dict[str, Session] = {}
+
+    def rebuild(self) -> None:
+        for event in self.event_log.query("session_created"):
+            p = event.payload
+            session = Session(
+                session_id=p["session_id"],
+                user_id=p["user_id"],
+                purpose=p["purpose"],
+                state=SessionState.ACTIVE,
+                created_at=event.timestamp,
+            )
+            self._sessions[session.session_id] = session
+        for event in self.event_log.query("session_closed"):
+            sid = event.payload["session_id"]
+            if sid in self._sessions:
+                self._sessions[sid].state = SessionState.CLOSED
+
+    def get(self, session_id: str) -> Optional[Session]:
+        return self._sessions.get(session_id)

@@ -1,5 +1,5 @@
 """
-两阶段提交器（v4.0）。
+本机制是 POSIX rename(2)的原子文件替换
 
 关键设计：
 1. 写 staging/<run_id>/<partition>.parquet（未提交，读路径忽略 staging）

@@ -1,0 +1,159 @@
+"""Skill 数据结构（v4.3，严格对齐 Agent Skills 开放标准）。
+
+标准来源：https://agentskills.io/specification
+
+Frontmatter 必填：name + description。
+Frontmatter 可选：license / compatibility / metadata / allowed-tools。
+项目扩展字段（layer / required_tools / capabilities / version）放在 metadata 里，
+不新增顶层字段，保证与标准客户端兼容。
+"""
+from dataclasses import dataclass, field
+from typing import Dict, Tuple, Optional, Any
+import hashlib
+import json
+import re
+
+
+# 标准 name 规则：小写字母/数字/连字符，不能以连字符开头/结尾，不能有连续连字符
+_NAME_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+
+@dataclass(frozen=True)
+class SkillMetadata:
+    """
+    Skill 元数据（YAML frontmatter）。
+
+    标准字段：
+    - name：唯一标识，必须与父目录名一致
+    - description：说明"做什么"和"何时用"
+    - license：许可证（可选）
+    - compatibility：环境要求（可选）
+    - metadata：任意键值对（可选，用于项目扩展）
+
+    项目扩展（放在 metadata 里，不新增顶层字段）：
+    - layer：invariant / evolvable（本项目约定）
+    - required_tools：依赖的 Tool 名称（本项目约定）
+    - capabilities：Agent 能力矩阵（本项目约定）
+    - version：版本号（本项目约定）
+    """
+    name: str
+    description: str
+    license: Optional[str] = None
+    compatibility: Optional[str] = None
+    metadata: Dict[str, str] = field(default_factory=dict)
+    allowed_tools: Optional[str] = None
+
+    def __post_init__(self):
+        # 标准校验：name
+        if not self.name:
+            raise ValueError("name 不能为空")
+        if len(self.name) > 64:
+            raise ValueError(f"name 不能超过 64 字符，实际 {len(self.name)}")
+        if not _NAME_PATTERN.match(self.name):
+            raise ValueError(
+                f"name 必须是小写字母/数字/连字符，不能以连字符开头/结尾，"
+                f"不能有连续连字符，实际 {self.name}"
+            )
+        # 标准校验：description
+        if not self.description:
+            raise ValueError("description 不能为空")
+        if len(self.description) > 1024:
+            raise ValueError(
+                f"description 不能超过 1024 字符，实际 {len(self.description)}"
+            )
+        # 标准校验：compatibility
+        if self.compatibility and len(self.compatibility) > 500:
+            raise ValueError(
+                f"compatibility 不能超过 500 字符，实际 {len(self.compatibility)}"
+            )
+
+    # ---- 项目扩展访问器（从 metadata 读，不新增顶层字段）---------------
+    @property
+    def layer(self) -> str:
+        return self.metadata.get("layer", "evolvable")
+
+    @property
+    def required_tools(self) -> Tuple[str, ...]:
+        raw = self.metadata.get("required_tools", "")
+        return tuple(t.strip() for t in raw.split(",") if t.strip())
+
+    @property
+    def capabilities(self) -> Tuple[str, ...]:
+        raw = self.metadata.get("capabilities", "")
+        return tuple(c.strip() for c in raw.split(",") if c.strip())
+
+    @property
+    def version(self) -> str:
+        return self.metadata.get("version", "1.0.0")
+
+    def content_hash(self) -> str:
+        """元数据哈希。"""
+        payload = {
+            "name": self.name,
+            "description": self.description,
+            "license": self.license,
+            "compatibility": self.compatibility,
+            "metadata": self.metadata,
+            "allowed_tools": self.allowed_tools,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
+
+@dataclass(frozen=True)
+class Skill:
+    """
+    Skill（行为规范）。
+
+    - metadata：元数据（frontmatter）
+    - body：正文（Markdown）
+    - raw：原始内容（审计用）
+    - skill_dir：Skill 目录路径
+    """
+    metadata: SkillMetadata
+    body: str
+    raw: str = ""
+    skill_dir: str = ""
+
+    def full_content_hash(self) -> str:
+        """完整内容哈希（元数据 + 正文）。"""
+        payload = {
+            "metadata_hash": self.metadata.content_hash(),
+            "body": self.body,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
+    def inject_learnings(self, learnings: str) -> "Skill":
+        """注入 learnings（不修改原 Skill，返回新实例）。"""
+        if not learnings.strip():
+            return self
+        marker = "## Learnings"
+        if marker in self.body:
+            new_body = f"{self.body}\n\n{learnings.strip()}"
+        else:
+            new_body = f"{self.body}\n\n{marker}\n{learnings.strip()}"
+        return Skill(
+            metadata=self.metadata,
+            body=new_body,
+            raw=self.raw,
+            skill_dir=self.skill_dir,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "metadata": {
+                "name": self.metadata.name,
+                "description": self.metadata.description,
+                "license": self.metadata.license,
+                "compatibility": self.metadata.compatibility,
+                "metadata": self.metadata.metadata,
+                "allowed_tools": self.metadata.allowed_tools,
+            },
+            "body": self.body,
+            "skill_dir": self.skill_dir,
+            "metadata_hash": self.metadata.content_hash(),
+            "full_content_hash": self.full_content_hash(),
+        }
