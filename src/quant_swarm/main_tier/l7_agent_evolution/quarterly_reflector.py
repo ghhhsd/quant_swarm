@@ -11,6 +11,7 @@ from .schema import PromptLearning, LearningAction
 from .skill_state_tracker import SkillStateTracker
 
 
+# evolvable 层 Skill 白名单（invariant 层不可学）
 EVOLVABLE_SKILLS = {
     "analyst-technical", "analyst-fundamental",
     "debate-bull", "debate-bear", "codegen",
@@ -21,6 +22,7 @@ MAX_PROPOSALS = 3
 
 @dataclass
 class ReflectionResult:
+    """季度反思结果。"""
     proposals: List[PromptLearning]
     performance_facts: Dict[str, Any]
     theme_audit: Dict[str, Any]
@@ -32,12 +34,15 @@ class ReflectionResult:
 
 
 class QuarterlyReflector:
+    """季度反思器（七步 CoT）。"""
+
     def __init__(self, event_log, skill_state_tracker: SkillStateTracker, llm_client):
         self._event_log = event_log
         self._tracker = skill_state_tracker
         self._llm = llm_client
 
     def reflect(self, round_idx: int) -> ReflectionResult:
+        """执行季度反思，输出至多 3 条提案。"""
         grades = self._event_log.query("skill_graded", limit=90)
         if len(grades) < 90 and round_idx % 90 != 0:
             return ReflectionResult([], {}, {}, {}, {}, {}, {}, "样本不足，跳过")
@@ -122,7 +127,6 @@ class QuarterlyReflector:
     # ---- 步骤 7：LLM 提案 -------------------------------------------------
     def _step7_propose(self, facts, theme, autopsy, portrait, gap, audit,
                        round_idx) -> tuple[List[PromptLearning], str]:
-        # 真实实现调用 self._llm；此处给出结构化契约 + 校验
         prompt = self._build_reflection_prompt(
             facts, theme, autopsy, portrait, gap, audit)
         raw = self._llm.complete(prompt)  # 返回 JSON 列表
@@ -165,6 +169,11 @@ class QuarterlyReflector:
 要求：
 1. 只能针对 evolvable 层 Skill（{sorted(EVOLVABLE_SKILLS)}）。
 2. content 20-300 字；justification >= 40 字且含数字。
-3. justification 中的每个数字必须来自上述事实，并在 referenced_facts 中给出 {"fact_key": value}。
+3. justification 中的每个数字必须来自上述事实，并在 referenced_facts 中给出 {{"fact_key": value}}。
 4. 输出 JSON: {{"proposals": [...], "reasoning": "..."}}
 """
+
+# TODO(v5.3): _step7_propose 的 LLM 输出需做防御性解析（严格，不做容错）。
+#   为什么：v5.1 的 AuditedLLMClient.defensive_parser 已实现严格解析，此处直接复用。
+#   预期阶段：P1
+#   关联组件：core/llm/defensive_parser.py

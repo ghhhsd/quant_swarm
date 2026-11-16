@@ -15,14 +15,17 @@ from .frozen_params import VERIFICATION_PARAMS
 
 
 class SkillStateTracker:
+    """Skill 状态跟踪（事件流投影，不独立存储）。"""
+
     def __init__(self, event_log, skill_registry: SkillRegistry):
         self._event_log = event_log
         self._skill_registry = skill_registry
-        # 单一结构：skill -> [(proposal_id, content)]
+        # 【新刀2】单一结构：skill -> [(proposal_id, content)]
         self._learnings: Dict[str, List[Tuple[str, str]]] = {}
 
     # ---- 投影重建 ---------------------------------------------------------
     def rebuild(self) -> None:
+        """从事件流重建每个 Skill 的当前 Learnings。"""
         self._learnings = {}
         # 1) 应用 applied 事件（按事件顺序）
         for event in self._event_log.query("prompt_learning_applied"):
@@ -42,12 +45,13 @@ class SkillStateTracker:
 
     # ---- 原始 Learnings（不过滤降权）-------------------------------------
     def get_all_learnings(self, skill_name: str) -> List[Tuple[str, str]]:
+        """返回该 Skill 的全部 Learnings（不过滤降权）。"""
         return list(self._learnings.get(skill_name, []))
 
     # ---- 有效 Learnings（按边际贡献降权，新刀3）--------------------------
     def get_active_learnings(self, skill_name: str) -> List[Tuple[str, str]]:
-        """
-        返回 (proposal_id, content) 列表，但按边际贡献过滤：
+        """返回 (proposal_id, content) 列表，但按边际贡献过滤。
+
         - 对每条 Learnings，查它的全量 verification_result 事件
         - 若最近连续 K 次（默认 K=2）均 significant=False，降权（不注入）
         - 降权不删除，保留在事件流里供审计
@@ -67,14 +71,20 @@ class SkillStateTracker:
         return result
 
     # ---- 注入后的 Skill 实例 ---------------------------------------------
-    def get_current_skill(self, skill_name: str, mode: str = "active") -> Optional[Skill]:
+    def get_current_skill(self, skill_name: str,
+                          mode: str = "active") -> Optional[Skill]:
+        """获取注入 Learnings 后的 Skill。
+
+        【修正】从 Registry.get 拿 base，再调 Skill 自己的 inject_learnings。
+        Registry 不新增方法，调用方不受影响（原则 3）。
+        """
         base = self._skill_registry.get(skill_name)
         if base is None:
             return None
         learnings = "\n".join(c for _, c in self.get_active_learnings(skill_name))
         if not learnings:
             return base
-        return self._skill_registry.inject_learnings(skill_name, learnings, mode=mode)
+        return base.inject_learnings(learnings, mode=mode)
 
     # ---- 供 PromptGate 使用 ----------------------------------------------
     def is_pending_verification(self, proposal_id: str) -> bool:
@@ -88,5 +98,11 @@ class SkillStateTracker:
         return len(verified) == 0
 
     def count_reviews(self, proposal_id: str) -> int:
+        """该 proposal 已复核次数。"""
         return len(self._event_log.query(
             "prompt_learning_verification_result", filter={"proposal_id": proposal_id}))
+
+# TODO(v5.3): rebuild() 是全量投影，事件流到百万级时需增量重建。
+#   为什么：v5.1 的 FactorMemory 也是全量投影，大事件流性能未压测。
+#   预期阶段：P4（L7 上线后）
+#   关联组件：core/memory/factor_memory.py（同构）

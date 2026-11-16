@@ -12,7 +12,7 @@ from typing import Dict, Tuple, Optional, Any
 import hashlib
 import json
 import re
-
+import uuid
 
 # 标准 name 规则：小写字母/数字/连字符，不能以连字符开头/结尾，不能有连续连字符
 _NAME_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -115,6 +115,9 @@ class Skill:
     body: str
     raw: str = ""
     skill_dir: str = ""
+    # 【v5.3 新增】shadow 标记。默认 None 表示非影子；shadow 时存 shadow_id。
+    # 出处：L7 v3 设计 §7.4 新刀5（canary / shadow-apply）
+    shadow_id: Optional[str] = field(default=None, compare=False)
 
     def full_content_hash(self) -> str:
         """完整内容哈希（元数据 + 正文）。"""
@@ -126,7 +129,7 @@ class Skill:
             json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
 
-    def inject_learnings(self, learnings: str) -> "Skill":
+    def inject_learnings(self, learnings: str, mode: str = "active") -> "Skill":
         """注入 learnings（不修改原 Skill，返回新实例）。"""
         if not learnings.strip():
             return self
@@ -135,6 +138,12 @@ class Skill:
             new_body = f"{self.body}\n\n{learnings.strip()}"
         else:
             new_body = f"{self.body}\n\n{marker}\n{learnings.strip()}"
+
+        # 【v5.3 新增】shadow 标记
+        shadow_id = None
+        if mode == "shadow":
+            shadow_id = f"shadow_{uuid.uuid4().hex[:8]}"
+
         return Skill(
             metadata=self.metadata,
             body=new_body,

@@ -1,3 +1,4 @@
+"""L7 Agent 自进化层（v5.3）。"""
 from .schema import (
     NightlyGrade, PromptLearning, GateDecision, VerificationDecision,
     SkillLayer, LearningAction, SerializationStatus, SecondLayerStatus,

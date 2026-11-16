@@ -1,0 +1,34 @@
+"""PromptGate 测试：覆盖新刀1a（串行化）和新刀6（数字回查）。"""
+import pytest
+from main_tier.l7_agent_evolution.prompt_gate import PromptGate
+from main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
+
+
+def make_learning(pid, skill, content="x" * 30, just="IC 下降 0.15 因为某原因",
+                  ref=None):
+    return PromptLearning(
+        proposal_id=pid, target_skill=skill, action=LearningAction.APPEND,
+        content=content, justification=just, confidence=0.5,
+        content_hash="h", batch_id="q1", proposed_at="now",
+        referenced_facts=ref or {"ic_drop": 0.15},
+    )
+
+
+def test_schema_rejects_unverifiable_number(gate, performance_facts):
+    """新刀6：数字无法回查 → Schema 失败。"""
+    learning = make_learning("p1", "codegen", ref={"ic_drop": 0.99})
+    decision = gate.apply(learning, performance_facts)
+    assert not decision.applied
+    assert "无法在 performance_facts 中核实" in decision.reason
+
+
+def test_serialization_queues_second_learning(gate, performance_facts, log):
+    """新刀1a：同 skill 第二条排队。"""
+    l1 = make_learning("p1", "codegen")
+    d1 = gate.apply(l1, performance_facts)
+    assert d1.applied
+    l2 = make_learning("p2", "codegen")
+    d2 = gate.apply(l2, performance_facts)
+    assert not d2.applied
+    assert d2.serialization_status == "queued"
+    assert d2.queue_position == 1
