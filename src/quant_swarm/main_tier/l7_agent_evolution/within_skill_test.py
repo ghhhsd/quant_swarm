@@ -7,7 +7,6 @@
 为什么不用 ablation/efficacy_budget.py：
   - efficacy_budget.py 只提供 mde 声明与功效预算，不含断点检验函数（已核验）。
   - 若 v5.1 的 ablation/ 下另有断点检验工具，应改为复用本模块，而非重复实现。
-  - TODO(v5.4) 标注：待确认 ablation/ 下是否有可复用的断点检验。
 """
 from __future__ import annotations
 
@@ -15,17 +14,17 @@ import math
 from dataclasses import dataclass
 from typing import List, Dict, Any
 
-# TODO(v5.4): 若 v5.1 的 ablation/ 下已有断点检验（如 chow_test / intercept_shift），
-#   应改为复用，而非本层重复实现。
-#   为什么：避免两套断点检验逻辑漂移。
-#   预期阶段：v5.4
-#   关联组件：ablation/（需盘点）
-
 try:
     from scipy import stats as scipy_stats
     _HAS_SCIPY = True
 except ImportError:  # pragma: no cover
     _HAS_SCIPY = False
+
+# TODO(v5.4): 若 v5.1 的 ablation/ 下已有断点检验（如 chow_test / intercept_shift），
+#   应改为复用，而非本层重复实现。
+#   为什么：避免两套断点检验逻辑漂移。
+#   预期阶段：v5.4
+#   关联组件：ablation/（需盘点）
 
 
 @dataclass(frozen=True)

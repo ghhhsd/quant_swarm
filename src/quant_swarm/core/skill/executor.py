@@ -5,6 +5,10 @@
 2. 校验 required_tools 存在
 3. 构造 system prompt
 4. 若有 scripts/，在沙箱中执行
+
+v5.3 扩展：
+- execute() 加 include_shadow 参数（默认 False）。
+- shadow 副本默认不进 system_prompt（P1-1：影子 Learnings 不进主干）。
 """
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -32,7 +36,14 @@ class SkillExecutor:
         self.tool_registry = tool_registry
 
     def execute(self, skill_name: str,
-                learnings: str = "") -> SkillExecutionResult:
+                learnings: str = "",
+                include_shadow: bool = False) -> SkillExecutionResult:
+        """执行 Skill。
+
+        【v5.3】include_shadow=False（默认）：注入 learnings 后若变成 shadow 副本，
+        则拒绝进 system_prompt（影子 Learnings 不进主干）。
+        include_shadow=True：允许 shadow（仅调试/影子链路用）。
+        """
         skill = self.skill_registry.get(skill_name)
         if skill is None:
             return SkillExecutionResult(
@@ -50,8 +61,20 @@ class SkillExecutor:
         if learnings:
             skill = skill.inject_learnings(learnings)
 
+        # 【v5.3】shadow 过滤
+        if skill.is_shadow() and not include_shadow:
+            return SkillExecutionResult(
+                ok=False, skill_name=skill_name,
+                error="shadow 副本默认不进主干 system_prompt（include_shadow=False）")
+
         return SkillExecutionResult(
             ok=True,
             skill_name=skill_name,
             system_prompt=skill.body,
         )
+
+# TODO(v5.4): execute() 目前只做"required_tools 存在 + 构造 prompt"，
+#   不是真正的 smoke test（不跑 scripts/）。
+#   为什么：v5.1 的 SkillExecutor 没有 smoke_test，且 scripts/ 执行依赖沙箱。
+#   预期阶段：v5.4
+#   关联组件：core/skill/executor.py（需补 scripts/ 执行）

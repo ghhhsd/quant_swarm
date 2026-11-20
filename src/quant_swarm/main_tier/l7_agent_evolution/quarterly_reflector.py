@@ -1,4 +1,9 @@
-"""L7.3 QuarterlyReflector：每 90 天反思，七步 CoT（1-6 代码，7 LLM）。"""
+"""L7.3 QuarterlyReflector：每 90 天反思，七步 CoT（1-6 代码，7 LLM）。
+
+v5.3 P1-2：
+- 复用 core/llm/defensive_parser.DefensiveParser.parse_json_block（严格解析）。
+- 复用 main_tier/l2_agents/schema.validate_schema 做二次校验（REFLECTION_SCHEMA）。
+"""
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Any
 
-from .frozen_params import FROZEN_GRADING_PARAMS
+from core.llm.defensive_parser import DefensiveParser, ParseError
+from main_tier.l2_agents.schema import REFLECTION_SCHEMA, validate_schema
+
 from .schema import PromptLearning, LearningAction
 from .skill_state_tracker import SkillStateTracker
 
@@ -43,19 +50,17 @@ class QuarterlyReflector:
 
     def reflect(self, round_idx: int) -> ReflectionResult:
         """执行季度反思，输出至多 3 条提案。"""
-        grades = self._event_log.query("skill_graded", limit=90)
+        grades = self._event_log.query("skill_graded")
+        grades = grades[-90:]  # 最近 90 条
         if len(grades) < 90 and round_idx % 90 != 0:
             return ReflectionResult([], {}, {}, {}, {}, {}, {}, "样本不足，跳过")
 
-        # 步骤 1-6：代码计算
         facts = self._step1_performance_facts(grades)
         theme = self._step2_theme_audit(grades)
         autopsy = self._step3_loss_autopsy(grades)
         portrait = self._step4_self_portrait(grades)
         gap = self._step5_gap_diagnosis(portrait, facts)
         audit = self._step6_prompt_audit(gap)
-
-        # 步骤 7：LLM 归纳
         proposals, reasoning = self._step7_propose(
             facts, theme, autopsy, portrait, gap, audit, round_idx)
 
@@ -66,7 +71,7 @@ class QuarterlyReflector:
             gap_diagnosis=gap, prompt_audit=audit, reasoning=reasoning,
         )
 
-    # ---- 步骤 1：性能事实（代码）-----------------------------------------
+    # ---- 步骤 1-6：代码计算 ----------------------------------------------
     def _step1_performance_facts(self, grades) -> Dict[str, Any]:
         if not grades:
             return {}
@@ -81,7 +86,6 @@ class QuarterlyReflector:
             "n_grades": len(grades),
         }
 
-    # ---- 步骤 2：主题审计（代码）-----------------------------------------
     def _step2_theme_audit(self, grades) -> Dict[str, Any]:
         by_cause: Dict[str, int] = {}
         for g in grades:
@@ -90,23 +94,21 @@ class QuarterlyReflector:
         total = sum(by_cause.values()) or 1
         return {k: {"count": v, "ratio": v / total} for k, v in by_cause.items()}
 
-    # ---- 步骤 3：损失尸检（代码，从快照读）-------------------------------
     def _step3_loss_autopsy(self, grades) -> Dict[str, Any]:
         losses = [g.payload for g in grades
                   if g.payload.get("realized_sharpe_adjusted", 0.0) < 0]
         return {"n_losses": len(losses),
                 "sample_fids": [g.get("fid") for g in losses[:5]]}
 
-    # ---- 步骤 4：五轴自画像（代码）---------------------------------------
     def _step4_self_portrait(self, grades) -> Dict[str, Any]:
         by_skill: Dict[str, List[float]] = {}
         for g in grades:
             skill = g.payload.get("target_skill", "unknown")
-            by_skill.setdefault(skill, []).append(g.payload.get("realized_sharpe_adjusted", 0.0))
+            by_skill.setdefault(skill, []).append(
+                g.payload.get("realized_sharpe_adjusted", 0.0))
         return {s: {"mean_sharpe": sum(v) / len(v), "n": len(v)}
                 for s, v in by_skill.items()}
 
-    # ---- 步骤 5：差距诊断（代码 + LLM 归因标签）--------------------------
     def _step5_gap_diagnosis(self, portrait, facts) -> Dict[str, Any]:
         if not portrait:
             return {}
@@ -114,7 +116,6 @@ class QuarterlyReflector:
         return {"weakest_skill": weakest[0],
                 "weakest_mean_sharpe": weakest[1]["mean_sharpe"]}
 
-    # ---- 步骤 6：现有提示词审计（代码）-----------------------------------
     def _step6_prompt_audit(self, gap) -> Dict[str, Any]:
         weakest = gap.get("weakest_skill")
         if not weakest:
@@ -124,17 +125,27 @@ class QuarterlyReflector:
                 "existing_hashes": [hashlib.sha256(c.encode()).hexdigest()[:8]
                                     for _, c in existing]}
 
-    # ---- 步骤 7：LLM 提案 -------------------------------------------------
+    # ---- 步骤 7：LLM 提案（v5.3 P1-2）------------------------------------
     def _step7_propose(self, facts, theme, autopsy, portrait, gap, audit,
                        round_idx) -> tuple[List[PromptLearning], str]:
         prompt = self._build_reflection_prompt(
             facts, theme, autopsy, portrait, gap, audit)
-        raw = self._llm.complete(prompt)  # 返回 JSON 列表
+        raw_text = self._llm.complete(prompt)
+        # 【v5.3 P1-2】DefensiveParser 严格解析
+        try:
+            raw = DefensiveParser.parse_json_block(raw_text)
+        except ParseError as e:
+            return [], f"parse failed: {e}"
+        # 二次校验（REFLECTION_SCHEMA）
+        ok, reason = validate_schema(raw, REFLECTION_SCHEMA)
+        if not ok:
+            return [], f"schema failed: {reason}"
+
         proposals: List[PromptLearning] = []
         for i, item in enumerate(raw.get("proposals", [])[:MAX_PROPOSALS]):
             target = item.get("target_skill", "")
             if target not in EVOLVABLE_SKILLS:
-                continue  # invariant 层或不存在，跳过
+                continue
             content = item.get("content", "")
             justification = item.get("justification", "")
             referenced = item.get("referenced_facts", {})
@@ -148,7 +159,8 @@ class QuarterlyReflector:
             proposals.append(PromptLearning(
                 proposal_id=pid, target_skill=target,
                 action=LearningAction.APPEND, content=content,
-                justification=justification, confidence=float(item.get("confidence", 0.5)),
+                justification=justification,
+                confidence=float(item.get("confidence", 0.5)),
                 content_hash=chash, batch_id=batch,
                 proposed_at=datetime.now(timezone.utc).isoformat(),
                 referenced_facts=referenced,
@@ -172,8 +184,3 @@ class QuarterlyReflector:
 3. justification 中的每个数字必须来自上述事实，并在 referenced_facts 中给出 {{"fact_key": value}}。
 4. 输出 JSON: {{"proposals": [...], "reasoning": "..."}}
 """
-
-# TODO(v5.3): _step7_propose 的 LLM 输出需做防御性解析（严格，不做容错）。
-#   为什么：v5.1 的 AuditedLLMClient.defensive_parser 已实现严格解析，此处直接复用。
-#   预期阶段：P1
-#   关联组件：core/llm/defensive_parser.py

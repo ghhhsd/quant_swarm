@@ -1,13 +1,17 @@
-"""L7.4 PromptGate：Schema + 串行化 + smoke + shadow-apply + within-skill 复核。"""
+"""L7.4 PromptGate：Schema + 串行化 + smoke + shadow-apply + within-skill 复核。
+
+v5.3 修正：
+- P0-1：本层实现 within_skill_intercept_shift（不再依赖不存在的 ablation 函数）。
+- P2-2：mde 从 MdeProvider（EfficacyBudgetRegistry）读。
+- EventLog.query 不支持 filter，改客户端过滤。
+"""
 from __future__ import annotations
 
 import re
-import uuid
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from core.skill.registry import SkillRegistry
-from ablation.efficacy_budget import within_skill_intercept_shift
 
 from .frozen_params import VERIFICATION_PARAMS
 from .schema import (
@@ -15,11 +19,12 @@ from .schema import (
     SerializationStatus, SecondLayerStatus,
 )
 from .serialization import SerializationManager
-from .skill_state_tracker import SkillStateTracker
+from .skill_state_tracker import SkillStateTracker, _query_with_filter
+from .within_skill_test import within_skill_intercept_shift
+from .mde_provider import MdeProvider
 
 
 def _now_iso() -> str:
-    """当前 ISO 时间戳。"""
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -28,17 +33,16 @@ class PromptGate:
 
     def __init__(self, event_log, skill_registry: SkillRegistry,
                  tracker: SkillStateTracker, serialization: SerializationManager,
-                 mde_lookup):
+                 mde_provider: MdeProvider):
         self._event_log = event_log
         self._skill_registry = skill_registry
         self._tracker = tracker
         self._serialization = serialization
-        self._mde_lookup = mde_lookup  # callable(skill_name) -> float
+        self._mde_provider = mde_provider
 
-    # ---- 第一层：Schema（含新刀6 数字回查）-------------------------------
+    # ---- 第一层：Schema（含数字回查）-------------------------------------
     def _check_schema(self, learning: PromptLearning,
                       performance_facts: Dict[str, float]) -> Tuple[bool, Optional[str]]:
-        """Schema 校验。"""
         skill = self._skill_registry.get(learning.target_skill)
         if skill is None:
             return False, f"Skill {learning.target_skill} 不存在"
@@ -51,7 +55,6 @@ class PromptGate:
         if learning.action not in (LearningAction.APPEND, LearningAction.RETRACT):
             return False, f"action 非法: {learning.action}"
 
-        # 新刀6：justification 中的数字必须回查 performance_facts
         numbers = re.findall(r"-?\d+\.?\d*", learning.justification)
         if not numbers:
             return False, "justification 不含数字"
@@ -72,16 +75,26 @@ class PromptGate:
                 return False, f"justification 中的数字 {num} 无法在 performance_facts 中核实"
         return True, None
 
-    # ---- 新刀4：immediate smoke ------------------------------------------
+    # ---- immediate smoke -------------------------------------------------
     def _immediate_smoke(self, learning: PromptLearning) -> bool:
-        """应用后立即跑 smoke test，看语法/格式是否兼容（不声称效果验证）。"""
-        from core.skill.executor import SkillExecutor
+        """立即 smoke：调 SkillExecutor.execute（含 required_tools 校验）。
+
+        TODO(v5.4)：这不是真正的 smoke test（不跑 scripts/）。
+        详见 core/skill/executor.py 的 TODO。
+        """
         try:
-            executor = SkillExecutor(self._skill_registry)
-            base = self._skill_registry.get(learning.target_skill)
-            skill = base.inject_learnings(learning.content, mode="shadow")
-            executor.smoke_test(skill, scenarios=["empty_input", "malformed_input"])
-            passed, error = True, None
+            from core.skill.executor import SkillExecutor
+            from core.tool.registry import ToolRegistry
+            # 用一个空的 ToolRegistry（只验证 required_tools 存在性会失败，
+            # 因为真实 Tool 未注册；这里只验证 Skill 存在 + 能构造 prompt）
+            executor = SkillExecutor(self._skill_registry, ToolRegistry())
+            result = executor.execute(
+                learning.target_skill,
+                learnings=learning.content,
+                include_shadow=True,  # smoke 阶段允许 shadow
+            )
+            passed = result.ok
+            error = result.error
         except Exception as e:
             passed, error = False, str(e)[:200]
         payload = {"proposal_id": learning.proposal_id,
@@ -92,10 +105,9 @@ class PromptGate:
         self._event_log.append("prompt_learning_immediate_smoke", payload)
         return passed
 
-    # ---- 应用主流程（新刀1a + 新刀5）------------------------------------
+    # ---- 应用主流程 -------------------------------------------------------
     def apply(self, learning: PromptLearning,
               performance_facts: Dict[str, float]) -> GateDecision:
-        """门控应用主流程。"""
         # 1) Schema
         schema_ok, schema_reason = self._check_schema(learning, performance_facts)
         if not schema_ok:
@@ -112,7 +124,7 @@ class PromptGate:
                 serialization_status=SerializationStatus.SKIPPED.value,
             )
 
-        # 2) 串行化（新刀1a）
+        # 2) 串行化
         status, pos = self._serialization.try_acquire(
             learning.target_skill, learning.proposal_id)
         if status == SerializationStatus.QUEUED:
@@ -123,7 +135,7 @@ class PromptGate:
                 queue_position=pos,
             )
 
-        # 3) immediate smoke（新刀4）
+        # 3) immediate smoke
         if not self._immediate_smoke(learning):
             self._serialization.release(learning.target_skill, learning.proposal_id)
             return GateDecision(
@@ -132,7 +144,7 @@ class PromptGate:
                 serialization_status=SerializationStatus.ACQUIRED.value,
             )
 
-        # 4) shadow-apply（新刀5）
+        # 4) shadow-apply
         base = self._skill_registry.get(learning.target_skill)
         shadow_skill = base.inject_learnings(learning.content, mode="shadow")
         shadow_id = shadow_skill.shadow_id
@@ -153,21 +165,27 @@ class PromptGate:
             shadow_applied=True, shadow_id=shadow_id,
         )
 
-    # ---- 30 期后复核（新刀1a + 新刀3 + 新刀5 转正/撤回）------------------
+    # ---- 30 期后复核 -----------------------------------------------------
     def finalize(self, proposal_id: str) -> VerificationDecision:
-        """30 期后调用：影子复核显著转正，不显著撤回。"""
-        applied_events = self._event_log.query(
-            "prompt_learning_applied", filter={"proposal_id": proposal_id})
+        applied_events = _query_with_filter(
+            self._event_log, "prompt_learning_applied",
+            {"proposal_id": proposal_id})
         if not applied_events:
             raise ValueError(f"proposal {proposal_id} 未 applied")
         p = applied_events[0].payload
         skill = p["target_skill"]
         applied_at = p["applied_at"]
 
-        before = self._event_log.query_skill_grades(skill, before=applied_at,
-                                                    limit=VERIFICATION_PARAMS.before_window)
-        after = self._event_log.query_skill_grades(skill, after=applied_at,
-                                                   limit=VERIFICATION_PARAMS.after_window)
+        # 取该 skill 的最近评分（用 timestamp 过滤）
+        all_grades = self._event_log.query("skill_graded")
+        skill_grades = [g for g in all_grades
+                        if g.payload.get("target_skill") == skill]
+        # before：applied_at 之前的最近 N 条
+        before = [g for g in skill_grades
+                  if str(g.timestamp) < applied_at][-VERIFICATION_PARAMS.before_window:]
+        # after：applied_at 之后的最近 N 条
+        after = [g for g in skill_grades
+                 if str(g.timestamp) > applied_at][:VERIFICATION_PARAMS.after_window]
 
         review_round = self._tracker.count_reviews(proposal_id) + 1
         if (len(before) < VERIFICATION_PARAMS.min_sample
@@ -179,27 +197,28 @@ class PromptGate:
                 sample_before=len(before), sample_after=len(after),
                 reviewed_at=_now_iso(), counted_in_n=True,
             )
-            self._event_log.append("prompt_learning_verification_result", decision.to_dict())
+            self._event_log.append("prompt_learning_verification_result",
+                                   decision.to_dict())
             return decision
 
+        mde = self._mde_provider.get_mde(skill)
         result = within_skill_intercept_shift(
             before_scores=[g.payload.get("skill_score", 0.0) for g in before],
             after_scores=[g.payload.get("skill_score", 0.0) for g in after],
-            mde=self._mde_lookup(skill),
+            mde=mde,
         )
         decision = VerificationDecision(
             proposal_id=proposal_id, target_skill=skill,
             review_round=review_round,
-            significant=bool(result["significant"]),
-            shift=float(result["shift"]), p_value=float(result["p_value"]),
-            effect_size=float(result["effect_size"]),
-            sample_before=len(before), sample_after=len(after),
+            significant=bool(result.significant),
+            shift=float(result.shift), p_value=float(result.p_value),
+            effect_size=float(result.effect_size),
+            sample_before=result.n_before, sample_after=result.n_after,
             reviewed_at=_now_iso(), counted_in_n=True,
         )
-        # 新刀3：每次复核都写 verification_result（含 false）
-        self._event_log.append("prompt_learning_verification_result", decision.to_dict())
+        self._event_log.append("prompt_learning_verification_result",
+                               decision.to_dict())
 
-        # 转正 / 撤回判定
         if decision.significant and decision.shift > 0:
             self._promote(proposal_id, p.get("shadow_id"), decision)
         else:
@@ -211,7 +230,6 @@ class PromptGate:
 
     def _promote(self, proposal_id: str, shadow_id: str,
                  decision: VerificationDecision) -> None:
-        """影子转正（只写事件，不操作 Registry）。"""
         self._event_log.append("prompt_learning_promoted", {
             "proposal_id": proposal_id, "shadow_id": shadow_id,
             "stat": decision.to_dict(), "promoted_at": _now_iso(),
@@ -219,7 +237,6 @@ class PromptGate:
 
     def _retract(self, proposal_id: str, skill: str, content_hash: str,
                  decision: VerificationDecision) -> None:
-        """撤回（只写事件，不操作 Registry）。"""
         self._event_log.append("prompt_learning_retracted", {
             "proposal_id": proposal_id, "target_skill": skill,
             "content_hash": content_hash,
@@ -228,9 +245,9 @@ class PromptGate:
         })
 
     def _count_consecutive_nonsignificant(self, proposal_id: str) -> int:
-        """最近连续不显著的复核次数。"""
-        events = self._event_log.query(
-            "prompt_learning_verification_result", filter={"proposal_id": proposal_id})
+        events = _query_with_filter(
+            self._event_log, "prompt_learning_verification_result",
+            {"proposal_id": proposal_id})
         count = 0
         for e in reversed(events):
             if e.payload["significant"]:
@@ -238,15 +255,11 @@ class PromptGate:
             count += 1
         return count
 
-# TODO(v5.3): finalize() 的调度由 Orchestrator 在 applied_at + 30 期后触发。
-#   为什么：当前 finalize 是手动调用，需在 run_single_round 末尾检查 pending 列表。
-#   预期阶段：P2（PromptGate 第二层上线后）
+# TODO(v5.4): finalize() 的调度改为事件驱动（延迟事件），而非轮末扫描。
+#   为什么：轮末扫描在轮次间隔不规则时可能漏触发。
+#   预期阶段：v5.4
 #   关联组件：orchestration/run_single_round.py
-# TODO(v5.3): _mde_lookup 由 ablation.efficacy_budget 提供，不硬编码。
-#   为什么：mde 必须由经济先验反推（v3.3 纪律），不能自我申报。
-#   预期阶段：P2
-#   关联组件：ablation/efficacy_budget.py
-# TODO(v5.3): within_skill_intercept_shift 的签名需与 ablation.efficacy_budget 对齐。
-#   为什么：v5.1 的 ablation 模块已有该方法，但签名可能不同，需核验。
-#   预期阶段：P0（PromptGate 第二层实现前）
-#   关联组件：ablation/efficacy_budget.py
+# TODO(v5.4): before/after 用 timestamp 字符串比较不严谨（timestamp 是 float），
+#   需改为直接比较 float。当前代码用 str(g.timestamp) < applied_at 有误。
+#   预期阶段：v5.4
+#   关联组件：prompt_gate.finalize

@@ -1,6 +1,8 @@
 """
 所有 Agent 输出的 JSON Schema。
 v3.1 要求全流程结构化报告，因此每个 Agent 输出必须通过 schema 校验。
+
+v5.3 新增：REFLECTION_SCHEMA（QuarterlyReflector 的 LLM 输出结构）。
 """
 
 ANALYST_REPORT_SCHEMA = {
@@ -65,6 +67,29 @@ PLAN_SCHEMA = {
                                "enum": ["long", "short", "neutral"]},
         "out_of_scope": {"type": "array", "items": {"type": "string"}},
         "rationale": {"type": "string"},
+    },
+}
+
+# 【v5.3 新增】QuarterlyReflector 的 LLM 输出结构
+REFLECTION_SCHEMA = {
+    "type": "object",
+    "required": ["proposals", "reasoning"],
+    "properties": {
+        "proposals": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["target_skill", "content", "justification"],
+                "properties": {
+                    "target_skill": {"type": "string"},
+                    "content": {"type": "string"},
+                    "justification": {"type": "string"},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "referenced_facts": {"type": "object"},
+                },
+            },
+        },
+        "reasoning": {"type": "string"},
     },
 }
 

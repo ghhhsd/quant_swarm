@@ -3,6 +3,9 @@
 v3 修正：
 - 新刀2：单一 List[Tuple[proposal_id, content]] 结构，杜绝 List/Set zip 错位。
 - 新刀3：降权查全量 verification_result 事件（含 significant=false），不只查"通过"事件。
+
+v5.3 修正：
+- EventLog.query() 不支持 filter/limit，改为 query(type) + 客户端过滤。
 """
 from __future__ import annotations
 
@@ -12,6 +15,14 @@ from core.skill.schema import Skill
 from core.skill.registry import SkillRegistry
 
 from .frozen_params import VERIFICATION_PARAMS
+
+
+def _query_with_filter(event_log, event_type: str,
+                       filter_dict: Dict) -> List:
+    """客户端过滤（EventLog.query 不支持 filter）。"""
+    events = event_log.query(event_type)
+    return [e for e in events
+            if all(e.payload.get(k) == v for k, v in filter_dict.items())]
 
 
 class SkillStateTracker:
@@ -59,10 +70,9 @@ class SkillStateTracker:
         result: List[Tuple[str, str]] = []
         k = VERIFICATION_PARAMS.retract_after_consecutive_nonsignificant
         for pid, content in self._learnings.get(skill_name, []):
-            verifications = self._event_log.query(
-                "prompt_learning_verification_result",
-                filter={"proposal_id": pid},
-            )
+            verifications = _query_with_filter(
+                self._event_log, "prompt_learning_verification_result",
+                {"proposal_id": pid})
             if len(verifications) >= k:
                 recent = verifications[-k:]
                 if not any(v.payload["significant"] for v in recent):
@@ -75,8 +85,8 @@ class SkillStateTracker:
                           mode: str = "active") -> Optional[Skill]:
         """获取注入 Learnings 后的 Skill。
 
-        【修正】从 Registry.get 拿 base，再调 Skill 自己的 inject_learnings。
-        Registry 不新增方法，调用方不受影响（原则 3）。
+        从 Registry.get 拿 base，再调 Skill 自己的 inject_learnings。
+        Registry 不新增方法，调用方不受影响。
         """
         base = self._skill_registry.get(skill_name)
         if base is None:
@@ -89,18 +99,21 @@ class SkillStateTracker:
     # ---- 供 PromptGate 使用 ----------------------------------------------
     def is_pending_verification(self, proposal_id: str) -> bool:
         """该 proposal 是否已 applied 但未 verified。"""
-        applied = self._event_log.query(
-            "prompt_learning_applied", filter={"proposal_id": proposal_id})
+        applied = _query_with_filter(
+            self._event_log, "prompt_learning_applied",
+            {"proposal_id": proposal_id})
         if not applied:
             return False
-        verified = self._event_log.query(
-            "prompt_learning_verification_result", filter={"proposal_id": proposal_id})
+        verified = _query_with_filter(
+            self._event_log, "prompt_learning_verification_result",
+            {"proposal_id": proposal_id})
         return len(verified) == 0
 
     def count_reviews(self, proposal_id: str) -> int:
         """该 proposal 已复核次数。"""
-        return len(self._event_log.query(
-            "prompt_learning_verification_result", filter={"proposal_id": proposal_id}))
+        return len(_query_with_filter(
+            self._event_log, "prompt_learning_verification_result",
+            {"proposal_id": proposal_id}))
 
 # TODO(v5.3): rebuild() 是全量投影，事件流到百万级时需增量重建。
 #   为什么：v5.1 的 FactorMemory 也是全量投影，大事件流性能未压测。

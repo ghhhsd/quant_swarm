@@ -1,18 +1,23 @@
-"""L7.2 NightlyGrader：每日评分，realized_sharpe 先 regime-adjusted。"""
+"""L7.2 NightlyGrader：每日评分，realized_sharpe 先 regime-adjusted。
+
+v5.3 P0-3：skill_graded 事件写入 skill_score 字段（供 within-skill 复核消费）。
+"""
 from __future__ import annotations
 
 from typing import Optional
 
 from core.research.research_policy import ResearchPolicy
 
-from .frozen_params import FROZEN_GRADING_PARAMS
+from .frozen_params import GRADING_PARAMS
 from .schema import NightlyGrade
 
 
 def compute_debate_quality(divergence: float) -> float:
     """辩论质量：分歧度 0.15-0.5 之间为最佳（参数冻结）。"""
-    p = FROZEN_GRADING_PARAMS
-    if p.debate_quality_divergence_optimal_low <= divergence <= p.debate_quality_divergence_optimal_high:
+    p = GRADING_PARAMS
+    if (p.debate_quality_divergence_optimal_low
+            <= divergence
+            <= p.debate_quality_divergence_optimal_high):
         return p.debate_quality_score_optimal
     elif divergence < p.debate_quality_divergence_optimal_low:
         return p.debate_quality_score_too_low
@@ -22,7 +27,7 @@ def compute_debate_quality(divergence: float) -> float:
 
 def compute_skill_score(grade: NightlyGrade) -> float:
     """合成 Skill 级评分（合成权重是消融维度）。"""
-    p = FROZEN_GRADING_PARAMS
+    p = GRADING_PARAMS
     return (p.skill_score_weight_debate * grade.debate_quality
             + p.skill_score_weight_codegen * grade.codegen_quality
             + p.skill_score_weight_sharpe * grade.realized_sharpe_adjusted)
@@ -48,13 +53,18 @@ class NightlyGrader:
             self,
             date: str,
             fid: str,
+            target_skill: str,
             debate_divergence: float,
             codegen_admitted: bool,
             realized_sharpe_raw: float,
             regime: str,
             root_cause: Optional[str] = None,
     ) -> NightlyGrade:
-        """执行单次评分并写入事件流。"""
+        """执行单次评分并写入事件流。
+
+        v5.3 P0-3：写入 skill_score 字段（供 within-skill 复核消费）。
+        target_skill：该评分归属的 Skill（用于 within-skill 分组）。
+        """
         debate_quality = compute_debate_quality(debate_divergence)
         codegen_quality = 1.0 if codegen_admitted else 0.0
         adjusted = adjust_sharpe(realized_sharpe_raw, regime)
@@ -66,10 +76,13 @@ class NightlyGrader:
             realized_sharpe_raw=realized_sharpe_raw,
             realized_sharpe_adjusted=adjusted,
             regime=regime, root_cause=root_cause,
-            event_log_ref="",  # 下面 append 后回填
+            event_log_ref="",
         )
-        event = self._event_log.append("skill_graded", grade.to_dict())
-        # 回填 event_log_ref（事件 id 由 event_log 返回）
+        # 【v5.3 P0-3】写入 skill_score
+        payload = grade.to_dict()
+        payload["target_skill"] = target_skill
+        payload["skill_score"] = compute_skill_score(grade)
+        event = self._event_log.append("skill_graded", payload)
         return NightlyGrade(
             date=grade.date, fid=grade.fid,
             debate_quality=grade.debate_quality,
@@ -77,11 +90,11 @@ class NightlyGrader:
             realized_sharpe_raw=grade.realized_sharpe_raw,
             realized_sharpe_adjusted=grade.realized_sharpe_adjusted,
             regime=grade.regime, root_cause=grade.root_cause,
-            event_log_ref=event.event_id,
+            event_log_ref=event.content_hash,
         )
 
-# TODO(v5.3): skill_graded 事件需带 skill_score 字段（供 within-skill 复核用）。
-#   为什么：当前 NightlyGrade 不含 skill_score，compute_skill_score 是独立函数，
-#   复核时需从事件流重算，效率低。应在写入时直接存 skill_score。
-#   预期阶段：P1（PromptGate 第二层上线前）
-#   关联组件：prompt_gate.finalize（消费 skill_score）
+# TODO(v5.4): skill_graded 的 target_skill 目前由调用方传入；
+#   若 NightlyGrade 需长期携带 target_skill，应加进 dataclass 而非仅事件 payload。
+#   为什么：NightlyGrade 是评分值对象，target_skill 是归属标签，两者语义不同。
+#   预期阶段：v5.4
+#   关联组件：schema.NightlyGrade

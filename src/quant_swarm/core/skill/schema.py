@@ -6,6 +6,10 @@ Frontmatter 必填：name + description。
 Frontmatter 可选：license / compatibility / metadata / allowed-tools。
 项目扩展字段（layer / required_tools / capabilities / version）放在 metadata 里，
 不新增顶层字段，保证与标准客户端兼容。
+
+v5.3 修正：
+- inject_learnings(mode="shadow") 时，shadow_id 必须传给新 Skill 实例。
+- 原版 bug：shadow_id 算出来但没传给 Skill()，导致 is_shadow() 恒 False。
 """
 from dataclasses import dataclass, field
 from typing import Dict, Tuple, Optional, Any
@@ -110,6 +114,9 @@ class Skill:
     - body：正文（Markdown）
     - raw：原始内容（审计用）
     - skill_dir：Skill 目录路径
+
+    v5.3 新增：
+    - shadow_id：影子副本标识。默认 None 表示非影子。
     """
     metadata: SkillMetadata
     body: str
@@ -130,7 +137,13 @@ class Skill:
         ).hexdigest()
 
     def inject_learnings(self, learnings: str, mode: str = "active") -> "Skill":
-        """注入 learnings（不修改原 Skill，返回新实例）。"""
+        """注入 learnings（不修改原 Skill，返回新实例）。
+
+        【v5.3 扩展】mode="active" 为原有行为（默认，向后兼容）；
+        mode="shadow" 时返回带 shadow_id 的新实例，不进主干 prompt 构造。
+        出处：L7 v3 设计 §7.4 新刀5。
+        """
+        # 原逻辑：一字不动
         if not learnings.strip():
             return self
         marker = "## Learnings"
@@ -138,18 +151,21 @@ class Skill:
             new_body = f"{self.body}\n\n{learnings.strip()}"
         else:
             new_body = f"{self.body}\n\n{marker}\n{learnings.strip()}"
-
-        # 【v5.3 新增】shadow 标记
+        # 【v5.3 修正】shadow_id 算出来后必须传给 Skill()
         shadow_id = None
         if mode == "shadow":
             shadow_id = f"shadow_{uuid.uuid4().hex[:8]}"
-
         return Skill(
             metadata=self.metadata,
             body=new_body,
             raw=self.raw,
             skill_dir=self.skill_dir,
+            shadow_id=shadow_id,   # ← 原版缺这一行
         )
+
+    def is_shadow(self) -> bool:
+        """【v5.3 新增】是否为影子副本。"""
+        return self.shadow_id is not None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -165,4 +181,5 @@ class Skill:
             "skill_dir": self.skill_dir,
             "metadata_hash": self.metadata.content_hash(),
             "full_content_hash": self.full_content_hash(),
+            "shadow_id": self.shadow_id,
         }
