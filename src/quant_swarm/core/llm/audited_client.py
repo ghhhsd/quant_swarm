@@ -1,10 +1,10 @@
-"""AuditedLLMClient（v5.2：黑匣子记录仪）。
+"""统一内核（v5.2：单一内核 + 薄适配器 + 三份配置）。
 
-关键纪律：
-1. 内核零重试（重试由上层 RetryPolicy 显式驱动）。
-2. 每次调用：指纹 → 熔断 → 限流 → 预算 → 快照请求 → 调用 → 快照响应 → 事件。
-3. 不做跨厂商 failover（换模型 = 换分布，属科研决策）。
-4. 结构化输出：提示注入 + 严格解析 + 本地校验，失败抛 SchemaViolation。
+关键设计：
+1. 内核只做一件事：把请求变成确定性、可审计、带血统的 HTTP 调用。
+2. 无隐式行为：不隐式重试、不隐式截断、不隐式换模型。
+3. 事件流是唯一事实源；快照 append-only。
+4. 缓存命中写事件，不重复计入 N。
 """
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -12,178 +12,177 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.llm.fingerprint import RequestFingerprint
-from core.llm.snapshot_store import SnapshotStore
-from core.llm.defensive_parser import DefensiveParser
-from core.llm.throttler import RateLimiter, Priority
-from core.llm.circuit_breaker import CircuitBreaker
-from core.llm.budget_guard import BudgetGuard
 from core.llm.adapter import OpenAICompatibleAdapter
-from core.llm.errors import SchemaViolation, LLMError
+from core.llm.budget_guard import BudgetGuard
+from core.llm.cache import LLMCache
+from core.llm.circuit_breaker import ProviderCircuitBreaker
+from core.llm.config import PROVIDERS, ProviderConfig
+from core.llm.defensive_parser import DefensiveParser
+from core.llm.fingerprint import RequestFingerprint
+from core.llm.rate_limiter import RateLimiter, Priority
+from core.llm.snapshot_store import SnapshotStore
 
 
 @dataclass
 class LLMResponse:
     """LLM 响应。"""
     ok: bool
-    text: str = ""
+    output: str = ""
     data: Any = None
     fingerprint: str = ""
-    snapshot_ref: str = ""
     trace_id: str = ""
+    snapshot_ref: str = ""
+    cache_hit: bool = False
     usage: Optional[Dict] = None
     error: Optional[str] = None
 
 
 class AuditedLLMClient:
-    """黑匣子记录仪。"""
+    """统一内核。"""
 
     def __init__(self,
-                 adapters: Dict[str, OpenAICompatibleAdapter],
                  event_log: Optional[EventLog] = None,
                  snapshot_store: Optional[SnapshotStore] = None,
-                 limiter: Optional[RateLimiter] = None,
-                 breaker: Optional[CircuitBreaker] = None,
-                 budget_guard: Optional[BudgetGuard] = None):
-        self._adapters = adapters
-        self._events = event_log or GLOBAL_EVENT_LOG
-        self._snap = snapshot_store or SnapshotStore()
-        self._lim = limiter
-        self._brk = breaker or CircuitBreaker()
-        self._budget = budget_guard or BudgetGuard()
-        self._http = httpx.AsyncClient(
-            limits=httpx.Limits(max_connections=64))
+                 rate_limiter: Optional[RateLimiter] = None,
+                 circuit_breaker: Optional[ProviderCircuitBreaker] = None,
+                 budget_guard: Optional[BudgetGuard] = None,
+                 cache: Optional[LLMCache] = None,
+                 providers: Optional[Dict[str, ProviderConfig]] = None):
+        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.snapshot_store = snapshot_store or SnapshotStore()
+        self.rate_limiter = rate_limiter or RateLimiter()
+        self.circuit_breaker = circuit_breaker or ProviderCircuitBreaker()
+        self.budget_guard = budget_guard or BudgetGuard()
+        self.cache = cache or LLMCache()
+        self.providers = providers or PROVIDERS
+        self._adapters: Dict[str, OpenAICompatibleAdapter] = {
+            name: OpenAICompatibleAdapter(cfg)
+            for name, cfg in self.providers.items()
+        }
+        self._http = httpx.AsyncClient(limits=httpx.Limits(max_connections=64))
 
     async def complete(self, *,
-                       messages: List[Dict],
+                       messages: List[Dict[str, Any]],
                        provider: str,
-                       trace_id: str = "",
-                       priority: int = Priority.ANALYST,
-                       schema: Optional[Dict] = None,
+                       trace_id: str,
+                       schema: Optional[dict] = None,
                        temperature: float = 0.0,
                        max_tokens: int = 4096,
-                       tools: Optional[List[Dict]] = None,
-                       json_mode: bool = False) -> LLMResponse:
+                       tools: Optional[list] = None,
+                       priority: int = Priority.ANALYST) -> LLMResponse:
         """发起调用（无隐式重试）。"""
-        # 1) 血统主键
-        fp = RequestFingerprint.compute(
-            model=provider, messages=messages,
-            params={"temperature": temperature, "max_tokens": max_tokens},
-            system_prompt="",
-        )
-        self._events.append("llm_call_initiated", {
-            "fingerprint": fp.combined_hash,
-            "trace_id": trace_id,
-            "provider": provider,
-            "priority": int(priority),
-        })
+        if provider not in self.providers:
+            return LLMResponse(ok=False, error=f"未知 provider: {provider}")
+        cfg = self.providers[provider]
 
+        # 1) 指纹
+        params = {"temperature": temperature, "max_tokens": max_tokens}
+        fp = RequestFingerprint.compute(
+            provider, cfg.pinned_model, messages, params, schema)
+
+        # 2) 缓存检查（仅 temperature=0 且无 tools）
+        if self.cache.can_use(temperature, tools):
+            cached = self.cache.get(fp.combined_hash)
+            if cached is not None:
+                self.event_log.append("llm_call_completed", {
+                    "fingerprint": fp.combined_hash,
+                    "trace_id": trace_id,
+                    "cache_hit": True,
+                })
+                return LLMResponse(
+                    ok=True, output=cached.get("text", ""),
+                    data=cached.get("data"), fingerprint=fp.combined_hash,
+                    trace_id=trace_id, cache_hit=True,
+                    usage=cached.get("usage"),
+                )
+
+        # 3) 熔断 + 限流
+        self.circuit_breaker.ensure_closed(provider)
+        await self.rate_limiter.acquire(
+            provider, cfg.rpm, cfg.max_concurrency, priority)
         try:
-            # 2) 熔断
-            self._brk.ensure_closed(provider)
-            # 3) 限流 + Bulkhead
-            if self._lim:
-                async with self._lim.acquire(provider, priority=priority):
-                    return await self._do_call(
-                        fp, messages, provider, trace_id, schema,
-                        temperature, max_tokens, tools, json_mode)
-            else:
-                return await self._do_call(
-                    fp, messages, provider, trace_id, schema,
-                    temperature, max_tokens, tools, json_mode)
-        except LLMError as e:
-            self._events.append("llm_call_failed", {
+            # 4) 预算守卫
+            budget = await self.budget_guard.ensure_budget(messages, max_tokens)
+            if budget.compacted:
+                self.event_log.append("context_compacted", {
+                    "fingerprint": fp.combined_hash,
+                    "original_hash": budget.original_hash,
+                    "compacted_hash": budget.compacted_hash,
+                })
+
+            # 5) 快照请求
+            payload = {
+                "messages": budget.messages,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "json_mode": schema is not None,
+                "tools": tools,
+            }
+            req_ref = self.snapshot_store.save(
+                fp.combined_hash, {"payload": payload}, {})
+
+            # 6) 发请求
+            self.event_log.append("llm_call_initiated", {
                 "fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
-                "error": type(e).__name__,
-                "message": str(e),
+                "provider": provider,
             })
-            self._brk.record_failure(provider, e)
-            return LLMResponse(
-                ok=False, fingerprint=fp.combined_hash,
-                trace_id=trace_id, error=str(e))
-
-    async def _do_call(self, fp, messages, provider, trace_id, schema,
-                       temperature, max_tokens, tools, json_mode) -> LLMResponse:
-        """实际调用（熔断 + 限流已在外层处理）。"""
-        # 4) 预算守卫
-        messages = await self._budget.ensure_within_budget(
-            messages, fp.combined_hash)
-        payload = {
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "tools": tools,
-            "json_mode": json_mode,
-        }
-        # 5) 快照请求
-        req_ref = self._snap.save(
-            fp.combined_hash,
-            {"model": provider, "messages": messages,
-             "temperature": temperature, "max_tokens": max_tokens},
-            {},
-        )
-        # 6) 调用
-        raw = await self._adapters[provider].chat(payload, http=self._http)
-        # 7) 快照响应
-        resp_ref = self._snap.save(
-            fp.combined_hash + "_resp",
-            {"fingerprint": fp.combined_hash},
-            raw,
-            )
-        usage = self._normalize_usage(raw)
-        self._events.append("llm_call_completed", {
-            "fingerprint": fp.combined_hash,
-            "trace_id": trace_id,
-            "provider": provider,
-            "req_ref": req_ref,
-            "resp_ref": resp_ref,
-            "usage": usage,
-        })
-        self._brk.record_success(provider)
-
-        # 8) 防御性解析 + 本地校验
-        text = raw["choices"][0]["message"].get("content") or ""
-        data = None
-        if schema is not None:
             try:
-                data = DefensiveParser.parse_json_block(text)
-                self._validate_schema(data, schema)
-            except SchemaViolation as e:
-                self._events.append("schema_violation", {
+                raw = await self._adapters[provider].chat(payload, self._http)
+            except Exception as e:
+                self.event_log.append("llm_call_failed", {
                     "fingerprint": fp.combined_hash,
-                    "error": str(e),
+                    "trace_id": trace_id,
+                    "error": type(e).__name__,
+                    "req_ref": req_ref,
                 })
-                raise
-        return LLMResponse(
-            ok=True, text=text, data=data,
-            fingerprint=fp.combined_hash,
-            snapshot_ref=resp_ref,
-            trace_id=trace_id,
-            usage=usage,
-        )
+                self.circuit_breaker.record_failure(provider, e)
+                return LLMResponse(
+                    ok=False, fingerprint=fp.combined_hash,
+                    trace_id=trace_id, snapshot_ref=req_ref,
+                    error=f"{type(e).__name__}: {e}",
+                )
+
+            # 7) 快照响应 + 用量归一化
+            resp_ref = self.snapshot_store.save(
+                fp.combined_hash, {"payload": payload}, raw)
+            usage = self._normalize_usage(raw)
+            self.event_log.append("llm_call_completed", {
+                "fingerprint": fp.combined_hash,
+                "trace_id": trace_id,
+                "req_ref": req_ref,
+                "resp_ref": resp_ref,
+                "usage": usage,
+                "cache_hit": False,
+            })
+            self.circuit_breaker.record_success(provider)
+
+            # 8) 防御性解析 + 本地校验
+            text = raw["choices"][0]["message"].get("content") or ""
+            data = None
+            if schema is not None:
+                data = DefensiveParser.parse_json_block(text)
+                DefensiveParser.validate_schema(data, schema)
+
+            # 9) 写缓存（仅 temperature=0 且无 tools）
+            if self.cache.can_use(temperature, tools):
+                self.cache.put(fp.combined_hash,
+                               {"text": text, "data": data, "usage": usage})
+
+            return LLMResponse(
+                ok=True, output=text, data=data,
+                fingerprint=fp.combined_hash, trace_id=trace_id,
+                snapshot_ref=resp_ref, usage=usage,
+            )
+        finally:
+            self.rate_limiter.release(provider)
 
     @staticmethod
-    def _normalize_usage(raw: Dict) -> Dict:
-        """归一化 usage 字段。"""
-        u = raw.get("usage", {})
+    def _normalize_usage(raw: dict) -> Dict[str, int]:
+        """归一化 usage 字段（三家字段名可能不同）。"""
+        usage = raw.get("usage", {}) or {}
         return {
-            "prompt_tokens": u.get("prompt_tokens", 0),
-            "completion_tokens": u.get("completion_tokens", 0),
-            "total_tokens": u.get("total_tokens", 0),
+            "input_tokens": int(usage.get("prompt_tokens", 0)),
+            "output_tokens": int(usage.get("completion_tokens", 0)),
+            "total_tokens": int(usage.get("total_tokens", 0)),
         }
-
-    @staticmethod
-    def _validate_schema(data: Any, schema: Dict) -> None:
-        """本地 schema 校验（不信任厂商）。"""
-        try:
-            import jsonschema
-            jsonschema.validate(data, schema)
-        except ImportError:
-            # TODO(v5.2): 加 jsonschema 依赖
-            #   - 为什么现在不做: 需要 pip install jsonschema。
-            #   - 预期补的阶段: P0
-            #   - 关联组件: pyproject.toml
-            pass
-        except Exception as e:
-            raise SchemaViolation(f"schema mismatch: {e}")
