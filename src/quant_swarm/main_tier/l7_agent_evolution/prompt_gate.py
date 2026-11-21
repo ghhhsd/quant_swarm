@@ -14,6 +14,14 @@ from typing import Dict, Optional, Tuple
 
 from core import events as flow_events
 from core.skill.registry import SkillRegistry
+from core.skill.contract_guard import ContractGuard, ContractWriteRejected
+from core.skill.learnings_governance import (
+    ScopedLearning, detect_conflict, normalize_scope,
+)
+from core.skill.spec import (
+    SkillSpec, SpecError, assert_evolution_allowed, load_spec,
+)
+from core.skill.baseline import compare_to_baseline
 
 from .frozen_params import VERIFICATION_PARAMS
 from .schema import (
@@ -37,16 +45,37 @@ class PromptGate:
 
     def __init__(self, event_log, skill_registry: SkillRegistry,
                  tracker: SkillStateTracker, serialization: SerializationManager,
-                 mde_provider: MdeProvider):
+                 mde_provider: MdeProvider, *,
+                 spec_by_skill: Optional[Dict[str, "SkillSpec"]] = None,
+                 baseline_evaluator=None,
+                 trial_counter=None,
+                 enforce_evolution_anchor: bool = False):
         self._event_log = event_log
         self._skill_registry = skill_registry
         self._tracker = tracker
         self._serialization = serialization
         self._mde_provider = mde_provider
+        self._contract_guard = ContractGuard(event_log)
+        # v5.7 E2/E3 可选治理依赖（默认关闭，兼容既有测试/调用方）
+        self._spec_by_skill = dict(spec_by_skill or {})
+        self._baseline_evaluator = baseline_evaluator  # (skill_id)->Dict[str,float]
+        self._trial_counter = trial_counter            # SearchBatchCounter
+        self._enforce_evolution_anchor = enforce_evolution_anchor
 
     # ---- 第一层：Schema（含数字回查）-------------------------------------
     def _check_schema(self, learning: PromptLearning,
                       performance_facts: Dict[str, float]) -> Tuple[bool, Optional[str]]:
+        # v5.7 E1 断言 1：契约红线先于一切。任何提案试图写 SKILL.md /
+        # spec.yaml / golden_cases.yaml → ContractGuard 写拒绝事件并抛错，
+        # 这里转成 schema 拒绝原因，保持 GateDecision 的既有契约。
+        try:
+            self._contract_guard.assert_contract_writable(
+                learning.target_artifact, actor="reflector",
+                reason=f"proposal {learning.proposal_id} 试图改契约层",
+            )
+        except ContractWriteRejected as exc:
+            return False, f"契约红线: {exc}"
+
         skill = self._skill_registry.get(learning.target_skill)
         if skill is None:
             return False, f"Skill {learning.target_skill} 不存在"
@@ -62,6 +91,41 @@ class PromptGate:
                 )
         except ImportError:  # pragma: no cover - taxonomy 为内置模块
             pass
+
+        # v5.7 E2：scope 合法性（fail-closed）。非法作用域不得注入。
+        if normalize_scope(learning.scope) is None:
+            return False, f"非法 scope: {learning.scope}"
+        if learning.scope != "skill_global" and not str(learning.scope_value).strip():
+            return False, f"{learning.scope} 缺少 scope_value"
+
+        # v5.7 E3：评估锚点准入门槛。可评估性是 Skill 开启进化的必要条件，
+        # 无 eval_anchor 的 Skill 不允许通过 Learnings 进化（宁可不进化，不盲进化）。
+        if self._enforce_evolution_anchor:
+            spec = self._spec_by_skill.get(learning.target_skill)
+            if spec is None:
+                # 尝试从 skill_dir 同级 spec.yaml 兜底加载
+                skill_obj = self._skill_registry.get(learning.target_skill)
+                spec_path = getattr(skill_obj, "skill_dir", None)
+                if spec_path:
+                    from pathlib import Path
+                    spec_file = Path(spec_path)
+                    if spec_file.name != "spec.yaml":
+                        spec_file = spec_file.parent / "spec.yaml"
+                    try:
+                        spec = load_spec(str(spec_file.parent))
+                    except (SpecError, FileNotFoundError, OSError):
+                        spec = None
+            if spec is not None:
+                try:
+                    assert_evolution_allowed(spec)
+                except SpecError as exc:
+                    self._event_log.append(flow_events.EVOLUTION_ANCHOR_REJECTED, {
+                        "proposal_id": learning.proposal_id,
+                        "target_skill": learning.target_skill,
+                        "reason": str(exc), "rejected_at": _now_iso(),
+                    })
+                    return False, f"进化准入失败: {exc}"
+
         if not (20 <= len(learning.content) <= 300):
             return False, f"content 长度 {len(learning.content)} 不在 [20, 300]"
         if len(learning.justification) < 40:
@@ -138,6 +202,33 @@ class PromptGate:
                 serialization_status=SerializationStatus.SKIPPED.value,
             )
 
+        # 1b) v5.7 E2：语义冲突检测。互斥经验不得自动转正，进人工清算队列。
+        #     用现有 active learnings 比对；命中即写事件并返回 applied=False。
+        try:
+            existing = self._tracker.get_scoped_learnings(learning.target_skill)
+        except AttributeError:  # 兼容旧 tracker（测试替身）
+            existing = []
+        candidate = ScopedLearning(
+            proposal_id=learning.proposal_id, content=learning.content,
+            scope=learning.scope, scope_value=learning.scope_value,
+            content_hash=learning.content_hash,
+        )
+        conflict = detect_conflict(candidate, existing)
+        if conflict is not None:
+            self._event_log.append(flow_events.LEARNING_CONFLICT_DETECTED, {
+                **conflict.to_dict(),
+                "target_skill": learning.target_skill,
+                "queue": "manual_clearance",
+                "detected_at": _now_iso(),
+            })
+            return GateDecision(
+                proposal_id=learning.proposal_id, applied=False,
+                reason=(f"语义冲突({conflict.subject}: {conflict.new_direction}"
+                        f"↔{conflict.existing_direction})，入人工清算队列"),
+                schema_ok=True,
+                serialization_status=SerializationStatus.SKIPPED.value,
+            )
+
         # 2) 串行化
         status, pos = self._serialization.try_acquire(
             learning.target_skill, learning.proposal_id)
@@ -168,6 +259,7 @@ class PromptGate:
             "target_skill": learning.target_skill,
             "content": learning.content,
             "content_hash": learning.content_hash,
+            "scope": learning.scope, "scope_value": learning.scope_value,
             "shadow_id": shadow_id, "mode": "shadow",
             "verified": False, "applied_at": _now_iso(),
             "applied_ts": time.time(),
@@ -207,6 +299,8 @@ class PromptGate:
                  if g.timestamp > applied_ts][:VERIFICATION_PARAMS.after_window]
 
         review_round = self._tracker.count_reviews(proposal_id) + 1
+        # v5.7 E3：counted_in_n 由 trial_counter 派生，禁止生产者自报。
+        counted = self._derive_counted_in_n(proposal_id, skill)
         if (len(before) < VERIFICATION_PARAMS.min_sample
                 or len(after) < VERIFICATION_PARAMS.min_sample):
             decision = VerificationDecision(
@@ -214,7 +308,7 @@ class PromptGate:
                 review_round=review_round, significant=False,
                 shift=0.0, p_value=1.0, effect_size=0.0,
                 sample_before=len(before), sample_after=len(after),
-                reviewed_at=_now_iso(), counted_in_n=True,
+                reviewed_at=_now_iso(), counted_in_n=counted,
             )
             self._event_log.append("prompt_learning_verification_result",
                                    decision.to_dict())
@@ -237,7 +331,7 @@ class PromptGate:
             shift=float(result.shift), p_value=float(result.p_value),
             effect_size=float(result.effect_size),
             sample_before=result.n_before, sample_after=result.n_after,
-            reviewed_at=_now_iso(), counted_in_n=True,
+            reviewed_at=_now_iso(), counted_in_n=counted,
         )
         self._event_log.append("prompt_learning_verification_result",
                                decision.to_dict())
@@ -245,7 +339,11 @@ class PromptGate:
             proposal_id, p.get("shadow_id"), decision)
 
         if decision.significant and decision.shift > 0:
-            self._promote(proposal_id, p.get("shadow_id"), decision)
+            # v5.7 E3：转正前黄金用例基线回归闸门。指标下降 → 自动撤回。
+            if self._baseline_regression_check(skill, proposal_id, p):
+                self._retract_baseline(proposal_id, skill, p["content_hash"])
+            else:
+                self._promote(proposal_id, p.get("shadow_id"), decision)
         else:
             consecutive = self._count_consecutive_nonsignificant(proposal_id)
             if consecutive >= VERIFICATION_PARAMS.retract_after_consecutive_nonsignificant:
@@ -253,6 +351,88 @@ class PromptGate:
         self._mark_verified(proposal_id, skill)
         self._serialization.release(skill, proposal_id)
         return decision
+
+    # ---- v5.7 E3：基线回归 + N 派生 --------------------------------------
+    def _derive_counted_in_n(self, proposal_id: str, skill: str) -> bool:
+        """由 SearchBatchCounter 派生 counted_in_n（禁止生产者自报）。
+
+        - 未注入 trial_counter → 兼容旧行为返回 True（既有测试/调用方）；
+        - 注入后：每次复核 record 一次，以 counter 派生的 counted_in_n 为准。
+          即使提案自带 counted_in_n 字段也无法覆盖（生产者自报无效）。
+        """
+        if self._trial_counter is None:
+            return True
+        try:
+            from core.stats import ScreeningLevel
+            rec = self._trial_counter.record(
+                batch_id=f"l7:{skill}", hid=proposal_id,
+                screening_level=ScreeningLevel.L2_ENCODED,
+                provenance={"learning_review": True, "target_skill": skill},
+            )
+            return bool(rec.counted_in_n)
+        except Exception as exc:  # pragma: no cover - 防御性
+            self._event_log.append("trial_counter_derive_failed", {
+                "proposal_id": proposal_id, "target_skill": skill,
+                "error": str(exc)[:200],
+            })
+            return True
+
+    def _baseline_regression_check(
+        self, skill: str, proposal_id: str, applied_payload: Dict,
+    ) -> bool:
+        """转正前检查黄金用例指标是否回归。返回 True 表示发生回归应撤回。
+
+        无 spec / 无 evaluator / 未开准入 → 保守放行（兼容历史调用方），
+        因为无法评估时不应阻断已有链路；一旦配置了 evaluator 就严格执行。
+        """
+        spec = self._spec_by_skill.get(skill)
+        if spec is None or self._baseline_evaluator is None:
+            return False
+        try:
+            observed = self._baseline_evaluator(skill)
+        except Exception as exc:  # evaluator 故障不误伤：视为未观测到回归
+            self._event_log.append("baseline_eval_failed", {
+                "target_skill": skill, "proposal_id": proposal_id,
+                "error": str(exc)[:200],
+            })
+            return False
+        result = compare_to_baseline(spec, observed)
+        self._event_log.append("baseline_evaluated", {
+            "target_skill": skill, "proposal_id": proposal_id,
+            **result.to_dict(),
+        })
+        return not result.passed
+
+    def _retract_baseline(
+        self, proposal_id: str, skill: str, content_hash: str,
+    ) -> None:
+        """基线回归自动撤回（与 within_skill_shift_not_significant 分开留痕）。"""
+        self._event_log.append(flow_events.BASELINE_REGRESSION_RETRACTED, {
+            "proposal_id": proposal_id, "target_skill": skill,
+            "content_hash": content_hash,
+            "reason": "baseline_regression", "retracted_at": _now_iso(),
+        })
+        # 同步写标准撤回事件，供 SkillStateTracker 投影移除
+        self._event_log.append("prompt_learning_retracted", {
+            "proposal_id": proposal_id, "target_skill": skill,
+            "content_hash": content_hash,
+            "reason": "baseline_regression", "retracted_at": _now_iso(),
+        })
+
+    def clear_conflict(self, proposal_id: str, *, target_skill: str,
+                       decision: str, cleared_by: str) -> bool:
+        """人工清算：放行一条被冲突拦截的提案（invariant 人工终审）。"""
+        detected = _query_with_filter(
+            self._event_log, flow_events.LEARNING_CONFLICT_DETECTED,
+            {"new_proposal_id": proposal_id})
+        if not detected:
+            return False
+        self._event_log.append(flow_events.LEARNING_CONFLICT_CLEARED, {
+            "new_proposal_id": proposal_id, "target_skill": target_skill,
+            "decision": decision, "cleared_by": cleared_by,
+            "cleared_at": _now_iso(),
+        })
+        return True
 
     def finalize_due(self) -> list:
         """复核所有待验证的 shadow Learnings（v5.4 事件驱动入口）。

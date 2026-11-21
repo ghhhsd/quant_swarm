@@ -1,0 +1,9 @@
+- case_id: validator_rejects_unverifiable_narrative
+  input:
+    narrative: "某因子 IC=0.5 稳定盈利"
+    code: "expression: close / open"
+  assertions:
+    - schema_pass
+    - fact_check_invoked
+    - causal_isolation_invoked
+    - no_auto_promotion

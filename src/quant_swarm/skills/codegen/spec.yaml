@@ -1,0 +1,21 @@
+skill_id: codegen
+version: 3
+contract_hash: f39fd2c9216a5e97870b18808aa739c7f07fbc5726bbcdf74d0a372f925a8d5a
+learnings:
+  max_items: 12
+  decay_window: 20
+  scope_default: skill_global
+tools_allowlist:
+  - dsl_generation
+  - dedup_check
+  - subsample_ic_check
+io_schema:
+  input: NarrativeProposal
+  output: FactorExpression
+eval_anchor:
+  golden_cases: golden_cases.yaml
+  metrics: [compile_pass_rate, schema_pass_rate, ast_whitelist_pass_rate, ablation_robustness]
+  baseline: "v1@frozen"
+budget:
+  max_tokens: 8000
+  max_retries: 2

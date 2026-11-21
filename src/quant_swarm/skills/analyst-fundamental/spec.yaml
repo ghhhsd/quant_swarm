@@ -1,0 +1,20 @@
+skill_id: analyst-fundamental
+version: 3
+contract_hash: 9a92e642ad5ffeabdec46d81b5716259ee87244c9d81c9fc60a5a0468baa14f0
+learnings:
+  max_items: 12
+  decay_window: 20
+  scope_default: family_scoped
+tools_allowlist:
+  - subsample_ic_check
+  - dedup_check
+io_schema:
+  input: NarrativeProposal
+  output: AnalystReport
+eval_anchor:
+  golden_cases: golden_cases.yaml
+  metrics: [schema_pass_rate, evidence_cited_rate, pit_compliance]
+  baseline: "v1@frozen"
+budget:
+  max_tokens: 8000
+  max_retries: 2

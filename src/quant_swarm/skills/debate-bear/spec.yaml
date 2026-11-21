@@ -1,0 +1,18 @@
+skill_id: debate-bear
+version: 3
+contract_hash: 5296cfdfa201e921f0ca33a1882ab057fdfce4a890094506c89374b9a8bd933a
+learnings:
+  max_items: 12
+  decay_window: 20
+  scope_default: skill_global
+tools_allowlist: []
+io_schema:
+  input: DebateContext
+  output: Stance
+eval_anchor:
+  golden_cases: golden_cases.yaml
+  metrics: [schema_pass_rate, stance_strength_valid, rebuttal_target_valid]
+  baseline: "v1@frozen"
+budget:
+  max_tokens: 6000
+  max_retries: 2

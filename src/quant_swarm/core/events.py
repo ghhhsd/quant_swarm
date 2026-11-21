@@ -75,6 +75,22 @@ FACTOR_WEIGHT_UPDATED = "factor_weight_updated"
 # v5.6 批次 A：FSM 非法迁移拒绝留痕（断言"非法迁移拒绝"的生产证据）
 FACTOR_TRANSITION_REJECTED = "factor_transition_rejected"
 
+# v5.7 E1：Skill 契约红线。任何自动机制试图写契约层 → 拒绝并留痕。
+CONTRACT_WRITE_REJECTED = "contract_write_rejected"
+CONTRACT_HASH_MISMATCH = "contract_hash_mismatch"
+# Skill 技能图无环 / 工具白名单装载失败（E1 断言 10）
+SKILL_GRAPH_CYCLE_REJECTED = "skill_graph_cycle_rejected"
+SKILL_TOOL_UNREGISTERED = "skill_tool_unregistered"
+
+# v5.7 E2：经验层运行时治理（容量老化 / scope / 冲突清算）
+LEARNINGS_ARCHIVED = "learnings_archived"        # 容量超限或老化淘汰（可复活）
+LEARNINGS_REVIVED = "learnings_revived"          # 归档项复活
+LEARNING_CONFLICT_DETECTED = "learning_conflict_detected"  # 互斥经验入人工清算队列
+LEARNING_CONFLICT_CLEARED = "learning_conflict_cleared"    # 人工清算放行
+# v5.7 E3：评估锚点准入与基线回滚
+EVOLUTION_ANCHOR_REJECTED = "evolution_anchor_rejected"    # 无 eval_anchor 拒绝进化
+BASELINE_REGRESSION_RETRACTED = "baseline_regression_retracted"  # 黄金用例指标下降自动撤回
+
 FLOW_EVENTS = (
     DIRECTION_SELECTED, NARRATIVE_PROPOSED, PROXY_SCREENED,
     L2_ENCODED, CODEGEN_FAILED, BACKTESTED, STAGE_UPGRADED,
@@ -89,6 +105,11 @@ FLOW_EVENTS = (
     CONTEXT_COMPACTED, MEMORY_RECORDED, PROJECTION_CHECKSUM_MISMATCH,
     LEARNING_INJECTED, FACTOR_STATE_TRANSITION, FACTOR_WEIGHT_UPDATED,
     FACTOR_TRANSITION_REJECTED,
+    CONTRACT_WRITE_REJECTED, CONTRACT_HASH_MISMATCH,
+    SKILL_GRAPH_CYCLE_REJECTED, SKILL_TOOL_UNREGISTERED,
+    LEARNINGS_ARCHIVED, LEARNINGS_REVIVED,
+    LEARNING_CONFLICT_DETECTED, LEARNING_CONFLICT_CLEARED,
+    EVOLUTION_ANCHOR_REJECTED, BASELINE_REGRESSION_RETRACTED,
 )
 
 __all__ = [name for name in dir() if name.isupper()]

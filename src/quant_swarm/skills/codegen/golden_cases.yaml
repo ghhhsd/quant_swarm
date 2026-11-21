@@ -1,0 +1,17 @@
+- case_id: codegen_basic_momentum
+  input:
+    narrative: "动量效应源于投资者对信息的渐进反应"
+    debate_consensus: "支持动量，警惕拥挤"
+  assertions:
+    - compile_pass
+    - schema_pass
+    - ast_whitelist_pass
+    - narrative_hash_present
+    - no_trading_advice
+- case_id: codegen_empty_consensus
+  input:
+    narrative: "低波动异象"
+    debate_consensus: ""
+  assertions:
+    - schema_pass
+    - no_expression_without_commitment

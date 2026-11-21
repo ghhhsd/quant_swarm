@@ -1,0 +1,17 @@
+- case_id: analyst_tech_trend
+  input:
+    narrative: "均线突破预示趋势延续"
+    regime: "bull"
+  assertions:
+    - schema_pass
+    - cites_technical_indicators
+    - no_trading_advice
+    - regime_label_present
+- case_id: analyst_tech_reversal
+  input:
+    narrative: "超买后均值回归"
+    regime: "sideways"
+  assertions:
+    - schema_pass
+    - pit_compliance
+    - no_trading_advice

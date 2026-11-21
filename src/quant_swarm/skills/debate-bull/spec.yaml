@@ -1,0 +1,18 @@
+skill_id: debate-bull
+version: 3
+contract_hash: d16a782085c0fba206b46b4c697cee32755cf3e2178d2de0a82e4f3edc6dde04
+learnings:
+  max_items: 12
+  decay_window: 20
+  scope_default: skill_global
+tools_allowlist: []
+io_schema:
+  input: DebateContext
+  output: Stance
+eval_anchor:
+  golden_cases: golden_cases.yaml
+  metrics: [schema_pass_rate, stance_strength_valid, rebuttal_target_valid]
+  baseline: "v1@frozen"
+budget:
+  max_tokens: 6000
+  max_retries: 2

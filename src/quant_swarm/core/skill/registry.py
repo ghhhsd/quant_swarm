@@ -44,12 +44,29 @@ class SkillRegistry:
         self._skills: Dict[str, Skill] = {}
 
     def register(self, skill: Skill) -> SkillRegistration:
-        """注册 Skill。"""
+        """注册 Skill。
+
+        v5.7 E1：注册事件同时写 contract_hash（剥离 Learnings 的契约哈希），
+        作为契约层的审计锚。若目录内存在 spec.yaml，则对账 spec.contract_hash
+        与实际契约哈希——不一致即拒绝注册，证明"契约不可被自动改写"。
+        """
         result = self.validator.validate(skill)
         if not result.ok:
             raise ValueError(
                 f"Skill {skill.metadata.name} 校验失败: {result.errors}"
             )
+
+        # v5.7 E1：契约哈希对账（如果 spec.yaml 存在）。
+        # skill.skill_dir 是 SKILL.md 的文件路径，spec.yaml 是其同级文件。
+        # 文件缺失时跳过（兼容历史"仅 SKILL.md"目录）；一旦存在，SpecError
+        # 直接冒泡——哈希不匹配必须硬失败，不能被吞成"跳过"。
+        if skill.skill_dir:
+            from pathlib import Path
+            from core.skill.spec import load_spec, verify_contract_hash
+            skill_dir_path = Path(skill.skill_dir).parent
+            if (skill_dir_path / "spec.yaml").exists():
+                spec = load_spec(str(skill_dir_path))
+                verify_contract_hash(spec, skill)
 
         self._skills[skill.metadata.name] = skill
 
@@ -58,7 +75,9 @@ class SkillRegistry:
             "layer": skill.metadata.layer,
             "version": skill.metadata.version,
             "metadata_hash": skill.metadata.content_hash(),
+            "contract_hash": skill.contract_hash(),
             "full_content_hash": skill.full_content_hash(),
+            "learnings_version": skill.learnings_version,
             "required_tools": list(skill.metadata.required_tools),
         })
 

@@ -166,6 +166,14 @@ class QuarterlyReflector:
             batch = f"q{round_idx}"
             chash = hashlib.sha256(content.encode()).hexdigest()
             pid = f"{batch}:{target}:{chash[:8]}:{i}"
+            # v5.7 E2：scope 由 reflector 提议，PromptGate 校验合法性。
+            # 默认 skill_global；窄条件经验须显式给 scope_value。
+            from core.skill.learnings_governance import normalize_scope
+            raw_scope = str(item.get("scope", "skill_global"))
+            scope = normalize_scope(raw_scope) or "skill_global"
+            scope_value = str(item.get("scope_value", ""))
+            if scope != "skill_global" and not scope_value:
+                continue  # 缺作用面锚点 → 跳过（fail-closed）
             proposals.append(PromptLearning(
                 proposal_id=pid, target_skill=target,
                 action=LearningAction.APPEND, content=content,
@@ -174,6 +182,7 @@ class QuarterlyReflector:
                 content_hash=chash, batch_id=batch,
                 proposed_at=datetime.now(timezone.utc).isoformat(),
                 referenced_facts=referenced,
+                scope=scope, scope_value=scope_value,
             ))
         return proposals, raw.get("reasoning", "")
 
@@ -192,5 +201,7 @@ class QuarterlyReflector:
 1. 只能针对 evolvable 层 Skill（{sorted(EVOLVABLE_SKILLS)}）。
 2. content 20-300 字；justification >= 40 字且含数字。
 3. justification 中的每个数字必须来自上述事实，并在 referenced_facts 中给出 {{"fact_key": value}}。
-4. 输出 JSON: {{"proposals": [...], "reasoning": "..."}}
+4. v5.7：每条可带 scope ∈ {{skill_global,family_scoped,regime_scoped}}；
+   非 skill_global 必须给 scope_value（家族名或 regime 名），否则丢弃。
+5. 输出 JSON: {{"proposals": [...], "reasoning": "..."}}
 """

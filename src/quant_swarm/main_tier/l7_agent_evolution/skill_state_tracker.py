@@ -9,10 +9,15 @@ v5.3 修正：
 """
 from __future__ import annotations
 
-from typing import Dict, List, Tuple, Optional
+from datetime import datetime, timezone
+from typing import Dict, List, Tuple, Optional, Set
 
 from core.skill.schema import Skill
 from core.skill.registry import SkillRegistry
+from core.skill.learnings_governance import (
+    LearningScope, ScopeContext, ScopedLearning, injectable_text,
+    normalize_scope, select_for_archive,
+)
 
 from .frozen_params import VERIFICATION_PARAMS
 
@@ -51,16 +56,33 @@ class SkillStateTracker:
         self._skill_registry = skill_registry
         # 【新刀2】单一结构：skill -> [(proposal_id, content)]
         self._learnings: Dict[str, List[Tuple[str, str]]] = {}
+        # v5.7 E2：每条 Learning 的作用域元数据 skill -> {pid: ScopedLearning}
+        self._scoped: Dict[str, Dict[str, ScopedLearning]] = {}
+        # v5.7 E2：归档集（被容量/老化淘汰，可复活）skill -> {pid: reason}
+        self._archived: Dict[str, Dict[str, str]] = {}
+        # v5.7 E2：清算队列（互斥经验未放行）skill -> set(pid)
+        self._in_clearance: Dict[str, Set[str]] = {}
 
     # ---- 投影重建 ---------------------------------------------------------
     def rebuild(self) -> None:
         """从事件流重建每个 Skill 的当前 Learnings。"""
         self._learnings = {}
+        self._scoped = {}
+        self._archived = {}
+        self._in_clearance = {}
         # 1) 应用 applied 事件（按事件顺序）
         for event in self._event_log.query("prompt_learning_applied"):
             p = event.payload
-            self._learnings.setdefault(p["target_skill"], []).append(
-                (p["proposal_id"], p["content"])
+            skill = p["target_skill"]
+            pid = p["proposal_id"]
+            self._learnings.setdefault(skill, []).append((pid, p["content"]))
+            # scope 元数据：旧事件无 scope → 默认 skill_global（向后兼容）
+            scope = normalize_scope(p.get("scope", LearningScope.SKILL_GLOBAL.value)) \
+                or LearningScope.SKILL_GLOBAL.value
+            self._scoped.setdefault(skill, {})[pid] = ScopedLearning(
+                proposal_id=pid, content=p["content"], scope=scope,
+                scope_value=str(p.get("scope_value", "")),
+                content_hash=str(p.get("content_hash", "")),
             )
         # 2) 应用 retracted 事件（按 proposal_id 精确移除，无错位风险）
         for event in self._event_log.query("prompt_learning_retracted"):
@@ -71,23 +93,62 @@ class SkillStateTracker:
                 self._learnings[skill] = [
                     (qid, c) for qid, c in self._learnings[skill] if qid != pid
                 ]
+            self._scoped.get(skill, {}).pop(pid, None)
+        # 3) v5.7 E2：归档 / 复活（append-only 用新事件覆盖状态）
+        for event in self._event_log.query("learnings_archived"):
+            p = event.payload
+            skill, pid = p["target_skill"], p["proposal_id"]
+            self._archived.setdefault(skill, {})[pid] = p.get("reason", "archived")
+        for event in self._event_log.query("learnings_revived"):
+            p = event.payload
+            self._archived.get(p["target_skill"], {}).pop(p["proposal_id"], None)
+        # 4) v5.7 E2：清算队列（detected 入队，cleared 出队）
+        for event in self._event_log.query("learning_conflict_detected"):
+            p = event.payload
+            self._in_clearance.setdefault(p["target_skill"], set()).add(
+                p["new_proposal_id"])
+        for event in self._event_log.query("learning_conflict_cleared"):
+            p = event.payload
+            self._in_clearance.get(p["target_skill"], set()).discard(
+                p["new_proposal_id"])
 
     # ---- 原始 Learnings（不过滤降权）-------------------------------------
     def get_all_learnings(self, skill_name: str) -> List[Tuple[str, str]]:
-        """返回该 Skill 的全部 Learnings（不过滤降权）。"""
-        return list(self._learnings.get(skill_name, []))
+        """返回该 Skill 当前状态的全部 Learnings（不过滤边际降权）。
 
-    # ---- 有效 Learnings（按边际贡献降权，新刀3）--------------------------
-    def get_active_learnings(self, skill_name: str) -> List[Tuple[str, str]]:
-        """返回 (proposal_id, content) 列表，但按边际贡献过滤。
-
-        - 对每条 Learnings，查它的全量 verification_result 事件
-        - 若最近连续 K 次（默认 K=2）均 significant=False，降权（不注入）
-        - 降权不删除，保留在事件流里供审计
+        v5.7 E2：归档项（learnings_archived 未 revived）已移出当前状态，
+        故不在此返回；撤回项同样在 rebuild 阶段移除。这与 get_active_learnings
+        的区别仅在于"是否按显著性与 scope 过滤"——归档/撤回对两者都生效。
         """
+        archived = self._archived.get(skill_name, {})
+        return [
+            (pid, c) for pid, c in self._learnings.get(skill_name, [])
+            if pid not in archived
+        ]
+
+    # ---- 有效 Learnings（按边际贡献降权 + v5.7 治理）--------------------
+    def get_active_learnings(
+        self, skill_name: str, *, family: str = "", regime: str = "",
+        apply_scope: bool = False,
+    ) -> List[Tuple[str, str]]:
+        """返回 (proposal_id, content) 列表，按以下顺序过滤：
+
+        1. 归档项（learnings_archived 且未 revived）不注入；
+        2. 清算队列中的互斥经验不注入（未人工放行）；
+        3. 边际贡献降权：最近连续 K 次 significant=False 不注入；
+        4. v5.7 E2 scope：apply_scope=True 时按 family/regime 过滤并加显式标注。
+
+        apply_scope 默认 False —— 兼容既有调用方（orchestrator L7/r2 只传
+        skill_name）。需要启用作用域治理的入口显式传 True。
+        """
+        archived = self._archived.get(skill_name, {})
+        clearance = self._in_clearance.get(skill_name, set())
+        ctx = ScopeContext(family=family, regime=regime)
         result: List[Tuple[str, str]] = []
         k = VERIFICATION_PARAMS.retract_after_consecutive_nonsignificant
         for pid, content in self._learnings.get(skill_name, []):
+            if pid in archived or pid in clearance:
+                continue
             verifications = _query_with_filter(
                 self._event_log, "prompt_learning_verification_result",
                 {"proposal_id": pid})
@@ -95,8 +156,88 @@ class SkillStateTracker:
                 recent = verifications[-k:]
                 if not any(v.payload["significant"] for v in recent):
                     continue  # 连续 K 次不显著，降权（不注入）
+            if apply_scope:
+                meta = self._scoped.get(skill_name, {}).get(pid)
+                if meta is not None:
+                    text = injectable_text(meta, ctx)
+                    if text is None:
+                        continue
+                    content = text  # regime_scoped 带"仅在 X 验证通过"标注
             result.append((pid, content))
         return result
+
+    # ---- v5.7 E2：容量/老化治理 ------------------------------------------
+    def enforce_capacity(
+        self, skill_name: str, *, max_items: int, decay_window: int = 0,
+        current_round: int = 0,
+        last_hit_round: Optional[Dict[str, int]] = None,
+    ) -> List[dict]:
+        """对当前 Learnings 执行容量/老化淘汰，写 learnings_archived 事件。
+
+        返回被淘汰项的 payload 列表（含 proposal_id/content_hash/reason）。
+        淘汰不删除原始事件，写 learnings_archived 覆盖状态，可 revive 复活。
+        """
+        entries = [
+            self._scoped.get(skill_name, {}).get(pid, ScopedLearning(
+                proposal_id=pid, content=c))
+            for pid, c in self._learnings.get(skill_name, [])
+        ]
+        # 已归档项不再重复淘汰
+        archived_ids = self._archived.get(skill_name, {})
+        entries = [e for e in entries if e.proposal_id not in archived_ids]
+        decisions = select_for_archive(
+            entries, max_items=max_items, decay_window=decay_window,
+            current_round=current_round, last_hit_round=last_hit_round)
+        written: List[dict] = []
+        for d in decisions:
+            payload = d.to_dict()
+            payload["target_skill"] = skill_name
+            payload["archived_at"] = datetime.now(timezone.utc).isoformat()
+            self._event_log.append("learnings_archived", payload)
+            written.append(payload)
+        if written:
+            self.rebuild()
+        return written
+
+    def revive(self, skill_name: str, proposal_id: str,
+               *, reason: str = "manual_revive") -> bool:
+        """复活归档项；命中返回 True 并写 learnings_revived 事件。"""
+        if proposal_id not in self._archived.get(skill_name, {}):
+            return False
+        self._event_log.append("learnings_revived", {
+            "target_skill": skill_name, "proposal_id": proposal_id,
+            "reason": reason,
+        })
+        self.rebuild()
+        return True
+
+    def get_archived(self, skill_name: str) -> Dict[str, str]:
+        """返回该 Skill 的归档项 {pid: reason}（供复活/审计）。"""
+        return dict(self._archived.get(skill_name, {}))
+
+    def get_scoped_learnings(self, skill_name: str) -> List[ScopedLearning]:
+        """返回带作用域元数据的 Learnings（供 PromptGate 冲突检测）。"""
+        archived = self._archived.get(skill_name, {})
+        return [
+            meta for pid, meta in self._scoped.get(skill_name, {}).items()
+            if pid not in archived
+        ]
+
+    def in_clearance(self, skill_name: str, proposal_id: str) -> bool:
+        """该 proposal 是否仍在冲突清算队列（未人工放行）。
+
+        直接查事件流而非依赖 rebuild 快照——append-only 队列需要实时性，
+        否则 apply() 刚写入 detected 事件后，未 rebuild 的投影会漏判。
+        """
+        detected = _query_with_filter(
+            self._event_log, "learning_conflict_detected",
+            {"new_proposal_id": proposal_id, "target_skill": skill_name})
+        if not detected:
+            return False
+        cleared = _query_with_filter(
+            self._event_log, "learning_conflict_cleared",
+            {"new_proposal_id": proposal_id})
+        return not cleared
 
     # ---- 注入后的 Skill 实例 ---------------------------------------------
     def get_current_skill(self, skill_name: str,

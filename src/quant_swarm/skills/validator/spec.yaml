@@ -1,0 +1,18 @@
+skill_id: validator
+version: 3
+contract_hash: bab5dd77914b7c32f726dfa42eeae1d43567a87548cf096f51fd6a4fe6425690
+# invariant 裁判：永久不可进化。不声明 eval_anchor 作为进化准入（E3 会断言）。
+learnings:
+  max_items: 0
+  decay_window: 0
+  scope_default: skill_global
+tools_allowlist:
+  - fact_check
+  - causal_isolation_check
+io_schema:
+  input: NarrativeProposal
+  output: ValidationReport
+eval_anchor: null
+budget:
+  max_tokens: 6000
+  max_retries: 1

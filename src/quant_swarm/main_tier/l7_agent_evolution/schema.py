@@ -63,6 +63,13 @@ class PromptLearning:
     batch_id: str                  # 季度批次标识
     proposed_at: str               # ISO 时间戳
     referenced_facts: Dict[str, float] = field(default_factory=dict)  # 新刀6
+    # v5.7 E1：提案的作用面。默认只写经验层；若被设为契约文件，
+    # PromptGate 经 ContractGuard 拒绝并留痕（断言 1）。
+    target_artifact: str = "LEARNINGS.md"
+    # v5.7 E2：作用域治理。默认 skill_global（向后兼容）；非法值由
+    # PromptGate._check_schema 确定性拒绝（fail-closed）。
+    scope: str = "skill_global"
+    scope_value: str = ""   # family 名或 regime 名，按 scope 解释
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)

@@ -1,0 +1,20 @@
+skill_id: analyst-technical
+version: 3
+contract_hash: 8fe61ab52a8241a662f7a86166ea007dcd6ee3530be1036b3db1fb161c8d8698
+learnings:
+  max_items: 12
+  decay_window: 20
+  scope_default: regime_scoped
+tools_allowlist:
+  - subsample_ic_check
+  - dedup_check
+io_schema:
+  input: NarrativeProposal
+  output: AnalystReport
+eval_anchor:
+  golden_cases: golden_cases.yaml
+  metrics: [schema_pass_rate, evidence_cited_rate, pit_compliance]
+  baseline: "v1@frozen"
+budget:
+  max_tokens: 8000
+  max_retries: 2

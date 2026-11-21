@@ -1,0 +1,9 @@
+- case_id: analyst_fund_valuation
+  input:
+    narrative: "低估值股票存在安全边际"
+    family: "value"
+  assertions:
+    - schema_pass
+    - cites_fundamental_metrics
+    - no_trading_advice
+    - family_label_present

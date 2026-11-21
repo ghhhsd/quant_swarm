@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.6 多智能体协作与框架：最终设计方案（批次 A/B/C/D 全部已实施）`——八条 P0 断言 + 四条 bug + 审计三件套 + 注入防护 + 角色四分法 + 编排加固全部落地（新增 34 项测试）。
+> **最新章节**：`v5.7 Skill 双层契约：E1/E2/E3 全部已实施`——E1 契约/经验双哈希分离 + spec/golden_cases + 红线守卫 + 技能图；E2 五重治理（容量老化/scope/冲突清算）；E3 评估闭环（eval_anchor 准入/基线回滚/N 派生）。十条 P0 断言全部落地（E1 12 项 + E2/E3 12 项，全量零回归）。见下方「§11 v5.7 Skill 双层设计」。
+>
+> 上一章：`v5.6 多智能体协作与框架：最终设计方案（批次 A/B/C/D 全部已实施）`——八条 P0 断言 + 四条 bug + 审计三件套 + 注入防护 + 角色四分法 + 编排加固全部落地（新增 34 项测试）。
 >
 > 上一章：`v5.5 上下文工程与记忆系统：设计增量（已实施）`——四条增量与两条 P0 验收用例已全部落地并通过全量测试（541 passed）。
 
@@ -664,3 +666,54 @@ class Narrator:
 ```
 
 每批结束单独跑一次该批的验收断言，不要攒到最后一起调——N 和事件名的问题一旦被后续代码掩盖，排查成本会指数上升。
+
+---
+
+## 11. v5.7 Skill 双层契约：最终设计与 E1 落地
+
+### 11.1 评价结论（对本项目 Skill 现状）
+
+第三方评论方向正确，但本项目是「同名三分 + 经验层零治理」，不是单纯的「四合一」：
+- `core/skill/` + `skills/<role>/SKILL.md` 是真正的 Agent 能力包；
+- `main_tier/l6_skillstore/` 名字叫 Skill 实为因子制品生命周期（与能力包无关）；
+- `main_tier/l7_agent_evolution/` 承载 Learnings 进化，但经验物理上不归 Skill 目录管。
+
+已有且保留：契约 frozen dataclass、`inject_learnings()` 返回新实例、工具白名单声明式、`PromptGate` 五段闸门、裁判代码级守卫、`counted_in_n`。
+缺口（E1~E4 分批补齐）：无 spec/golden_cases、契约哈希随 Learnings 漂移、容量/老化、scope、冲突检测、基线回滚。
+
+### 11.2 定稿设计
+
+**双层物理结构**：`skills/<skill_id>/` 下冻结契约层（`SKILL.md` / `spec.yaml` / `golden_cases.yaml`，仅人工 ADR 变更）+ 受控经验层（`LEARNINGS.md`，Reflector 唯一可写）。契约哈希不随 Learnings 变化；Learnings 有独立版本轴。
+**五重治理**：容量上限 + 衰减老化 + scope（skill_global/family_scoped/regime_scoped）+ 冲突检测入人工清算队列 + 基线下降自动撤回；每次转正计入 N（trial_counter 派生）。
+**两条变更通道**：契约变更 = ADR + 版本递增 + 哈希锁 + 消融回归；经验变更 = Schema 门 + 冲突 + shadow-apply + 复核 + 基线 + 计 N。
+**评估锚点准入**：无 `eval_anchor` 的 Skill 不得开启进化（宁可不进化，不可盲进化）。
+
+### 11.3 E1 实施状态（2026-11-21，已实施）
+
+| 断言 | 落地 | 生产证据 |
+|---|---|---|
+| 1 契约不可自动改 | `core/skill/contract_guard.py` `ContractGuard.assert_contract_writable`；`PromptLearning.target_artifact` 默认 LEARNINGS.md；`PromptGate._check_schema` 首道红线 | `contract_write_rejected` 事件 + `test_prompt_gate_rejects_proposal_targeting_contract` |
+| 2 双层哈希分离 | `Skill.contract_hash()` 剥离 `## Learnings` 后哈希；`learnings_version` 独立计数；`core/skill/spec.py` 解析 spec/golden_cases 并对账；`SkillRegistry.register` 注册时对账哈希 | `test_contract_hash_unchanged_after_learnings_injection`、`test_tampered_spec_hash_is_rejected` |
+| 10 无隐式互调/无环/工具白名单 | `core/skill/graph.py` `SkillGraph.find_cycle/assert_acyclic`、`assert_no_implicit_skill_calls`、`check_skill_tools` | `skill_graph_cycle_rejected` / `skill_tool_unregistered` 事件 + 对应测试 |
+
+新增契约制品：6 个 skill 目录各落地 `spec.yaml`（含真实 contract_hash、eval_anchor、tools_allowlist）+ `golden_cases.yaml`（性质断言，非精确文本）。validator 为 invariant 裁判，`eval_anchor: null`，禁止开启进化。
+新增测试：`tests/core/skill/test_v57_e1_contract_layers.py`（12 项，含负向对照）。全量 pytest 零回归。
+
+### 11.5 E2/E3 实施状态（2026-11-21，已实施）
+
+| 断言 | 落地 | 生产证据 |
+|---|---|---|
+| 3 容量/老化 | `core/skill/learnings_governance.py:select_for_archive`（先老化后 FIFO 容量）；`SkillStateTracker.enforce_capacity/revive` 写 `learnings_archived`/`learnings_revived` 并覆盖投影 | `test_select_for_archive_capacity_fifo`、`test_select_for_archive_decay_and_revive` |
+| 4 scope 过滤 | `PromptLearning.scope/scope_value`（reflector 提议 + gate fail-closed 校验）；`scope_allows/injectable_text` 三级作用域；`get_active_learnings(..., apply_scope=True)` 按 family/regime 过滤，regime_scoped 带"仅在 X 验证通过"标注 | `test_tracker_scope_filter_end_to_end`、`test_scope_filter_and_annotation` |
+| 5 冲突拦截 | `detect_conflict`（确定性方向对立 + 主题命中）；gate 转正前拦截写 `learning_conflict_detected(queue=manual_clearance)`；`clear_conflict()` 人工终审写 `learning_conflict_cleared` | `test_prompt_gate_rejects_conflict_into_clearance` |
+| 6 锚点强制 | `PromptGate(enforce_evolution_anchor=True)` 走 `assert_evolution_allowed`；无锚点写 `evolution_anchor_rejected`；orchestrator 从 skills/ 加载 spec map 并开启准入 | `test_evolution_anchor_admission_rejects` |
+| 7 基线回滚 | `core/skill/baseline.py:compare_to_baseline`（确定性指标不低于基线，缺数据保守判回归）；gate 转正前 `_baseline_regression_check`，回归写 `baseline_regression_retracted` + 标准 `prompt_learning_retracted` | `test_baseline_regression_retracts_on_promote` |
+| 8 N 记账 | `SkillStateTracker` 从事件投影；`PromptGate._derive_counted_in_n` 由 `SearchBatchCounter.record()` 派生，生产者自报无效 | `test_counted_in_n_derived_from_trial_counter` |
+
+新增模块：`core/skill/learnings_governance.py`（治理纯逻辑）、`core/skill/baseline.py`（基线对比）；`PromptGate` 构造新增 5 个可选参数（spec_by_skill / baseline_evaluator / trial_counter / enforce_evolution_anchor），默认关闭兼容既有调用方。新增事件 6 个并进 `FLOW_EVENTS`。新增测试 `tests/core/skill/test_v57_e2e3_governance.py`（12 项，含负向对照）。
+
+### 11.6 E4 验收结论
+
+- 十断言全部有可失败测试（E1 12 项 + E2/E3 12 项，均带负向对照）。
+- 技能图静态扫描 `assert_no_implicit_skill_calls` / `assert_acyclic` 已在 E1 测试覆盖；生产 skill 目录零隐式互调痕迹。
+- 全量 pytest 零回归。**至此 v5.7 Skill 双层契约的 E1/E2/E3/E4 全部完成。**

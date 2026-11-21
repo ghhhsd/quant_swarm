@@ -21,6 +21,14 @@ import uuid
 # 标准 name 规则：小写字母/数字/连字符，不能以连字符开头/结尾，不能有连续连字符
 _NAME_PATTERN = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
+# v5.7 E1：Learnings 段的正文标记。契约哈希必须排除该段之后的全部内容，
+# 否则 Learnings 一变，契约哈希跟着变——进化就等于改契约，违反红线。
+_LEARNINGS_MARKER = "## Learnings"
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
 
 @dataclass(frozen=True)
 class SkillMetadata:
@@ -125,16 +133,44 @@ class Skill:
     # 【v5.3 新增】shadow 标记。默认 None 表示非影子；shadow 时存 shadow_id。
     # 出处：L7 v3 设计 §7.4 新刀5（canary / shadow-apply）
     shadow_id: Optional[str] = field(default=None, compare=False)
+    # v5.7 E1：Learnings 独立版本。默认 0 表示尚未注入任何经验。
+    # 每次 inject_learnings 生成一个新版本，与契约版本（metadata.version）分轴计数。
+    learnings_version: int = field(default=0, compare=False)
+
+    @staticmethod
+    def _strip_learnings(body: str) -> str:
+        """剥离 ## Learnings 及其后内容，得到纯契约正文。
+
+        Learnings 段由 inject_learnings 追加在正文末尾，位于该标记之后的部分
+        全部属于经验层。契约哈希只覆盖标记之前的内容。
+        """
+        idx = body.find(_LEARNINGS_MARKER)
+        return body[:idx] if idx >= 0 else body
+
+    def contract_body(self) -> str:
+        """纯契约正文（不含 Learnings 段）。"""
+        return self._strip_learnings(self.body)
+
+    def contract_hash(self) -> str:
+        """契约哈希（v5.7 E1 断言 2）。
+
+        覆盖 metadata + 纯契约正文。**不随 Learnings 变化**——因为 Learnings
+        被注入在 ## Learnings 之后，这里先剥离。历史 full_content_hash() 保留
+        原语义（含 Learnings），供审计完整 prompt 使用，两者不可混用。
+        """
+        payload = {
+            "metadata_hash": self.metadata.content_hash(),
+            "body": self.contract_body(),
+        }
+        return _sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False))
 
     def full_content_hash(self) -> str:
-        """完整内容哈希（元数据 + 正文）。"""
+        """完整内容哈希（元数据 + 正文，含注入的 Learnings）。"""
         payload = {
             "metadata_hash": self.metadata.content_hash(),
             "body": self.body,
         }
-        return hashlib.sha256(
-            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
+        return _sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False))
 
     def inject_learnings(self, learnings: str, mode: str = "active") -> "Skill":
         """注入 learnings（不修改原 Skill，返回新实例）。
@@ -161,6 +197,7 @@ class Skill:
             raw=self.raw,
             skill_dir=self.skill_dir,
             shadow_id=shadow_id,   # ← 原版缺这一行
+            learnings_version=self.learnings_version + 1,
         )
 
     def is_shadow(self) -> bool:
@@ -180,6 +217,8 @@ class Skill:
             "body": self.body,
             "skill_dir": self.skill_dir,
             "metadata_hash": self.metadata.content_hash(),
+            "contract_hash": self.contract_hash(),
             "full_content_hash": self.full_content_hash(),
             "shadow_id": self.shadow_id,
+            "learnings_version": self.learnings_version,
         }

@@ -1,0 +1,8 @@
+- case_id: bull_supports_momentum
+  input:
+    narrative: "动量效应在中期 horizon 稳健"
+  assertions:
+    - schema_pass
+    - stance_strength_in_range
+    - rebuttal_target_present
+    - no_referee_override

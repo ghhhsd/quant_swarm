@@ -383,13 +383,35 @@ class Orchestrator:
                 from main_tier.l7_agent_evolution import (
                     PromptGate, SerializationManager, MdeProvider)
                 from ablation.efficacy_budget import EfficacyBudgetRegistry
+                from core.skill import load_spec
+                # v5.7 E3：从 skill 目录加载契约 spec，开启评估锚点准入。
+                # 加载失败（历史 Skill 无 spec.yaml）不阻断，spec_by_skill 为空
+                # 时准入跳过——保持向后兼容。
+                spec_map = {}
+                try:
+                    from pathlib import Path
+                    skills_root = Path(__file__).resolve().parents[1] / "skills"
+                    if skills_root.exists():
+                        for d in skills_root.iterdir():
+                            if d.is_dir() and (d / "spec.yaml").exists():
+                                try:
+                                    sp = load_spec(str(d))
+                                    spec_map[sp.skill_id] = sp
+                                except Exception:
+                                    continue
+                except Exception:
+                    pass
                 self.prompt_gate = PromptGate(
                     self.event_log,
                     self.skill_registry,
                     self.skill_state_tracker,
                     SerializationManager(self.event_log),
                     MdeProvider(EfficacyBudgetRegistry(event_log=self.event_log)),
+                    spec_by_skill=spec_map,
+                    enforce_evolution_anchor=bool(spec_map),
                 )
+                # v5.7 E3：把 spec map 暴露给 L7 其他环节（基线 evaluator 注入点）
+                ctx["skill_spec_map"] = spec_map
             except Exception as e:
                 self.event_log.append("l7_prompt_gate_build_failed", {
                     "error": str(e),
