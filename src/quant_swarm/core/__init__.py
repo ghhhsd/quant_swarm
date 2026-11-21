@@ -6,6 +6,10 @@ core 包入口。
 from core.config import (
     INVARIANT_CORE, FrozenThresholds, KernelConfig,
     GLOBAL_THRESHOLDS, GLOBAL_KERNEL,
+    FamilyDefinition, FamilyRegistry, GLOBAL_FAMILY_REGISTRY,
+    FrozenProjectCriteria, ProjectCriteria, GLOBAL_PROJECT_CRITERIA,
+    compute_invariant_agent_prompts_hash, INVARIANT_AGENT_PROMPTS_HASH,
+    assert_invariant_agent_prompts_unchanged,
     ConfigVersion, ConfigVersionManager,
 )
 from core.event_log import Event, EventLog, GLOBAL_EVENT_LOG
@@ -23,6 +27,10 @@ __all__ = [
     # config
     "INVARIANT_CORE", "FrozenThresholds", "KernelConfig",
     "GLOBAL_THRESHOLDS", "GLOBAL_KERNEL",
+    "FamilyDefinition", "FamilyRegistry", "GLOBAL_FAMILY_REGISTRY",
+    "FrozenProjectCriteria", "ProjectCriteria", "GLOBAL_PROJECT_CRITERIA",
+    "compute_invariant_agent_prompts_hash", "INVARIANT_AGENT_PROMPTS_HASH",
+    "assert_invariant_agent_prompts_unchanged",
     "ConfigVersion", "ConfigVersionManager",
     # event_log
     "Event", "EventLog", "GLOBAL_EVENT_LOG",

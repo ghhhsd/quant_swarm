@@ -9,6 +9,7 @@ C7 ML 非线性合成候选层门面（v3.6）。
 """
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
+import numpy as np
 
 from main_tier.l3_evolution import (
     MLSynthesizer, MLSynthesisResult, Factor, EvolutionTree,

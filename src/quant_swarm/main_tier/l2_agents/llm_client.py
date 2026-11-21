@@ -143,6 +143,19 @@ class StubLLMClient(LLMClient):
         )
 
 
+def as_audited_client(llm, event_log=None):
+    """把旧 LLMClient（如 StubLLMClient）适配为 AuditedLLMClient。
+
+    - 传入的已是 AuditedLLMClient → 原样返回（生产路径）。
+    - 传入旧 LLMClient → 作为 stub_backend 包装，走完整审计链路
+      （指纹/快照/事件/限流全生效），兼容旧测试与本地桩运行。
+    """
+    from core.llm import AuditedLLMClient, create_llm_client
+    if isinstance(llm, AuditedLLMClient):
+        return llm
+    return create_llm_client(event_log=event_log, stub_backend=llm)
+
+
 class OpenAIClient(LLMClient):
     """
     真实 OpenAI 客户端桩（接入时实现）。

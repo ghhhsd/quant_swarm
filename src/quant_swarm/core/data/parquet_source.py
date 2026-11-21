@@ -18,7 +18,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.dtype_contract import DTypeValidator
 from core.data.version import DataVersion
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.storage.two_phase_commit import TwoPhaseCommitter
+from core.storage.atomic_replace import TwoPhaseCommitter
 from core.storage.manifest_v2 import (
     ManifestBuilderV2, DataManifestV2, compute_version_hash_v2,
 )

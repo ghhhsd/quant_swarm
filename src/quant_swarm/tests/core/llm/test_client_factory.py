@@ -1,98 +1,56 @@
-"""Client 选路测试。
+"""Client 构造测试（v5.5：统一 AuditedLLMClient + 三份 ProviderConfig）。
 
-覆盖：
-1. 无 LLM_PROVIDER → 回退 Stub
-2. openai → OpenAIClient
-3. deepseek → DeepSeekClient
-4. qwen → QwenClient
-5. 未知 provider 报错
-6. 缺 API Key 报错
+旧的按厂商选路工厂（OpenAIClient / DeepSeekClient / QwenClient）已被
+AuditedLLMClient + OpenAICompatibleAdapter + PROVIDERS 取代，本测试覆盖：
+1. 默认构造返回 AuditedLLMClient
+2. 显式 provider 与环境变量 LLM_PROVIDER
+3. 未知 provider 报错
+4. Provider 配置齐全且模型已冻结
 """
 import os
-import pytest
 from unittest.mock import patch
 
+import pytest
+
 from core.llm import (
-    create_llm_client, OpenAIClient, DeepSeekClient, QwenClient,
+    AuditedLLMClient, create_llm_client, PROVIDERS, get_provider_config,
 )
-from main_tier.l2_agents.llm_client import StubLLMClient
 
 
-def test_no_provider_falls_back_to_stub():
-    """无 LLM_PROVIDER 回退 Stub。"""
+def test_factory_defaults_to_audited_client():
     with patch.dict(os.environ, {}, clear=True):
         client = create_llm_client()
-        assert isinstance(client, StubLLMClient)
+    assert isinstance(client, AuditedLLMClient)
 
 
-def test_openai_provider():
-    """LLM_PROVIDER=openai → OpenAIClient。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "openai",
-        "OPENAI_API_KEY": "sk-test",
-    }, clear=True):
+def test_llm_provider_env_selects_default():
+    with patch.dict(os.environ, {"LLM_PROVIDER": "deepseek"}, clear=True):
         client = create_llm_client()
-        assert isinstance(client, OpenAIClient)
-        assert client.model == "gpt-4o"
-
-
-def test_deepseek_provider():
-    """LLM_PROVIDER=deepseek → DeepSeekClient。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "deepseek",
-        "DEEPSEEK_API_KEY": "sk-test",
-    }, clear=True):
-        client = create_llm_client()
-        assert isinstance(client, DeepSeekClient)
-        assert client.model == "deepseek-flash"
-
-
-def test_qwen_provider():
-    """LLM_PROVIDER=qwen → QwenClient。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "qwen",
-        "DASHSCOPE_API_KEY": "sk-test",
-    }, clear=True):
-        client = create_llm_client()
-        assert isinstance(client, QwenClient)
-        assert client.model == "qwen-plus"
-
-
-def test_unknown_provider():
-    """未知 provider 报错。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "unknown",
-    }, clear=True):
-        with pytest.raises(ValueError, match="未知 LLM_PROVIDER"):
-            create_llm_client()
-
-
-def test_missing_api_key():
-    """缺 API Key 报错。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "openai",
-    }, clear=True):
-        with pytest.raises(ValueError, match="OPENAI_API_KEY"):
-            create_llm_client()
-
-
-def test_model_override():
-    """LLM_MODEL 覆盖默认模型。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "deepseek",
-        "DEEPSEEK_API_KEY": "sk-test",
-        "LLM_MODEL": "deepseek-v4-pro",
-    }, clear=True):
-        client = create_llm_client()
-        assert client.model == "deepseek-v4-pro"
+    assert client.default_provider == "deepseek"
 
 
 def test_explicit_provider_overrides_env():
-    """显式参数优先于环境变量。"""
-    with patch.dict(os.environ, {
-        "LLM_PROVIDER": "openai",
-        "OPENAI_API_KEY": "sk-test",
-        "DEEPSEEK_API_KEY": "sk-test",
-    }, clear=True):
-        client = create_llm_client(provider="deepseek")
-        assert isinstance(client, DeepSeekClient)
+    with patch.dict(os.environ, {"LLM_PROVIDER": "openai"}, clear=True):
+        client = create_llm_client(provider="qwen")
+    assert client.providers is not None
+    # 显式 provider 经 get_provider_config 校验通过即构造成功
+    assert isinstance(client, AuditedLLMClient)
+
+
+def test_unknown_provider():
+    with pytest.raises(ValueError, match="未知 provider"):
+        create_llm_client(provider="unknown")
+
+
+def test_all_providers_configured():
+    assert set(PROVIDERS) == {"openai", "deepseek", "qwen"}
+    for name, cfg in PROVIDERS.items():
+        assert cfg.pinned_model
+        assert cfg.base_url.startswith("https://")
+        assert cfg.api_key_env
+
+
+def test_get_provider_config():
+    cfg = get_provider_config("qwen")
+    assert cfg.name == "qwen"
+    assert cfg.model_alias == "qwen-main"

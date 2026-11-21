@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from typing import Optional, List
 
 from main_tier.l1_favor.narrative import Narrative
-from main_tier.l2_agents.llm_client import LLMClient, LLMCallRecord
-from main_tier.l2_agents.base_agent import BaseAgent
+from main_tier.l2_agents.llm_client import LLMCallRecord
 from main_tier.l0_governance import GovernanceLayer
+from core.llm import AuditedLLMClient
+from main_tier.l2_agents.base_agent import BaseAgent
 
 
 # 校验器输出 schema
@@ -54,7 +55,7 @@ class HeterogeneousValidator(BaseAgent):
     异构校验器 Agent。
 
     与 CodegenAgent 的异构性通过以下方式保证：
-    1. 注入不同的 LLMClient 实例（构造时由 network 或外部注入）。
+    1. 注入不同的 AuditedLLMClient 实例（构造时由 network 或外部注入）。
     2. temperature=0.1（显著低于 codegen 的 0.3）。
     3. role="validator"，与 codegen 的 role 不同。
 
@@ -65,11 +66,12 @@ class HeterogeneousValidator(BaseAgent):
     max_tokens = 768
     default_temperature = 0.1
 
-    def __init__(self, llm: LLMClient, governance: GovernanceLayer,
-                 codegen_llm: Optional[LLMClient] = None):
-        super().__init__(llm, governance)
+    def __init__(self, llm: AuditedLLMClient, governance: GovernanceLayer,
+                 codegen_llm: Optional[AuditedLLMClient] = None,
+                 model_hint: Optional[str] = None):
+        super().__init__(llm, governance, model_hint=model_hint)
         if codegen_llm is not None and llm is codegen_llm:
-            print("[WARN] validator 与 codegen 共用同一 LLMClient 实例，"
+            print("[WARN] validator 与 codegen 共用同一 AuditedLLMClient 实例，"
                   "存在同源自证风险（v3.1 修正③：弱独立性，必要不充分）")
 
     def run(self, narrative: Narrative, code: str) -> ValidatorVerdict:

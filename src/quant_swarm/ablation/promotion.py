@@ -15,7 +15,12 @@ from ablation.layer_state import (
 )
 from ablation.comparator import AblationResult
 from ablation.efficacy_budget import EfficacyBudget
-from core.config import PROJECT_SUCCESS_CRITERIA
+from core.config import GLOBAL_PROJECT_CRITERIA
+
+# v4.2 起 PROJECT_SUCCESS_CRITERIA 冻结为 FrozenProjectCriteria 对象，
+# 旧的 dict 式 PROJECT_SUCCESS_CRITERIA 已不存在。保留历史名以便兼容
+# 可能注入 dict 的测试。
+PROJECT_SUCCESS_CRITERIA = GLOBAL_PROJECT_CRITERIA
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
@@ -125,15 +130,17 @@ class PromotionProtocol:
 
         # ---- v3.3 新增：项目级成功判据检查 ----
         # 如果截止日期到了，必须晋升或归档，不能无限挂
-        if layer in PROJECT_SUCCESS_CRITERIA:
-            criteria = PROJECT_SUCCESS_CRITERIA[layer]
-            # 简化：用 cumulative_batches * 平均每批天数估算已过天数
-            # 真实场景应从 layer_state 里记录注册时间
-            # 这里只做"批次维度"的检查
-            if cumulative_batches >= criteria.get("deadline_batches",
-                                                  budget.required_batches()
-                                                  if budget else 999):
-                if observed_effect < criteria["threshold"]:
+        criteria = PROJECT_SUCCESS_CRITERIA.get(layer)
+        if criteria is not None:
+            # 兼容 dict 与 FrozenProjectCriteria.get() 返回的 ProjectCriteria
+            if isinstance(criteria, dict):
+                deadline = criteria.get("deadline_batches", 999)
+                threshold = criteria["threshold"]
+            else:
+                deadline = criteria.deadline_days  # 天近似批次（沿用既有简化）
+                threshold = criteria.threshold
+            if cumulative_batches >= deadline:
+                if observed_effect < threshold:
                     action = TransitionAction.DEMOTE
                     to_state = LayerStatus.CANDIDATE
                     reason = (

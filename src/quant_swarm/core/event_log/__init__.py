@@ -1,0 +1,16 @@
+"""Event Log 包入口（append-only + 哈希链）。
+
+v5.5 修正：本文件原为空，但 core/__init__.py 与 core/config.py 都从此处
+导入 Event / EventLog / GLOBAL_EVENT_LOG，导致整个包导入失败、测试无法收集。
+现补齐 re-export。
+"""
+from core.event_log.event import Event
+from core.event_log.event_log import EventLog, GLOBAL_EVENT_LOG
+from core.event_log.query import EventQuery
+from core.event_log.chain_verifier import ChainVerifier
+from core.event_log.concurrency import EventLogLock, FileLock
+
+__all__ = [
+    "Event", "EventLog", "GLOBAL_EVENT_LOG",
+    "EventQuery", "ChainVerifier", "EventLogLock", "FileLock",
+]

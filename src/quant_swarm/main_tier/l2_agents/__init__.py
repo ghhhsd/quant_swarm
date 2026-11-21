@@ -1,4 +1,5 @@
 """L2 多 Agent 协作网络。"""
+from core.llm import AuditedLLMClient, create_llm_client
 from main_tier.l2_agents.llm_client import (
     LLMClient, StubLLMClient, OpenAIClient, LLMCallRecord,
 )
@@ -9,6 +10,7 @@ from main_tier.l2_agents.codegen import CodegenAgent, CodegenReport
 from main_tier.l2_agents.network import MultiAgentNetwork, NetworkResult
 
 __all__ = [
+    "AuditedLLMClient", "create_llm_client",
     "LLMClient", "StubLLMClient", "OpenAIClient", "LLMCallRecord",
     "BaseAgent", "AgentFailure",
     "AnalystAgent", "AnalystReport",

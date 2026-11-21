@@ -21,7 +21,7 @@ from main_tier.l1_favor.narrative import Narrative
 from main_tier.l1_favor.narrative_gate import NarrativeGate, NarrativeGateResult
 from main_tier.l1_favor.factor_gate import FactorGate, FavorResult
 from main_tier.l0_governance import GovernanceLayer
-from main_tier.l2_agents.llm_client import LLMClient
+from core.llm import AuditedLLMClient
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
@@ -34,9 +34,9 @@ class FavorLayer:
     """
 
     def __init__(self,
-                 validator_llm: LLMClient,
+                 validator_llm: AuditedLLMClient,
                  governance: GovernanceLayer,
-                 codegen_llm: Optional[LLMClient] = None,
+                 codegen_llm: Optional[AuditedLLMClient] = None,
                  event_log: Optional[EventLog] = None):
         log = event_log or GLOBAL_EVENT_LOG
         self.narrative_gate = NarrativeGate(log)

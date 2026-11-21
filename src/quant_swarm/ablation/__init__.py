@@ -1,4 +1,7 @@
 """横切层：消融与可证伪基准。"""
+# v5.5：测试与部分脚本历史上从 ablation 导入 PortfolioConfig，
+# 其权威定义在 core.portfolio，此处 re-export 保持兼容。
+from core.portfolio import PortfolioConfig
 from ablation.efficacy_budget import (
     EfficacyBudget, CommittedBudget, EfficacyBudgetRegistry,
     BudgetViolation, EffectSize, MarketRegime, classify_effect_size,
@@ -24,6 +27,7 @@ from ablation.orchestrator import (
 )
 
 __all__ = [
+    "PortfolioConfig",
     # 功效预算
     "EfficacyBudget", "CommittedBudget", "EfficacyBudgetRegistry",
     "BudgetViolation", "EffectSize", "MarketRegime", "classify_effect_size",

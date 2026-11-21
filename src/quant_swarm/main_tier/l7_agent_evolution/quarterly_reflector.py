@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Any
 
-from core.llm.defensive_parser import DefensiveParser, ParseError
+from core.llm import AuditedLLMClient, Priority
 from main_tier.l2_agents.schema import REFLECTION_SCHEMA, validate_schema
 
 from .schema import PromptLearning, LearningAction
@@ -130,13 +130,23 @@ class QuarterlyReflector:
                        round_idx) -> tuple[List[PromptLearning], str]:
         prompt = self._build_reflection_prompt(
             facts, theme, autopsy, portrait, gap, audit)
-        raw_text = self._llm.complete(prompt)
-        # 【v5.3 P1-2】DefensiveParser 严格解析
+        # v5.5：统一走 AuditedLLMClient（指纹/快照/事件/限流全生效）。
+        # schema 交给内核用 DefensiveParser.parse_structured 做本地严格解析。
         try:
-            raw = DefensiveParser.parse_json_block(raw_text)
-        except ParseError as e:
-            return [], f"parse failed: {e}"
-        # 二次校验（REFLECTION_SCHEMA）
+            resp = self._llm.complete_sync(
+                messages=[{"role": "user", "content": prompt}],
+                schema=REFLECTION_SCHEMA,
+                trace_id=f"quarterly_reflection_q{round_idx}",
+                priority=Priority.EXPLORATION,
+            )
+        except Exception as e:
+            return [], f"llm failed: {e}"
+        if not resp.ok:
+            return [], f"llm failed: {resp.error}"
+        raw = resp.data
+        if not isinstance(raw, dict):
+            return [], "parse failed: 结构化输出缺失"
+        # 二次校验（REFLECTION_SCHEMA，兼容未接 schema 的桩后端）
         ok, reason = validate_schema(raw, REFLECTION_SCHEMA)
         if not ok:
             return [], f"schema failed: {reason}"

@@ -143,6 +143,15 @@ class TwoPhaseCommitter:
         )
 
 
+class AtomicFileCommitter(TwoPhaseCommitter):
+    """原子文件提交器（v5.2 对外名称）。
+
+    README 明确「不叫 2PC」：本类语义是 POSIX rename(2) 原子替换 +
+    提交标记，不是分布式两阶段提交。保留 TwoPhaseCommitter 作为历史
+    实现名，本类是其对外接口名，行为完全一致。
+    """
+
+
 class StagingContext:
     """Staging 上下文（with 语句使用）。"""
 

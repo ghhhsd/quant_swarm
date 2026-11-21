@@ -41,8 +41,10 @@ class AnalystAgent(BaseAgent):
     def run(self, narrative: Narrative) -> AnalystReport:
         prompt = self._build_prompt(narrative)
         record = self._call_llm(prompt, temperature=0.5)
-        obj = self._parse_json_output(record.output, ANALYST_REPORT_SCHEMA)
-        obj["analyst"] = self.specialty
+        obj = self._parse_json_output(
+            record.output, ANALYST_REPORT_SCHEMA,
+            inject={"analyst": self.specialty},
+        )
         return AnalystReport(
             analyst=self.specialty,
             view=obj["view"],

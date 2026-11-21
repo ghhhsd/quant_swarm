@@ -43,8 +43,9 @@ DEBATE_SUMMARY_SCHEMA = {
 
 CODEGEN_REPORT_SCHEMA = {
     "type": "object",
-    "required": ["hid", "expression", "family", "rationale", "ast_depth",
-                 "narrative_hash", "llm_call_hashes"],
+    # 仅 LLM 应返回的字段参与 required；hid / ast_depth / narrative_hash /
+    # llm_call_hashes 由代码在 AST 检查后注入（v5.5 修正字段注入顺序）。
+    "required": ["expression", "rationale"],
     "properties": {
         "hid": {"type": "string"},
         "expression": {"type": "string"},

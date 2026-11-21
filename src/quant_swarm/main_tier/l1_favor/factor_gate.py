@@ -27,7 +27,8 @@ from main_tier.l1_favor.validator import (
 )
 from main_tier.l1_favor.failure import FailureType, FailureTrace
 from main_tier.l0_governance import GovernanceLayer
-from main_tier.l2_agents.llm_client import LLMClient
+from core.llm import AuditedLLMClient, Priority
+from main_tier.l2_agents.llm_client import as_audited_client
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
@@ -74,17 +75,25 @@ class FactorGate:
     """因子门。"""
 
     def __init__(self,
-                 validator_llm: LLMClient,
+                 validator_llm: AuditedLLMClient,
                  governance: GovernanceLayer,
-                 causal_isolation_llm: Optional[LLMClient] = None,
-                 codegen_llm: Optional[LLMClient] = None,
+                 causal_isolation_llm: Optional[AuditedLLMClient] = None,
+                 codegen_llm: Optional[AuditedLLMClient] = None,
                  event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
+        # 兼容旧调用方传入 StubLLMClient：统一包装为审计客户端
+        validator_llm = as_audited_client(validator_llm, self.event_log)
+        codegen_llm = (as_audited_client(codegen_llm, self.event_log)
+                       if codegen_llm is not None else None)
+        causal_isolation_llm = (
+            as_audited_client(causal_isolation_llm, self.event_log)
+            if causal_isolation_llm is not None else validator_llm
+        )
         self.fact_checker = FactChecker()
         self.validator = HeterogeneousValidator(
             validator_llm, governance, codegen_llm=codegen_llm,
         )
-        self.causal_isolation_llm = causal_isolation_llm or validator_llm
+        self.causal_isolation_llm = causal_isolation_llm
 
     def validate(self,
                  narrative: Narrative,
@@ -203,10 +212,15 @@ class FactorGate:
             f"只输出机制描述，不要解释。"
         )
         try:
-            record = self.causal_isolation_llm.complete(
-                prompt, role="causal_isolation", temperature=0.9,
+            resp = self.causal_isolation_llm.complete_sync(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.9,
+                trace_id="causal_isolation",
+                priority=Priority.EXPLORATION,
             )
-            reverse_narrative = record.output.strip()
+            if not resp.ok:
+                raise RuntimeError(f"因果隔离 LLM 调用失败: {resp.error}")
+            reverse_narrative = resp.output.strip()
         except Exception as e:
             return CausalIsolationResult(
                 ok=True,

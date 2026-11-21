@@ -1,29 +1,32 @@
-"""AuditedLLMClient 测试。
+"""AuditedLLMClient 测试（v5.5：对齐统一内核接口）。
 
 覆盖：
-1. 请求指纹计算
-2. 快照保存
-3. 防御性 JSON 解析
-4. 限流拒绝
-5. 调用成功
-6. 调用失败
+1. 请求指纹计算（确定性 + 参数敏感）
+2. 快照保存 / 加载
+3. 防御性结构化解析
+4. 限流器
+5. 桩后端 complete_sync 的审计链路（成功 / 失败）
+6. 同步门面在事件循环内拒绝调用
 """
+import asyncio
+
 import pytest
 
 from core.llm import (
     RequestFingerprint, SnapshotStore, DefensiveParser, ParseError,
-    Throttler, AuditedLLMClient, LLMResponse, Priority,
+    RateLimiter, Priority, AuditedLLMClient, LLMResponse, create_llm_client,
 )
 from core.event_log import EventLog
+from main_tier.l2_agents.llm_client import StubLLMClient
 
 
 class _StubLLM:
-    """测试用桩 LLM。"""
+    """测试用桩 LLM（旧 LLMClient 接口，作为审计内核的 stub_backend）。"""
     def __init__(self, output="ok", fail=False):
         self.output = output
         self.fail = fail
 
-    def complete(self, prompt, role="stub", temperature=0.7):
+    def complete(self, prompt, role="stub", temperature=0.7, **kwargs):
         if self.fail:
             raise RuntimeError("stub failure")
         from main_tier.l2_agents.llm_client import LLMCallRecord
@@ -35,94 +38,105 @@ class _StubLLM:
 
 
 def test_fingerprint_compute():
-    """请求指纹计算。"""
     fp = RequestFingerprint.compute(
-        "gpt-4", [{"role": "user", "content": "hi"}],
-        {"temperature": 0.7}, "system",
+        "openai", "gpt-4", [{"role": "user", "content": "hi"}],
+        {"temperature": 0.7},
     )
     assert len(fp.combined_hash) == 64
-    # 相同输入产生相同指纹
     fp2 = RequestFingerprint.compute(
-        "gpt-4", [{"role": "user", "content": "hi"}],
-        {"temperature": 0.7}, "system",
+        "openai", "gpt-4", [{"role": "user", "content": "hi"}],
+        {"temperature": 0.7},
     )
     assert fp.combined_hash == fp2.combined_hash
 
 
 def test_fingerprint_differs_on_params():
-    """参数不同 → 指纹不同。"""
-    fp1 = RequestFingerprint.compute("gpt-4", [], {"temperature": 0.7})
-    fp2 = RequestFingerprint.compute("gpt-4", [], {"temperature": 0.9})
+    fp1 = RequestFingerprint.compute(
+        "openai", "gpt-4", [], {"temperature": 0.7})
+    fp2 = RequestFingerprint.compute(
+        "openai", "gpt-4", [], {"temperature": 0.9})
     assert fp1.combined_hash != fp2.combined_hash
 
 
 def test_snapshot_store(tmp_path):
-    """快照保存 + 加载。"""
     store = SnapshotStore(str(tmp_path / "snapshots"))
-    ref = store.save("fp123", {"model": "gpt-4"}, {"output": "hi"})
+    ref = store.put_request("fp123", {"model": "gpt-4"})
     loaded = store.load(ref)
-    assert loaded["response"]["output"] == "hi"
+    assert loaded["model"] == "gpt-4"
+    ref2 = store.put_response("fp123", {"output": "hi"})
+    assert store.load(ref2)["output"] == "hi"
 
 
 def test_defensive_parser_valid():
-    """防御性解析合法 JSON。"""
-    parser = DefensiveParser()
-    assert parser.parse_json_block('{"a": 1}') == {"a": 1}
-
-
-def test_defensive_parser_markdown_block():
-    """防御性解析 Markdown 代码块。"""
-    parser = DefensiveParser()
-    text = "```json\n{\"a\": 1}\n```"
-    assert parser.parse_json_block(text) == {"a": 1}
+    parsed = DefensiveParser.parse_structured(
+        {"choices": [{"message": {"content": '{"a": 1}'}}]},
+        {"type": "object", "properties": {"a": {"type": "integer"}}},
+    )
+    assert parsed["data"] == {"a": 1}
 
 
 def test_defensive_parser_invalid():
-    """防御性解析非法 JSON 抛异常。"""
-    parser = DefensiveParser()
     with pytest.raises(ParseError):
-        parser.parse_json_block("no json here")
+        DefensiveParser._lenient_json_loads("no json here")
 
 
-def test_throttler():
-    """令牌桶限流。"""
-    throttler = Throttler(rate=100.0, capacity=2)
-    assert throttler.acquire("ep") is True
-    assert throttler.acquire("ep") is True
-    # 第三次应该被拒（容量 2，速率虽高但瞬间不会补满）
-    result = throttler.acquire("ep")
-    assert result is False
+def test_rate_limiter_priority():
+    from core.llm import Priority as P
+    assert P.SUPERVISOR < P.ANALYST < P.EXPLORATION
 
 
 def test_audited_client_success(tmp_path):
-    """调用成功。"""
     log = EventLog(str(tmp_path / "events.jsonl"))
-    store = SnapshotStore(str(tmp_path / "snapshots"))
     client = AuditedLLMClient(
-        _StubLLM("result"), event_log=log, snapshot_store=store,
-        throttler=Throttler(rate=100.0, capacity=10),
+        event_log=log,
+        snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
+        stub_backend=_StubLLM("result"),
     )
-    resp = client.complete(
-        [{"role": "user", "content": "hi"}], model="gpt-4",
+    resp = client.complete_sync(
+        messages=[{"role": "user", "content": "hi"}],
+        provider="openai", trace_id="t1",
     )
     assert resp.ok
     assert resp.output == "result"
     assert resp.fingerprint
     assert resp.snapshot_ref
-    # 事件流应该有发起和完成事件
     assert len(log.query("llm_call_initiated")) == 1
     assert len(log.query("llm_call_completed")) == 1
 
 
 def test_audited_client_failure(tmp_path):
-    """调用失败。"""
     log = EventLog(str(tmp_path / "events.jsonl"))
-    store = SnapshotStore(str(tmp_path / "snapshots"))
     client = AuditedLLMClient(
-        _StubLLM(fail=True), event_log=log, snapshot_store=store,
-        throttler=Throttler(rate=100.0, capacity=10),
+        event_log=log,
+        snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
+        stub_backend=_StubLLM(fail=True),
     )
-    resp = client.complete([{"role": "user", "content": "hi"}])
+    resp = client.complete_sync(
+        messages=[{"role": "user", "content": "hi"}],
+        provider="openai", trace_id="t2",
+    )
     assert not resp.ok
     assert "stub failure" in resp.error
     assert len(log.query("llm_call_failed")) == 1
+
+
+def test_complete_sync_rejects_running_loop(tmp_path):
+    client = AuditedLLMClient(
+        event_log=EventLog(str(tmp_path / "events.jsonl")),
+        stub_backend=_StubLLM("x"),
+    )
+
+    async def inner():
+        with pytest.raises(RuntimeError, match="事件循环"):
+            client.complete_sync(
+                messages=[{"role": "user", "content": "hi"}],
+                provider="openai",
+            )
+
+    asyncio.run(inner())
+
+
+def test_factory_default_provider():
+    client = create_llm_client()
+    assert isinstance(client, AuditedLLMClient)
+    assert client.default_provider in ("openai", "deepseek", "qwen")

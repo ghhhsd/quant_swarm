@@ -23,6 +23,7 @@ htmlcov/
 .ruff_cache/
 
 # 运行期生成
+.snapshots/
 events.jsonl
 audit_events.jsonl
 approval_events.jsonl

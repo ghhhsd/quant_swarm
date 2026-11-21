@@ -18,7 +18,9 @@ import json
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.invariant.hash import compute_hash
+# compute_hash 改为函数内延迟导入：模块级导入会经 core.invariant.__init__
+# 触发 registry → core.config 的循环导入，导致 config 尚未定义 INVARIANT_CORE
+# 就被 registry 读取。
 
 
 # =============================================================================
@@ -100,6 +102,7 @@ class FrozenThresholds:
         return asdict(self)
 
     def content_hash(self) -> str:
+        from core.invariant.hash import compute_hash
         return compute_hash(self.to_dict())
 
 
@@ -142,6 +145,7 @@ class KernelConfig:
         return asdict(self)
 
     def content_hash(self) -> str:
+        from core.invariant.hash import compute_hash
         return compute_hash(self.to_dict())
 
     def with_overrides(self, **overrides) -> "KernelConfig":
@@ -279,6 +283,7 @@ class FrozenProjectCriteria:
         }
 
     def content_hash(self) -> str:
+        from core.invariant.hash import compute_hash
         return compute_hash(self.to_dict())
 
 
@@ -324,6 +329,7 @@ INVARIANT_AGENT_PROMPTS_HARDCODED = {
 
 def compute_invariant_agent_prompts_hash() -> str:
     """计算不变 Agent prompt 的哈希（v4.2）。"""
+    from core.invariant.hash import compute_hash
     return compute_hash(INVARIANT_AGENT_PROMPTS_HARDCODED)
 
 
@@ -332,6 +338,7 @@ INVARIANT_AGENT_PROMPTS_HASH = compute_invariant_agent_prompts_hash()
 
 def assert_invariant_agent_prompts_unchanged(candidate: dict) -> None:
     """校验候选产物未篡改不变 Agent prompt。"""
+    from core.invariant.hash import compute_hash
     candidate_hash = compute_hash(candidate)
     if candidate_hash != INVARIANT_AGENT_PROMPTS_HASH:
         raise ValueError(
@@ -359,6 +366,8 @@ AGENT_CAPABILITIES = {
     "debate_bull": {"llm_call", "shared_memory_read"},
     "debate_bear": {"llm_call", "shared_memory_read"},
     "codegen": {"llm_call", "shared_memory_read", "dsl_generate"},
+    "planner": {"llm_call", "shared_memory_read"},
+    "causal_isolation": {"llm_call"},
     "validator": {"llm_call", "fact_check"},
     "nightly_attributor": {"llm_call", "grade_write"},
     "quarterly_reflector": {"llm_call", "prompt_propose"},
@@ -388,3 +397,86 @@ GLOBAL_THRESHOLDS = FrozenThresholds()
 GLOBAL_KERNEL = KernelConfig()
 GLOBAL_FAMILY_REGISTRY = FamilyRegistry()
 GLOBAL_PROJECT_CRITERIA = DEFAULT_PROJECT_CRITERIA
+
+
+# =============================================================================
+# 9. 配置版本管理（v5.5 补齐：测试与 core.__init__ 引用的历史导出）
+# =============================================================================
+
+@dataclass(frozen=True)
+class ConfigVersion:
+    """一次配置版本记录。"""
+    config_type: str
+    version: str
+    content_hash: str
+    reason: str
+    timestamp: float = field(default_factory=time.time)
+
+
+class ConfigVersionManager:
+    """记录三类配置（invariant_core / thresholds / kernel）的版本历史。
+
+    每次注册写事件流，哈希用 core.invariant.hash.compute_hash 保证
+    与不变核心同一口径。verify_no_invariant_change 校验 invariant_core
+    的哈希从未偏离初始值。
+    """
+
+    def __init__(self, event_log=None):
+        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self._history: Dict[str, List[ConfigVersion]] = {}
+
+    @staticmethod
+    def _to_dict(config) -> dict:
+        if hasattr(config, "to_dict"):
+            return config.to_dict()
+        if isinstance(config, dict):
+            return config
+        return asdict(config) if hasattr(config, "__dataclass_fields__") else str(config)
+
+    def _register(self, config_type: str, config, reason: str) -> ConfigVersion:
+        from core.invariant.hash import compute_hash
+        d = self._to_dict(config)
+        version = ConfigVersion(
+            config_type=config_type,
+            version=f"v{len(self._history.get(config_type, [])) + 1}",
+            content_hash=compute_hash(d),
+            reason=reason,
+        )
+        self._history.setdefault(config_type, []).append(version)
+        self.event_log.append("config_version_registered", {
+            "config_type": config_type, "version": version.version,
+            "content_hash": version.content_hash, "reason": reason,
+        })
+        return version
+
+    def register_initial(self, invariant_core, thresholds, kernel) -> None:
+        self._register("invariant_core", invariant_core, "initial")
+        self._register("thresholds", thresholds, "initial")
+        self._register("kernel", kernel, "initial")
+
+    def register_update(self, config_type: str, config, reason: str) -> ConfigVersion:
+        from core.invariant.hash import compute_hash
+        d = self._to_dict(config)
+        version = ConfigVersion(
+            config_type=config_type,
+            version=f"v{len(self._history.get(config_type, [])) + 1}",
+            content_hash=compute_hash(d),
+            reason=reason,
+        )
+        self._history.setdefault(config_type, []).append(version)
+        self.event_log.append("config_version_updated", {
+            "config_type": config_type, "version": version.version,
+            "content_hash": version.content_hash, "reason": reason,
+        })
+        return version
+
+    def get_history(self, config_type: str) -> List[ConfigVersion]:
+        return list(self._history.get(config_type, []))
+
+    def verify_no_invariant_change(self) -> List[str]:
+        """返回不变核心发生变化的版本 reason 列表（空表示未变）。"""
+        history = self._history.get("invariant_core", [])
+        if not history:
+            return []
+        initial = history[0].content_hash
+        return [v.reason for v in history[1:] if v.content_hash != initial]

@@ -25,6 +25,13 @@ class InvariantRegistry:
     def __init__(self,
                  core: Optional[dict] = None,
                  event_log: Optional[EventLog] = None):
+        # 兼容调用方 InvariantRegistry(event_log) 的单参数用法：
+        # 若首个参数是 EventLog 实例，视为 event_log（而非 core dict，
+        # 后者 deepcopy 会因线程锁失败）。
+        from core.event_log import EventLog as _EventLog
+        if isinstance(core, _EventLog) and event_log is None:
+            event_log = core
+            core = None
         self._core = copy.deepcopy(core or INVARIANT_CORE)
         self._version = create_version(self._core)
         self._hash = self._version.content_hash

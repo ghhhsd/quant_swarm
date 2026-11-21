@@ -1,9 +1,10 @@
-"""Agent 基类（v5.2：接入 AuditedLLMClient）。
+"""Agent 基类（v5.5：统一走 AuditedLLMClient）。
 
-关键变更（v5.2）：
-- _call_llm 从直接调 LLMClient 改为调 AuditedLLMClient.complete()。
-- AuditedLLMClient 提供：请求指纹 + 不可变快照 + 确定性重试 + 限流。
-- 血统追踪在 L2 这个真正调 LLM 的地方接通。
+关键变更（v5.5）：
+- 移除旧的 LLMClient 同步回退双路径，所有 LLM 调用统一经
+  AuditedLLMClient.complete_sync()（指纹 + 快照 + 限流 + 事件 + 缓存）。
+- 测试通过 stub_backend 注入桩后端，仍走完整审计链路。
+- prompt_hash / output_hash 分别计算（旧版两者相同，溯源失效）。
 
 保留：
 1. 每次 LLM 调用前走 governance.consume_token()。
@@ -14,13 +15,20 @@
 """
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional
+import hashlib
 import json
 
-from main_tier.l2_agents.llm_client import LLMClient, LLMCallRecord
+from main_tier.l2_agents.llm_client import LLMCallRecord
 from main_tier.l2_agents.schema import validate_schema
-from main_tier.l0_governance.quota import BudgetExceeded
 from main_tier.l1_favor.failure import FailureType
-from core.llm import AuditedLLMClient, LLMResponse, Priority
+from core.llm import AuditedLLMClient, Priority
+
+# 预算异常：core.llm.errors.BudgetExceeded 与 L0 governance 的同名异常
+# 都在此兼容（避免模块级导入 l0_governance 造成的循环导入）。
+try:
+    from main_tier.l0_governance.quota import BudgetExceeded
+except ImportError:  # pragma: no cover
+    from core.llm import BudgetExceeded
 
 
 class AgentFailure(Exception):
@@ -39,34 +47,35 @@ class BaseAgent(ABC):
     default_temperature: float = 0.7
     max_tokens: int = 1024
 
-    def __init__(self, llm: LLMClient, governance,
-                 audited_client: Optional[AuditedLLMClient] = None):
+    def __init__(self, llm: AuditedLLMClient, governance,
+                 model_hint: Optional[str] = None):
+        """llm：统一审计客户端（必传，生产用 create_llm_client 构造）。
+
+        model_hint 仅用于 LLMCallRecord 的模型标签，不参与实际选路——
+        真正 provider 由 AuditedLLMClient.default_provider 决定。
+        """
         self.llm = llm
         self.gov = governance
+        self.model_hint = model_hint or "audited"
         self.calls: List[LLMCallRecord] = []
-        # v5.2：AuditedLLMClient 接入点
-        # TODO(v5.3): 若外部未注入 audited_client，用 llm 包装一个默认实例
-        #   - 为什么现在不做: 需要 LLMClient 接口适配，留待下一轮
-        #   - 预期补的阶段: P1
-        #   - 关联组件: main_tier/l2_agents/base_agent.py
-        self.audited = audited_client
 
     def _check_capability(self, capability: str) -> None:
         """执行前检查能力矩阵（硬约束）。"""
         try:
             from core.config import AGENT_CAPABILITIES
-            caps = AGENT_CAPABILITIES.get(self.role, set())
-            if capability not in caps:
-                raise AgentFailure(
-                    FailureType.LOGIC,
-                    f"Agent {self.role} 不具备 {capability} 能力（越权调用）",
-                )
         except ImportError:
-            pass
+            # 配置不可用是基础设施故障，不应静默放行越权调用。
+            raise AgentFailure(
+                FailureType.LOGIC, "能力矩阵不可加载，拒绝执行")
+        caps = AGENT_CAPABILITIES.get(self.role, set())
+        if capability not in caps:
+            raise AgentFailure(
+                FailureType.LOGIC,
+                f"Agent {self.role} 不具备 {capability} 能力（越权调用）",
+            )
 
     def _call_llm(self, prompt: str, *, temperature: Optional[float] = None,
                   seed: Optional[int] = None) -> LLMCallRecord:
-        # 能力检查
         self._check_capability("llm_call")
 
         temp = temperature if temperature is not None else self.default_temperature
@@ -76,71 +85,46 @@ class BaseAgent(ABC):
         except BudgetExceeded as e:
             raise AgentFailure(FailureType.DATA, f"Token 配额不足: {e}")
 
-        # v5.2：优先走 AuditedLLMClient（带指纹 + 快照 + 限流）
-        if self.audited is not None:
-            try:
-                resp = self.audited.complete(
-                    messages=[{"role": "user", "content": prompt}],
-                    model=getattr(self.llm, "model", "default"),
-                    params={"temperature": temp},
-                    priority=Priority.ANALYST,
-                )
-            except Exception as e:
-                raise AgentFailure(FailureType.LOGIC, f"LLM 调用失败: {e}")
-
-            if not resp.ok:
-                raise AgentFailure(
-                    FailureType.LOGIC, f"LLM 调用失败: {resp.error}")
-
-            # 构造 LLMCallRecord（保持与旧接口兼容）
-            record = LLMCallRecord(
-                agent_role=self.role,
-                model=getattr(self.llm, "model", "default"),
-                temperature=temp,
-                prompt=prompt,
-                output=resp.output,
-                tokens_in=estimated_tokens,
-                tokens_out=max(1, len(resp.output) // 4),
-                seed=seed,
-            )
-            self.calls.append(record)
-
-            # 轨迹记录（关联 event_log 权威事件）
-            try:
-                self.gov.event_log.append("agent_trace", {
-                    "agent_role": self.role,
-                    "prompt_hash": record.content_hash()[:16],
-                    "output_hash": record.content_hash()[:16],
-                    "tokens": record.tokens_in + record.tokens_out,
-                    "temperature": temp,
-                    "llm_snapshot_ref": resp.snapshot_ref,
-                })
-            except Exception:
-                pass
-
-            return record
-
-        # 回退：无 AuditedLLMClient 时走旧路径
-        # TODO(v5.3): 移除回退路径，强制要求注入 AuditedLLMClient
-        #   - 为什么现在不做: 现有测试仍用旧路径，切换需同步改测试
-        #   - 预期补的阶段: P2
-        #   - 关联组件: main_tier/l2_agents/base_agent.py
+        trace_id = f"{self.role}-{seed if seed is not None else 'na'}"
         try:
-            record = self.llm.complete(
-                prompt, role=self.role, temperature=temp,
-                max_tokens=self.max_tokens, seed=seed,
+            resp = self.llm.complete_sync(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=temp,
+                max_tokens=self.max_tokens,
+                trace_id=trace_id,
+                priority=Priority.ANALYST,
+                role=self.role,
             )
         except Exception as e:
             raise AgentFailure(FailureType.LOGIC, f"LLM 调用失败: {e}")
 
+        if not resp.ok:
+            raise AgentFailure(
+                FailureType.LOGIC, f"LLM 调用失败: {resp.error}")
+
+        record = LLMCallRecord(
+            agent_role=self.role,
+            model=self.model_hint,
+            temperature=temp,
+            prompt=prompt,
+            output=resp.output,
+            tokens_in=estimated_tokens,
+            tokens_out=max(1, len(resp.output) // 4),
+            seed=seed,
+        )
         self.calls.append(record)
+
+        # 轨迹记录（prompt_hash / output_hash 分别计算，关联权威事件）
         try:
             self.gov.event_log.append("agent_trace", {
                 "agent_role": self.role,
-                "prompt_hash": record.content_hash()[:16],
-                "output_hash": record.content_hash()[:16],
+                "prompt_hash": hashlib.sha256(prompt.encode()).hexdigest()[:16],
+                "output_hash": (
+                    hashlib.sha256(resp.output.encode()).hexdigest()[:16]),
                 "tokens": record.tokens_in + record.tokens_out,
                 "temperature": temp,
+                "llm_snapshot_ref": resp.snapshot_ref,
+                "llm_fingerprint": resp.fingerprint,
             })
         except Exception:
             pass
@@ -148,11 +132,20 @@ class BaseAgent(ABC):
         return record
 
     @staticmethod
-    def _parse_json_output(output: str, schema: dict) -> Dict[str, Any]:
+    def _parse_json_output(output: str, schema: dict,
+                           inject: Optional[Dict[str, Any]] = None
+                           ) -> Dict[str, Any]:
+        """解析并校验 LLM 输出。
+
+        inject：由代码注入、无需 LLM 生成的字段（如 analyst/round_idx）。
+        必须在 schema 校验前合入，否则 required 检查会误判失败。
+        """
         try:
             obj = json.loads(output)
         except json.JSONDecodeError as e:
             raise AgentFailure(FailureType.SYNTAX, f"LLM 输出非合法 JSON: {e}")
+        if inject:
+            obj.update(inject)
         ok, reason = validate_schema(obj, schema)
         if not ok:
             raise AgentFailure(FailureType.SYNTAX, f"schema 校验失败: {reason}")

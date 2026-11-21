@@ -5,18 +5,28 @@
 2. 无隐式行为：不隐式重试、不隐式截断、不隐式换模型。
 3. 事件流是唯一事实源；快照 append-only。
 4. 缓存命中写事件，不重复计入 N。
+
+v5.5 修正（接口对齐）：
+- ProviderCircuitBreaker → CircuitBreaker（模块内真实类名）。
+- SnapshotStore.save() → put_request() / put_response()（真实接口）。
+- DefensiveParser.parse_json_block/validate_schema → parse_structured
+  （真实接口，且自带本地 jsonschema 校验）。
+- 新增 complete_sync()：同步门面，供同步调用链（L1/L2/L7）使用；
+  它只驱动同一个 async complete()，不复制任何审计逻辑。
+- 新增 create_llm_client()：按 env / 显式参数构造内核，取代旧的
+  OpenAIClient / DeepSeekClient / QwenClient 选路。
 """
+import asyncio
+import os
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
-
-import httpx
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 from core.llm.adapter import OpenAICompatibleAdapter
 from core.llm.budget_guard import BudgetGuard
 from core.llm.cache import LLMCache
-from core.llm.circuit_breaker import ProviderCircuitBreaker
-from core.llm.config import PROVIDERS, ProviderConfig
+from core.llm.circuit_breaker import CircuitBreaker
+from core.llm.config import PROVIDERS, ProviderConfig, get_provider_config
 from core.llm.defensive_parser import DefensiveParser
 from core.llm.fingerprint import RequestFingerprint
 from core.llm.rate_limiter import RateLimiter, Priority
@@ -44,22 +54,45 @@ class AuditedLLMClient:
                  event_log: Optional[EventLog] = None,
                  snapshot_store: Optional[SnapshotStore] = None,
                  rate_limiter: Optional[RateLimiter] = None,
-                 circuit_breaker: Optional[ProviderCircuitBreaker] = None,
+                 circuit_breaker: Optional[CircuitBreaker] = None,
                  budget_guard: Optional[BudgetGuard] = None,
                  cache: Optional[LLMCache] = None,
-                 providers: Optional[Dict[str, ProviderConfig]] = None):
+                 providers: Optional[Dict[str, ProviderConfig]] = None,
+                 default_provider: Optional[str] = None,
+                 stub_backend=None):
+        """stub_backend：可选测试后端（旧 LLMClient 接口，见
+        main_tier.l2_agents.llm_client.LLMClient）。存在时 complete() 走桩，
+        但指纹/快照/事件/缓存等审计环节照常执行。生产环境不传。
+        """
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self.snapshot_store = snapshot_store or SnapshotStore()
         self.rate_limiter = rate_limiter or RateLimiter()
-        self.circuit_breaker = circuit_breaker or ProviderCircuitBreaker()
+        self.circuit_breaker = circuit_breaker or CircuitBreaker()
         self.budget_guard = budget_guard or BudgetGuard()
         self.cache = cache or LLMCache()
+        self.stub_backend = stub_backend
         self.providers = providers or PROVIDERS
+        self._default_provider = default_provider
         self._adapters: Dict[str, OpenAICompatibleAdapter] = {
             name: OpenAICompatibleAdapter(cfg)
             for name, cfg in self.providers.items()
         }
-        self._http = httpx.AsyncClient(limits=httpx.Limits(max_connections=64))
+        # httpx 是可选依赖（pyproject 未列入运行时依赖）。延迟到真正发
+        # HTTP 时才导入，保证桩后端/测试在没有 httpx 的环境也能用。
+        self._http = None
+
+    def _get_http(self):
+        """懒加载 httpx.AsyncClient。"""
+        if self._http is None:
+            try:
+                import httpx
+            except ImportError as e:
+                raise RuntimeError(
+                    "真实 LLM 调用需要 httpx，请先安装：pip install httpx"
+                ) from e
+            self._http = httpx.AsyncClient(
+                limits=httpx.Limits(max_connections=64))
+        return self._http
 
     async def complete(self, *,
                        messages: List[Dict[str, Any]],
@@ -69,8 +102,9 @@ class AuditedLLMClient:
                        temperature: float = 0.0,
                        max_tokens: int = 4096,
                        tools: Optional[list] = None,
-                       priority: int = Priority.ANALYST) -> LLMResponse:
-        """发起调用（无隐式重试）。"""
+                       priority: int = Priority.ANALYST,
+                       role: str = "") -> LLMResponse:
+        """发起调用（无隐式重试）。role 透传给桩后端以生成角色化输出。"""
         if provider not in self.providers:
             return LLMResponse(ok=False, error=f"未知 provider: {provider}")
         cfg = self.providers[provider]
@@ -79,6 +113,12 @@ class AuditedLLMClient:
         params = {"temperature": temperature, "max_tokens": max_tokens}
         fp = RequestFingerprint.compute(
             provider, cfg.pinned_model, messages, params, schema)
+
+        # 1.5) 桩后端（测试用）：仍走完整审计链路，只是不发 HTTP。
+        if self.stub_backend is not None:
+            return await self._complete_with_stub(
+                messages, provider, trace_id, fp, schema,
+                temperature, max_tokens, priority, role)
 
         # 2) 缓存检查（仅 temperature=0 且无 tools）
         if self.cache.can_use(temperature, tools):
@@ -118,8 +158,8 @@ class AuditedLLMClient:
                 "json_mode": schema is not None,
                 "tools": tools,
             }
-            req_ref = self.snapshot_store.save(
-                fp.combined_hash, {"payload": payload}, {})
+            req_ref = self.snapshot_store.put_request(
+                fp.combined_hash, payload)
 
             # 6) 发请求
             self.event_log.append("llm_call_initiated", {
@@ -128,7 +168,8 @@ class AuditedLLMClient:
                 "provider": provider,
             })
             try:
-                raw = await self._adapters[provider].chat(payload, self._http)
+                raw = await self._adapters[provider].chat(
+                    payload, self._get_http())
             except Exception as e:
                 self.event_log.append("llm_call_failed", {
                     "fingerprint": fp.combined_hash,
@@ -144,8 +185,8 @@ class AuditedLLMClient:
                 )
 
             # 7) 快照响应 + 用量归一化
-            resp_ref = self.snapshot_store.save(
-                fp.combined_hash, {"payload": payload}, raw)
+            resp_ref = self.snapshot_store.put_response(
+                fp.combined_hash, raw)
             usage = self._normalize_usage(raw)
             self.event_log.append("llm_call_completed", {
                 "fingerprint": fp.combined_hash,
@@ -157,12 +198,13 @@ class AuditedLLMClient:
             })
             self.circuit_breaker.record_success(provider)
 
-            # 8) 防御性解析 + 本地校验
+            # 8) 防御性解析 + 本地校验（parse_structured 内含严格校验）
             text = raw["choices"][0]["message"].get("content") or ""
             data = None
             if schema is not None:
-                data = DefensiveParser.parse_json_block(text)
-                DefensiveParser.validate_schema(data, schema)
+                parsed = DefensiveParser.parse_structured(raw, schema)
+                text = parsed["text"]
+                data = parsed["data"]
 
             # 9) 写缓存（仅 temperature=0 且无 tools）
             if self.cache.can_use(temperature, tools):
@@ -177,6 +219,96 @@ class AuditedLLMClient:
         finally:
             self.rate_limiter.release(provider)
 
+    def complete_sync(self, *,
+                      messages: List[Dict[str, Any]],
+                      provider: Optional[str] = None,
+                      trace_id: str = "",
+                      schema: Optional[dict] = None,
+                      temperature: float = 0.0,
+                      max_tokens: int = 4096,
+                      tools: Optional[list] = None,
+                      priority: int = Priority.ANALYST,
+                      role: str = "") -> LLMResponse:
+        """同步门面：驱动同一个 async complete()，供同步调用链使用。
+
+        注意：不要在已运行的事件循环内调用（会抛 RuntimeError）。
+        L1/L2/L7 均为同步代码，符合约束。
+        """
+        provider = provider or self.default_provider
+        trace_id = trace_id or f"sync-{id(self)}"
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.complete(
+                messages=messages, provider=provider, trace_id=trace_id,
+                schema=schema, temperature=temperature,
+                max_tokens=max_tokens, tools=tools, priority=priority,
+                role=role,
+            ))
+        raise RuntimeError(
+            "complete_sync 不能在已运行的事件循环内调用，请使用 await complete()"
+        )
+
+    @property
+    def default_provider(self) -> str:
+        """默认 provider：构造时锁定（工厂已解析 env），否则读 env 再回退。"""
+        if self._default_provider in self.providers:
+            return self._default_provider
+        env = os.environ.get("LLM_PROVIDER", "")
+        if env in self.providers:
+            return env
+        return next(iter(self.providers))
+
+    async def _complete_with_stub(self, messages, provider, trace_id, fp,
+                                  schema, temperature, max_tokens,
+                                  priority, role="") -> LLMResponse:
+        """桩后端路径：复用同一套指纹/事件/快照，但不发 HTTP。"""
+        prompt = "\n".join(str(m.get("content", "")) for m in messages)
+        self.event_log.append("llm_call_initiated", {
+            "fingerprint": fp.combined_hash,
+            "trace_id": trace_id,
+            "provider": provider,
+            "stub": True,
+        })
+        try:
+            record = self.stub_backend.complete(
+                prompt, role=role or "audited_stub", temperature=temperature,
+                max_tokens=max_tokens)
+            output = record.output
+        except Exception as e:
+            self.event_log.append("llm_call_failed", {
+                "fingerprint": fp.combined_hash,
+                "trace_id": trace_id,
+                "error": f"{type(e).__name__}: {e}",
+                "stub": True,
+            })
+            return LLMResponse(ok=False, fingerprint=fp.combined_hash,
+                               trace_id=trace_id, error=str(e))
+
+        raw = {"choices": [{"message": {"content": output}}], "usage": {}}
+        req_ref = self.snapshot_store.put_request(
+            fp.combined_hash, {"messages": messages, "stub": True})
+        resp_ref = self.snapshot_store.put_response(fp.combined_hash, raw)
+        usage = self._normalize_usage(raw)
+        data = None
+        if schema is not None:
+            parsed = DefensiveParser.parse_structured(raw, schema)
+            output, data = parsed["text"], parsed["data"]
+        self.event_log.append("llm_call_completed", {
+            "fingerprint": fp.combined_hash,
+            "trace_id": trace_id,
+            "req_ref": req_ref,
+            "resp_ref": resp_ref,
+            "usage": usage,
+            "cache_hit": False,
+            "stub": True,
+        })
+        return LLMResponse(
+            ok=True, output=output, data=data,
+            fingerprint=fp.combined_hash, trace_id=trace_id,
+            snapshot_ref=resp_ref, usage=usage,
+        )
+
     @staticmethod
     def _normalize_usage(raw: dict) -> Dict[str, int]:
         """归一化 usage 字段（三家字段名可能不同）。"""
@@ -186,3 +318,19 @@ class AuditedLLMClient:
             "output_tokens": int(usage.get("completion_tokens", 0)),
             "total_tokens": int(usage.get("total_tokens", 0)),
         }
+
+
+def create_llm_client(provider: Optional[str] = None,
+                      event_log: Optional[EventLog] = None,
+                      **kwargs) -> AuditedLLMClient:
+    """构造统一审计客户端（取代旧的按厂商选路工厂）。
+
+    provider 缺省时取环境变量 LLM_PROVIDER；未设置则由内核用配置中
+    第一个 provider。API Key 由 adapter 从 env/KMS 读取，不入代码。
+    """
+    if provider is None:
+        provider = os.environ.get("LLM_PROVIDER") or None
+    if provider is not None:
+        get_provider_config(provider)  # 未知 provider 显式报错
+    return AuditedLLMClient(
+        event_log=event_log, default_provider=provider, **kwargs)

@@ -73,9 +73,10 @@ class DebateAgent(BaseAgent):
             history: List[DebateTurn]) -> DebateTurn:
         prompt = self._build_prompt(narrative, round_idx, history)
         record = self._call_llm(prompt, temperature=0.8)
-        obj = self._parse_json_output(record.output, DEBATE_TURN_SCHEMA)
-        obj["round_idx"] = round_idx
-        obj["side"] = self.side
+        obj = self._parse_json_output(
+            record.output, DEBATE_TURN_SCHEMA,
+            inject={"round_idx": round_idx, "side": self.side},
+        )
         return DebateTurn(
             round_idx=round_idx,
             side=self.side,

@@ -64,3 +64,11 @@ class EventLogLock:
             with open(self.path, "a", encoding="utf-8") as f:
                 with FileLock(f):
                     yield f
+
+    def __enter__(self):
+        """支持 `with EventLogLock(...) as f:` 用法（EventLog.append 使用）。"""
+        self._cm = self.acquire()
+        return self._cm.__enter__()
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return self._cm.__exit__(exc_type, exc_val, exc_tb)

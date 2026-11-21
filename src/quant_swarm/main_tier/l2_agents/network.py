@@ -14,7 +14,8 @@ v3.2 接口变更：
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional
 
-from main_tier.l2_agents.llm_client import LLMClient, LLMCallRecord
+from main_tier.l2_agents.llm_client import LLMCallRecord, as_audited_client
+from core.llm import AuditedLLMClient
 from main_tier.l2_agents.analyst import AnalystAgent, AnalystReport
 from main_tier.l2_agents.debate import DebateAgent, DebateSession, DebateSummary
 from main_tier.l2_agents.codegen import CodegenAgent, CodegenReport
@@ -50,35 +51,47 @@ class MultiAgentNetwork:
     """
     多 Agent 协作网络。
 
-    异构设计（v3.1 L1 修正）：
-    - 分析师 / 辩手 / 编码员各自可注入不同 LLMClient。
+    异构设计（v5.5：统一 AuditedLLMClient）：
+    - 分析师 / 辩手 / 编码员各自可注入不同 AuditedLLMClient 实例。
     - 编码员温度（0.3）显著低于辩手（0.8），分析师居中（0.5）。
     - 若外部传入同一个 client 实例，构造函数会发出警告（同源风险）。
     """
 
     def __init__(self,
                  governance: GovernanceLayer,
-                 analyst_llm: LLMClient,
-                 debate_llm: LLMClient,
-                 codegen_llm: LLMClient,
-                 planner_llm: Optional[LLMClient] = None,
+                 analyst_llm: AuditedLLMClient,
+                 debate_llm: AuditedLLMClient,
+                 codegen_llm: AuditedLLMClient,
+                 planner_llm: Optional[AuditedLLMClient] = None,
                  max_debate_rounds: int = 3,
                  convergence_threshold: float = 0.15,
                  enable_plan_gate: bool = True):
         self.gov = governance
+        event_log = getattr(governance, "event_log", None)
+        # 同源检查在适配之前做（适配会把每个 Stub 包成不同实例）
+        if codegen_llm is analyst_llm:
+            print("[WARN] codegen 与 analyst 共用同一 LLM 实例，"
+                  "存在同源自证风险（v3.1 L1 纪律：弱独立性）")
+        # 兼容旧调用方传入 StubLLMClient：统一包装为审计客户端
+        analyst_llm = as_audited_client(analyst_llm, event_log)
+        debate_llm = as_audited_client(debate_llm, event_log)
+        codegen_llm = as_audited_client(codegen_llm, event_log)
         self.analyst_llm = analyst_llm
         self.debate_llm = debate_llm
         self.codegen_llm = codegen_llm
-        self.planner_llm = planner_llm or codegen_llm
+        self.planner_llm = as_audited_client(
+            planner_llm or codegen_llm, event_log)
         self.max_debate_rounds = max_debate_rounds
         self.convergence_threshold = convergence_threshold
         self.enable_plan_gate = enable_plan_gate
         self.all_calls: List[LLMCallRecord] = []
 
-        # 异构检查：编码员与分析师/辩手不应是同一实例（弱警告，非硬失败）
-        if codegen_llm is analyst_llm:
-            print("[WARN] codegen 与 analyst 共用同一 LLMClient 实例，"
-                  "存在同源自证风险（v3.1 L1 纪律：弱独立性）")
+    @classmethod
+    def from_single_client(cls, governance: GovernanceLayer,
+                           llm: AuditedLLMClient, **kwargs):
+        """便利构造：所有角色共用一个审计客户端（测试/单 provider 场景）。"""
+        return cls(governance, analyst_llm=llm, debate_llm=llm,
+                   codegen_llm=llm, **kwargs)
 
     def run(self,
             narrative: Narrative,
@@ -131,9 +144,9 @@ class MultiAgentNetwork:
                 tech.calls + fund.calls + bull.calls + bear.calls
                 + codegen.calls
         )
-        if plan:
-            # plan_gate 的 calls 也要累积
-            pass
+        if plan and hasattr(plan_gate, "calls"):
+            # plan_gate 的 LLM 调用同样计入血统（旧版此处为 pass，遗漏）
+            self.all_calls = self.all_calls + plan_gate.calls
 
         all_hashes = [c.content_hash() for c in self.all_calls]
 

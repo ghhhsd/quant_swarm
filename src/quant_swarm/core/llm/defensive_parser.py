@@ -8,7 +8,7 @@
 """
 import json
 import re
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from core.llm.errors import SchemaViolation
 
@@ -43,19 +43,53 @@ class DefensiveParser:
             raise SchemaViolation("未找到 JSON 块")
         # 2) 容错解析（只容错尾逗号）
         data = DefensiveParser._lenient_json_loads(block)
-        # 3) 本地严格校验
+        # 3) 本地严格校验：优先 jsonschema；缺失时用内置最小校验兜底
+        # （项目 schema 只会用 type/required/properties/items/enum，无需强依赖）
         try:
             import jsonschema
-            jsonschema.validate(data, schema)
         except ImportError:
-            # TODO(v5.3): 接入 jsonschema 依赖
-            #   - 为什么现在不做: 当前环境未安装 jsonschema。
-            #   - 预期补的阶段: P0
-            #   - 关联组件: pyproject.toml
-            raise SchemaViolation("jsonschema 未安装，无法本地校验")
-        except Exception as e:
-            raise SchemaViolation(f"schema 校验失败: {e}")
+            ok, reason = DefensiveParser._minimal_validate(data, schema)
+            if not ok:
+                raise SchemaViolation(f"schema 校验失败: {reason}")
+        else:
+            try:
+                jsonschema.validate(data, schema)
+            except Exception as e:
+                raise SchemaViolation(f"schema 校验失败: {e}")
         return {"text": text, "data": data}
+
+    @staticmethod
+    def _minimal_validate(data: Any, schema: Dict) -> tuple[bool, str]:
+        """jsonschema 缺失时的最小校验（覆盖本项目实际使用的关键字）。"""
+        types = {
+            "object": dict, "array": list, "string": str,
+            "number": (int, float), "integer": int, "boolean": bool,
+            "null": type(None),
+        }
+        expected = schema.get("type")
+        if expected:
+            py_type = types.get(expected)
+            if py_type and not isinstance(data, py_type):
+                return False, f"期望 {expected}，实际 {type(data).__name__}"
+        if expected == "object" and isinstance(data, dict):
+            for key in schema.get("required", []):
+                if key not in data:
+                    return False, f"缺少必填字段 {key}"
+            for key, sub in schema.get("properties", {}).items():
+                if key in data:
+                    ok, reason = DefensiveParser._minimal_validate(data[key], sub)
+                    if not ok:
+                        return False, f"{key}.{reason}"
+        if expected == "array" and isinstance(data, list):
+            item_schema = schema.get("items")
+            if item_schema:
+                for i, item in enumerate(data):
+                    ok, reason = DefensiveParser._minimal_validate(item, item_schema)
+                    if not ok:
+                        return False, f"[{i}].{reason}"
+        if "enum" in schema and data not in schema["enum"]:
+            return False, f"{data!r} 不在枚举 {schema['enum']} 中"
+        return True, ""
 
     @staticmethod
     def _extract_json_block(text: str) -> Optional[str]:
