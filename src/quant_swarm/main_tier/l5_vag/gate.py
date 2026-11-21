@@ -8,6 +8,7 @@ VaG 门控门面（v4.1：集成经济性硬门）。
 4. 主干读取经济性判据，不再只进消融比较。
 """
 from typing import List, Optional, Callable, Dict, Any
+import math
 import numpy as np
 
 from main_tier.l5_vag.oos import walk_forward_split, rolling_oos_sharpes
@@ -60,6 +61,8 @@ class VaGGate:
         )
         self.consistency = NarrativeConsistencyChecker()
         self.layered_backtest = LayeredBacktestChecker()
+        self._n_nominal = 0
+        self._effective_n = 0.0
 
     def evaluate(self,
                  fid: str,
@@ -82,8 +85,19 @@ class VaGGate:
         """
         执行四道检查（v4.1：统计 → 经济性 → 边际 → 叙事）。
         """
-        n_trials = self.gov.get_trial_n(batch_id)
-        batch_records = self.gov.get_batch_records(batch_id)
+        n_nominal = self.gov.get_trial_n(batch_id)
+        effective_n = (self.gov.get_effective_trial_n(batch_id)
+                       if hasattr(self.gov, "get_effective_trial_n")
+                       else float(n_nominal))
+        # 高相关变体按 effective N 计；聚类为空时与名义 N 一致。
+        n_trials = min(n_nominal, int(math.ceil(float(effective_n)))) \
+            if effective_n > 0 else n_nominal
+        batch_records = [
+            r for r in self.gov.get_batch_records(batch_id)
+            if getattr(r, "counted_in_n", True)
+        ]
+        self._n_nominal = n_nominal
+        self._effective_n = float(effective_n)
 
         # v5.6 冷启动守卫：N=0 时 DSR/FDR 校正无法生效。
         # 不静默放行——写 gate_no_trials 事件，并在最终决策上强制标记人工复核。
@@ -251,6 +265,8 @@ class VaGGate:
         decision.cold_start = cold_start
         decision.needs_manual_review = cold_start and decision.admitted
         payload = decision.to_dict()
+        payload["n_nominal"] = self._n_nominal
+        payload["n_effective"] = self._effective_n
         payload["stage"] = flow_events.GATE_DECISION
         self.event_log.append(flow_events.GATE_DECISION, payload)
         self.event_log.append(flow_events.VAG_DECISION, payload)

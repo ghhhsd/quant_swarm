@@ -35,6 +35,56 @@ shadow → promoted 并进入 FactorMemory。
    功效分析按合并标准差计算、平方根冲击成本、DSL 数值比较兼容、dtype 契约、
    幂等状态机与旧 polars 测试 API。
 
+## v5.4 双入口模式实施状态（批次六~十）
+
+批次六~十已按建议顺序全部落地：把原"单一自主流水线"升级为
+**用户叙事 + 自主系统探索双入口、单一流水线**。用户入口只改变 provenance
+与配额，不改变下游 NarrativeGate / ProxyScreener / L2 / Sandbox / VaG /
+Ablation / Shadow / Promotion / L7 的任何闸门规则。
+
+### 已完成内容
+
+| 批次 | 交付 | 关键文件 |
+|---|---|---|
+| 六 | 事件 schema 与数据结构 | `core/events.py`、`core/intake/schema.py` |
+| 七 | 双入口汇流与预算拆分 | `core/intake/budget.py`、`core/intake/narrative_intake.py`、`orchestration/orchestrator.py` |
+| 八 | N 口径、effective N、post_hoc 双层判定 | `core/stats/post_hoc.py`、`core/stats/trial_counter.py`、`main_tier/l0_governance/*`、`main_tier/l5_vag/gate.py` |
+| 九 | TaxonomyRegistry 冻结与家族提案 | `core/taxonomy/registry.py` |
+| 十 | DriftSentinel 与 L7 shadow-finalize | `core/drift/sentinel.py`、`main_tier/l7_agent_evolution/prompt_gate.py`、`serialization.py`、`orchestration/orchestrator.py` |
+
+### 关键不变量
+
+1. **三条通道预算**：`user_directed ≤ 40%`、`agent_autonomous ≥ 40%`、
+   `epsilon_explore ∈ [10%, 20%]`（小样本无法同时满足时 epsilon 退化为 0）；
+   三条通道之和恒等于预算。用户超额提交写 `narrative_intake_rejected` 排队拒绝。
+2. **来源只影响配额与记账**：统一 `NarrativeRecord` 进入下游；下游不得按
+   `source` 改变闸门；用户生产叙事计入 N，acceptance 只计 `N_acceptance`。
+3. **统计口径**：同 `cluster_id` 的近邻变体只贡献一个独立试验；
+   `VaGGate` 用 `min(N, ceil(effective_N))` 做 DSR/FDR 分母。
+4. **post_hoc 双层**：同一哈希/近邻叙事已回测 → `post_hoc=true`，不计生产 N；
+   同家族已 admitted 且用户叙事更晚 → `suspected_post_hoc=true`，单列报告。
+5. **Taxonomy 冻结**：未知家族写 `family_proposal`；生产叙事在未批准前被拒绝，
+   只有 acceptance 叙事可暂时落到 `other`；批准后写
+   `family_proposal_decided` + `taxonomy_version_committed`。
+6. **漂移可见**：`DriftSentinel` 从事件流计算用户占比、家族熵、提案通过率、
+   窄方向变体爆炸率，触发时写 `drift_alert`，不直接阻断流水线。
+7. **L7 闭环**：`PromptGate.finalize_due()` 提供事件驱动复核入口；
+   Orchestrator 阶段 10 调用它并写 `shadow_finalized`；排队写
+   `prompt_learning_queued`，释放时通过回调触发下一条。
+
+### v5.4 验收测试
+
+- `tests/core/intake/test_schema.py`
+- `tests/core/intake/test_budget_split.py`
+- `tests/core/intake/test_narrative_intake.py`
+- `tests/core/stats/test_v54_trial_counter.py`
+- `tests/core/taxonomy/test_registry.py`
+- `tests/core/drift/test_sentinel.py`
+- `tests/main_tier/l7_agent_evolution/test_prompt_gate.py`
+- `tests/orchestration/test_v54_dual_entry.py`
+
+**最终验收**：全量 `pytest` 为 **526 passed / 2 skipped / 0 failed / 48 warnings**。
+
 ---
 
 ## 0. 现状诊断（动手前必读）

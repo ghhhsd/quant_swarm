@@ -15,7 +15,7 @@
 """
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
@@ -33,7 +33,7 @@ class ScreeningLevel(str, Enum):
 
 @dataclass
 class TrialRecord:
-    """单次试验记录（v5.1：记录筛选层级）。"""
+    """单次试验记录（v5.1 + v5.4 统计口径）。"""
     batch_id: str
     hid: str
     screening_level: str
@@ -47,6 +47,14 @@ class TrialRecord:
     narrative_hash: str = ""
     policy_hash: str = ""
     dedup_skipped: bool = False
+    # v5.4：双入口统计口径
+    provenance: Dict[str, Any] = None
+    mode: str = "production"
+    post_hoc: bool = False
+    suspected_post_hoc: bool = False
+    cluster_id: str = ""
+    counted_in_n: bool = True
+    effective_n: float = 1.0
 
     def to_dict(self):
         return {
@@ -61,6 +69,13 @@ class TrialRecord:
             "narrative_hash": self.narrative_hash,
             "policy_hash": self.policy_hash,
             "dedup_skipped": self.dedup_skipped,
+            "provenance": dict(self.provenance or {}),
+            "mode": self.mode,
+            "post_hoc": bool(self.post_hoc),
+            "suspected_post_hoc": bool(self.suspected_post_hoc),
+            "cluster_id": self.cluster_id,
+            "counted_in_n": bool(self.counted_in_n),
+            "effective_n": float(self.effective_n),
         }
 
 
@@ -74,6 +89,8 @@ class SearchBatchCounter:
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self._trials: Dict[str, List[TrialRecord]] = {}
         self._counted_hids: Dict[str, Set[str]] = {}
+        self._acceptance_hids: Dict[str, Set[str]] = {}
+        self._clusters: Dict[str, Dict[str, Set[str]]] = {}
 
     def record(self, batch_id: str, hid: str,
                screening_level: ScreeningLevel,
@@ -82,7 +99,12 @@ class SearchBatchCounter:
                proxy_score: Optional[float] = None,
                narrative_hash: str = "",
                policy_hash: str = "",
-               dedup_skipped: bool = False) -> TrialRecord:
+               dedup_skipped: bool = False,
+               provenance: Optional[Dict[str, Any]] = None,
+               mode: str = "production",
+               post_hoc: bool = False,
+               suspected_post_hoc: bool = False,
+               cluster_id: str = "") -> TrialRecord:
         """记录一次试验。只有 screening_level >= PROXY_SCREENED 才计入 N。
 
         兼容旧调用 record(batch_id, hid, net_sharpe, n_obs)：
@@ -97,6 +119,18 @@ class SearchBatchCounter:
             n_obs = old_n_obs
 
         idx = len(self._trials.get(batch_id, [])) + 1
+        mode_value = getattr(mode, "value", str(mode))
+        counted = (
+            mode_value == "production"
+            and not post_hoc
+            and screening_level != ScreeningLevel.PROPOSED
+        )
+        cluster_key = str(cluster_id or hid)
+        clusters = self._clusters.setdefault(batch_id, {})
+        cluster_hids = clusters.setdefault(cluster_key, set())
+        cluster_hids.add(hid)
+        effective_n = round(1.0 / len(cluster_hids), 6) if counted else 0.0
+
         record = TrialRecord(
             batch_id=batch_id,
             hid=hid,
@@ -109,16 +143,41 @@ class SearchBatchCounter:
             narrative_hash=narrative_hash,
             policy_hash=policy_hash,
             dedup_skipped=dedup_skipped,
+            provenance=dict(provenance or {}),
+            mode=mode_value,
+            post_hoc=bool(post_hoc),
+            suspected_post_hoc=bool(suspected_post_hoc),
+            cluster_id=cluster_key,
+            counted_in_n=bool(counted),
+            effective_n=effective_n,
         )
         self._trials.setdefault(batch_id, []).append(record)
-        if screening_level != ScreeningLevel.PROPOSED:
+        if counted:
             self._counted_hids.setdefault(batch_id, set()).add(hid)
+        elif mode_value == "acceptance" \
+                and screening_level != ScreeningLevel.PROPOSED:
+            self._acceptance_hids.setdefault(batch_id, set()).add(hid)
         self.event_log.append(flow_events.TRIAL_RECORDED, record.to_dict())
         return record
 
     def get_n(self, batch_id: str) -> int:
-        """获取该批次的 N（被任何一层统计筛过的叙事数，去重）。"""
+        """获取该批次的生产 N（被统计筛过且非 post_hoc，去重）。"""
         return len(self._counted_hids.get(batch_id, set()))
+
+    def get_n_acceptance(self, batch_id: str) -> int:
+        """获取仅用于链路验收的 N（不计入生产 FDR 分母）。"""
+        return len(self._acceptance_hids.get(batch_id, set()))
+
+    def get_effective_n(self, batch_id: str) -> float:
+        """按语义/AST 聚类后的有效 N：同簇多条只算 1 条。"""
+        cluster_counts: Dict[str, int] = {}
+        for record in self._trials.get(batch_id, []):
+            if not record.counted_in_n:
+                continue
+            key = record.cluster_id or record.hid
+            cluster_counts[key] = cluster_counts.get(key, 0) + 1
+        # 每个高相关簇整体只提供一个独立试验；簇内有效份额为 1/size。
+        return float(len(cluster_counts))
 
     def get_n_by_level(self, batch_id: str) -> Dict[str, int]:
         """按筛选层级统计（用于审计）。"""
@@ -150,6 +209,8 @@ class SearchBatchCounter:
             "by_batch": {
                 b: {
                     "n_counted": self.get_n(b),
+                    "n_acceptance": self.get_n_acceptance(b),
+                    "n_effective": self.get_effective_n(b),
                     "n_by_level": self.get_n_by_level(b),
                 }
                 for b in self._trials

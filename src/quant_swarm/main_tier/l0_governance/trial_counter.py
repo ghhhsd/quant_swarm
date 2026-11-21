@@ -31,7 +31,11 @@ class TrialCounter:
                      screening_level: ScreeningLevel = ScreeningLevel.BACKTESTED,
                      narrative_hash: str = "", policy_hash: str = "",
                      dedup_skipped: bool = False,
-                     consume_backtest: bool = True) -> TrialRecord:
+                     consume_backtest: bool = True,
+                     provenance: dict = None, mode: str = "production",
+                     post_hoc: bool = False,
+                     suspected_post_hoc: bool = False,
+                     cluster_id: str = "") -> TrialRecord:
         """记录一次试验。
 
         screening_level 缺省为 BACKTESTED 以保持旧调用兼容。
@@ -54,10 +58,19 @@ class TrialCounter:
             narrative_hash=narrative_hash,
             policy_hash=policy_hash,
             dedup_skipped=dedup_skipped,
+            provenance=provenance, mode=mode,
+            post_hoc=post_hoc, suspected_post_hoc=suspected_post_hoc,
+            cluster_id=cluster_id,
         )
 
     def get_n(self, batch_id: str) -> int:
         return self._counter.get_n(batch_id)
+
+    def get_effective_n(self, batch_id: str) -> float:
+        return self._counter.get_effective_n(batch_id)
+
+    def get_n_acceptance(self, batch_id: str) -> int:
+        return self._counter.get_n_acceptance(batch_id)
 
     def get_records(self, batch_id: str) -> List[TrialRecord]:
         return self._counter.get_records(batch_id)

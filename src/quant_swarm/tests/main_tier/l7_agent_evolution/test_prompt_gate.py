@@ -34,6 +34,7 @@ def test_serialization_queues_second_learning(gate, performance_facts, log):
     assert not d2.applied
     assert d2.serialization_status == "queued"
     assert d2.queue_position == 1
+    assert len(log.query("prompt_learning_queued")) == 1
 
 
 def test_finalize_marks_applied_verified(gate, performance_facts, log):
@@ -48,3 +49,14 @@ def test_finalize_marks_applied_verified(gate, performance_facts, log):
     gate.finalize("p1")
     assert log.query("prompt_learning_verified")
     assert not _is_pending(log, applied[0])
+
+
+def test_finalize_due_writes_shadow_finalized(gate, performance_facts, log):
+    """v5.4：待验证 shadow 可被事件驱动复核，并写 shadow_finalized。"""
+    decision = gate.apply(make_learning("p_final", "codegen"),
+                          performance_facts)
+    assert decision.applied
+    finalized = gate.finalize_due()
+    assert len(finalized) == 1
+    assert len(log.query("shadow_finalized")) == 1
+    assert len(log.query("prompt_learning_verified")) == 1

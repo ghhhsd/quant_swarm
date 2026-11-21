@@ -50,6 +50,17 @@ PROMPT_LEARNING_VERIFICATION_RESULT = "prompt_learning_verification_result"
 INVARIANTS_VERIFIED = "invariants_verified"
 PARAMS_COMMITTED = "params_committed"
 
+# v5.4：用户叙事 + 自主探索双入口
+POLICY_INPUTS_SNAPSHOT = "policy_inputs_snapshot"
+BUDGET_ALLOCATED = "budget_allocated"
+NARRATIVE_INTAKE_ACCEPTED = "narrative_intake_accepted"
+NARRATIVE_INTAKE_REJECTED = "narrative_intake_rejected"
+FAMILY_PROPOSAL = "family_proposal"
+FAMILY_PROPOSAL_DECIDED = "family_proposal_decided"
+TAXONOMY_VERSION_COMMITTED = "taxonomy_version_committed"
+DRIFT_ALERT = "drift_alert"
+SHADOW_FINALIZED = "shadow_finalized"
+
 # 内部审计事件（供各模块引用，保持单一来源）
 TRIAL_RECORDED = "trial_recorded"
 VAG_DECISION = "vag_decision"
@@ -62,6 +73,10 @@ FLOW_EVENTS = (
     SHADOW_STARTED, SHADOW_ENDED, PROMOTED, RETRACTED,
     PROMPT_LEARNING_VERIFICATION_RESULT,
     INVARIANTS_VERIFIED, PARAMS_COMMITTED,
+    POLICY_INPUTS_SNAPSHOT, BUDGET_ALLOCATED,
+    NARRATIVE_INTAKE_ACCEPTED, NARRATIVE_INTAKE_REJECTED,
+    FAMILY_PROPOSAL, FAMILY_PROPOSAL_DECIDED,
+    TAXONOMY_VERSION_COMMITTED, DRIFT_ALERT, SHADOW_FINALIZED,
 )
 
 __all__ = [name for name in dir() if name.isupper()]

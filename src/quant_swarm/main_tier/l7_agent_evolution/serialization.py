@@ -15,11 +15,12 @@ from .skill_state_tracker import _pending_applied
 class SerializationManager:
     """串行化锁管理。"""
 
-    def __init__(self, event_log):
+    def __init__(self, event_log, on_next=None):
         self._event_log = event_log
         self._lock = threading.Lock()
         # skill -> [proposal_id, ...]，排队中的提案
         self._queues: Dict[str, List[str]] = {}
+        self._on_next = on_next
 
     def try_acquire(self, skill_name: str,
                     proposal_id: str) -> Tuple[SerializationStatus, Optional[int]]:
@@ -35,7 +36,14 @@ class SerializationManager:
             queue = self._queues.setdefault(skill_name, [])
             if proposal_id not in queue:
                 queue.append(proposal_id)
-            return SerializationStatus.QUEUED, queue.index(proposal_id) + 1
+            position = queue.index(proposal_id) + 1
+            if hasattr(self._event_log, "append"):
+                self._event_log.append("prompt_learning_queued", {
+                    "proposal_id": proposal_id,
+                    "target_skill": skill_name,
+                    "queue_position": position,
+                })
+            return SerializationStatus.QUEUED, position
 
     def release(self, skill_name: str,
                 proposal_id: str) -> Optional[str]:
@@ -47,9 +55,10 @@ class SerializationManager:
             queue = self._queues.get(skill_name, [])
             if proposal_id in queue:
                 queue.remove(proposal_id)
-            if queue:
-                return queue[0]
-            return None
+            next_id = queue[0] if queue else None
+        if next_id is not None and self._on_next is not None:
+            self._on_next(next_id, skill_name)
+        return next_id
 
     def is_skill_busy(self, skill_name: str) -> bool:
         """该 skill 是否有未复核的 Learnings。"""

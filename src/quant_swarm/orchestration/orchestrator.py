@@ -157,6 +157,13 @@ class Orchestrator:
                  lifecycle=None,
                  factor_memory=None,
                  lineage_graph=None,
+                 policy_input_builder=None,
+                 budget_split=None,
+                 narrative_intake=None,
+                 taxonomy=None,
+                 post_hoc_detector=None,
+                 drift_sentinel=None,
+                 prompt_gate=None,
                  batch_id: str = "batch_001"):
         self.agent_registry = agent_registry
         self.session_manager = session_manager
@@ -175,6 +182,13 @@ class Orchestrator:
         self.lifecycle = lifecycle
         self.factor_memory = factor_memory
         self.lineage_graph = lineage_graph
+        self.policy_input_builder = policy_input_builder
+        self.budget_split = budget_split
+        self.narrative_intake = narrative_intake
+        self.taxonomy = taxonomy
+        self.post_hoc_detector = post_hoc_detector
+        self.drift_sentinel = drift_sentinel
+        self.prompt_gate = prompt_gate
         self.batch_id = batch_id
         self.circuit_breaker = CircuitBreaker()
         self._bulkheads: Dict[str, Bulkhead] = {}
@@ -274,6 +288,56 @@ class Orchestrator:
             self.lineage_graph = LineageGraph(event_log=self.event_log)
         ctx["lineage_graph"] = self.lineage_graph
 
+        # v5.4：政策输入 / 预算 / 双入口 / post_hoc 检测。
+        if self.policy_input_builder is None:
+            from core.intake import PolicyInputBuilder
+            self.policy_input_builder = PolicyInputBuilder(
+                event_log=self.event_log)
+        ctx["policy_input_builder"] = self.policy_input_builder
+
+        if self.budget_split is None:
+            from core.intake import BudgetSplit
+            self.budget_split = BudgetSplit()
+        ctx["budget_split"] = self.budget_split
+
+        if self.post_hoc_detector is None:
+            try:
+                from core.stats import PostHocDetector
+                self.post_hoc_detector = PostHocDetector(
+                    event_log=self.event_log)
+            except ImportError:
+                self.post_hoc_detector = None
+
+        if self.taxonomy is None:
+            try:
+                from core.taxonomy import TaxonomyRegistry
+                self.taxonomy = TaxonomyRegistry(event_log=self.event_log)
+            except ImportError:
+                self.taxonomy = None
+
+        if self.narrative_intake is None:
+            from core.intake import (
+                AutonomousExplorer, NarrativeIntake, UserNarrativeIntake,
+            )
+            user_intake = UserNarrativeIntake(
+                event_log=self.event_log, taxonomy=self.taxonomy,
+                post_hoc_detector=self.post_hoc_detector)
+            explorer = AutonomousExplorer(
+                self.narrator, event_log=self.event_log,
+                post_hoc_detector=self.post_hoc_detector)
+            self.narrative_intake = NarrativeIntake(
+                event_log=self.event_log, user_intake=user_intake,
+                explorer=explorer, post_hoc_detector=self.post_hoc_detector)
+        ctx["narrative_intake"] = self.narrative_intake
+
+        if self.drift_sentinel is None:
+            from core.drift import DriftSentinel
+            n_families = (len(self.taxonomy.families())
+                          if self.taxonomy is not None else 9)
+            self.drift_sentinel = DriftSentinel(
+                event_log=self.event_log, n_families=n_families)
+        ctx["drift_sentinel"] = self.drift_sentinel
+
     # 阶段 0
     def _l0_freeze_and_invariants(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         gov = ctx["gov"]
@@ -321,6 +385,27 @@ class Orchestrator:
             total_budget=ctx.get("total_budget", 4),
         )
         ctx["policy"] = result
+
+        snapshot = ctx["policy_input_builder"].build(ctx)
+        ctx["policy_inputs_snapshot"] = snapshot
+        # 冷启动时 ResearchPolicy 会退化为族先验配额，其总和可能高于
+        # 传入的 total_budget。预算拆分必须以真实生成的叙事数为分母，
+        # 否则入口会把既有流水线拦腰截断。
+        policy_quota_total = int(sum(result.budget_allocation.values()))
+        effective_budget = max(snapshot.total_budget, policy_quota_total)
+        allocation = ctx["budget_split"].allocate(
+            effective_budget,
+            phase=ctx.get("budget_phase", "cold_start"),
+            counts=snapshot.family_counts,
+        )
+        ctx["budget_allocation"] = allocation
+        self.event_log.append(flow_events.BUDGET_ALLOCATED, {
+            **allocation.to_dict(),
+            "round_idx": ctx["round_idx"],
+            "session_id": ctx["session_id"],
+        })
+        ctx["events"].append(flow_events.BUDGET_ALLOCATED)
+
         self.event_log.append(flow_events.DIRECTION_SELECTED, {
             "policy_hash": result.policy_hash,
             "cold_start": result.policy_inputs.get("cold_start", False),
@@ -330,16 +415,45 @@ class Orchestrator:
         ctx["events"].append(flow_events.DIRECTION_SELECTED)
         return ctx
 
-    # 阶段 2
+    # 阶段 2：双入口汇合（用户叙事 + 自主探索）
     def _l1_narrator(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        result = ctx["narrator"].propose(
-            ctx["policy"], batch_id=ctx["batch_id"])
-        ctx["narrations"] = result
-        ctx["narratives"] = result.narratives
-        ctx["commitments"] = result.commitments
-        if not result.narratives:
-            raise _SkipStep("Narrator 未产出任何有效叙事")
+        from core.intake import NarrativeMode
+
+        records = ctx["narrative_intake"].collect(
+            ctx["policy"],
+            ctx["budget_allocation"],
+            ctx["batch_id"],
+            user_narratives=ctx.get("user_narratives", []),
+            mode=NarrativeMode.parse(ctx.get("narrative_mode",
+                                            NarrativeMode.PRODUCTION.value)),
+        )
+        ctx["narrative_records"] = records
+        ctx["narrative_by_hid"] = {record.hid: record for record in records}
+        ctx["narrations"] = {
+            "narratives": [r.narrative for r in records],
+            "commitments": [r.commitment for r in records],
+            "proposals": [r.to_dict() for r in records],
+            "rejected": [],
+        }
+        ctx["narratives"] = [r.narrative for r in records]
+        ctx["commitments"] = [r.commitment for r in records]
+        if not records:
+            raise _SkipStep("双入口未产出任何有效叙事")
         return ctx
+
+    @staticmethod
+    def _narrative_meta(ctx: Dict[str, Any], hid: str) -> Dict[str, Any]:
+        """下游统一读取来源元数据；不得按 source 改变闸门行为。"""
+        record = ctx.get("narrative_by_hid", {}).get(hid)
+        if record is None:
+            return {}
+        return {
+            "provenance": record.provenance.to_dict(),
+            "mode": record.provenance.mode.value,
+            "post_hoc": bool(record.post_hoc),
+            "suspected_post_hoc": bool(record.suspected_post_hoc),
+            "cluster_id": record.cluster_id,
+        }
 
     # 阶段 3
     def _l1_proxy_screen(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
@@ -378,6 +492,7 @@ class Orchestrator:
                 policy_hash=ctx["policy"].policy_hash,
                 dedup_skipped=(not known_codes),
                 consume_backtest=False,
+                **self._narrative_meta(ctx, narrative.hid),
             )
             self.event_log.append(flow_events.PROXY_SCREENED, {
                 "hid": narrative.hid, "passed": score.passed,
@@ -421,6 +536,7 @@ class Orchestrator:
                     screening_level=ScreeningLevel.L2_ENCODED,
                     narrative_hash=commitment.hash,
                     consume_backtest=False,
+                    **self._narrative_meta(ctx, narrative.hid),
                 )
                 continue
             networks.append(result)
@@ -437,6 +553,7 @@ class Orchestrator:
                 narrative_hash=commitment.hash,
                 policy_hash=ctx["policy"].policy_hash,
                 consume_backtest=False,
+                **self._narrative_meta(ctx, narrative.hid),
             )
             self.event_log.append(flow_events.L2_ENCODED, {
                 "hid": narrative.hid,
@@ -481,6 +598,7 @@ class Orchestrator:
                 n_obs=metrics.n_obs,
                 screening_level=ScreeningLevel.BACKTESTED,
                 narrative_hash=item["commitment"].hash,
+                **self._narrative_meta(ctx, item["hid"]),
             )
             self.event_log.append(flow_events.BACKTESTED, {
                 "hid": item["hid"], "expression": expr,
@@ -756,6 +874,25 @@ class Orchestrator:
                 self.event_log.append("l7_evolution_tick_failed", {
                     "error": str(e),
                 })
+
+        # v5.4：漂移检测只写事件，不直接阻断流水线；触发后由人工评审处理。
+        sentinel = ctx.get("drift_sentinel")
+        if sentinel is not None:
+            try:
+                ctx["drift_report"] = sentinel.evaluate().to_dict()
+            except Exception as e:
+                self.event_log.append("drift_check_failed", {"error": str(e)})
+
+        # v5.4：L7 shadow finalize 闭环。未注入 prompt_gate 时保持可运行降级。
+        prompt_gate = ctx.get("prompt_gate") or self.prompt_gate
+        if prompt_gate is not None and hasattr(prompt_gate, "finalize_due"):
+            try:
+                ctx["shadow_finalizations"] = [
+                    d.to_dict() for d in prompt_gate.finalize_due()
+                ]
+            except Exception as e:
+                self.event_log.append("l7_finalize_failed", {"error": str(e)})
+
         ctx["l7_tick"] = result
         return ctx
 

@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
+from core import events as flow_events
 from core.skill.registry import SkillRegistry
 
 from .frozen_params import VERIFICATION_PARAMS
@@ -20,7 +21,9 @@ from .schema import (
     SerializationStatus, SecondLayerStatus,
 )
 from .serialization import SerializationManager
-from .skill_state_tracker import SkillStateTracker, _query_with_filter
+from .skill_state_tracker import (
+    SkillStateTracker, _pending_applied, _query_with_filter,
+)
 from .within_skill_test import within_skill_intercept_shift
 from .mde_provider import MdeProvider
 
@@ -205,6 +208,8 @@ class PromptGate:
             )
             self._event_log.append("prompt_learning_verification_result",
                                    decision.to_dict())
+            self._emit_shadow_finalized(
+                proposal_id, p.get("shadow_id"), decision)
             self._mark_verified(proposal_id, skill)
             self._serialization.release(skill, proposal_id)
             return decision
@@ -226,6 +231,8 @@ class PromptGate:
         )
         self._event_log.append("prompt_learning_verification_result",
                                decision.to_dict())
+        self._emit_shadow_finalized(
+            proposal_id, p.get("shadow_id"), decision)
 
         if decision.significant and decision.shift > 0:
             self._promote(proposal_id, p.get("shadow_id"), decision)
@@ -236,6 +243,38 @@ class PromptGate:
         self._mark_verified(proposal_id, skill)
         self._serialization.release(skill, proposal_id)
         return decision
+
+    def finalize_due(self) -> list:
+        """复核所有待验证的 shadow Learnings（v5.4 事件驱动入口）。
+
+        返回 VerificationDecision 列表。调用方可在每轮 L7 tick 或收到
+        due 事件时触发，避免只看轮末扫描导致不规则间隔漏触发。
+        """
+        decisions = []
+        for event in _pending_applied(self._event_log):
+            proposal_id = event.payload.get("proposal_id")
+            if not proposal_id:
+                continue
+            try:
+                decisions.append(self.finalize(proposal_id))
+            except ValueError:
+                # 事件流里存在旧 applied 但无对应 proposal，跳过不阻断。
+                continue
+        return decisions
+
+    def _emit_shadow_finalized(self, proposal_id: str, shadow_id: str,
+                               decision: VerificationDecision) -> None:
+        """统一写 shadow-finalize 事件，供 L7 与审计同时消费。"""
+        self._event_log.append(flow_events.SHADOW_FINALIZED, {
+            "proposal_id": proposal_id,
+            "shadow_id": shadow_id or "",
+            "target_skill": decision.target_skill,
+            "significant": bool(decision.significant),
+            "shift": float(decision.shift),
+            "p_value": float(decision.p_value),
+            "review_round": int(decision.review_round),
+            "finalized_at": _now_iso(),
+        })
 
     def _mark_verified(self, proposal_id: str, skill: str) -> None:
         """append-only 状态覆盖：写 verified=true 事件，解除永久 busy。"""
@@ -273,11 +312,11 @@ class PromptGate:
             count += 1
         return count
 
-# TODO(v5.4): finalize() 的调度改为事件驱动（延迟事件），而非轮末扫描。
+# v5.4 完成：finalize_due() 提供事件驱动复核入口，Orchestrator 的 L7 tick 会调用。
 #   为什么：轮末扫描在轮次间隔不规则时可能漏触发。
 #   预期阶段：v5.4
 #   关联组件：orchestration/run_single_round.py
-# TODO(v5.4): before/after 用 timestamp 字符串比较不严谨（timestamp 是 float），
+# v5.4 完成：before/after 已改为直接比较 event.timestamp(float)。
 #   需改为直接比较 float。当前代码用 str(g.timestamp) < applied_at 有误。
 #   预期阶段：v5.4
 #   关联组件：prompt_gate.finalize

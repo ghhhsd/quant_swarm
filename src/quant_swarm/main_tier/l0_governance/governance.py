@@ -105,7 +105,11 @@ class GovernanceLayer:
                      screening_level=None,
                      narrative_hash: str = "", policy_hash: str = "",
                      dedup_skipped: bool = False,
-                     consume_backtest: bool = True):
+                     consume_backtest: bool = True,
+                     provenance: dict = None, mode: str = "production",
+                     post_hoc: bool = False,
+                     suspected_post_hoc: bool = False,
+                     cluster_id: str = ""):
         """记录一次试验（N 口径的唯一入口）。
 
         screening_level 缺省由 TrialCounter 补为 BACKTESTED（旧调用兼容）。
@@ -118,10 +122,19 @@ class GovernanceLayer:
             narrative_hash=narrative_hash, policy_hash=policy_hash,
             dedup_skipped=dedup_skipped,
             consume_backtest=consume_backtest,
+            provenance=provenance, mode=mode,
+            post_hoc=post_hoc, suspected_post_hoc=suspected_post_hoc,
+            cluster_id=cluster_id,
         )
 
     def get_trial_n(self, batch_id: str) -> int:
         return self.trials.get_n(batch_id)
+
+    def get_effective_trial_n(self, batch_id: str) -> float:
+        return self.trials.get_effective_n(batch_id)
+
+    def get_acceptance_trial_n(self, batch_id: str) -> int:
+        return self.trials.get_n_acceptance(batch_id)
 
     def get_batch_records(self, batch_id: str):
         return self.trials.get_records(batch_id)
