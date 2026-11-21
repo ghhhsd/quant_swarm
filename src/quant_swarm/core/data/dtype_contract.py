@@ -132,8 +132,9 @@ class DTypeValidator:
         - float 列的 -999 / -1 作为缺失标记
         - string 列的空串 "" 作为缺失标记
         """
-        for col_name, col in df.columns.items():
-            if col.dtype == pl.Float64:
+        for col_name in df.columns:
+            col = df.schema[col_name]
+            if col == pl.Float64:
                 # 检查是否有 -999 这类哨兵值
                 has_sentinel = df.filter(
                     pl.col(col_name) == -999.0
@@ -147,7 +148,7 @@ class DTypeValidator:
                             f"缺失必须用 polars null"
                         ),
                     )
-            elif col.dtype == pl.Utf8:
+            elif col in (pl.Utf8, pl.String):
                 # 检查是否有空串作为缺失
                 has_empty = df.filter(
                     pl.col(col_name) == ""

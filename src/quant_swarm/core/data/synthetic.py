@@ -11,6 +11,8 @@
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 import numpy as np
+import datetime as _dt
+
 import polars as pl
 
 from core.data.contract import (
@@ -115,11 +117,14 @@ class SyntheticDataGenerator:
         cfg = self.config
         rng = np.random.default_rng(cfg.seed)
 
-        # 1) 日期序列
+        # 1) 日期序列（使用配置中的 start_date；polars 的 pl.date() 是表达式，
+        # 不能作为 date_range 的 start/end，必须用 datetime.date）
+        start = _dt.date.fromisoformat(cfg.start_date)
         dates = pl.date_range(
-            start=pl.date(2018, 1, 1), end=None,
+            start=start,
+            end=start + _dt.timedelta(days=cfg.n_days - 1),
             interval="1d", eager=True,
-        ).head(cfg.n_days)
+        )
 
         # 2) 资产列表
         assets = [f"{cfg.asset_prefix}{i:03d}" for i in range(cfg.n_assets)]

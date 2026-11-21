@@ -114,7 +114,7 @@ class EconomicGate:
         max_capacity = capacity_report.max_capacity_aum
         if max_capacity <= 0:
             capacity_utilization = 1.0
-            reasons.append(f"最大容量为 0")
+            reasons.append("容量利用率不可计算（最大容量为 0）")
         else:
             capacity_utilization = current_aum / max_capacity
             if capacity_utilization >= self.max_capacity_utilization:

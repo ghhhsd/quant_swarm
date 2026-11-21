@@ -54,7 +54,7 @@ def test_registry():
     registry = DataSourceRegistry()
     registry.register("mock", MockDataSource(df))
     loaded = registry.load("mock")
-    assert loaded.height == 200
+    assert loaded.height == df.height
     assert registry.get_latest_version("mock") is not None
 
 
@@ -66,13 +66,26 @@ def test_registry_duplicate():
         registry.register("mock", MockDataSource(df))
 
 
-def test_csv_stub():
-    source = CSVDataSource("/tmp/test.csv")
-    with pytest.raises(NotImplementedError):
-        source.load()
+def test_csv_load_and_as_of(tmp_path):
+    df = generate_synthetic_data(120, 10, seed=7)
+    path = tmp_path / "panel.csv"
+    df.write_csv(path)
+    source = CSVDataSource(str(path))
+    loaded = source.load()
+    assert loaded.height == df.height
+    assert loaded.schema["date"] == df.schema["date"]
+    cutoff = str(df["date"].sort().to_list()[60])
+    truncated = source.load(as_of=cutoff)
+    assert 0 < truncated.height < df.height
 
 
-def test_api_stub():
-    source = APIDataSource("https://api.example.com", "key123")
-    with pytest.raises(NotImplementedError):
-        source.load()
+def test_api_load_with_fetcher():
+    df = generate_synthetic_data(120, 10, seed=11)
+    records = df.to_dicts()
+    source = APIDataSource(
+        "https://api.example.com/panel", "key123",
+        fetcher=lambda endpoint, key: {"data": records},
+    )
+    loaded = source.load()
+    assert loaded.height == df.height
+    assert set(loaded.columns) == set(df.columns)

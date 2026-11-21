@@ -1,4 +1,5 @@
 """MultiIndex 标准化测试。"""
+import datetime as dt
 import pytest
 import polars as pl
 from core.data import (
@@ -30,7 +31,7 @@ def test_standardize_detects_asset_changes():
 
 def test_standardize_duplicate_raises():
     """重复 (date, asset) 抛异常。"""
-    df = generate_synthetic_data(50, 5, seed=42)
+    df = generate_synthetic_data(100, 10, seed=42)
     duplicated = pl.concat([df, df.head(10)])
     manager = MultiIndexManager()
     with pytest.raises(ValueError):
@@ -39,10 +40,10 @@ def test_standardize_duplicate_raises():
 
 def test_standardize_cross_market_detection():
     """跨市场检测（每个资产的有效日期数不同）。"""
-    df = generate_synthetic_data(100, 5, seed=42)
+    df = generate_synthetic_data(100, 10, seed=42)
     # 模拟某资产缺 10 天
     df_modified = df.filter(
-        ~((pl.col("asset") == "A000") & (pl.col("date") < pl.date(2018, 1, 11)))
+        ~((pl.col("asset") == "A000") & (pl.col("date") < dt.date(2018, 1, 11)))
     )
     manager = MultiIndexManager()
     result = manager.standardize(df_modified)

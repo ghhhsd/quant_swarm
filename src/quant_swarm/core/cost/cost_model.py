@@ -60,10 +60,9 @@ class CostModel:
         spread = self.scenario.spread_bps / 1e4 * np.abs(turnover)
         impact_rate = (
             self.scenario.impact_coef
-            * self.scenario.impact_stress
-            * np.sqrt(np.abs(turnover)) / 1e4
+            * self.scenario.impact_stress / 1e4
         )
-        impact = impact_rate * np.abs(turnover)
+        impact = impact_rate * np.sqrt(np.abs(turnover))
 
         return CostBreakdown(
             commission=float(np.sum(commission)),
@@ -93,10 +92,9 @@ class CostModel:
         # 冲击（平方根）
         impact_rate = (
             self.scenario.impact_coef
-            * self.scenario.impact_stress
-            * np.sqrt(np.abs(turnover)) / 1e4
+            * self.scenario.impact_stress / 1e4
         )
-        impact_cost = (impact_rate * np.abs(turnover)).sum(axis=1)
+        impact_cost = (impact_rate * np.sqrt(np.abs(turnover))).sum(axis=1)
 
         return fixed_cost + impact_cost
 

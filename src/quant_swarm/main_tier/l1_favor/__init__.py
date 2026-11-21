@@ -24,6 +24,8 @@ from main_tier.l1_favor.consistency import (
 from main_tier.l1_favor.facts import FactChecker, FactCheckResult
 
 _LAZY = {
+    "Narrator": ("main_tier.l1_favor.narrator", "Narrator"),
+    "NarrationResult": ("main_tier.l1_favor.narrator", "NarrationResult"),
     "FavorLayer": ("main_tier.l1_favor.favor", "FavorLayer"),
     "FactorGate": ("main_tier.l1_favor.factor_gate", "FactorGate"),
     "FavorResult": ("main_tier.l1_favor.factor_gate", "FavorResult"),
@@ -49,6 +51,7 @@ __all__ = [
     # 叙事
     "Narrative", "NarrativeCommitment", "NarrativeCommitter",
     "Direction", "DecayPattern",
+    "Narrator", "NarrationResult",
     # 失败
     "FailureType", "FailureTrace", "HEAL_STRATEGY", "RETRYABLE",
     # 一致性

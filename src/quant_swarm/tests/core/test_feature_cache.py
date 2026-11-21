@@ -25,7 +25,7 @@ def test_cache_miss_then_hit(tmp_path):
     # 二次：hit
     fp2 = builder.build_with_cache(["skewness_20"])
     assert np.array_equal(fp1.features["skewness_20"],
-                          fp2.features["skewness_20"])
+                          fp2.features["skewness_20"], equal_nan=True)
 
 
 def test_cache_invalidation_on_panel_change(tmp_path):

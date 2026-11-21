@@ -19,6 +19,9 @@ from ablation.comparator import (
     AblationComparator, AblationResult, BatchPnL,
 )
 from ablation.minimal_kernel import MinimalKernel, KernelResult
+from ablation.runner import (
+    AblationVariant, AblationRunResult, generate_variants, run_ablation,
+)
 from ablation.falsifiable_baseline import (
     FalsifiableBaseline, RegimeBaseline, BaselineBuilder,
 )
@@ -46,6 +49,7 @@ __all__ = [
     "AblationComparator", "AblationResult", "BatchPnL",
     # 最小内核
     "MinimalKernel", "KernelResult",
+    "AblationVariant", "AblationRunResult", "generate_variants", "run_ablation",
     # 可证伪基准
     "FalsifiableBaseline", "RegimeBaseline", "BaselineBuilder",
     # 编排器

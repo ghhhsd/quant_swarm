@@ -69,13 +69,29 @@ class ResearchPolicy:
     def __init__(self, weights: Optional[PolicyWeights] = None):
         self.weights = weights or PolicyWeights()
 
-    def compute(self, pool_family_counts: Dict[str, int],
-                regime: str,
-                capacity_status: Dict[str, str],
-                recent_decay_signals: List[str],
-                total_budget: int = 50) -> ResearchPolicyResult:
-        """计算方向打分。"""
+    def compute(self, pool_family_counts: Optional[Dict[str, int]] = None,
+                regime: str = "sideways",
+                capacity_status: Optional[Dict[str, str]] = None,
+                recent_decay_signals: Optional[List[str]] = None,
+                total_budget: int = 50,
+                pool=None) -> ResearchPolicyResult:
+        """计算方向打分。
+
+        pool 是旧 main_tier.l3_evolution 入口的兼容参数；权威实现只此一份。
+        """
+        if pool is not None and hasattr(pool, "family_breakdown"):
+            pool_family_counts = pool.family_breakdown()
+        pool_family_counts = dict(pool_family_counts or {})
+        capacity_status = dict(capacity_status or {})
+        recent_decay_signals = list(recent_decay_signals or [])
+
+        # 冷启动降级：pool_family_counts 全 0 且无衰减信号时，退化为族先验配额，
+        # policy_inputs 标 cold_start=True，属设计内降级而非错误。
         quota_dict = GLOBAL_FAMILY_REGISTRY.get_quota_dict()
+        cold_start = (
+            not any(pool_family_counts.values())
+            and not recent_decay_signals
+        )
         family_scores: List[FamilyScore] = []
 
         for family, quota in quota_dict.items():
@@ -118,6 +134,14 @@ class ResearchPolicy:
                 alloc = total_budget // len(family_scores)
             budget_allocation[fs.family] = max(1, alloc)
 
+        # 整数截断会少分配配额；按排名补齐余数，保证总预算不被静默缩小。
+        remaining = total_budget - sum(budget_allocation.values())
+        for fs in family_scores:
+            if remaining <= 0:
+                break
+            budget_allocation[fs.family] += 1
+            remaining -= 1
+
         policy_inputs = {
             "regime": regime,
             "family_counts": dict(pool_family_counts),
@@ -125,6 +149,7 @@ class ResearchPolicy:
             "capacity_status": capacity_status,
             "recent_decay_signals": recent_decay_signals,
             "total_budget": total_budget,
+            "cold_start": cold_start,
             "policy_weights": {
                 "coverage": self.weights.coverage_weight,
                 "regime": self.weights.regime_match_weight,
@@ -157,6 +182,15 @@ class ResearchPolicy:
                           MarketRegime.SIDEWAYS.value: 0.6},
         }
         return priors.get(family, {}).get(regime, 0.5)
+
+    @staticmethod
+    def get_regime_benchmark(regime: str) -> float:
+        """L7 nightly grader 使用的 regime 基准 Sharpe（冻结先验）。"""
+        return {
+            MarketRegime.BULL.value: 0.8,
+            MarketRegime.BEAR.value: -0.3,
+            MarketRegime.SIDEWAYS.value: 0.1,
+        }.get(regime, 0.0)
 
     @staticmethod
     def _capacity_score(status: str) -> float:

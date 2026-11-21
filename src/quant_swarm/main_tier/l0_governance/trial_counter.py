@@ -4,10 +4,17 @@
 关键设计：
 - 唯一真相源是 SearchBatchCounter。
 - L0 的 TrialCounter 只是薄包装，负责与配额同步。
+- v5.6：新增 screening_level 透传，使"代理筛掉的也计入 N"成为可能。
+  为兼容旧调用（4 个位置参数），缺省为 BACKTESTED——旧行为不变。
+
+修复说明：
+- 旧实现把 net_sharpe 误传到 screening_level 位置，而
+  SearchBatchCounter.record() 第三个位置参数是 screening_level，
+  会触发 float.value 的 AttributeError。此处按关键字传参修正。
 """
 from typing import List, Optional
 
-from core.stats import SearchBatchCounter, TrialRecord
+from core.stats import SearchBatchCounter, TrialRecord, ScreeningLevel
 from main_tier.l0_governance.quota import QuotaManager
 
 
@@ -21,11 +28,33 @@ class TrialCounter:
 
     def record_trial(self, batch_id: str, hid: str,
                      net_sharpe: float, n_obs: int,
+                     screening_level: ScreeningLevel = ScreeningLevel.BACKTESTED,
+                     narrative_hash: str = "", policy_hash: str = "",
+                     dedup_skipped: bool = False,
                      consume_backtest: bool = True) -> TrialRecord:
-        """记录一次试验（同时扣回测配额）。"""
-        if consume_backtest and self._quota is not None:
+        """记录一次试验。
+
+        screening_level 缺省为 BACKTESTED 以保持旧调用兼容。
+        配额扣减只在回测/准入阶段发生：代理筛与编码属于"成本闸门"，
+        不应消耗回测预算。
+        """
+        if not isinstance(screening_level, ScreeningLevel):
+            screening_level = ScreeningLevel(screening_level)
+        if (consume_backtest
+                and self._quota is not None
+                and screening_level in (ScreeningLevel.BACKTESTED,
+                                        ScreeningLevel.ADMITTED)):
             self._quota.consume_backtest(1)
-        return self._counter.record(batch_id, hid, net_sharpe, n_obs)
+        return self._counter.record(
+            batch_id=batch_id,
+            hid=hid,
+            screening_level=screening_level,
+            net_sharpe=net_sharpe,
+            n_obs=n_obs,
+            narrative_hash=narrative_hash,
+            policy_hash=policy_hash,
+            dedup_skipped=dedup_skipped,
+        )
 
     def get_n(self, batch_id: str) -> int:
         return self._counter.get_n(batch_id)

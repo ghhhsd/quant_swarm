@@ -56,7 +56,7 @@ class EfficacyBudget:
     """
     layer: str
     mde: float
-    mde_derivation: str  # 自然语言（必填）
+    mde_derivation: Optional[str] = None  # 自然语言；None=旧调用补默认推导
     mde_derivation_fn: Optional[Callable] = None  # 可重算脚本（v4.2）
     power: float = 0.80
     alpha: float = 0.05
@@ -78,7 +78,14 @@ class EfficacyBudget:
             )
         if self.mde <= 0:
             raise ValueError(f"mde 必须 > 0，实际 {self.mde}")
-        if not self.mde_derivation or not self.mde_derivation.strip():
+        if self.mde_derivation is None:
+            # 兼容旧调用（省略该参数）：补一条可审计的默认推导；
+            # 显式传空串/空白仍然拒绝，保持新纪律不被绕过。
+            object.__setattr__(
+                self, "mde_derivation",
+                f"legacy default mde for layer={self.layer}",
+            )
+        elif not self.mde_derivation.strip():
             raise ValueError(
                 f"层 {self.layer} 的 mde 必须提供推导依据（mde_derivation）")
         if not (0 < self.power < 1):

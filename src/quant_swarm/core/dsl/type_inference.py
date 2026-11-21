@@ -107,6 +107,10 @@ class TypeInference:
                 op_name = type(node.ops[0]).__name__
                 rules = COMPARE_TYPE_RULES.get(op_name, {})
                 result = rules.get((left_type, right_type))
+                if result is None and self._type_compatible(right_type, left_type):
+                    result = rules.get((left_type, left_type))
+                if result is None and self._type_compatible(left_type, right_type):
+                    result = rules.get((right_type, right_type))
                 if result is None:
                     raise TypeError(
                         f"比较操作 {op_name} 不支持类型组合 "

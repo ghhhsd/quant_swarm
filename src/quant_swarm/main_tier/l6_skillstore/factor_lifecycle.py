@@ -16,24 +16,18 @@
   迟早塞满"当年通过、如今已死"的因子。
 """
 from dataclasses import dataclass
-from enum import Enum
 from typing import Dict, List, Optional
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
-
-
-class FactorState(str, Enum):
-    """因子生命周期状态。"""
-    ACTIVE = "active"           # 活跃：正常贡献收益
-    WATCH = "watch"             # 观察：表现略差，需关注
-    DECAYING = "decaying"       # 衰减：样本外收益显著下滑
-    DOWNWEIGHT = "downweight"   # 降权：权重降低但不完全退出
-    RETIRED = "retired"         # 退场：完全退出组合
+# 状态枚举统一到 core.memory，避免投影层与本层的枚举漂移。
+from core.memory.factor_memory import FactorState
 
 
 # 状态转移判据（样本外收益衰减驱动）
 STATE_TRANSITIONS = {
+    FactorState.CANDIDATE: FactorState.SHADOW,
+    FactorState.SHADOW: FactorState.ACTIVE,
     FactorState.ACTIVE: FactorState.WATCH,
     FactorState.WATCH: FactorState.DECAYING,
     FactorState.DECAYING: FactorState.DOWNWEIGHT,
@@ -89,13 +83,45 @@ class FactorLifecycleManager:
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self._states: Dict[str, FactorLifecycleRecord] = {}
 
-    def register(self, fid: str) -> None:
-        """注册因子（初始为 active）。"""
+    def _transition(self, fid: str, new_state: FactorState,
+                    reason: str, oos_sharpe: float = 0.0,
+                    oos_ic: float = 0.0,
+                    capacity_status: str = "healthy") -> FactorLifecycleRecord:
+        """统一状态转移 + 写审计事件。"""
+        record = self._states[fid]
+        old_state = record.current_state
+        if old_state != new_state:
+            record.history.append({
+                "state": new_state.value,
+                "timestamp": time.time(),
+                "oos_sharpe": oos_sharpe,
+                "oos_ic": oos_ic,
+                "capacity_status": capacity_status,
+                "reason": reason,
+            })
+            record.previous_state = old_state
+            record.current_state = new_state
+            record.state_since = time.time()
+            record.reason = reason
+            self.event_log.append("factor_state_transition", {
+                "fid": fid,
+                "from_state": old_state.value,
+                "to_state": new_state.value,
+                "oos_sharpe": oos_sharpe,
+                "oos_ic": oos_ic,
+                "capacity_status": capacity_status,
+                "reason": reason,
+            })
+        return record
+
+    def register(self, fid: str,
+                 initial_state: FactorState = FactorState.CANDIDATE) -> None:
+        """注册因子（默认 CANDIDATE），并写状态事件供投影消费。"""
         if fid in self._states:
             return
-        record = FactorLifecycleRecord(
+        self._states[fid] = FactorLifecycleRecord(
             fid=fid,
-            current_state=FactorState.ACTIVE,
+            current_state=initial_state,
             previous_state=None,
             state_since=time.time(),
             oos_sharpe=0.0,
@@ -105,7 +131,34 @@ class FactorLifecycleManager:
             reason="initial",
             history=[],
         )
-        self._states[fid] = record
+        self.event_log.append("factor_state_transition", {
+            "fid": fid, "from_state": None,
+            "to_state": initial_state.value,
+            "reason": "registered",
+        })
+
+    def start_shadow(self, fid: str, started_at: str = "",
+                     threshold: float = 0.0) -> None:
+        """进入 Shadow 观察期。"""
+        if fid not in self._states:
+            self.register(fid)
+        self._transition(
+            fid, FactorState.SHADOW,
+            f"shadow started at {started_at}, threshold={threshold}",
+        )
+
+    def promote(self, fid: str, reason: str = "shadow passed") -> None:
+        """转正为 ACTIVE。"""
+        if fid not in self._states:
+            self.register(fid)
+        self._transition(fid, FactorState.ACTIVE, reason)
+
+    def retire(self, fid: str, reason: str = "") -> None:
+        """显式退场。"""
+        if fid not in self._states:
+            self.register(fid)
+        record = self._transition(fid, FactorState.RETIRED, reason)
+        record.weight_multiplier = 0.0
 
     def update_state(self, fid: str,
                      oos_sharpe: float,
@@ -124,11 +177,17 @@ class FactorLifecycleManager:
             self.register(fid)
 
         record = self._states[fid]
+        # CANDIDATE/SHADOW 首次进入收益衰减评估时，先视作 ACTIVE 起步；
+        # 保留 factor_state_transition 事件，投影层不会出现无来源状态。
+        if record.current_state in (FactorState.CANDIDATE, FactorState.SHADOW):
+            self.promote(fid, "进入样本外衰减评估")
+
         old_state = record.current_state
 
         # 判定新状态
         new_state = old_state
         weight_multiplier = record.weight_multiplier
+        reason = ""
 
         if old_state == FactorState.ACTIVE:
             if oos_sharpe < 0.3 or oos_ic < 0.02:
@@ -163,29 +222,11 @@ class FactorLifecycleManager:
         elif capacity_status == "decaying" and weight_multiplier > 0.5:
             weight_multiplier = 0.5
 
-        # 记录历史
+        # 统一转移入口写历史 + 事件
         if new_state != old_state:
-            record.history.append({
-                "state": new_state.value,
-                "timestamp": time.time(),
-                "oos_sharpe": oos_sharpe,
-                "oos_ic": oos_ic,
-                "capacity_status": capacity_status,
-            })
-            record.previous_state = old_state
-            record.current_state = new_state
-            record.state_since = time.time()
-
-            # 写事件（和晋升事件对称）
-            self.event_log.append("factor_state_transition", {
-                "fid": fid,
-                "from_state": old_state.value,
-                "to_state": new_state.value,
-                "oos_sharpe": oos_sharpe,
-                "oos_ic": oos_ic,
-                "capacity_status": capacity_status,
-                "reason": reason if 'reason' in dir() else "",
-            })
+            self._transition(
+                fid, new_state, reason, oos_sharpe, oos_ic, capacity_status,
+            )
 
         # 更新 record
         record.oos_sharpe = oos_sharpe

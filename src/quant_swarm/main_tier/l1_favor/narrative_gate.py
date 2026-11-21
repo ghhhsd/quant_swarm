@@ -71,6 +71,10 @@ class NarrativeGate:
         try:
             commitment = self.committer.commit(narrative)
         except ValueError as e:
+            # 重复 commit 是调用方纪律错误：必须显式抛出，不能降级为一次
+            # 普通门禁失败（否则上层会误以为可以重试同一叙事）。
+            if "禁止二次 commit" in str(e):
+                raise
             return self._fail(narrative, f"叙事提交失败: {e}")
 
         self.event_log.append("narrative_gate_passed", {

@@ -8,6 +8,7 @@ v5.3 修正：
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
@@ -156,6 +157,7 @@ class PromptGate:
             "content_hash": learning.content_hash,
             "shadow_id": shadow_id, "mode": "shadow",
             "verified": False, "applied_at": _now_iso(),
+            "applied_ts": time.time(),
         })
         return GateDecision(
             proposal_id=learning.proposal_id, applied=True,
@@ -175,6 +177,10 @@ class PromptGate:
         p = applied_events[0].payload
         skill = p["target_skill"]
         applied_at = p["applied_at"]
+        try:
+            applied_ts = float(p["applied_ts"])
+        except (KeyError, TypeError, ValueError):
+            applied_ts = datetime.fromisoformat(applied_at).timestamp()
 
         # 取该 skill 的最近评分（用 timestamp 过滤）
         all_grades = self._event_log.query("skill_graded")
@@ -182,10 +188,10 @@ class PromptGate:
                         if g.payload.get("target_skill") == skill]
         # before：applied_at 之前的最近 N 条
         before = [g for g in skill_grades
-                  if str(g.timestamp) < applied_at][-VERIFICATION_PARAMS.before_window:]
+                  if g.timestamp < applied_ts][-VERIFICATION_PARAMS.before_window:]
         # after：applied_at 之后的最近 N 条
         after = [g for g in skill_grades
-                 if str(g.timestamp) > applied_at][:VERIFICATION_PARAMS.after_window]
+                 if g.timestamp > applied_ts][:VERIFICATION_PARAMS.after_window]
 
         review_round = self._tracker.count_reviews(proposal_id) + 1
         if (len(before) < VERIFICATION_PARAMS.min_sample
@@ -199,6 +205,8 @@ class PromptGate:
             )
             self._event_log.append("prompt_learning_verification_result",
                                    decision.to_dict())
+            self._mark_verified(proposal_id, skill)
+            self._serialization.release(skill, proposal_id)
             return decision
 
         mde = self._mde_provider.get_mde(skill)
@@ -225,8 +233,18 @@ class PromptGate:
             consecutive = self._count_consecutive_nonsignificant(proposal_id)
             if consecutive >= VERIFICATION_PARAMS.retract_after_consecutive_nonsignificant:
                 self._retract(proposal_id, skill, p["content_hash"], decision)
+        self._mark_verified(proposal_id, skill)
         self._serialization.release(skill, proposal_id)
         return decision
+
+    def _mark_verified(self, proposal_id: str, skill: str) -> None:
+        """append-only 状态覆盖：写 verified=true 事件，解除永久 busy。"""
+        self._event_log.append("prompt_learning_verified", {
+            "proposal_id": proposal_id,
+            "target_skill": skill,
+            "verified": True,
+            "verified_at": _now_iso(),
+        })
 
     def _promote(self, proposal_id: str, shadow_id: str,
                  decision: VerificationDecision) -> None:

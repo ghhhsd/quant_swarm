@@ -2,6 +2,7 @@
 import pytest
 
 from main_tier.l4_sandbox import SandboxLayer
+from main_tier.l4_sandbox.sandbox import _pit_check
 from core.executor import ExecutorMode
 
 
@@ -40,6 +41,13 @@ def test_sandbox_execute_dsl_fail():
     panel = {"returns": None}  # 空 panel，DSL 层先失败
     result = sandbox.execute("__import__('os')", panel)
     assert not result.ok
+
+
+def test_sandbox_pit_future_field_rejected():
+    reasons = _pit_check("ts_mean(forward_returns, 20)", {"forward_returns"})
+    assert reasons
+    assert any("未来字段" in r for r in reasons)
+    assert _pit_check("ts_mean(returns, 20)", {"returns"}) == []
 
 
 def test_sandbox_docker_stub():

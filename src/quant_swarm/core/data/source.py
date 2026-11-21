@@ -17,9 +17,12 @@
 - [ ] 异常处理：数据源不可用时的降级策略
 """
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Callable
+import datetime as _dt
 import hashlib
+import json
 import time
+import urllib.request
 
 import numpy as np
 import polars as pl
@@ -39,6 +42,42 @@ class DataValidationError(DataSourceError):
     pass
 
 
+def _coerce_contract_dtypes(
+    df: pl.DataFrame, contract: DataContract
+) -> pl.DataFrame:
+    """把 long-format DataFrame 的列类型对齐到数据契约。"""
+    casts = []
+    for spec in contract.fields:
+        if spec.name not in df.columns:
+            continue
+        if spec.dtype == "date":
+            expr = pl.col(spec.name).cast(pl.Date, strict=False)
+        elif spec.dtype == "string":
+            expr = pl.col(spec.name).cast(pl.Utf8, strict=False)
+        elif spec.dtype in ("float64", "float32", "int64"):
+            expr = (
+                pl.when(pl.col(spec.name).cast(pl.Utf8).str.strip_chars() == "")
+                .then(None)
+                .otherwise(pl.col(spec.name).cast(pl.Float64, strict=False))
+            )
+            if spec.dtype == "int64":
+                expr = expr.cast(pl.Int64, strict=False)
+        else:
+            continue
+        casts.append(expr.alias(spec.name))
+    return df.with_columns(casts) if casts else df
+
+
+def _filter_as_of(
+    df: pl.DataFrame, as_of: Optional[str], time_field: str
+) -> pl.DataFrame:
+    """按 as_of 做 PIT 过滤：仅保留 date <= as_of 的记录。"""
+    if as_of is None:
+        return df
+    cutoff = _dt.date.fromisoformat(as_of)
+    return df.filter(pl.col(time_field) <= cutoff)
+
+
 class DataSource(ABC):
     """
     数据源抽象基类。
@@ -53,8 +92,8 @@ class DataSource(ABC):
         self._last_version: Optional[DataVersion] = None
 
     @abstractmethod
-    def load(self) -> pl.DataFrame:
-        """加载数据。返回 long-format DataFrame。"""
+    def load(self, as_of: Optional[str] = None) -> pl.DataFrame:
+        """加载数据。返回 long-format DataFrame；as_of 用于 PIT 截断。"""
         ...
 
     @abstractmethod
@@ -126,9 +165,10 @@ class DataSource(ABC):
                         f"字段 {spec.name} 最大值 {max_val} > {spec.max_value}"
                     )
 
-    def load_and_validate(self) -> pl.DataFrame:
-        """加载 + 校验 + 记录版本。"""
-        df = self.load()
+    def load_and_validate(self, as_of: Optional[str] = None) -> pl.DataFrame:
+        """加载 + PIT 过滤 + 校验 + 记录版本。"""
+        df = self.load() if as_of is None else self.load(as_of=as_of)
+        df = _filter_as_of(df, as_of, self.contract.time_index_field)
         self.validate(df)
         version_hash = self.get_version_hash(df)
         time_field = self.contract.time_index_field
@@ -173,15 +213,13 @@ class CSVDataSource(DataSource):
         super().__init__(contract, event_log)
         self.path = path
 
-    def load(self) -> pl.DataFrame:
-        # TODO: 真实实现：
-        # df = pl.read_csv(self.path)
-        # 按契约转换字段类型
-        # 按契约处理缺失值
-        raise NotImplementedError(
-            "CSVDataSource.load() 需实现：pl.read_csv(self.path)，"
-            "并按契约转换字段类型 + 处理缺失值"
+    def load(self, as_of: Optional[str] = None) -> pl.DataFrame:
+        df = pl.read_csv(
+            self.path, try_parse_dates=True,
+            null_values=["", "NA", "N/A", "null", "None"],
         )
+        df = _coerce_contract_dtypes(df, self.contract)
+        return _filter_as_of(df, as_of, self.contract.time_index_field)
 
     def get_version_hash(self, df: pl.DataFrame) -> str:
         payload = f"{self.path}|{df.height}|{df[self.contract.time_index_field].min()}"
@@ -207,17 +245,35 @@ class APIDataSource(DataSource):
 
     def __init__(self, api_endpoint: str, api_key: str,
                  contract: Optional[DataContract] = None,
-                 event_log: Optional[EventLog] = None):
+                 event_log: Optional[EventLog] = None,
+                 fetcher: Optional[Callable[[str, str], Any]] = None):
         super().__init__(contract, event_log)
         self.api_endpoint = api_endpoint
         self.api_key = api_key
+        self.fetcher = fetcher
 
-    def load(self) -> pl.DataFrame:
-        # TODO: 真实实现：调用 API，解析 JSON，构造 DataFrame
-        raise NotImplementedError(
-            "APIDataSource.load() 需实现：调用 API，解析 JSON，"
-            "构造 long-format DataFrame"
+    def _fetch(self) -> Any:
+        if self.fetcher is not None:
+            return self.fetcher(self.api_endpoint, self.api_key)
+        req = urllib.request.Request(
+            self.api_endpoint,
+            headers={"Authorization": f"Bearer {self.api_key}",
+                     "Accept": "application/json"},
         )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def load(self, as_of: Optional[str] = None) -> pl.DataFrame:
+        payload = self._fetch()
+        if isinstance(payload, dict):
+            payload = payload.get("data", payload.get("rows", []))
+        if not isinstance(payload, list):
+            raise DataSourceError("API 返回不是记录数组")
+        df = pl.DataFrame(payload) if payload else pl.DataFrame(
+            schema={spec.name: pl.Utf8 for spec in self.contract.fields}
+        )
+        df = _coerce_contract_dtypes(df, self.contract)
+        return _filter_as_of(df, as_of, self.contract.time_index_field)
 
     def get_version_hash(self, df: pl.DataFrame) -> str:
         payload = f"{self.api_endpoint}|{df.height}"

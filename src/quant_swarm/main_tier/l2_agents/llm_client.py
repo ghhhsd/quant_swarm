@@ -128,6 +128,27 @@ class StubLLMClient(LLMClient):
             }, ensure_ascii=False)
         elif role == "causal_isolation":
             output = "动量延续效应"
+        elif role == "narrator":
+            # v5.6：Narrator 用审计客户端调用，role=narrator。
+            # 输出须能被 Narrative 结构消费（三要素：机制/可观测变量/预期符号）。
+            family = "momentum"
+            for f in ("momentum", "volatility", "value", "liquidity"):
+                if f in prompt:
+                    family = f
+                    break
+            output = json.dumps({
+                "direction": "long",
+                "conditions": ["正常市场", "流动性充足"],
+                "decay": "persistent",
+                "economic_logic": (
+                    f"{family} 机制：可观测变量与收益存在稳定的经济联系，"
+                    "在资金约束下被逐步定价"
+                ),
+                "falsifiable_statement": (
+                    f"若 {family} 代理变量与前瞻收益的截面 IC 在样本外不显著，"
+                    "则本叙事被证伪"
+                ),
+            }, ensure_ascii=False)
         else:
             output = json.dumps({"raw": "unknown role"}, ensure_ascii=False)
 

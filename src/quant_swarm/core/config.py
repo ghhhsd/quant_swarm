@@ -361,6 +361,7 @@ EVOLVABLE_AGENT_PROMPTS = {
 }
 
 AGENT_CAPABILITIES = {
+    "narrator": {"llm_call", "narrative_propose"},
     "analyst_technical": {"llm_call", "shared_memory_read"},
     "analyst_fundamental": {"llm_call", "shared_memory_read"},
     "debate_bull": {"llm_call", "shared_memory_read"},
@@ -480,3 +481,39 @@ class ConfigVersionManager:
             return []
         initial = history[0].content_hash
         return [v.reason for v in history[1:] if v.content_hash != initial]
+
+# ============================================================================
+# v5.6：级联升档冻结表（阶段 5 COLD_START/WARM/MATURE）
+# ============================================================================
+FROZEN_CASCADE_TIERS = {
+    "cold_start": {
+        "min_samples_for_classifier": 500,
+        "dedup_threshold": 0.3,
+        "min_subsample_ic": 0.01,
+        "window_days": 120,
+        "pool_size": 50,
+        "frequency": "1d",
+    },
+    "warm": {
+        "min_samples_for_classifier": 500,
+        "dedup_threshold": 0.25,
+        "min_subsample_ic": 0.015,
+        "window_days": 500,
+        "pool_size": 200,
+        "frequency": "1d",
+    },
+    "mature": {
+        "min_samples_for_classifier": 500,
+        "dedup_threshold": 0.2,
+        "min_subsample_ic": 0.02,
+        "window_days": 1200,
+        "pool_size": 500,
+        "frequency": "1d",
+    },
+}
+
+
+def cascade_tiers_hash() -> str:
+    """级联升档判据的哈希锚点（写进 stage_upgraded 事件）。"""
+    from core.invariant.hash import compute_hash
+    return compute_hash(FROZEN_CASCADE_TIERS)

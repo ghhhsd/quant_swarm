@@ -82,6 +82,11 @@ class GateDecision:
     marginal: Optional[Dict[str, Any]] = None
     consistency: Optional[Dict[str, Any]] = None
     layered_backtest: Optional[Dict[str, Any]] = None  # v3.5 新增
+    economic: Optional[Dict[str, Any]] = None          # v4.1 经济性硬门
+    # v5.6：冷启动首批 N=0 时，多重检验校正无法生效，
+    # 放行必须强制人工复核，不能悄悄当"统计门已过"。
+    needs_manual_review: bool = False
+    cold_start: bool = False
 
     def to_dict(self):
         return {
@@ -96,4 +101,7 @@ class GateDecision:
             "marginal": self.marginal,
             "consistency": self.consistency,
             "layered_backtest": self.layered_backtest,
+            "economic": self.economic,
+            "needs_manual_review": self.needs_manual_review,
+            "cold_start": self.cold_start,
         }

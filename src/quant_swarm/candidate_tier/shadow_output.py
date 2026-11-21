@@ -19,6 +19,26 @@ class ShadowAggregate:
     mean_metric: float
 
 
+@dataclass
+class ShadowRecord:
+    """Shadow 观察记录（只写；主干不能 read 具体条目）。"""
+    fid: str
+    expression: str
+    started_at: str
+    ends_at: str = ""
+    threshold: float = 0.0
+    net_sharpe: float = 0.0
+    flagged: bool = False
+    metric: float = 0.0
+
+    def to_event_payload(self) -> Dict[str, Any]:
+        return {
+            "fid": self.fid, "expression": self.expression,
+            "started_at": self.started_at, "ends_at": self.ends_at,
+            "threshold": self.threshold, "net_sharpe": self.net_sharpe,
+        }
+
+
 class ShadowOutput:
     """
     Shadow 输出。
@@ -52,11 +72,13 @@ class ShadowOutput:
                 return ShadowAggregate(0, 0, 0.0, 0.0)
             flagged = [
                 v for v in self._outputs.values()
-                if isinstance(v, dict) and v.get("flagged", False)
+                if ((isinstance(v, dict) and v.get("flagged", False))
+                    or (isinstance(v, ShadowRecord) and v.flagged))
             ]
             metrics = [
-                v.get("metric", 0.0) for v in self._outputs.values()
-                if isinstance(v, dict) and "metric" in v
+                (v.get("metric", 0.0) if isinstance(v, dict) else v.metric)
+                for v in self._outputs.values()
+                if isinstance(v, (dict, ShadowRecord))
             ]
             return ShadowAggregate(
                 n_total=n_total,

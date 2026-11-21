@@ -37,6 +37,8 @@ def test_factor_eval():
     assert fv.shape == (200, 20)
     assert np.all(np.isnan(fv[:19]))
     assert not np.all(np.isnan(fv[20:]))
+    expected = panel.fields["returns"][:20].mean(axis=0)
+    assert np.allclose(fv[19], expected)
 
 
 def test_factor_eval_batch():

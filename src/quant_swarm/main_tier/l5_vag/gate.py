@@ -21,6 +21,7 @@ from main_tier.l0_governance import GovernanceLayer
 from main_tier.l1_favor import NarrativeCommitment
 from main_tier.l1_favor.failure import FailureType
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from core import events as flow_events
 
 
 class VaGGate:
@@ -84,6 +85,17 @@ class VaGGate:
         n_trials = self.gov.get_trial_n(batch_id)
         batch_records = self.gov.get_batch_records(batch_id)
 
+        # v5.6 冷启动守卫：N=0 时 DSR/FDR 校正无法生效。
+        # 不静默放行——写 gate_no_trials 事件，并在最终决策上强制标记人工复核。
+        cold_start = n_trials <= 0
+        if cold_start:
+            self.event_log.append(flow_events.GATE_NO_TRIALS, {
+                "fid": fid,
+                "batch_id": batch_id,
+                "reason": "N=0，多重检验分母为空，DSR/FDR 校正未生效",
+                "note": "冷启动首批降级放行，但强制 needs_manual_review=True",
+            })
+
         # 1) 统计检查
         windows = walk_forward_split(
             len(net_returns), self.oos_train_window,
@@ -104,7 +116,7 @@ class VaGGate:
                 reasons=stat_result.reasons,
                 statistical=stat_result.to_dict(),
             )
-            self.event_log.append("vag_decision", decision.to_dict())
+            self._emit_decision(decision, cold_start)
             return decision
 
         # 2) 经济性硬门（v4.1 新增）
@@ -133,7 +145,7 @@ class VaGGate:
                         "capacity_utilization": economic_result.capacity_utilization,
                     },
                 )
-                self.event_log.append("vag_decision", decision.to_dict())
+                self._emit_decision(decision, cold_start)
                 return decision
 
         # 3) 分层回测
@@ -153,7 +165,7 @@ class VaGGate:
                     statistical=stat_result.to_dict(),
                     layered_backtest=layered_result.to_dict(),
                 )
-                self.event_log.append("vag_decision", decision.to_dict())
+                self._emit_decision(decision, cold_start)
                 return decision
 
         # 4) 边际增益
@@ -180,7 +192,7 @@ class VaGGate:
                 layered_backtest=(layered_result.to_dict()
                                   if layered_result else None),
             )
-            self.event_log.append("vag_decision", decision.to_dict())
+            self._emit_decision(decision, cold_start)
             return decision
 
         # 5) 叙事一致性
@@ -213,7 +225,7 @@ class VaGGate:
                     layered_backtest=(layered_result.to_dict()
                                       if layered_result else None),
                 )
-                self.event_log.append("vag_decision", decision.to_dict())
+                self._emit_decision(decision, cold_start)
                 return decision
 
         decision = GateDecision(
@@ -231,8 +243,17 @@ class VaGGate:
                 } if economic_result else None
             ),
         )
-        self.event_log.append("vag_decision", decision.to_dict())
+        self._emit_decision(decision, cold_start)
         return decision
+
+    def _emit_decision(self, decision, cold_start: bool) -> None:
+        """统一写决策事件：流程事件名 + 内部审计事件，并加盖冷启动标记。"""
+        decision.cold_start = cold_start
+        decision.needs_manual_review = cold_start and decision.admitted
+        payload = decision.to_dict()
+        payload["stage"] = flow_events.GATE_DECISION
+        self.event_log.append(flow_events.GATE_DECISION, payload)
+        self.event_log.append(flow_events.VAG_DECISION, payload)
 
     def _legacy_marginal_check(self, existing_codes: List[str],
                                new_code: str):

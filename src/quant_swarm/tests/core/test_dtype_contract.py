@@ -1,4 +1,5 @@
 """Dtype 强制测试。"""
+import datetime as dt
 import pytest
 import polars as pl
 from core.data import (
@@ -9,7 +10,7 @@ from core.data import (
 def test_dtype_valid():
     """合法 dtype。"""
     df = pl.DataFrame({
-        "date": [pl.date(2018, 1, 1)],
+        "date": [dt.date(2018, 1, 1)],
         "asset": ["A001"],
         "returns": [0.01],
         "close": [100.0],
@@ -38,7 +39,7 @@ def test_dtype_float32_rejected():
 def test_date_tz_naive():
     """date 必须 tz-naive。"""
     df = pl.DataFrame({
-        "date": [pl.datetime(2018, 1, 1, time_zone="UTC")],
+        "date": [dt.datetime(2018, 1, 1, tzinfo=dt.timezone.utc)],
     })
     validator = DTypeValidator()
     result = validator.validate_date_tz_naive(df)

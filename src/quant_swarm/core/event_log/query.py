@@ -1,7 +1,7 @@
 """
 查询接口（v3.1：按类型/时间查询）。
 """
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from core.event_log.event import Event
 
@@ -13,7 +13,8 @@ class EventQuery:
     def query(events: List[Event],
               event_type: Optional[str] = None,
               start_time: Optional[float] = None,
-              end_time: Optional[float] = None) -> List[Event]:
+              end_time: Optional[float] = None,
+              filter: Optional[Dict[str, Any]] = None) -> List[Event]:
         result = []
         for e in events:
             if event_type is not None and e.event_type != event_type:
@@ -21,6 +22,10 @@ class EventQuery:
             if start_time is not None and e.timestamp < start_time:
                 continue
             if end_time is not None and e.timestamp > end_time:
+                continue
+            if filter and not all(
+                e.payload.get(k) == v for k, v in filter.items()
+            ):
                 continue
             result.append(e)
         return result

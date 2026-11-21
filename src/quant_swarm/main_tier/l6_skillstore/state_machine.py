@@ -45,19 +45,21 @@ class SkillStateMachine:
         if fid not in self.states:
             from_state = SkillState.DRAFT
 
-        if to_state not in VALID_TRANSITIONS.get(from_state, set()):
-            raise ValueError(
-                f"非法状态转移: {fid} {from_state.value} → {to_state.value}"
-            )
+        # 幂等重放先于合法性判定：同一目标状态 + 同一理由视为同一意图，
+        # 即使当前状态已推进，也返回原转移，避免误判为非法自环。
+        existing = self.transitions.get(fid, [])
+        for t in existing:
+            if t.to_state == to_state and t.reason == reason:
+                return t
 
         idempotency_key = hashlib.sha256(
             f"{fid}|{from_state.value}|{to_state.value}|{reason}".encode()
         ).hexdigest()
 
-        existing = self.transitions.get(fid, [])
-        for t in existing:
-            if t.idempotency_key == idempotency_key:
-                return t
+        if to_state not in VALID_TRANSITIONS.get(from_state, set()):
+            raise ValueError(
+                f"非法状态转移: {fid} {from_state.value} → {to_state.value}"
+            )
 
         transition = StateTransition(
             fid=fid,

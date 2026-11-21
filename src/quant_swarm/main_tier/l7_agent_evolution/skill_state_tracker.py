@@ -25,6 +25,24 @@ def _query_with_filter(event_log, event_type: str,
             if all(e.payload.get(k) == v for k, v in filter_dict.items())]
 
 
+def _is_pending(event_log, applied_event) -> bool:
+    """applied 事件是否已 verified（append-only 用新事件覆盖状态）。"""
+    proposal_id = applied_event.payload.get("proposal_id")
+    if not proposal_id:
+        # 兼容旧 FakeLog / 历史事件：没有 proposal_id 时沿用 verified 字段
+        return applied_event.payload.get("verified", False) is False
+    verified = _query_with_filter(
+        event_log, "prompt_learning_verified", {"proposal_id": proposal_id})
+    return not verified
+
+
+def _pending_applied(event_log, skill_name: Optional[str] = None) -> List:
+    """取未 verified 的 applied 事件；skill_name 为空时取全部。"""
+    filters = {"target_skill": skill_name} if skill_name else {}
+    applied = _query_with_filter(event_log, "prompt_learning_applied", filters)
+    return [e for e in applied if _is_pending(event_log, e)]
+
+
 class SkillStateTracker:
     """Skill 状态跟踪（事件流投影，不独立存储）。"""
 
@@ -104,10 +122,7 @@ class SkillStateTracker:
             {"proposal_id": proposal_id})
         if not applied:
             return False
-        verified = _query_with_filter(
-            self._event_log, "prompt_learning_verification_result",
-            {"proposal_id": proposal_id})
-        return len(verified) == 0
+        return _is_pending(self._event_log, applied[0])
 
     def count_reviews(self, proposal_id: str) -> int:
         """该 proposal 已复核次数。"""

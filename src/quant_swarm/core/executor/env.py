@@ -76,14 +76,24 @@ class RestrictedEnv:
 # =============================================================================
 
 def _ts_rolling(x, w, fn):
-    out = np.full_like(x, np.nan, dtype=float)
-    for t in range(int(w), len(x)):
-        out[t] = fn(x[t - int(w):t], axis=0)
+    """与 factor_eval._ts_rolling 保持一致：窗口截至当日，沿窗口维归约。"""
+    x = np.asarray(x, dtype=float)
+    w = int(w)
+    if w <= 0 or w > len(x):
+        return np.full(x.shape, np.nan, dtype=float)
+    windows = np.lib.stride_tricks.sliding_window_view(x, w, axis=0)
+    out = np.full(x.shape, np.nan, dtype=float)
+    if fn is _rank_last:
+        out[w - 1:] = fn(windows)
+    else:
+        out[w - 1:] = fn(windows, axis=2)
     return out
 
 
-def _rank_last(a):
-    return (a[-1] > a[:-1]).sum() / len(a)
+def _rank_last(a, axis=None):
+    """滚动窗口内最后一个元素的截面排名，(T-w+1, A, w) -> (T-w+1, A)。"""
+    last = np.take(a, -1, axis=-1)
+    return (a < last[..., None]).sum(axis=-1) / a.shape[-1]
 
 
 def _cross_rank(x):

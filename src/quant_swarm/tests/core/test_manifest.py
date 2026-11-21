@@ -1,4 +1,5 @@
 """manifest 测试。"""
+import datetime as dt
 import pytest
 import polars as pl
 from core.data import (
@@ -10,7 +11,7 @@ from core.event_log import EventLog
 
 def _make_df():
     return pl.DataFrame({
-        "date": [pl.date(2018, 1, 1), pl.date(2018, 1, 2)],
+        "date": [dt.date(2018, 1, 1), dt.date(2018, 1, 2)],
         "asset": ["A001", "A002"],
         "returns": [0.01, 0.02],
         "close": [100.0, 101.0],

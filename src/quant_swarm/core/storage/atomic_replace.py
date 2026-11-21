@@ -71,12 +71,12 @@ class CommitMarker:
         return json.dumps(self.to_dict(), sort_keys=True, ensure_ascii=False)
 
 
-class TwoPhaseCommitter:
+class AtomicFileCommitterBase:
     """
-    两阶段提交器。
+    原子文件提交器（内部实现基类）。
 
     用法：
-        committer = TwoPhaseCommitter(target_dir="data/")
+        committer = AtomicFileCommitter(target_dir="data/")
         with committer.stage("batch_001") as staging:
             staging.write_partition("date=2018-01-01", df1)
             staging.write_partition("date=2018-01-02", df2)
@@ -143,13 +143,17 @@ class TwoPhaseCommitter:
         )
 
 
-class AtomicFileCommitter(TwoPhaseCommitter):
+class AtomicFileCommitter(AtomicFileCommitterBase):
     """原子文件提交器（v5.2 对外名称）。
 
     README 明确「不叫 2PC」：本类语义是 POSIX rename(2) 原子替换 +
-    提交标记，不是分布式两阶段提交。保留 TwoPhaseCommitter 作为历史
-    实现名，本类是其对外接口名，行为完全一致。
+    提交标记，不是分布式两阶段提交。历史导入名以别名保留，但源码中
+    不再声明 TwoPhaseCommitter 类，避免错标签回归。
     """
+
+
+# 兼容历史导入；对外统一使用 AtomicFileCommitter。
+TwoPhaseCommitter = AtomicFileCommitter
 
 
 class StagingContext:
@@ -225,6 +229,11 @@ class StagingContext:
         )
         marker_path = self.staging_path / "_SUCCESS"
         marker_path.write_text(marker.to_json(), encoding="utf-8")
+        # 分区级提交标记必须与分区一起原子移动；否则正式目录里只有数据，
+        # is_partition_committed 永远返回 False。
+        for f in self._files:
+            partition_marker = self.staging_path / f.partition / "_SUCCESS"
+            partition_marker.write_text(marker.to_json(), encoding="utf-8")
 
         # 2) 逐分区原子 move
         for f in self._files:

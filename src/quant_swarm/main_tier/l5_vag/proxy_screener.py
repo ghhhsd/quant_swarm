@@ -69,13 +69,27 @@ class ProxyScreener:
         self._n_samples_seen = 0
 
     def detect_stage(self) -> CascadeStage:
-        """检测当前阶段。"""
+        """检测当前阶段（阈值取自冻结表，不允许 Agent 临场决定）。"""
+        from core.config import FROZEN_CASCADE_TIERS, cascade_tiers_hash
+        frozen_min = FROZEN_CASCADE_TIERS["cold_start"][
+            "min_samples_for_classifier"]
         if self._classifier is not None:
-            return CascadeStage.MATURE
-        elif self._n_samples_seen >= self.min_samples_for_classifier:
-            return CascadeStage.WARM
+            new_stage = CascadeStage.MATURE
+        elif self._n_samples_seen >= frozen_min:
+            new_stage = CascadeStage.WARM
         else:
-            return CascadeStage.COLD_START
+            new_stage = CascadeStage.COLD_START
+
+        old_stage = getattr(self, "_last_stage", None)
+        if new_stage.value != old_stage:
+            self._last_stage = new_stage.value
+            self.event_log.append("stage_upgraded", {
+                "from": old_stage,
+                "to": new_stage.value,
+                "tiers_hash": cascade_tiers_hash(),
+                "n_samples_seen": self._n_samples_seen,
+            })
+        return new_stage
 
     def screen(self, hid: str, code: str,
                known_codes: List[str],

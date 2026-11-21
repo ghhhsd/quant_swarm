@@ -63,10 +63,16 @@ class PowerAnalyzer:
         mean_off = float(np.mean(off_sharpes))
         observed_effect = mean_on - mean_off
 
+        pooled_sd = float(np.sqrt(
+            (np.var(on_sharpes, ddof=1) + np.var(off_sharpes, ddof=1)) / 2
+        ))
+        if not np.isfinite(pooled_sd) or pooled_sd < 1e-9:
+            pooled_sd = 1.0
         observed_power = self._compute_power(
             effect=abs(observed_effect),
-            n_per_group=n_total / 2,
+            n_per_group=min(n_on, n_off),
             alpha=budget.alpha,
+            sd=pooled_sd,
         )
 
         if (observed_power >= budget.power
@@ -103,11 +109,13 @@ class PowerAnalyzer:
 
     @staticmethod
     def _compute_power(effect: float, n_per_group: float,
-                       alpha: float = 0.05) -> float:
+                       alpha: float = 0.05, sd: float = 1.0) -> float:
         if n_per_group < 2:
             return 0.0
         z_alpha = scipy_stats.norm.ppf(1 - alpha / 2)
-        ncp = effect * np.sqrt(n_per_group / 2)
+        # effect 是原始 Sharpe 差；先按样本内波动标准化为 Cohen's d，
+        # 否则高信噪比样本会被错误判成功效不足。
+        ncp = (effect / max(float(sd), 1e-9)) * np.sqrt(n_per_group / 2)
         power = (1 - scipy_stats.norm.cdf(z_alpha - ncp)
                  + scipy_stats.norm.cdf(-z_alpha - ncp))
         return float(power)

@@ -48,16 +48,35 @@ class BaseAgent(ABC):
     max_tokens: int = 1024
 
     def __init__(self, llm: AuditedLLMClient, governance,
-                 model_hint: Optional[str] = None):
+                 model_hint: Optional[str] = None,
+                 learnings_provider=None):
         """llm：统一审计客户端（必传，生产用 create_llm_client 构造）。
 
         model_hint 仅用于 LLMCallRecord 的模型标签，不参与实际选路——
         真正 provider 由 AuditedLLMClient.default_provider 决定。
+
+        learnings_provider：可选 callable(role) -> List[(pid, content)]，
+        由 L7 SkillStateTracker 提供，用于把已晋升的 Learnings 注入 prompt。
+        不传则行为与旧版一致（无 learnings 注入）。
         """
         self.llm = llm
         self.gov = governance
         self.model_hint = model_hint or "audited"
         self.calls: List[LLMCallRecord] = []
+        self.learnings_provider = learnings_provider
+
+    def _inject_learnings(self, prompt: str) -> str:
+        """把 L7 已晋升 Learnings 拼到 prompt 头部（影子副本由 provider 过滤）。"""
+        if self.learnings_provider is None:
+            return prompt
+        try:
+            pairs = self.learnings_provider(self.role) or []
+        except Exception:
+            return prompt
+        if not pairs:
+            return prompt
+        block = "\n".join(f"- [{pid}] {content}" for pid, content in pairs)
+        return f"## 已验证的研究经验（Learnings）\n{block}\n\n{prompt}"
 
     def _check_capability(self, capability: str) -> None:
         """执行前检查能力矩阵（硬约束）。"""
@@ -86,9 +105,10 @@ class BaseAgent(ABC):
             raise AgentFailure(FailureType.DATA, f"Token 配额不足: {e}")
 
         trace_id = f"{self.role}-{seed if seed is not None else 'na'}"
+        final_prompt = self._inject_learnings(prompt)
         try:
             resp = self.llm.complete_sync(
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": final_prompt}],
                 temperature=temp,
                 max_tokens=self.max_tokens,
                 trace_id=trace_id,
@@ -106,7 +126,7 @@ class BaseAgent(ABC):
             agent_role=self.role,
             model=self.model_hint,
             temperature=temp,
-            prompt=prompt,
+            prompt=final_prompt,
             output=resp.output,
             tokens_in=estimated_tokens,
             tokens_out=max(1, len(resp.output) // 4),

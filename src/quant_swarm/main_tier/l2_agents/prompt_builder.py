@@ -6,7 +6,8 @@ v5.3 P1-1：Skill.inject_learnings(mode="shadow") 返回的 Skill 带 shadow_id�
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
+import hashlib
 
 from core.skill.schema import Skill
 
@@ -25,6 +26,34 @@ def build_prompt(skills: List[Skill], include_shadow: bool = False) -> str:
             continue
         parts.append(f"## {skill.metadata.name}\n{skill.body}")
     return "\n\n".join(parts)
+
+
+def build_prompt_with_learnings(
+    skills: List[Skill],
+    learnings_by_skill: Dict[str, List[Tuple[str, str]]],
+    include_shadow: bool = False,
+) -> Tuple[str, str]:
+    """把 L7 active learnings 注入 prompt，返回 (prompt, prompt_hash)。
+
+    - shadow 副本默认仍被过滤，影子 learnings 不进主干；
+    - prompt_hash 是注入后正文的 sha256，可被事件流直接断言。
+    """
+    injected: List[Skill] = []
+    for skill in skills:
+        if skill is None or (skill.is_shadow() and not include_shadow):
+            continue
+        learnings = "\n".join(
+            content for _, content in learnings_by_skill.get(
+                skill.metadata.name, [])
+        )
+        injected.append(
+            skill.inject_learnings(learnings, mode="active")
+            if learnings.strip() else skill
+        )
+    prompt = "\n\n".join(
+        f"## {s.metadata.name}\n{s.body}" for s in injected
+    )
+    return prompt, hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
 def build_shadow_prompt(skills: List[Skill]) -> str:

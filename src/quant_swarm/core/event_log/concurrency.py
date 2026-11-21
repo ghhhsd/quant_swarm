@@ -61,6 +61,13 @@ class EventLogLock:
     @contextmanager
     def acquire(self):
         with self.memory_lock:
+            if self.path == ":memory:":
+                # 内存模式：测试专用，不落盘。提供与文件对象同名的接口，
+                # 使 append() 的 write/flush/fsync 逻辑无需分支。
+                import io
+                with io.StringIO() as f:
+                    yield f
+                return
             with open(self.path, "a", encoding="utf-8") as f:
                 with FileLock(f):
                     yield f

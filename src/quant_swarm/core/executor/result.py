@@ -7,7 +7,7 @@
 3. 带模式标识（subprocess / docker），便于审计。
 """
 from dataclasses import dataclass
-from typing import Optional, Any
+from typing import Optional, Any, Dict
 
 from main_tier.l1_favor.failure import FailureType
 
@@ -23,6 +23,7 @@ class ExecutorResult:
     stderr: str = ""
     duration_s: float = 0.0
     return_value: Any = None
+    regime_metrics: Optional[Dict[str, Any]] = None
     timed_out: bool = False
     oom: bool = False
 
@@ -34,6 +35,7 @@ class ExecutorResult:
             "failure_type": (self.failure_type.value
                              if self.failure_type else None),
             "duration_s": self.duration_s,
+            "regime_metrics": self.regime_metrics or {},
             "timed_out": self.timed_out,
             "oom": self.oom,
             "stdout_len": len(self.stdout),

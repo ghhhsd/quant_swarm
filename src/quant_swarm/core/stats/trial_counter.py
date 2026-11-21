@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Set
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from core import events as flow_events
 
 
 class ScreeningLevel(str, Enum):
@@ -40,6 +41,12 @@ class TrialRecord:
     n_obs: int = 0
     timestamp: float = 0.0
     proxy_score: Optional[float] = None
+    # 兼容旧 API（core.stats.result.TrialRecord 有此字段）
+    trial_index: int = 0
+    # v5.6：冷启动留痕与政策溯源（方案批次一）
+    narrative_hash: str = ""
+    policy_hash: str = ""
+    dedup_skipped: bool = False
 
     def to_dict(self):
         return {
@@ -50,6 +57,10 @@ class TrialRecord:
             "n_obs": self.n_obs,
             "timestamp": self.timestamp,
             "proxy_score": self.proxy_score,
+            "trial_index": self.trial_index,
+            "narrative_hash": self.narrative_hash,
+            "policy_hash": self.policy_hash,
+            "dedup_skipped": self.dedup_skipped,
         }
 
 
@@ -68,8 +79,24 @@ class SearchBatchCounter:
                screening_level: ScreeningLevel,
                net_sharpe: Optional[float] = None,
                n_obs: int = 0,
-               proxy_score: Optional[float] = None) -> TrialRecord:
-        """记录一次试验。只有 screening_level >= PROXY_SCREENED 才计入 N。"""
+               proxy_score: Optional[float] = None,
+               narrative_hash: str = "",
+               policy_hash: str = "",
+               dedup_skipped: bool = False) -> TrialRecord:
+        """记录一次试验。只有 screening_level >= PROXY_SCREENED 才计入 N。
+
+        兼容旧调用 record(batch_id, hid, net_sharpe, n_obs)：
+        当第三参数为数值时，视为旧签名，screening_level 取 BACKTESTED。
+        """
+        if not isinstance(screening_level, ScreeningLevel):
+            # 旧签名：第三参是 net_sharpe，第四参是 n_obs
+            old_net_sharpe = screening_level
+            old_n_obs = net_sharpe if isinstance(net_sharpe, int) else 0
+            screening_level = ScreeningLevel.BACKTESTED
+            net_sharpe = old_net_sharpe
+            n_obs = old_n_obs
+
+        idx = len(self._trials.get(batch_id, [])) + 1
         record = TrialRecord(
             batch_id=batch_id,
             hid=hid,
@@ -78,11 +105,15 @@ class SearchBatchCounter:
             n_obs=n_obs,
             timestamp=time.time(),
             proxy_score=proxy_score,
+            trial_index=idx,
+            narrative_hash=narrative_hash,
+            policy_hash=policy_hash,
+            dedup_skipped=dedup_skipped,
         )
         self._trials.setdefault(batch_id, []).append(record)
         if screening_level != ScreeningLevel.PROPOSED:
             self._counted_hids.setdefault(batch_id, set()).add(hid)
-        self.event_log.append("trial_recorded", record.to_dict())
+        self.event_log.append(flow_events.TRIAL_RECORDED, record.to_dict())
         return record
 
     def get_n(self, batch_id: str) -> int:

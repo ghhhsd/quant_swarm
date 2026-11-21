@@ -7,7 +7,8 @@ L4 沙箱门面（委托 DSL + 受限执行）。
 3. 受限执行（子进程/Docker + 超时 + 资源限制）
 """
 from dataclasses import dataclass, field
-from typing import Optional, Set, Dict, Any
+from typing import Optional, Set, Dict, Any, List
+import re
 
 from core.dsl import DSLChecker, DSLCheckResult
 from core.executor import (
@@ -27,6 +28,36 @@ class CheckResult:
     ast_used_funcs: Set[str] = field(default_factory=set)
     max_depth: int = 0
     inferred_type: Optional[str] = None
+    pit_ok: bool = True
+    pit_reasons: List[str] = field(default_factory=list)
+
+
+_FUTURE_FIELD_RE = re.compile(
+    r"\b(forward_returns|fwd_returns|label|target|future_\w+|lead_\w+)\b",
+    re.IGNORECASE,
+)
+_TS_WINDOW_RE = re.compile(
+    r"\bts_(?:mean|std|sum|max|min|rank)\s*\(\s*[^,]+,\s*([^)]+)\)"
+)
+
+
+def _pit_check(code: str, used_fields: Set[str]) -> List[str]:
+    """轻量 PIT/未来函数静态检查（不改 DSL 三层黑盒）。"""
+    reasons: List[str] = []
+    future_hits = sorted(
+        set(_FUTURE_FIELD_RE.findall(code)) | {
+            f for f in used_fields
+            if _FUTURE_FIELD_RE.search(f)
+        }
+    )
+    if future_hits:
+        reasons.append(f"未来字段禁止入因子: {future_hits}")
+
+    for raw in _TS_WINDOW_RE.findall(code):
+        window = raw.strip()
+        if not re.fullmatch(r"\d+", window) or int(window) <= 0:
+            reasons.append(f"ts_* 窗口必须是正整数常量，实际: {window}")
+    return reasons
 
 
 class SandboxLayer:
@@ -39,33 +70,82 @@ class SandboxLayer:
         self.executor = Executor(mode=executor_mode, timeout_s=timeout_s)
 
     def check(self, code: str) -> CheckResult:
-        """只做 DSL 检查（快，不执行）。"""
+        """DSL 检查 + PIT 静态检查（快，不执行）。"""
         dsl_result = self.dsl_checker.check(code)
+        used_fields = (dsl_result.ast_result.used_fields
+                       if dsl_result.ast_result else set())
+        pit_reasons = _pit_check(code, used_fields) if dsl_result.ok else []
+        ok = dsl_result.ok and not pit_reasons
+        stage = dsl_result.stage if ok else ("pit" if pit_reasons
+                                            else dsl_result.stage)
+        reason = dsl_result.reason
+        failure_type = dsl_result.failure_type
+        if pit_reasons:
+            reason = "; ".join(pit_reasons)
+            failure_type = FailureType.LOGIC
         return CheckResult(
-            ok=dsl_result.ok,
-            stage=dsl_result.stage,
-            reason=dsl_result.reason,
-            failure_type=dsl_result.failure_type,
-            ast_used_fields=(dsl_result.ast_result.used_fields
-                             if dsl_result.ast_result else set()),
+            ok=ok,
+            stage=stage,
+            reason=reason,
+            failure_type=failure_type,
+            ast_used_fields=used_fields,
             ast_used_funcs=(dsl_result.ast_result.used_funcs
                             if dsl_result.ast_result else set()),
             max_depth=(dsl_result.ast_result.max_depth
                        if dsl_result.ast_result else 0),
             inferred_type=dsl_result.inferred_type,
+            pit_ok=not pit_reasons,
+            pit_reasons=pit_reasons,
         )
 
     def execute(self, code: str,
                 panel: Dict[str, Any]) -> ExecutorResult:
         """完整执行：DSL 检查 → 受限环境 → 受限执行。"""
-        dsl_result = self.dsl_checker.check(code)
-        if not dsl_result.ok:
+        chk = self.check(code)
+        if not chk.ok:
             return ExecutorResult(
                 ok=False, mode=self.executor.mode.value,
-                reason=f"[{dsl_result.stage}] {dsl_result.reason}",
-                failure_type=dsl_result.failure_type,
+                reason=f"[{chk.stage}] {chk.reason}",
+                failure_type=chk.failure_type,
             )
 
         env = RestrictedEnv(panel, self.dsl_checker.contract)
         env_globals = env.build_globals()
-        return self.executor.execute(code, env_globals)
+        try:
+            result = self.executor.execute(code, env_globals)
+        except NotImplementedError as exc:
+            return ExecutorResult(
+                ok=False, mode=self.executor.mode.value,
+                reason=f"[executor] {exc}",
+                failure_type=FailureType.BACKTEST,
+                regime_metrics=self.compute_regime_metrics(panel),
+            )
+        result.regime_metrics = self.compute_regime_metrics(panel)
+        return result
+
+    @staticmethod
+    def compute_regime_metrics(panel: Dict[str, Any]) -> Dict[str, Any]:
+        """按市场状态输出分层指标，供 VaGGate 叙事一致性判定使用。"""
+        import numpy as np
+
+        from ablation.regime_split import classify_market_regimes
+
+        returns = np.asarray(panel.get("returns", []), dtype=float)
+        if returns.size == 0 or returns.ndim == 0:
+            return {}
+        market = returns.mean(axis=1) if returns.ndim == 2 else returns
+        regimes = classify_market_regimes(market)
+        metrics: Dict[str, Any] = {}
+        for regime in sorted(set(regimes.tolist())):
+            segment = market[regimes == regime]
+            if segment.size < 2 or np.std(segment) == 0:
+                sharpe = 0.0
+            else:
+                sharpe = float(np.mean(segment) / np.std(segment)
+                               * np.sqrt(252))
+            metrics[str(regime)] = {
+                "n_obs": int(segment.size),
+                "mean": float(np.mean(segment)),
+                "sharpe": sharpe,
+            }
+        return metrics

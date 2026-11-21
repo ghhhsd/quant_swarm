@@ -10,7 +10,7 @@ from typing import List
 
 from main_tier.l7_agent_evolution.prompt_gate import PromptGate
 from main_tier.l7_agent_evolution.frozen_params import VERIFICATION_PARAMS
-from main_tier.l7_agent_evolution.skill_state_tracker import _query_with_filter
+from main_tier.l7_agent_evolution.skill_state_tracker import _pending_applied
 
 
 def _now_iso() -> str:
@@ -29,8 +29,7 @@ def scan_and_finalize_pending(gate: PromptGate, event_log,
     返回已 finalize 的 proposal_id 列表。
     """
     as_of_dt = _parse_iso(as_of) if as_of else datetime.now(timezone.utc)
-    pending = _query_with_filter(
-        event_log, "prompt_learning_applied", {"verified": False})
+    pending = _pending_applied(event_log)
     finalized: List[str] = []
     for ev in pending:
         p = ev.payload

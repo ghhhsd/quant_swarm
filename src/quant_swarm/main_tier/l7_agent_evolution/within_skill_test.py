@@ -85,8 +85,12 @@ def within_skill_intercept_shift(
         t_stat, p_value = scipy_stats.ttest_ind(
             after_scores, before_scores, equal_var=False)
         p_value = float(p_value)
+    elif n_b > 1 and n_a > 1 and (var_b + var_a) == 0 and abs(shift) > 0:
+        # 两组各自零方差但均值不同：差异完全确定，p=0。
+        # 原实现一律给 p=1，会把最大可证伪信号误判为不显著。
+        p_value = 0.0
     else:
-        # 退化：样本不足或零方差，无法判定
+        # 其余退化情形（样本不足或均值也相同）无法判定
         p_value = 1.0
 
     # Cohen's d（近似，合并标准差）

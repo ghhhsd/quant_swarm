@@ -20,6 +20,20 @@ class ApprovalDecision(str, Enum):
     REJECTED = "rejected"
 
 
+def _jsonable(value):
+    """把 numpy 标量/容器归一为可 JSON 序列化的 Python 原生值。"""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if hasattr(value, "item"):
+        try:
+            return _jsonable(value.item())
+        except (ValueError, AttributeError):
+            pass
+    return value
+
+
 @dataclass
 class ApprovalRecord:
     fid: str
@@ -37,7 +51,7 @@ class ApprovalRecord:
             "role": self.role.value,
             "decision": self.decision.value,
             "reason": self.reason,
-            "evidence": self.evidence,
+            "evidence": _jsonable(self.evidence),
             "reviewer": self.reviewer,
             "timestamp": self.timestamp,
             "sequence": self.sequence,

@@ -73,17 +73,16 @@ class MLSynthesizer:
         panel：面板数据（用于求值因子）
         forward_returns：(T, A) 未来收益
         """
-        # 1. 检查依赖
+        # 1. 先校验调用方输入，再检查可选依赖（避免用缺依赖掩盖输入错误）
+        if len(factors) < 3:
+            return MLSynthesisResult(
+                ok=False, reason=f"因子数 {len(factors)} < 3，无法合成",
+            )
         try:
             import lightgbm as lgb
         except ImportError:
             return MLSynthesisResult(
                 ok=False, reason="lightgbm 未安装（pip install lightgbm）",
-            )
-
-        if len(factors) < 3:
-            return MLSynthesisResult(
-                ok=False, reason=f"因子数 {len(factors)} < 3，无法合成",
             )
 
         # 2. 求值所有因子，构造特征矩阵

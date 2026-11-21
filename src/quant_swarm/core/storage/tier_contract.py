@@ -46,7 +46,7 @@ TIER_CONTRACTS = {
         content="Parquet 面板、因子库、冻结产物",
         mutability="partition_immutable",
         unique_writer="各计算模块经提交器",
-        rebuild_source="可从 L0 + 原始数据重放",
+        rebuild_source="可从 L0 + 原始数据重放（可重放）",
         failure_semantics="缺失=可重算，不阻塞审计",
     ),
     StorageTier.L2_DERIVED: TierContract(

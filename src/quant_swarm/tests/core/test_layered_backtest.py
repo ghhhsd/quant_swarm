@@ -11,8 +11,11 @@ def _make_good_factor():
     rng = np.random.default_rng(42)
     n_days, n_assets = 200, 50
     fv = rng.normal(0, 1, (n_days, n_assets))
-    # 收益与因子值正相关
+    # 检查器用 fr[t+1] 匹配 fv[t]，因此收益需滞后因子一期：
+    # fr[t] = 0.02 * fv[t-1] + noise[t]
     fr = 0.02 * fv + rng.normal(0, 0.01, (n_days, n_assets))
+    fr = np.roll(fr, 1, axis=0)
+    fr[0] = np.nan
     return fv, fr
 
 

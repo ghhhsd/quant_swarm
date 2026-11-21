@@ -80,7 +80,7 @@ class DifficultySignal:
         adj = self.evaluate(recent_growth)
         if len(recent_growth) >= n_rounds:
             recent_n = recent_growth[-n_rounds:]
-            if all(g < self.low_threshold for g in recent_n):
+            if all(g <= self.low_threshold for g in recent_n):
                 adj.escalate = True
                 adj.reason += f"；连续 {n_rounds} 轮低于阈值，触发系统告警"
                 self.event_log.append("difficulty_escalation", {

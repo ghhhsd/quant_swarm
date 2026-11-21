@@ -61,20 +61,26 @@ def _ts_rolling(x: np.ndarray, w: int, fn) -> np.ndarray:
     """
     时间序列滚动窗口（向量化）。
 
-    用 numpy sliding_window_view 避免 Python 循环。
+    windows 形状为 (T-w+1, A, w)，归约必须沿窗口维 axis=2，
+    输出 (T-w+1, A) 后从下标 w-1 写回，表示"截至当日"的窗口。
     """
-    if w <= 0 or w >= len(x):
-        return np.full_like(x, np.nan, dtype=float)
+    x = np.asarray(x, dtype=float)
+    w = int(w)
+    if w <= 0 or w > len(x):
+        return np.full(x.shape, np.nan, dtype=float)
     windows = np.lib.stride_tricks.sliding_window_view(x, w, axis=0)
-    out = np.full_like(x, np.nan, dtype=float)
-    out[w - 1:] = fn(windows, axis=1)
+    out = np.full(x.shape, np.nan, dtype=float)
+    if fn is _rank_last:
+        out[w - 1:] = fn(windows)
+    else:
+        out[w - 1:] = fn(windows, axis=2)
     return out
 
 
-def _rank_last(a: np.ndarray) -> np.ndarray:
-    """滚动窗口内最后一个元素的排名。"""
-    last = a[:, -1, :]
-    return (a < last[:, None, :]).sum(axis=1) / a.shape[1]
+def _rank_last(a: np.ndarray, axis=None) -> np.ndarray:
+    """滚动窗口内最后一个元素的截面排名，(T-w+1, A, w) -> (T-w+1, A)。"""
+    last = np.take(a, -1, axis=-1)
+    return (a < last[..., None]).sum(axis=-1) / a.shape[-1]
 
 
 def _cross_rank(x: np.ndarray) -> np.ndarray:

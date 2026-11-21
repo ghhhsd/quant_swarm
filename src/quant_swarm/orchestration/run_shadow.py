@@ -2,9 +2,12 @@
 候选层 shadow mode 并行。
 """
 from typing import List
+import datetime as _dt
 import numpy as np
 import polars as pl
 
+from core.events import SHADOW_STARTED, SHADOW_ENDED
+from candidate_tier.shadow_output import ShadowOutput, ShadowRecord
 from orchestration.run_min_kernel import run_min_kernel
 from candidate_tier.c1_5_novelty import (
     KnownFactorLibrary, SemanticDistance, ASTDistance,
@@ -23,8 +26,11 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50) -> dict:
     print("=== 1. 最小内核跑通 ===")
     kernel_result = run_min_kernel(n_days, n_assets, verbose=False)
     panel = kernel_result["panel"]
-    df = kernel_result["panel"]
     gov = kernel_result["gov"]
+    candidates = list(kernel_result.get("candidates", []))
+    shadow = ShadowOutput()
+    started_at = _dt.datetime.now(_dt.timezone.utc).isoformat()
+    threshold = 0.3
 
     print("\n=== 2. 候选层 shadow mode 并行 ===")
 
@@ -50,20 +56,23 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50) -> dict:
     c1_summary = novelty_gate.shadow_summary(decisions)
     print(f"[C1.5 shadow] {c1_summary}")
 
-    # C3+ shadow
+    # C3+ shadow：消费真实候选（而非硬编码表达式）
     crowd_gate = CrowdingGate(panel)
-    crowd_decision = crowd_gate.evaluate({
-        "f1": "ts_mean(returns, 20)",
-        "f2": "1.0 / pe_ratio",
-    })
+    crowd_codes = {
+        c["fid"]: c["code"] for c in candidates[:2]
+    } or {"candidate_0": "ts_mean(returns, 20)"}
+    crowd_decision = crowd_gate.evaluate(crowd_codes)
     print(f"[C3+ shadow] internal_overlap={crowd_decision.internal_overlap.mean_overlap:.3f}, "
           f"flagged={crowd_decision.flagged}")
 
-    # C5.5 shadow
+    # C5.5 shadow：同样消费真实候选
     econ_gate = EconomicGate(panel)
     econ_decisions = []
-    for code in ["ts_mean(returns, 20)", "1.0 / pe_ratio", "ts_std(returns, 20)"]:
-        d = econ_gate.evaluate(f"f_{len(econ_decisions)}", code)
+    econ_candidates = candidates[:3] or [
+        {"fid": "candidate_0", "code": "ts_mean(returns, 20)"}
+    ]
+    for candidate in econ_candidates:
+        d = econ_gate.evaluate(candidate["fid"], candidate["code"])
         econ_decisions.append(d)
     econ_summary = econ_gate.shadow_summary(econ_decisions)
     print(f"[C5.5 shadow] {econ_summary}")
@@ -75,22 +84,47 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50) -> dict:
         approval=ApprovalProtocol(),
     )
     rng = np.random.default_rng(42)
+    watch_list = candidates or [
+        {"fid": f"f{i}", "code": "ts_mean(returns, 20)", "net_sharpe": 0.0}
+        for i in range(10)
+    ]
     forward_returns = {
-        f"f{i}": rng.normal(0.002, 0.01, 252) for i in range(10)
+        c["fid"]: rng.normal(0.002, 0.01, 252) for c in watch_list
     }
-    capacity_tiers = {f"f{i}": "tier_medium" for i in range(10)}
-    marginal_gains = {f"f{i}": 0.05 for i in range(10)}
+    capacity_tiers = {c["fid"]: "tier_medium" for c in watch_list}
+    marginal_gains = {
+        c["fid"]: float(c.get("net_sharpe", 0.0)) for c in watch_list
+    }
     c6_result = slow.run_round(forward_returns, capacity_tiers, marginal_gains)
     print(f"[C6 shadow] round={c6_result.round_idx}, "
           f"forward={c6_result.n_forward_tested}, "
           f"audited={c6_result.n_audited}, "
           f"approved={c6_result.n_approved}")
 
+    ends_at = _dt.datetime.now(_dt.timezone.utc).isoformat()
+    for candidate in watch_list:
+        record = ShadowRecord(
+            fid=candidate["fid"], expression=candidate["code"],
+            started_at=started_at, ends_at=ends_at, threshold=threshold,
+            net_sharpe=float(candidate.get("net_sharpe", 0.0)),
+            flagged=bool(getattr(crowd_decision, "flagged", False)),
+            metric=float(candidate.get("net_sharpe", 0.0)),
+        )
+        shadow.write(record.fid, record)
+        GLOBAL_EVENT_LOG.append(SHADOW_STARTED, record.to_event_payload())
+        GLOBAL_EVENT_LOG.append(SHADOW_ENDED, {
+            **record.to_event_payload(),
+            "decision": "shadow_completed",
+        })
+
     return {
         "c1_summary": c1_summary,
         "c3_decision": crowd_decision,
         "c5_summary": econ_summary,
         "c6_result": c6_result,
+        "shadow_aggregate": shadow.get_aggregate().to_dict()
+        if hasattr(shadow.get_aggregate(), "to_dict")
+        else shadow.get_aggregate(),
     }
 
 

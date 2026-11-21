@@ -5,7 +5,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from core.event_log.event import Event
 from core.event_log.chain_verifier import ChainVerifier
@@ -23,7 +23,7 @@ class EventLog:
         self._last_timestamp = 0.0
         self._memory_lock = threading.Lock()
 
-        if self.path.exists():
+        if path != ":memory:" and self.path.exists():
             self._load()
 
     def _load(self) -> None:
@@ -68,10 +68,11 @@ class EventLog:
 
     def query(self, event_type: Optional[str] = None,
               start_time: Optional[float] = None,
-              end_time: Optional[float] = None) -> List[Event]:
+              end_time: Optional[float] = None,
+              filter: Optional[Dict[str, Any]] = None) -> List[Event]:
         with self._memory_lock:
             return EventQuery.query(
-                self.events, event_type, start_time, end_time,
+                self.events, event_type, start_time, end_time, filter,
             )
 
     def query_latest(self, event_type: str) -> Optional[Event]:

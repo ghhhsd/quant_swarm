@@ -48,8 +48,10 @@ class DiversityChecker:
     @staticmethod
     def structural_distance(code_a: str, code_b: str) -> float:
         """结构距离（AST token Jaccard）。"""
-        ta = set(re.findall(r"[a-zA-Z_]+|\d+", code_a))
-        tb = set(re.findall(r"[a-zA-Z_]+|\d+", code_b))
+        # 数值字面量归一为占位符：仅调参（20→21）不算结构变化，
+        # 否则近重复因子会因一个常数被误判为“结构新颖”。
+        ta = set(re.findall(r"[a-zA-Z_]+|\d+", re.sub(r"\d+", "#", code_a)))
+        tb = set(re.findall(r"[a-zA-Z_]+|\d+", re.sub(r"\d+", "#", code_b)))
         if not ta or not tb:
             return 1.0
         return 1.0 - len(ta & tb) / len(ta | tb)

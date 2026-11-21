@@ -13,6 +13,9 @@ from main_tier.l3_evolution.trajectory import (
     TrajectoryRecorder, Trajectory, TrajectoryEvent,
     TrajectorySegment, TrajectoryStep,
 )
+from main_tier.l3_evolution.research_policy import (
+    ResearchPolicy, PolicyWeights, FamilyScore, ResearchPolicyResult,
+)
 
 __all__ = [
     "Factor", "EvolutionTree", "TreeNode",
@@ -25,4 +28,5 @@ __all__ = [
     # v3.7 新增：轨迹记录器
     "TrajectoryRecorder", "Trajectory", "TrajectoryEvent",
     "TrajectorySegment", "TrajectoryStep",
+    "ResearchPolicy", "PolicyWeights", "FamilyScore", "ResearchPolicyResult",
 ]

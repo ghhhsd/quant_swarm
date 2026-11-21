@@ -13,7 +13,9 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class FactorState(str, Enum):
-    """因子状态。"""
+    """因子状态（唯一权威定义；l6 lifecycle 从此导入）。"""
+    CANDIDATE = "candidate"
+    SHADOW = "shadow"
     ACTIVE = "active"
     WATCH = "watch"
     DECAYING = "decaying"
@@ -27,8 +29,10 @@ class FactorStateRecord:
     fid: str
     state: FactorState
     family: str
+    expression: str = ""
     weight_multiplier: float = 1.0
     updated_at: float = 0.0
+    last_ablation: Dict = field(default_factory=dict)
 
 
 class FactorMemory:
@@ -40,27 +44,71 @@ class FactorMemory:
         self.rebuild()
 
     def rebuild(self) -> None:
-        """从事件流重建。"""
+        """从事件流重建（按因果顺序回放）。"""
         self._records = {}
-        # 1) 先应用 tree_node_added（建立因子基础信息）
-        for event in self.event_log.query("tree_node_added"):
-            p = event.payload
-            fid = p["fid"]
-            if fid not in self._records:
-                self._records[fid] = FactorStateRecord(
-                    fid=fid,
-                    state=FactorState.ACTIVE,
-                    family=p.get("family", "other"),
-                    updated_at=event.timestamp,
-                )
-        # 2) 再应用 factor_state_transition（更新状态）
-        for event in self.event_log.query("factor_state_transition"):
-            p = event.payload
-            fid = p["fid"]
-            if fid not in self._records:
-                continue
-            self._records[fid].state = FactorState(p["to_state"])
-            self._records[fid].updated_at = event.timestamp
+        for event_type in (
+            "tree_node_added", "factor_state_transition", "promoted",
+            "shadow_started", "ablation_done", "shadow_ended",
+        ):
+            for event in self.event_log.query(event_type):
+                self.apply_event(event)
+
+    def _ensure_record(self, fid: str, event, family: str = "other"):
+        record = self._records.get(fid)
+        if record is None:
+            record = FactorStateRecord(
+                fid=fid, state=FactorState.CANDIDATE,
+                family=family, updated_at=event.timestamp,
+            )
+            self._records[fid] = record
+        return record
+
+    def apply_event(self, event) -> None:
+        """增量应用单个事件。
+
+        构造时 rebuild() 全量回放；运行期新事件通过本方法增量投影，
+        让 promoted / factor_state_transition / ablation_done 都反映到因子池。
+        """
+        p = event.payload
+        etype = event.event_type
+        fid = p.get("fid", p.get("hid", ""))
+        if not fid:
+            return
+
+        if etype == "tree_node_added":
+            record = self._ensure_record(fid, event, p.get("family", "other"))
+            record.expression = p.get("expression", record.expression)
+        elif etype == "factor_state_transition":
+            record = self._ensure_record(fid, event)
+            try:
+                record.state = FactorState(p["to_state"])
+            except ValueError:
+                return
+            record.updated_at = event.timestamp
+        elif etype == "promoted":
+            record = self._ensure_record(
+                fid, event,
+                (p.get("lineage", {}) or {}).get("family", "other"),
+            )
+            record.state = FactorState.ACTIVE
+            record.expression = p.get("expression", record.expression)
+            record.updated_at = event.timestamp
+        elif etype == "shadow_started":
+            record = self._ensure_record(fid, event)
+            record.state = FactorState.SHADOW
+            record.expression = p.get("expression", record.expression)
+            record.updated_at = event.timestamp
+        elif etype == "shadow_ended":
+            record = self._ensure_record(fid, event)
+            if p.get("decision") == "retracted":
+                record.state = FactorState.CANDIDATE
+            record.updated_at = event.timestamp
+        elif etype == "ablation_done":
+            result = p.get("result")
+            if not isinstance(result, dict) or result.get("hid") not in (fid, None):
+                return
+            record = self._ensure_record(fid, event)
+            record.last_ablation = result
 
     def get(self, fid: str) -> Optional[FactorStateRecord]:
         return self._records.get(fid)
@@ -74,6 +122,13 @@ class FactorMemory:
     def get_active_factors(self) -> List[str]:
         return [r.fid for r in self._records.values()
                 if r.state != FactorState.RETIRED]
+
+    def get_active_expressions(self) -> List[str]:
+        """用于代理粗筛去重的真实表达式；fid 仅作兜底。"""
+        return [
+            r.expression or r.fid for r in self._records.values()
+            if r.state != FactorState.RETIRED
+        ]
 
     def size(self) -> int:
         return len(self._records)

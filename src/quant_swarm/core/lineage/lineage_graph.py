@@ -20,6 +20,9 @@ class NodeType(str, Enum):
     LLM_CALL = "llm_call"
     FACTOR = "factor"
     NARRATIVE = "narrative"
+    ABLATION = "ablation"
+    SHADOW = "shadow"
+    PROMOTION = "promotion"
 
 
 @dataclass
@@ -39,37 +42,97 @@ class LineageGraph:
         self.rebuild()
 
     def rebuild(self) -> None:
-        """从事件流重建。"""
+        """从事件流重建（按因果顺序回放全部血统事件）。"""
         self._graph = nx.DiGraph()
-        # 从 tree_node_added 建因子节点
-        for event in self.event_log.query("tree_node_added"):
-            p = event.payload
+        for event_type in (
+            "tree_node_added", "narrative_committed", "narrative_proposed",
+            "agent_trace", "factor_state_transition", "ablation_done",
+            "shadow_started", "shadow_ended", "promoted",
+        ):
+            for event in self.event_log.query(event_type):
+                self.apply_event(event)
+
+    def apply_event(self, event) -> None:
+        """增量投影单个事件，供运行期新事件即时入图。"""
+        p = event.payload
+        etype = event.event_type
+
+        if etype == "tree_node_added":
             fid = p["fid"]
             self._graph.add_node(
-                f"factor:{fid}",
-                node_type=NodeType.FACTOR.value,
+                f"factor:{fid}", node_type=NodeType.FACTOR.value,
                 family=p.get("family", "other"),
+                expression=p.get("expression", ""),
             )
-            # 父代 → 子代
             for pfid in p.get("parent_fids", []):
                 self._graph.add_edge(
-                    f"factor:{pfid}", f"factor:{fid}",
-                    edge_type="mutation",
+                    f"factor:{pfid}", f"factor:{fid}", edge_type="mutation",
                 )
-        # 从 narrative_committed 建叙事节点
-        for event in self.event_log.query("narrative_committed"):
-            p = event.payload
-            self._graph.add_node(
-                f"narrative:{p['hid']}",
-                node_type=NodeType.NARRATIVE.value,
-            )
-        # 从 agent_trace 建 LLM 调用节点
-        for event in self.event_log.query("agent_trace"):
-            p = event.payload
+            return
+
+        if etype in ("narrative_committed", "narrative_proposed"):
+            hid = p.get("hid", p.get("narrative_hash", ""))
+            if hid:
+                self._graph.add_node(
+                    f"narrative:{hid}", node_type=NodeType.NARRATIVE.value,
+                    narrative_hash=p.get("narrative_hash", ""),
+                )
+            return
+
+        if etype == "agent_trace":
             role = p.get("agent_role", "unknown")
             key = f"llm:{role}:{p.get('prompt_hash', '')}"
             self._graph.add_node(
                 key, node_type=NodeType.LLM_CALL.value, role=role)
+            return
+
+        fid = p.get("fid", p.get("hid", ""))
+        if not fid:
+            return
+        factor_key = f"factor:{fid}"
+        if factor_key not in self._graph:
+            self._graph.add_node(
+                factor_key, node_type=NodeType.FACTOR.value,
+                family=(p.get("lineage", {}) or {}).get("family", "other"),
+            )
+
+        if etype == "factor_state_transition":
+            self._graph.nodes[factor_key]["state"] = p.get("to_state", "")
+        elif etype == "ablation_done":
+            result = p.get("result") if isinstance(p.get("result"), dict) else p
+            key = f"ablation:{fid}"
+            self._graph.add_node(
+                key, node_type=NodeType.ABLATION.value,
+                robust=bool(result.get("robust", False)),
+                skipped=bool(result.get("skipped", False)),
+            )
+            self._graph.add_edge(factor_key, key, edge_type="ablation")
+        elif etype in ("shadow_started", "shadow_ended"):
+            key = f"shadow:{fid}"
+            self._graph.add_node(
+                key, node_type=NodeType.SHADOW.value,
+                started_at=p.get("started_at", ""),
+                ends_at=p.get("ends_at", ""),
+                threshold=p.get("threshold", 0.0),
+            )
+            self._graph.add_edge(factor_key, key, edge_type="shadow")
+        elif etype == "promoted":
+            key = f"promotion:{fid}"
+            self._graph.add_node(
+                key, node_type=NodeType.PROMOTION.value,
+                round_idx=p.get("round_idx"),
+                expression=p.get("expression", ""),
+            )
+            self._graph.add_edge(factor_key, key, edge_type="promotion")
+            lineage = p.get("lineage", {}) or {}
+            narrative_hash = lineage.get("narrative_hash", "")
+            if narrative_hash:
+                narrative_key = f"narrative:{narrative_hash}"
+                self._graph.add_node(
+                    narrative_key, node_type=NodeType.NARRATIVE.value,
+                    narrative_hash=narrative_hash,
+                )
+                self._graph.add_edge(narrative_key, key, edge_type="narrative")
 
     def add_node(self, node_type: NodeType, node_id: str,
                  parent_ids: List[str] = None,

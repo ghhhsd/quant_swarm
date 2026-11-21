@@ -52,11 +52,13 @@ def test_cost_fixed_plus_impact():
 
 
 def test_cost_sqrt_impact():
+    """冲击项应随换手平方根增长；固定佣金/价差仍保持线性。"""
     scenario = get_scenario("base")
     model = CostModel(scenario)
-    c1 = model.compute_costs(None, np.array([0.1]))[0]
-    c2 = model.compute_costs(None, np.array([0.2]))[0]
-    assert c2 < 2 * c1
+    i1 = model.compute_period_cost(np.array([0.1])).impact
+    i2 = model.compute_period_cost(np.array([0.2])).impact
+    assert i2 < 2 * i1
+    assert i2 > i1
 
 
 def test_sensitivity():

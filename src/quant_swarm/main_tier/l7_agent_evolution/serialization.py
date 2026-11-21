@@ -9,6 +9,7 @@ import threading
 from typing import Dict, List, Optional, Tuple
 
 from .schema import SerializationStatus
+from .skill_state_tracker import _pending_applied
 
 
 class SerializationManager:
@@ -28,10 +29,7 @@ class SerializationManager:
         - 有 pending：入队，返回 (QUEUED, position)
         """
         with self._lock:
-            pending = self._event_log.query(
-                "prompt_learning_applied",
-                filter={"target_skill": skill_name, "verified": False},
-            )
+            pending = _pending_applied(self._event_log, skill_name)
             if not pending:
                 return SerializationStatus.ACQUIRED, None
             queue = self._queues.setdefault(skill_name, [])
@@ -55,8 +53,4 @@ class SerializationManager:
 
     def is_skill_busy(self, skill_name: str) -> bool:
         """该 skill 是否有未复核的 Learnings。"""
-        pending = self._event_log.query(
-            "prompt_learning_applied",
-            filter={"target_skill": skill_name, "verified": False},
-        )
-        return len(pending) > 0
+        return len(_pending_applied(self._event_log, skill_name)) > 0

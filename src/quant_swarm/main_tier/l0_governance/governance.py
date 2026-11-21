@@ -17,6 +17,7 @@ from main_tier.l0_governance.trial_counter import TrialCounter
 from main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
 from main_tier.l0_governance.difficulty_signal import DifficultySignal, SearchSideAdjustment
 from core.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThresholds
+from core.stats import SearchBatchCounter
 from core.threshold_commit import ThresholdDerivation, CommittedThreshold
 from core.invariant import InvariantRegistry, InvariantViolation
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
@@ -40,7 +41,12 @@ class GovernanceLayer:
             backtest_per_round=self.config.backtest_budget_per_round,
         )
         self.failures = FailureTracker()
-        self.trials = TrialCounter(quota=self.quota)
+        # v5.6：让试验记账写入本 GovernanceLayer 的事件流，而非全局单例，
+        # 否则血统链断在 GLOBAL_EVENT_LOG 上，与门控/门控决策事件不同源。
+        self.trials = TrialCounter(
+            counter=SearchBatchCounter(event_log=self.event_log),
+            quota=self.quota,
+        )
         self.threshold_lifecycle = L0ThresholdLifecycle(self.event_log)
         self.invariants = InvariantRegistry(self.event_log)
         self.difficulty = DifficultySignal(self.event_log)
@@ -96,9 +102,22 @@ class GovernanceLayer:
     # ---- 试验记账 -------------------------------------------------------
     def record_trial(self, batch_id: str, hid: str,
                      net_sharpe: float, n_obs: int,
+                     screening_level=None,
+                     narrative_hash: str = "", policy_hash: str = "",
+                     dedup_skipped: bool = False,
                      consume_backtest: bool = True):
+        """记录一次试验（N 口径的唯一入口）。
+
+        screening_level 缺省由 TrialCounter 补为 BACKTESTED（旧调用兼容）。
+        """
+        from core.stats import ScreeningLevel
+        level = screening_level or ScreeningLevel.BACKTESTED
         return self.trials.record_trial(
-            batch_id, hid, net_sharpe, n_obs, consume_backtest,
+            batch_id, hid, net_sharpe, n_obs,
+            screening_level=level,
+            narrative_hash=narrative_hash, policy_hash=policy_hash,
+            dedup_skipped=dedup_skipped,
+            consume_backtest=consume_backtest,
         )
 
     def get_trial_n(self, batch_id: str) -> int:

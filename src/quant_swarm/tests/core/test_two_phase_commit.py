@@ -1,4 +1,5 @@
 """两阶段提交测试。"""
+import datetime as dt
 import pytest
 import polars as pl
 from pathlib import Path
@@ -7,7 +8,7 @@ from core.storage import TwoPhaseCommitter
 
 def _make_df():
     return pl.DataFrame({
-        "date": [pl.date(2018, 1, 1), pl.date(2018, 1, 2)],
+        "date": [dt.date(2018, 1, 1), dt.date(2018, 1, 2)],
         "asset": ["A001", "A002"],
         "returns": [0.01, 0.02],
     })
@@ -67,7 +68,7 @@ def test_commit_marker_loaded(tmp_path):
     df = _make_df()
     with committer.stage("batch_001") as staging:
         staging.write_partition("date=2018-01-01",
-                                df.filter(pl.col("date") == pl.date(2018, 1, 1)))
+                                df.filter(pl.col("date") == dt.date(2018, 1, 1)))
         staging.set_manifest_hash("abc123")
 
     marker = committer.load_commit_marker("date=2018-01-01")

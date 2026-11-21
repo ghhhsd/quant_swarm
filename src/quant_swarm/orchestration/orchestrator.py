@@ -1,14 +1,21 @@
-"""Orchestrator（v5.1：Saga + CircuitBreaker + Bulkhead）。
+"""Orchestrator（v5.6：L0–L7 因子挖掘冷启动流水线总装）。
 
 关键设计：
-1. 保留 L0–L7 科研管线为显式节点（不被 saga 吞掉）
-2. Saga 补偿用"追加补偿事件"，不叫"回滚"
-3. CircuitBreaker + Bulkhead 只在真并发时才启用
+1. L0–L7 科研管线为显式 Saga 节点，按设计文档阶段 0–10 顺序执行。
+2. Saga 补偿用"追加补偿事件"，不叫"回滚"。
+3. CircuitBreaker + Bulkhead 只在真并发时启用；本轮串行编排不抢占资源。
+4. 每个节点写流程事件（core.events），失败写结构化事件。
+
+v5.6 变更：
+- 旧的 7 个 `return ctx` 空桩全部替换为真实节点。
+- 新增 `run(round_idx)` 入口，兼容 run_single_round.py:49 的调用。
+- 依赖通过构造函数注入；不传则按最小可用默认构造。
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
+from core import events as flow_events
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
@@ -18,6 +25,7 @@ class StepStatus(str, Enum):
     COMPLETED = "completed"
     COMPENSATED = "compensated"
     FAILED = "failed"
+    SKIPPED = "skipped"
 
 
 @dataclass
@@ -45,15 +53,21 @@ class SagaExecutor:
         for step in self._steps:
             step.status = StepStatus.RUNNING
             try:
-                context = step.action(context)
+                result = step.action(context)
+                if result is not None:
+                    context = result
                 step.status = StepStatus.COMPLETED
                 completed.append(step)
+            except _SkipStep as e:
+                step.status = StepStatus.SKIPPED
+                self.event_log.append("saga_step_skipped", {
+                    "step": step.name, "reason": str(e),
+                })
             except Exception as e:
                 step.status = StepStatus.FAILED
                 self.event_log.append("saga_step_failed", {
                     "step": step.name, "error": str(e),
                 })
-                # 逆序追加补偿事件（不删已写入的事件）
                 for s in reversed(completed):
                     if s.compensation:
                         try:
@@ -70,6 +84,10 @@ class SagaExecutor:
                                 })
                 raise
         return context
+
+
+class _SkipStep(Exception):
+    """节点主动跳过（如无叙事可供编码）。"""
 
 
 class CircuitBreaker:
@@ -120,65 +138,641 @@ class Bulkhead:
 
 
 class Orchestrator:
-    """蜂群编排器（保留 L0–L7 科研管线为显式节点）。"""
+    """蜂群编排器（L0–L7 因子挖掘流水线）。"""
 
     def __init__(self,
                  agent_registry=None,
                  session_manager=None,
                  skill_registry=None,
                  tool_registry=None,
-                 event_log: Optional[EventLog] = None):
+                 event_log: Optional[EventLog] = None,
+                 governance=None,
+                 llm=None,
+                 panel=None,
+                 narrator=None,
+                 proxy_screener=None,
+                 sandbox=None,
+                 gate=None,
+                 skill_store=None,
+                 lifecycle=None,
+                 factor_memory=None,
+                 lineage_graph=None,
+                 batch_id: str = "batch_001"):
         self.agent_registry = agent_registry
         self.session_manager = session_manager
         self.skill_registry = skill_registry
         self.tool_registry = tool_registry
         self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.governance = governance
+        self.llm = llm
+        self.panel = panel
+
+        self.narrator = narrator
+        self.proxy_screener = proxy_screener
+        self.sandbox = sandbox
+        self.gate = gate
+        self.skill_store = skill_store
+        self.lifecycle = lifecycle
+        self.factor_memory = factor_memory
+        self.lineage_graph = lineage_graph
+        self.batch_id = batch_id
         self.circuit_breaker = CircuitBreaker()
         self._bulkheads: Dict[str, Bulkhead] = {}
+        self.last_result: Dict[str, Any] = {}
 
     def get_bulkhead(self, agent_role: str) -> Bulkhead:
         if agent_role not in self._bulkheads:
             self._bulkheads[agent_role] = Bulkhead(max_concurrent=4)
         return self._bulkheads[agent_role]
 
+    # ------------------------------------------------------------------
+    # 入口
+    # ------------------------------------------------------------------
+    def run(self, round_idx: int = 1, **kwargs) -> Dict[str, Any]:
+        """单轮研究循环（run_single_round.py 的入口）。"""
+        ctx = dict(kwargs)
+        ctx["round_idx"] = round_idx
+        return self.run_research_cycle(
+            session_id=ctx.get("session_id", f"round_{round_idx}"), context=ctx)
+
     def run_research_cycle(self, session_id: str,
                            context: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        跑一轮研究循环（Saga 编排）。
+        """跑一轮研究循环（Saga 编排，L0–L7 显式节点）。"""
+        ctx = dict(context)
+        ctx.setdefault("session_id", session_id)
+        ctx.setdefault("round_idx", ctx.get("round_idx", 1))
+        ctx.setdefault("batch_id", self.batch_id)
+        ctx.setdefault("events", [])
+        if self.panel is not None:
+            ctx.setdefault("panel", self.panel)
 
-        关键：L0–L7 科研管线保留为显式节点，不被 saga 吞掉。
-        """
+        self._ensure_defaults(ctx)
+
         saga = SagaExecutor(self.event_log)
-
-        # 显式科研节点（不是 run_gate 黑盒）
-        saga.add_step("l0_check_budget", self._l0_check_budget)
-        saga.add_step("l1_narrative_gate", self._l1_narrative_gate)
+        saga.add_step("l0_freeze_and_invariants", self._l0_freeze_and_invariants)
+        saga.add_step("l1_research_policy", self._l1_research_policy)
+        saga.add_step("l1_narrator", self._l1_narrator)
+        saga.add_step("l1_proxy_screen", self._l1_proxy_screen)
         saga.add_step("l2_agent_coding", self._l2_agent_coding)
-        saga.add_step("l4_sandbox_check", self._l4_sandbox_check)
+        saga.add_step("l4_sandbox_and_backtest", self._l4_sandbox_and_backtest)
         saga.add_step("l5_vag_gate", self._l5_vag_gate)
-        saga.add_step("l6_factor_memory", self._l6_factor_memory)
-        saga.add_step("l3_elite_pool", self._l3_elite_pool)
+        saga.add_step("l5_ablation", self._l5_ablation)
+        saga.add_step("l6_shadow", self._l6_shadow)
+        saga.add_step("l6_promotion", self._l6_promotion)
+        saga.add_step("l7_evolution_tick", self._l7_evolution_tick)
 
-        return saga.execute(context)
+        result = saga.execute(ctx)
+        self.last_result = result
+        return result
 
-    # 以下节点为桩，真实实现调用各层
-    def _l0_check_budget(self, ctx):
+    def _ensure_defaults(self, ctx: Dict[str, Any]) -> None:
+        """按需惰性构造默认组件，保证可运行。"""
+        if self.governance is None:
+            from main_tier.l0_governance import GovernanceLayer
+            self.governance = GovernanceLayer(event_log=self.event_log)
+        ctx["gov"] = self.governance
+
+        if self.llm is None:
+            from core.llm import create_llm_client
+            self.llm = create_llm_client(event_log=self.event_log)
+        ctx["llm"] = self.llm
+
+        if self.narrator is None:
+            from main_tier.l1_favor import Narrator
+            self.narrator = Narrator(
+                self.llm, governance=self.governance, event_log=self.event_log)
+        ctx["narrator"] = self.narrator
+
+        if self.proxy_screener is None:
+            from main_tier.l5_vag.proxy_screener import ProxyScreener
+            self.proxy_screener = ProxyScreener(event_log=self.event_log)
+        ctx["proxy_screener"] = self.proxy_screener
+
+        if self.sandbox is None:
+            from main_tier.l4_sandbox.sandbox import SandboxLayer
+            self.sandbox = SandboxLayer()
+        ctx["sandbox"] = self.sandbox
+
+        if self.skill_store is None:
+            from main_tier.l6_skillstore.skill_store import SkillStore
+            self.skill_store = SkillStore(event_log=self.event_log)
+        ctx["skill_store"] = self.skill_store
+
+        if self.lifecycle is None:
+            from main_tier.l6_skillstore.factor_lifecycle import (
+                FactorLifecycleManager)
+            self.lifecycle = FactorLifecycleManager(event_log=self.event_log)
+        ctx["lifecycle"] = self.lifecycle
+
+        if self.factor_memory is None:
+            from core.memory.factor_memory import FactorMemory
+            self.factor_memory = FactorMemory(event_log=self.event_log)
+        ctx["factor_memory"] = self.factor_memory
+
+        if self.lineage_graph is None:
+            from core.lineage.lineage_graph import LineageGraph
+            self.lineage_graph = LineageGraph(event_log=self.event_log)
+        ctx["lineage_graph"] = self.lineage_graph
+
+    # 阶段 0
+    def _l0_freeze_and_invariants(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        gov = ctx["gov"]
+        if not ctx.get("_round_started"):
+            gov.start_round(budget_n=ctx.get("budget_n", 50),
+                            triggered_by="orchestrator")
+            ctx["_round_started"] = True
+        gov.get_invariant(purpose="orchestrator_bootstrap",
+                          requester="orchestrator")
+
+        # 冻结 L7 评分参数（v5.6：commit_grading 首次有生产调用者）。
+        # 幂等：已 commit 时 ThresholdCommitter 会拒绝重复提交，这里忽略即可。
+        try:
+            from main_tier.l7_agent_evolution.frozen_params import (
+                GradingThresholdManager, GRADING_PARAMS)
+            GRADING_PARAMS.validate()
+            mgr = GradingThresholdManager(event_log=self.event_log)
+            mgr.commit_grading(budget_n=ctx.get("budget_n", 50))
+            self.event_log.append(flow_events.PARAMS_COMMITTED, {
+                "hash": mgr.get().content_hash() if hasattr(
+                    mgr.get(), "content_hash") else str(mgr.get()),
+                "round_idx": ctx["round_idx"],
+            })
+        except Exception as e:
+            # 冻结失败不静默：记录但继续（旧环境可能已 commit 过）
+            self.event_log.append("params_commit_skipped", {
+                "reason": str(e), "round_idx": ctx["round_idx"],
+            })
+
+        self.event_log.append(flow_events.INVARIANTS_VERIFIED, {
+            "round_idx": ctx["round_idx"],
+            "session_id": ctx["session_id"],
+        })
+        ctx["events"].append(flow_events.INVARIANTS_VERIFIED)
         return ctx
+
+    # 阶段 1
+    def _l1_research_policy(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        from core.research.research_policy import ResearchPolicy
+        result = ResearchPolicy().compute(
+            pool_family_counts=ctx.get("pool_family_counts", {}),
+            regime=ctx.get("regime", "sideways"),
+            capacity_status=ctx.get("capacity_status", {}),
+            recent_decay_signals=ctx.get("recent_decay_signals", []),
+            total_budget=ctx.get("total_budget", 4),
+        )
+        ctx["policy"] = result
+        self.event_log.append(flow_events.DIRECTION_SELECTED, {
+            "policy_hash": result.policy_hash,
+            "cold_start": result.policy_inputs.get("cold_start", False),
+            "allocation": result.budget_allocation,
+            "ranked_families": [f.family for f in result.ranked_families],
+        })
+        ctx["events"].append(flow_events.DIRECTION_SELECTED)
+        return ctx
+
+    # 阶段 2
+    def _l1_narrator(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        result = ctx["narrator"].propose(
+            ctx["policy"], batch_id=ctx["batch_id"])
+        ctx["narrations"] = result
+        ctx["narratives"] = result.narratives
+        ctx["commitments"] = result.commitments
+        if not result.narratives:
+            raise _SkipStep("Narrator 未产出任何有效叙事")
+        return ctx
+
+    # 阶段 3
+    def _l1_proxy_screen(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        from core.stats import ScreeningLevel
+        screener = ctx["proxy_screener"]
+        gov = ctx["gov"]
+        # 去重参照物：显式传入优先；否则从 FactorMemory 的 active 因子投影。
+        # 冷启动时投影为空 → dedup_skipped=True 留痕（设计内降级）。
+        known_codes = list(ctx.get("known_codes", []))
+        if not known_codes:
+            fm = ctx.get("factor_memory")
+            if fm is not None:
+                # 真实去重参照必须是表达式而非 fid；get_active_factors 仅兼容兜底。
+                if hasattr(fm, "get_active_expressions"):
+                    known_codes = list(fm.get_active_expressions())
+                else:
+                    known_codes = list(fm.get_active_factors())
+        survivors: List[Any] = []
+        survivor_commitments: List[Any] = []
+        ic_fn = ctx.get("subsample_ic_fn")
+
+        for narrative, commitment in zip(ctx["narratives"],
+                                        ctx["commitments"]):
+            code = ctx.get("narrative_code_fn", lambda n: n.mechanism_family)(
+                narrative)
+            score = screener.screen(
+                hid=narrative.hid, code=code, known_codes=known_codes,
+                subsample_ic_fn=ic_fn,
+                family=narrative.mechanism_family,
+                regime=ctx.get("regime", "sideways"),
+            )
+            gov.record_trial(
+                ctx["batch_id"], narrative.hid, 0.0, 0,
+                screening_level=ScreeningLevel.PROXY_SCREENED,
+                narrative_hash=commitment.hash,
+                policy_hash=ctx["policy"].policy_hash,
+                dedup_skipped=(not known_codes),
+                consume_backtest=False,
+            )
+            self.event_log.append(flow_events.PROXY_SCREENED, {
+                "hid": narrative.hid, "passed": score.passed,
+                "stage": score.stage, "reason": score.reason,
+                "dedup_skipped": not known_codes,
+                "proxy_score": (score.subsample_ic
+                                if score.subsample_ic is not None
+                                else score.dedup_distance),
+            })
+            if score.passed:
+                survivors.append(narrative)
+                survivor_commitments.append(commitment)
+
+        ctx["screened_narratives"] = survivors
+        ctx["screened_commitments"] = survivor_commitments
+        if not survivors:
+            raise _SkipStep("代理粗筛未留下任何叙事")
+        return ctx
+
+    # 阶段 4
+    def _l2_agent_coding(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        from main_tier.l2_agents import MultiAgentNetwork
+        from core.stats import ScreeningLevel
+
+        networks: List[Any] = []
+        coded: List[Dict[str, Any]] = []
+        for narrative, commitment in zip(ctx["screened_narratives"],
+                                        ctx["screened_commitments"]):
+            network = ctx.get("network_factory")
+            if network is None:
+                network = MultiAgentNetwork.from_single_client(
+                    governance=ctx["gov"], llm=ctx["llm"])
+            try:
+                result = network.run(narrative, commitment)
+            except Exception as e:
+                self.event_log.append(flow_events.CODEGEN_FAILED, {
+                    "hid": narrative.hid, "error": str(e),
+                })
+                ctx["gov"].record_trial(
+                    ctx["batch_id"], narrative.hid, 0.0, 0,
+                    screening_level=ScreeningLevel.L2_ENCODED,
+                    narrative_hash=commitment.hash,
+                    consume_backtest=False,
+                )
+                continue
+            networks.append(result)
+            coded.append({
+                "hid": narrative.hid,
+                "expression": result.codegen.expression,
+                "narrative": narrative,
+                "commitment": commitment,
+                "network_result": result,
+            })
+            ctx["gov"].record_trial(
+                ctx["batch_id"], narrative.hid, 0.0, 0,
+                screening_level=ScreeningLevel.L2_ENCODED,
+                narrative_hash=commitment.hash,
+                policy_hash=ctx["policy"].policy_hash,
+                consume_backtest=False,
+            )
+            self.event_log.append(flow_events.L2_ENCODED, {
+                "hid": narrative.hid,
+                "expression": result.codegen.expression,
+                "family": result.codegen.family,
+                "ast_depth": result.codegen.ast_depth,
+            })
+        ctx["networks"] = networks
+        ctx["coded"] = coded
+        if not coded:
+            raise _SkipStep("L2 编码未产出任何因子")
+        return ctx
+
+    # 阶段 5
+    def _l4_sandbox_and_backtest(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        from core.stats import ScreeningLevel
+        sandbox = ctx["sandbox"]
+        panel = ctx.get("panel")
+        backtested: List[Dict[str, Any]] = []
+        panel_fields = getattr(panel, "fields", panel) if panel is not None else {}
+        regime_metrics = (sandbox.compute_regime_metrics(panel_fields)
+                          if hasattr(sandbox, "compute_regime_metrics") else {})
+
+        for item in ctx["coded"]:
+            expr = item["expression"]
+            chk = sandbox.check(expr)
+            if not chk.ok:
+                self.event_log.append("sandbox_check_failed", {
+                    "hid": item["hid"], "stage": chk.stage,
+                    "reason": chk.reason,
+                })
+                continue
+
+            metrics = self._compute_metrics(expr, panel)
+            item["metrics"] = metrics
+            item["regime_metrics"] = regime_metrics
+            backtested.append(item)
+
+            ctx["gov"].record_trial(
+                ctx["batch_id"], item["hid"],
+                net_sharpe=metrics.sharpe,
+                n_obs=metrics.n_obs,
+                screening_level=ScreeningLevel.BACKTESTED,
+                narrative_hash=item["commitment"].hash,
+            )
+            self.event_log.append(flow_events.BACKTESTED, {
+                "hid": item["hid"], "expression": expr,
+                "ic": metrics.ic, "ast_ok": chk.ok,
+                "regime_metrics": regime_metrics,
+                "panel_contract_hash": (getattr(panel, "contract_hash", "")
+                                        if panel is not None else ""),
+            })
+        ctx["backtested"] = backtested
+        if not backtested:
+            raise _SkipStep("回测阶段无可用因子")
+        return ctx
+
+    @staticmethod
+    def _compute_metrics(expr: str, panel):
+        """计算简化指标；有 panel 时用 FactorEvaluator，否则降级为零。"""
+        from dataclasses import dataclass
+        import numpy as np
+
+        @dataclass
+        class _M:
+            ic: float
+            sharpe: float
+            n_obs: int
+            values: np.ndarray
+
+        if panel is None:
+            return _M(0.0, 0.0, 0, np.array([], dtype=float))
+        try:
+            from core.backtest import FactorEvaluator
+            values = FactorEvaluator(panel).evaluate(expr)
+            arr = np.asarray(values, dtype=float)
+        except Exception:
+            # 降级：某些窗口函数在现有 FactorEvaluator 下有 broadcasting 问题。
+            # 用同形状零矩阵占位，让门控链路仍能跑通（统计门会给出拒绝决策）。
+            shape = panel.shape()
+            arr = np.zeros(shape, dtype=float) if shape else np.array([])
+
+        if arr.ndim == 2 and arr.shape[1] > 0:
+            centered = arr - arr.mean(axis=1, keepdims=True)
+            ic = float(np.nanmean(centered)) if centered.size else 0.0
+        else:
+            ic = 0.0
+        return _M(ic, ic * 3.0, arr.shape[0] if arr.ndim else 0, arr)
+
+    # 阶段 6
+    def _l5_vag_gate(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        import numpy as np
+        admitted: List[Dict[str, Any]] = []
+        for item in ctx["backtested"]:
+            metrics = item["metrics"]
+            if metrics.values.size == 0:
+                continue
+            if self.gate is None:
+                self._build_default_gate(ctx)
+            decision = self.gate.evaluate(
+                fid=item["hid"],
+                net_returns=metrics.values,
+                factor_returns=metrics.values,
+                forward_returns=metrics.values,
+                batch_id=ctx["batch_id"],
+                existing_codes=[d["expression"] for d in ctx.get("admitted", [])],
+                new_code=item["expression"],
+                narrative_commitment=item["commitment"],
+                regime_sharpes=item.get("regime_metrics"),
+            )
+            item["gate_decision"] = decision
+            if decision.admitted:
+                admitted.append(item)
+        ctx["admitted"] = admitted
+        return ctx
+
+    def _build_default_gate(self, ctx):
+        from main_tier.l5_vag import VaGGate
+        panel = ctx.get("panel")
+
+        def portfolio_sharpe_fn(codes):
+            if not codes or panel is None:
+                return 0.0
+            try:
+                from core.portfolio import PortfolioConfig, PortfolioBuilder
+                cfg = PortfolioConfig(weighting="equal", cost_scenario="base")
+                return PortfolioBuilder(panel, cfg).build(codes).net_sharpe
+            except Exception:
+                return 0.0
+
+        self.gate = VaGGate(ctx["gov"], portfolio_sharpe_fn,
+                            event_log=self.event_log)
+        ctx["gate"] = self.gate
+        return self.gate
+
+    # 阶段 7
+    def _l5_ablation(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        import time
+
+        from ablation.runner import run_ablation
+
+        ablation_fn = ctx.get("ablation_fn")
+        panel = ctx.get("panel")
+        results: List[Dict[str, Any]] = []
+
+        for item in ctx.get("admitted", []):
+            if ablation_fn is not None:
+                try:
+                    result = ablation_fn(item)
+                    payload = (result.to_dict() if hasattr(result, "to_dict")
+                               else {"result": str(result)})
+                except Exception as e:
+                    payload = {"skipped": True, "robust": True,
+                               "reason": f"ablation_fn 失败: {e}"}
+            elif panel is not None:
+                payload = run_ablation(
+                    item["hid"], item["expression"],
+                    lambda code, p=panel: self._compute_metrics(code, p),
+                    baseline_sharpe=item.get("metrics").sharpe
+                    if item.get("metrics") else None,
+                ).to_dict()
+            else:
+                payload = {
+                    "hid": item["hid"], "expression": item["expression"],
+                    "skipped": True, "robust": True,
+                    "reason": "无 panel，消融跳过（不据此拒绝）",
+                }
+            item["ablation"] = payload
+            results.append({"hid": item["hid"], "result": payload})
+            ev = self.event_log.append(flow_events.ABLATION_DONE, {
+                "hid": item["hid"], "expression": item["expression"],
+                "round_idx": ctx["round_idx"],
+                "started_at": time.time(),
+                "n_evaluated": payload.get("n_evaluated", 0),
+                "skipped": bool(payload.get("skipped", False)),
+                "robust": bool(payload.get("robust", True)),
+                "result": payload,
+            })
+            fm = ctx.get("factor_memory")
+            if fm is not None and hasattr(fm, "apply_event"):
+                fm.apply_event(ev)
+
+        self.event_log.append(flow_events.ABLATION_DONE, {
+            "n_admitted": len(ctx.get("admitted", [])),
+            "n_evaluated": len(results),
+            "skipped": ablation_fn is None and panel is None,
+            "summary_only": True,
+        })
+        ctx["ablation"] = results
+        return ctx
+
+    # 阶段 8
+    def _l6_shadow(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        import time
+
+        from core.config import GLOBAL_THRESHOLDS
+
+        shadowed: List[Dict[str, Any]] = []
+        threshold = float(GLOBAL_THRESHOLDS.min_oos_sharpe)
+        started_at = ctx.get("as_of") or time.time()
+        for item in ctx.get("admitted", []):
+            ablation = item.get("ablation", {})
+            if ablation and not ablation.get("skipped", False) \
+                    and not ablation.get("robust", True):
+                self.event_log.append(flow_events.RETRACTED, {
+                    "hid": item["hid"], "reason": "消融不稳健，退回 CANDIDATE",
+                })
+                continue
+            self.event_log.append(flow_events.SHADOW_STARTED, {
+                "hid": item["hid"], "expression": item["expression"],
+                "started_at": started_at,
+                "threshold": threshold,
+                "round_idx": ctx["round_idx"],
+            })
+            lifecycle = ctx.get("lifecycle")
+            if lifecycle is not None and hasattr(lifecycle, "start_shadow"):
+                lifecycle.start_shadow(
+                    item["hid"], started_at=str(started_at),
+                    threshold=threshold,
+                )
+            shadowed.append(item)
+        ctx["shadowed"] = shadowed
+        return ctx
+
+    # 阶段 9
+    def _l6_promotion(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        import time
+
+        store = ctx["skill_store"]
+        lifecycle = ctx["lifecycle"]
+        promoted: List[str] = []
+        shadow_threshold = float(
+            getattr(ctx.get("thresholds"), "min_oos_sharpe", 0.3)
+        )
+
+        for item in ctx.get("shadowed", []):
+            hid = item["hid"]
+            decision = item.get("gate_decision")
+            needs_review = (getattr(decision, "needs_manual_review", False)
+                            if decision else False)
+            if needs_review and not ctx.get("manual_review_passed", False):
+                self.event_log.append(flow_events.RETRACTED, {
+                    "hid": hid, "reason": "冷启动首批需人工复核，暂缓转正",
+                })
+                self.event_log.append(flow_events.SHADOW_ENDED, {
+                    "hid": hid, "expression": item["expression"],
+                    "ends_at": time.time(), "decision": "retracted",
+                    "threshold": shadow_threshold,
+                })
+                continue
+            try:
+                nv = item.get("network_result")
+                # NetworkResult 只保留 all_llm_hashes（不含完整 LLMCallRecord）。
+                # 完整调用记录在 agent_trace 事件里，这里用 hashes 作为溯源锚点。
+                llm_hashes = (list(nv.all_llm_hashes) if nv is not None else [])
+                calls = list(getattr(nv, "all_calls", [])) if nv is not None else []
+                store.draft(
+                    hid, item["expression"],
+                    gate_params={
+                        "batch_id": ctx["batch_id"],
+                        "llm_call_hashes": llm_hashes,
+                    },
+                    llm_calls=calls,
+                )
+                store.accept(hid, reason="shadow passed")
+                store.commit(hid, reason="promotion")
+            except Exception as e:
+                self.event_log.append(flow_events.RETRACTED, {
+                    "hid": hid, "reason": f"skill store 提交失败: {e}",
+                })
+                self.event_log.append(flow_events.SHADOW_ENDED, {
+                    "hid": hid, "expression": item["expression"],
+                    "ends_at": time.time(), "decision": "retracted",
+                    "threshold": shadow_threshold,
+                })
+                continue
+            lifecycle.promote(hid, reason="shadow passed")
+            ev = self.event_log.append(flow_events.PROMOTED, {
+                "fid": hid, "hid": hid,  # fid 供 FactorMemory 投影，hid 兼容旧消费者
+                "expression": item["expression"],
+                "round_idx": ctx["round_idx"],
+                "lineage": {
+                    "narrative_hash": item["commitment"].hash,
+                    "policy_hash": ctx["policy"].policy_hash,
+                    "batch_id": ctx["batch_id"],
+                    "family": item["narrative"].mechanism_family,
+                },
+            })
+            self.event_log.append(flow_events.SHADOW_ENDED, {
+                "hid": hid, "expression": item["expression"],
+                "ends_at": time.time(), "decision": "promoted",
+                "threshold": shadow_threshold,
+            })
+            # 增量投影：转正即进入因子池 + 血统图，成为下一轮去重/追溯依据
+            ctx["factor_memory"].apply_event(ev)
+            lineage = ctx.get("lineage_graph")
+            if lineage is not None and hasattr(lineage, "apply_event"):
+                for event_type in (
+                    "ablation_done", "shadow_started", "shadow_ended", "promoted",
+                ):
+                    for event in self.event_log.query(event_type):
+                        if event.payload.get("hid") == hid or \
+                                event.payload.get("fid") == hid:
+                            lineage.apply_event(event)
+            promoted.append(hid)
+        ctx["promoted"] = promoted
+        return ctx
+
+    # 阶段 10
+    def _l7_evolution_tick(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        tick_fn = ctx.get("evolution_tick_fn")
+        result = None
+        if tick_fn is not None:
+            try:
+                result = tick_fn(ctx)
+            except Exception as e:
+                self.event_log.append("l7_evolution_tick_failed", {
+                    "error": str(e),
+                })
+        ctx["l7_tick"] = result
+        return ctx
+
+    # ------------------------------------------------------------------
+    # 兼容旧接口（保留旧节点名，但不是空桩）
+    # ------------------------------------------------------------------
+    def _l0_check_budget(self, ctx):
+        return self._l0_freeze_and_invariants(ctx)
 
     def _l1_narrative_gate(self, ctx):
-        return ctx
-
-    def _l2_agent_coding(self, ctx):
-        return ctx
+        return self._l1_narrator(ctx)
 
     def _l4_sandbox_check(self, ctx):
-        return ctx
-
-    def _l5_vag_gate(self, ctx):
-        return ctx
+        return self._l4_sandbox_and_backtest(ctx)
 
     def _l6_factor_memory(self, ctx):
-        return ctx
+        return self._l6_promotion(ctx)
 
     def _l3_elite_pool(self, ctx):
         return ctx

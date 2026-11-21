@@ -1,4 +1,5 @@
 """Manifest v2 测试。"""
+import datetime as dt
 import pytest
 import polars as pl
 from core.storage import (
@@ -9,7 +10,7 @@ from core.storage import (
 
 def _make_df():
     return pl.DataFrame({
-        "date": [pl.date(2018, 1, 1)],
+        "date": [dt.date(2018, 1, 1)],
         "asset": ["A001"],
         "returns": [0.01],
     })

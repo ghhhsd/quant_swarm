@@ -4,7 +4,9 @@ from main_tier.l7_agent_evolution.prompt_gate import PromptGate
 from main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
 
 
-def make_learning(pid, skill, content="x" * 30, just="IC 下降 0.15 因为某原因",
+def make_learning(pid, skill, content="x" * 30,
+                  just=("IC 下降 0.15，因为截面动量因子在样本外显著衰减，"
+                        "且成交成本上升导致净收益进一步恶化"),
                   ref=None):
     return PromptLearning(
         proposal_id=pid, target_skill=skill, action=LearningAction.APPEND,
@@ -32,3 +34,17 @@ def test_serialization_queues_second_learning(gate, performance_facts, log):
     assert not d2.applied
     assert d2.serialization_status == "queued"
     assert d2.queue_position == 1
+
+
+def test_finalize_marks_applied_verified(gate, performance_facts, log):
+    """复核完成必须写 verified 事件，避免 skill 永久 busy。"""
+    from main_tier.l7_agent_evolution.skill_state_tracker import _is_pending
+
+    decision = gate.apply(make_learning("p1", "codegen"), performance_facts)
+    assert decision.applied
+    applied = log.query("prompt_learning_applied")
+    assert _is_pending(log, applied[0])
+
+    gate.finalize("p1")
+    assert log.query("prompt_learning_verified")
+    assert not _is_pending(log, applied[0])

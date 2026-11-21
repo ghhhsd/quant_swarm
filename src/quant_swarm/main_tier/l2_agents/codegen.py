@@ -15,7 +15,7 @@ from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
 from main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA
 from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
 from main_tier.l1_favor.failure import FailureType
-from core.dsl import check_ast, ALLOWED_FIELDS
+from core.dsl.ast_layer import check_ast  # 默认 allowed_fields 已含 EXTENDED_ALLOWED_FIELDS
 
 
 @dataclass
@@ -85,7 +85,7 @@ class CodegenAgent(BaseAgent):
         obj = self._parse_json_output(record.output, CODEGEN_REPORT_SCHEMA)
 
         # 编码后必须过 AST 检查
-        dsl_result = check_ast(obj["expression"], ALLOWED_FIELDS)
+        dsl_result = check_ast(obj["expression"])
         if not dsl_result.ok:
             raise AgentFailure(
                 FailureType.SYNTAX,

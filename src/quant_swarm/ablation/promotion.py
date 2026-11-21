@@ -146,12 +146,12 @@ class PromotionProtocol:
                     reason = (
                         f"项目级成功判据未达标：观测效应 "
                         f"{observed_effect:.3f} < 阈值 "
-                        f"{criteria['threshold']}，归档"
+                        f"{threshold}，归档"
                     )
                     self.event_log.append("success_criteria_failed", {
                         "layer": layer,
                         "observed_effect": observed_effect,
-                        "threshold": criteria["threshold"],
+                        "threshold": threshold,
                     })
                     transition = self.state_registry.transition(
                         layer=layer, to_state=to_state, action=action,

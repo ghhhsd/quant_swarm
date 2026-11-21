@@ -96,7 +96,10 @@ class NoveltyThresholdCommitter:
 
     def commit(self, semantic_threshold: float,
                ast_threshold: float,
-               calibration_note: str = "") -> NoveltyThresholds:
+               calibration_note: str = "",
+               note: str = "") -> NoveltyThresholds:
+        # note 是旧调用名；calibration_note 为现名。
+        calibration_note = calibration_note or note
         if self._committed is not None:
             raise ValueError("新颖性阈值已 commit，禁止二次 commit")
         th = NoveltyThresholds(

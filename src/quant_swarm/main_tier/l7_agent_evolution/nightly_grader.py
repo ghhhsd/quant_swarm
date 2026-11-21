@@ -90,7 +90,7 @@ class NightlyGrader:
             realized_sharpe_raw=grade.realized_sharpe_raw,
             realized_sharpe_adjusted=grade.realized_sharpe_adjusted,
             regime=grade.regime, root_cause=grade.root_cause,
-            event_log_ref=event.content_hash,
+            event_log_ref=getattr(event, "content_hash", ""),
         )
 
 # TODO(v5.4): skill_graded 的 target_skill 目前由调用方传入；

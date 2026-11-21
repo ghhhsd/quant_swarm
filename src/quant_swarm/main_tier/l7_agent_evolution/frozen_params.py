@@ -41,13 +41,16 @@ class GradingParams:
         return asdict(self)
 
     def validate(self) -> None:
-        """校验参数合法性。"""
-        assert (self.debate_quality_divergence_optimal_low
-                < self.debate_quality_divergence_optimal_high)
+        """校验参数合法性（显式抛错，不依赖 assert——python -O 下 assert 失效）。"""
+        if (self.debate_quality_divergence_optimal_low
+                >= self.debate_quality_divergence_optimal_high):
+            raise ValueError(
+                "debate_quality_divergence_optimal_low 必须小于 _high")
         w_sum = (self.skill_score_weight_debate
                  + self.skill_score_weight_codegen
                  + self.skill_score_weight_sharpe)
-        assert abs(w_sum - 1.0) < 1e-9, f"合成权重之和须为 1.0，当前 {w_sum}"
+        if abs(w_sum - 1.0) >= 1e-9:
+            raise ValueError(f"合成权重之和须为 1.0，当前 {w_sum}")
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,8 @@ class VerificationParams:
 
 GRADING_PARAMS = GradingParams()
 GRADING_PARAMS.validate()
+# 兼容旧测试/调用方的别名（冻结语义不变）。
+FROZEN_GRADING_PARAMS = GRADING_PARAMS
 VERIFICATION_PARAMS = VerificationParams()
 
 
