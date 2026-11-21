@@ -86,10 +86,21 @@ class FactorLifecycleManager:
     def _transition(self, fid: str, new_state: FactorState,
                     reason: str, oos_sharpe: float = 0.0,
                     oos_ic: float = 0.0,
-                    capacity_status: str = "healthy") -> FactorLifecycleRecord:
-        """统一状态转移 + 写审计事件。"""
+                    capacity_status: str = "healthy",
+                    weight_multiplier: Optional[float] = None
+                    ) -> FactorLifecycleRecord:
+        """统一状态转移 + 写审计事件（P0：权重随事件落盘）。
+
+        权重变化有两种落点：
+        - 伴随状态转移：写入 factor_state_transition.payload.weight_multiplier；
+        - 状态不变仅降权（容量衰减驱动）：写 factor_weight_updated，
+          保证投影层不漏掉"没换状态但已降权"的事实。
+        """
         record = self._states[fid]
         old_state = record.current_state
+        old_weight = record.weight_multiplier
+        if weight_multiplier is not None:
+            record.weight_multiplier = weight_multiplier
         if old_state != new_state:
             record.history.append({
                 "state": new_state.value,
@@ -110,7 +121,17 @@ class FactorLifecycleManager:
                 "oos_sharpe": oos_sharpe,
                 "oos_ic": oos_ic,
                 "capacity_status": capacity_status,
+                "weight_multiplier": record.weight_multiplier,
                 "reason": reason,
+            })
+        elif weight_multiplier is not None and weight_multiplier != old_weight:
+            # 状态未变但权重变了（容量衰减）：独立事件，投影层必须消费。
+            self.event_log.append("factor_weight_updated", {
+                "fid": fid,
+                "from_weight": old_weight,
+                "weight_multiplier": weight_multiplier,
+                "capacity_status": capacity_status,
+                "reason": reason or "capacity-driven reweight",
             })
         return record
 
@@ -154,11 +175,11 @@ class FactorLifecycleManager:
         self._transition(fid, FactorState.ACTIVE, reason)
 
     def retire(self, fid: str, reason: str = "") -> None:
-        """显式退场。"""
+        """显式退场（归零写进事件，投影层可见）。"""
         if fid not in self._states:
             self.register(fid)
-        record = self._transition(fid, FactorState.RETIRED, reason)
-        record.weight_multiplier = 0.0
+        self._transition(fid, FactorState.RETIRED, reason,
+                         weight_multiplier=0.0)
 
     def update_state(self, fid: str,
                      oos_sharpe: float,
@@ -222,17 +243,16 @@ class FactorLifecycleManager:
         elif capacity_status == "decaying" and weight_multiplier > 0.5:
             weight_multiplier = 0.5
 
-        # 统一转移入口写历史 + 事件
-        if new_state != old_state:
-            self._transition(
-                fid, new_state, reason, oos_sharpe, oos_ic, capacity_status,
-            )
+        # 统一转移入口写历史 + 事件（权重随事件落盘）
+        self._transition(
+            fid, new_state, reason, oos_sharpe, oos_ic, capacity_status,
+            weight_multiplier=weight_multiplier,
+        )
 
-        # 更新 record
+        # 更新 record 的观测字段（权重已由 _transition 写入）
         record.oos_sharpe = oos_sharpe
         record.oos_ic = oos_ic
         record.capacity_status = capacity_status
-        record.weight_multiplier = weight_multiplier
 
         return record
 

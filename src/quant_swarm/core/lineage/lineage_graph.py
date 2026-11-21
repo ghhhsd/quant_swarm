@@ -41,15 +41,21 @@ class LineageGraph:
         self._graph = nx.DiGraph()
         self.rebuild()
 
+    # 本投影消费的事件类型（仅作过滤集，回放顺序由日志物理顺序决定）
+    _RELEVANT_EVENTS = frozenset({
+        "tree_node_added", "narrative_committed", "narrative_proposed",
+        "agent_trace", "factor_state_transition", "ablation_done",
+        "shadow_started", "shadow_ended", "promoted",
+    })
+
     def rebuild(self) -> None:
-        """从事件流重建（按因果顺序回放全部血统事件）。"""
+        """从事件流重建（按 append 的物理因果顺序回放全部血统事件）。
+
+        P0 修复：旧实现按事件类型分组回放，边的建立与状态覆盖会错序。
+        """
         self._graph = nx.DiGraph()
-        for event_type in (
-            "tree_node_added", "narrative_committed", "narrative_proposed",
-            "agent_trace", "factor_state_transition", "ablation_done",
-            "shadow_started", "shadow_ended", "promoted",
-        ):
-            for event in self.event_log.query(event_type):
+        for event in self.event_log.get_events():
+            if event.event_type in self._RELEVANT_EVENTS:
                 self.apply_event(event)
 
     def apply_event(self, event) -> None:

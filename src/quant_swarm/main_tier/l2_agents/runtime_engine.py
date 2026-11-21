@@ -74,6 +74,13 @@ class RuntimeEngine:
                  shared_memory: SharedMemory,
                  event_log: Optional[EventLog] = None,
                  max_iterations: int = 10):
+        # v5.5：本引擎为 v3.4 遗留骨架（_call_llm 未接真实 LLM），
+        # 运行时不接入主链路；实际编排走 orchestration.Orchestrator。
+        import warnings
+        warnings.warn(
+            "RuntimeEngine 已弃用（v3.4 遗留骨架），请使用 orchestration.Orchestrator",
+            DeprecationWarning, stacklevel=2,
+        )
         self.gov = governance
         self.tools = tool_layer
         self.governor = output_governor

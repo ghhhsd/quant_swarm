@@ -77,3 +77,54 @@ class SkillStateMachine:
 
     def get_history(self, fid: str) -> list:
         return list(self.transitions.get(fid, []))
+
+    # ------------------------------------------------------------------
+    # 事件重建（P0：消除"投影是事实源、状态机持有第二份状态"的分叉）
+    # ------------------------------------------------------------------
+    # 事件 → 目标状态
+    EVENT_TO_STATE = {
+        "skill_accepted": SkillState.ACCEPTED,
+        "skill_committed": SkillState.COMMITTED,
+        "skill_rejected": SkillState.REJECTED,
+    }
+
+    def apply_event(self, event) -> None:
+        """按事件增量推进状态机（不校验当前状态合法性，因为事件流即事实）。"""
+        et = event.event_type
+        p = event.payload
+        if et == "skill_draft":
+            fid = p["fid"]
+            self.states.setdefault(fid, SkillState.DRAFT)
+            return
+        target = self.EVENT_TO_STATE.get(et)
+        if target is None:
+            return
+        fid = p["fid"]
+        reason = p.get("reason", "")
+        # 幂等：同一目标状态 + 理由已存在则跳过（与 transition 的语义一致）
+        for t in self.transitions.get(fid, []):
+            if t.to_state == target and t.reason == reason:
+                return
+        from_state = self.states.get(fid, SkillState.DRAFT)
+        self.states[fid] = target
+        self.transitions.setdefault(fid, []).append(StateTransition(
+            fid=fid,
+            from_state=from_state,
+            to_state=target,
+            reason=reason,
+            idempotency_key=p.get(
+                "idempotency_key",
+                hashlib.sha256(
+                    f"{fid}|{from_state.value}|{target.value}|{reason}".encode()
+                ).hexdigest(),
+            ),
+            event_hash=getattr(event, "content_hash", "") or "",
+        ))
+
+    def rebuild(self, event_log) -> None:
+        """从事件流按 append 顺序重建状态机。"""
+        self.states = {}
+        self.transitions = {}
+        for event in event_log.get_events():
+            if event.event_type in ("skill_draft",) or event.event_type in self.EVENT_TO_STATE:
+                self.apply_event(event)

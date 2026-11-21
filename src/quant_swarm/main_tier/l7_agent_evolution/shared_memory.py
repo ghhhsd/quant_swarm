@@ -20,6 +20,13 @@ class SharedMemory:
     """三层共享记忆。"""
 
     def __init__(self):
+        # v5.5：本类为 v3.4 遗留实现，运行时不接入主链路；记忆统一走
+        # core.session.SessionManager（事件流投影 + ContextAssembler）。
+        import warnings
+        warnings.warn(
+            "SharedMemory 已弃用（v3.4 遗留），请使用 core.session.SessionManager",
+            DeprecationWarning, stacklevel=2,
+        )
         self._working: Dict[str, List] = {}   # agent_role → 迭代历史
         self._session: Dict[str, Any] = {}    # 当前轮次摘要
         self._persistent: Dict[str, str] = {} # Learnings
@@ -59,8 +66,10 @@ class SharedMemory:
 
     def _format_working(self, agent_role: str) -> str:
         history = self._working.get(agent_role, [])
+        # P1 修复：旧实现只输出"轮N"，丢掉 output_hash，给模型的是无信息占位符。
         return "工作记忆: " + ", ".join(
-            f"轮{h['iteration']}" for h in history[-3:]
+            f"轮{h['iteration']}[hash={h.get('output_hash', '')[:8]}]"
+            for h in history[-3:]
         )
 
     def _format_session(self) -> str:

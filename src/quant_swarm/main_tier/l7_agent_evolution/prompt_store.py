@@ -6,7 +6,8 @@
 2. 支持 append / retract。
 3. 与 core.config.EVOLVABLE_AGENT_PROMPTS 对齐。
 """
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
+import hashlib
 from core.config import EVOLVABLE_AGENT_PROMPTS
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
@@ -21,6 +22,15 @@ class PromptStore:
             role: data.get("learnings", "")
             for role, data in EVOLVABLE_AGENT_PROMPTS.items()
         }
+        # P2：每条 Learning 的 (content_hash, content)，支持按 hash 精确撤回与去重。
+        self._entries: Dict[str, List[Tuple[str, str]]] = {
+            role: [(self._hash(v), v)] if v else []
+            for role, v in self._learnings.items()
+        }
+
+    @staticmethod
+    def _hash(content: str) -> str:
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
 
     def get(self, role: str) -> Optional[str]:
         return self._learnings.get(role)
@@ -29,22 +39,47 @@ class PromptStore:
         if role not in self._learnings:
             raise ValueError(f"Agent {role} 不在可演化列表中")
         self._learnings[role] = content
+        # P2：整段替换时同步重建条目索引，保持 append/retract/set 三者一致。
+        self._entries[role] = [(self._hash(content), content)] if content else []
         self.event_log.append("prompt_updated", {
             "role": role,
-            "content_hash": hash(content) & 0xFFFFFFFF,
+            "content_hash": self._hash(content),
         })
 
-    def append(self, role: str, content: str) -> None:
+    def append(self, role: str, content: str) -> Optional[str]:
+        """追加 Learning，返回 content_hash；内容重复时不重复追加。"""
         if role not in self._learnings:
             raise ValueError(f"Agent {role} 不在可演化列表中")
+        ch = self._hash(content)
+        if any(h == ch for h, _ in self._entries.get(role, [])):
+            return None  # 内容去重：同一 Learning 不重复注入
+        self._entries.setdefault(role, []).append((ch, content))
         current = self._learnings[role]
         self._learnings[role] = (current + "\n" + content).strip()
         self.event_log.append("prompt_appended", {
             "role": role,
             "content_len": len(content),
+            "content_hash": ch,
         })
+        return ch
 
-    def retract(self, role: str, content_hash: str) -> None:
-        """撤回指定内容（按 content_hash）。"""
-        # 简化：真实实现需要维护"已应用 Learnings 的列表 + hash"
-        pass
+    def retract(self, role: str, content_hash: str) -> bool:
+        """撤回指定内容（按 content_hash）；命中返回 True 并写审计事件。"""
+        if role not in self._learnings:
+            raise ValueError(f"Agent {role} 不在可演化列表中")
+        entries = self._entries.get(role, [])
+        kept = [(h, c) for h, c in entries if h != content_hash]
+        if len(kept) == len(entries):
+            return False  # 未命中：不写事件，保持审计干净
+        self._entries[role] = kept
+        self._learnings[role] = "\n".join(c for _, c in kept).strip()
+        self.event_log.append("prompt_retracted", {
+            "role": role,
+            "content_hash": content_hash,
+            "remaining": len(kept),
+        })
+        return True
+
+    def get_hashes(self, role: str) -> List[str]:
+        """返回该角色当前生效的 Learning hash 列表（供探针/去重）。"""
+        return [h for h, _ in self._entries.get(role, [])]

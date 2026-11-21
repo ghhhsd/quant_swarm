@@ -65,7 +65,9 @@ class MultiAgentNetwork:
                  planner_llm: Optional[AuditedLLMClient] = None,
                  max_debate_rounds: int = 3,
                  convergence_threshold: float = 0.15,
-                 enable_plan_gate: bool = True):
+                 enable_plan_gate: bool = True,
+                 learnings_provider=None,
+                 learning_trace=None):
         self.gov = governance
         event_log = getattr(governance, "event_log", None)
         # 同源检查在适配之前做（适配会把每个 Stub 包成不同实例）
@@ -84,6 +86,9 @@ class MultiAgentNetwork:
         self.max_debate_rounds = max_debate_rounds
         self.convergence_threshold = convergence_threshold
         self.enable_plan_gate = enable_plan_gate
+        self.learnings_provider = learnings_provider
+        self.learning_trace = learning_trace  # callable(role, pairs) -> None，记录注入
+        self.learning_pairs: Dict[str, List[tuple]] = {}
         self.all_calls: List[LLMCallRecord] = []
 
     @classmethod
@@ -117,26 +122,35 @@ class MultiAgentNetwork:
 
         self._reset_agents()
 
-        # 1) 分析师（技术 + 基本面）
+        # 1) 分析师（技术 + 基本面）——构造时即挂 learnings provider，
+        # 保证 run() 内 _call_llm → _inject_learnings 能读到（v5.5 增量1）。
         tech = AnalystAgent(self.analyst_llm, self.gov, "technical")
         fund = AnalystAgent(self.analyst_llm, self.gov, "fundamental")
+        all_agents = [tech, fund]
+        plan_gate = None
+        if self.enable_plan_gate:
+            plan_gate = PlanGate(self.planner_llm, self.gov)
+            all_agents.append(plan_gate)
+        bull = DebateAgent(self.debate_llm, self.gov, "bull")
+        bear = DebateAgent(self.debate_llm, self.gov, "bear")
+        all_agents.extend([bull, bear])
+        codegen = CodegenAgent(self.codegen_llm, self.gov)
+        all_agents.append(codegen)
+
+        # 在任何一个 run() 之前注入，learnings 才会进入 prompt 与 prompt_hash。
+        self.learning_pairs = self._inject_learnings_to(all_agents)
+
         analysts = [tech.run(narrative), fund.run(narrative)]
 
         # 2) 多空辩论
-        bull = DebateAgent(self.debate_llm, self.gov, "bull")
-        bear = DebateAgent(self.debate_llm, self.gov, "bear")
         session = DebateSession(
             bull, bear, self.max_debate_rounds, self.convergence_threshold)
         debate = session.run(narrative)
 
         # 3) 计划门（v3.4 前馈控制）
-        plan = None
-        if self.enable_plan_gate:
-            plan_gate = PlanGate(self.planner_llm, self.gov)
-            plan = plan_gate.run(narrative, debate)
+        plan = plan_gate.run(narrative, debate) if plan_gate is not None else None
 
         # 4) 编码
-        codegen = CodegenAgent(self.codegen_llm, self.gov)
         report = codegen.run(narrative, narrative_commitment, debate)
 
         # 5) 累积所有 LLM 调用记录（供 L6 路 A）
@@ -159,5 +173,31 @@ class MultiAgentNetwork:
             all_llm_hashes=all_hashes,
         )
 
+    def _inject_learnings_to(self, agents: List) -> Dict[str, List[tuple]]:
+        """把 learnings_provider 挂到每个 agent 并收集实际注入内容。
+
+        返回 {role: [(pid, content), ...]}；上层据此写 learning_injected 事件，
+        并由 trial_counter 派生 counted_in_n（禁止生产者自报）。
+        """
+        injected: Dict[str, List[tuple]] = {}
+        if self.learnings_provider is None:
+            return injected
+        for agent in agents:
+            role = getattr(agent, "role", "unknown")
+            try:
+                pairs = self.learnings_provider(role) or []
+            except Exception:
+                pairs = []
+            agent.learnings_provider = self.learnings_provider
+            if pairs:
+                injected[role] = list(pairs)
+                if self.learning_trace is not None:
+                    try:
+                        self.learning_trace(role, pairs)
+                    except Exception:
+                        pass
+        return injected
+
     def _reset_agents(self) -> None:
         self.all_calls.clear()
+        self.learning_pairs = {}

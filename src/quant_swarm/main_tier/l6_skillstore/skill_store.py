@@ -19,7 +19,9 @@ class SkillStore:
 
     def __init__(self, event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
+        # P0：状态机与投影都从同一事件流按同一顺序重建，重启后不分叉。
         self.state_machine = SkillStateMachine()
+        self.state_machine.rebuild(self.event_log)
         self.projector = SkillProjector(self.event_log)
         self.projector.rebuild()
 

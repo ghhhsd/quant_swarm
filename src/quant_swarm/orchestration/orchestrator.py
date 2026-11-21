@@ -164,6 +164,7 @@ class Orchestrator:
                  post_hoc_detector=None,
                  drift_sentinel=None,
                  prompt_gate=None,
+                 skill_state_tracker=None,
                  batch_id: str = "batch_001"):
         self.agent_registry = agent_registry
         self.session_manager = session_manager
@@ -189,6 +190,7 @@ class Orchestrator:
         self.post_hoc_detector = post_hoc_detector
         self.drift_sentinel = drift_sentinel
         self.prompt_gate = prompt_gate
+        self.skill_state_tracker = skill_state_tracker
         self.batch_id = batch_id
         self.circuit_breaker = CircuitBreaker()
         self._bulkheads: Dict[str, Bulkhead] = {}
@@ -221,6 +223,15 @@ class Orchestrator:
             ctx.setdefault("panel", self.panel)
 
         self._ensure_defaults(ctx)
+
+        # v5.5 增量3：会话记忆作为事件流投影的生产写入点。
+        # 有 SessionManager 时创建 session 并在轮末写一条会话摘要。
+        if self.session_manager is not None:
+            ctx.setdefault("session", self.session_manager.create_session(
+                user_id=ctx.get("user_id", "system"),
+                purpose=ctx.get("purpose", f"research_round_{ctx['round_idx']}"),
+            ))
+            ctx.setdefault("session_id", ctx["session"].session_id)
 
         saga = SagaExecutor(self.event_log)
         saga.add_step("l0_freeze_and_invariants", self._l0_freeze_and_invariants)
@@ -271,6 +282,34 @@ class Orchestrator:
             from main_tier.l6_skillstore.skill_store import SkillStore
             self.skill_store = SkillStore(event_log=self.event_log)
         ctx["skill_store"] = self.skill_store
+
+        # v5.5 增量1/3：L7 Learnings → L2 prompt 的读路径接线。
+        # SkillStateTracker 是事件流投影（与 FactorMemory 同构），不再用 v3.4
+        # SharedMemory 的"字符串拼接 + 死代码"路径。
+        if self.skill_state_tracker is None:
+            try:
+                from main_tier.l7_agent_evolution import SkillStateTracker
+                from core.skill import SkillRegistry
+                registry = self.skill_registry or SkillRegistry(
+                    event_log=self.event_log)
+                self.skill_state_tracker = SkillStateTracker(
+                    self.event_log, registry)
+                self.skill_state_tracker.rebuild()
+            except Exception:
+                self.skill_state_tracker = None
+        ctx["skill_state_tracker"] = self.skill_state_tracker
+
+        if ctx.get("learnings_provider") is None and \
+                self.skill_state_tracker is not None:
+            tracker = self.skill_state_tracker
+            # role → skill 名映射：analyst_technical → analyst-technical 等
+            def _learnings_provider(role: str):
+                skill_name = role.replace("_", "-")
+                pairs = tracker.get_active_learnings(skill_name)
+                if not pairs:
+                    pairs = tracker.get_active_learnings(role)
+                return pairs
+            ctx["learnings_provider"] = _learnings_provider
 
         if self.lifecycle is None:
             from main_tier.l6_skillstore.factor_lifecycle import (
@@ -517,14 +556,29 @@ class Orchestrator:
         from main_tier.l2_agents import MultiAgentNetwork
         from core.stats import ScreeningLevel
 
+        from core.events import LEARNING_INJECTED
+
         networks: List[Any] = []
         coded: List[Dict[str, Any]] = []
         for narrative, commitment in zip(ctx["screened_narratives"],
                                         ctx["screened_commitments"]):
             network = ctx.get("network_factory")
             if network is None:
-                network = MultiAgentNetwork.from_single_client(
-                    governance=ctx["gov"], llm=ctx["llm"])
+                learning_trace = None
+                if ctx.get("learnings_provider") is not None:
+                    def learning_trace(role: str, pairs, _hid=narrative.hid):
+                        self.event_log.append(LEARNING_INJECTED, {
+                            "hid": _hid, "agent_role": role,
+                            "proposal_ids": [pid for pid, _ in pairs],
+                            "count": len(pairs),
+                        })
+                network = MultiAgentNetwork(
+                    governance=ctx["gov"],
+                    analyst_llm=ctx["llm"], debate_llm=ctx["llm"],
+                    codegen_llm=ctx["llm"],
+                    learnings_provider=ctx.get("learnings_provider"),
+                    learning_trace=learning_trace,
+                )
             try:
                 result = network.run(narrative, commitment)
             except Exception as e:
@@ -547,13 +601,22 @@ class Orchestrator:
                 "commitment": commitment,
                 "network_result": result,
             })
+            # v5.5 增量1：Learnings 生效期在 provenance 上留痕，但 counted_in_n
+            # 仍由 trial_counter 派生（禁止生产者自报）。
+            meta = self._narrative_meta(ctx, narrative.hid)
+            injected = getattr(network, "learning_pairs", {}) or {}
+            if injected:
+                prov = dict(meta.get("provenance") or {})
+                prov["learning_injected"] = True
+                prov["learning_roles"] = sorted(injected.keys())
+                meta["provenance"] = prov
             ctx["gov"].record_trial(
                 ctx["batch_id"], narrative.hid, 0.0, 0,
                 screening_level=ScreeningLevel.L2_ENCODED,
                 narrative_hash=commitment.hash,
                 policy_hash=ctx["policy"].policy_hash,
                 consume_backtest=False,
-                **self._narrative_meta(ctx, narrative.hid),
+                **meta,
             )
             self.event_log.append(flow_events.L2_ENCODED, {
                 "hid": narrative.hid,
@@ -894,6 +957,29 @@ class Orchestrator:
                 self.event_log.append("l7_finalize_failed", {"error": str(e)})
 
         ctx["l7_tick"] = result
+
+        # v5.5 增量3：三层记忆各有生产写入者——会话摘要落 session memory，
+        # 已晋升 Learnings 落 long_term memory（均由事件流投影可重建）。
+        sm = self.session_manager
+        if sm is not None and ctx.get("session") is not None:
+            sid = ctx["session"].session_id
+            sm.append_session_memory(sid, {
+                "round_idx": ctx.get("round_idx"),
+                "n_promoted": len(ctx.get("promoted", [])),
+                "n_coded": len(ctx.get("coded", [])),
+            })
+            tracker = ctx.get("skill_state_tracker")
+            if tracker is not None:
+                try:
+                    for skill_name in ("codegen", "analyst-technical"):
+                        for pid, content in tracker.get_active_learnings(
+                                skill_name)[:5]:
+                            sm.append_long_term_memory(sid, {
+                                "proposal_id": pid, "content": content,
+                                "skill": skill_name,
+                            })
+                except Exception:
+                    pass
         return ctx
 
     # ------------------------------------------------------------------

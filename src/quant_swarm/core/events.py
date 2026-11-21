@@ -61,10 +61,17 @@ TAXONOMY_VERSION_COMMITTED = "taxonomy_version_committed"
 DRIFT_ALERT = "drift_alert"
 SHADOW_FINALIZED = "shadow_finalized"
 
+# v5.5：上下文工程与记忆系统
+CONTEXT_COMPACTED = "context_compacted"
+MEMORY_RECORDED = "memory_recorded"
+PROJECTION_CHECKSUM_MISMATCH = "projection_checksum_mismatch"
+LEARNING_INJECTED = "learning_injected"
+
 # 内部审计事件（供各模块引用，保持单一来源）
 TRIAL_RECORDED = "trial_recorded"
 VAG_DECISION = "vag_decision"
 FACTOR_STATE_TRANSITION = "factor_state_transition"
+FACTOR_WEIGHT_UPDATED = "factor_weight_updated"
 
 FLOW_EVENTS = (
     DIRECTION_SELECTED, NARRATIVE_PROPOSED, PROXY_SCREENED,
@@ -77,6 +84,8 @@ FLOW_EVENTS = (
     NARRATIVE_INTAKE_ACCEPTED, NARRATIVE_INTAKE_REJECTED,
     FAMILY_PROPOSAL, FAMILY_PROPOSAL_DECIDED,
     TAXONOMY_VERSION_COMMITTED, DRIFT_ALERT, SHADOW_FINALIZED,
+    CONTEXT_COMPACTED, MEMORY_RECORDED, PROJECTION_CHECKSUM_MISMATCH,
+    LEARNING_INJECTED,
 )
 
 __all__ = [name for name in dir() if name.isupper()]

@@ -28,6 +28,24 @@ class Event:
     prev_hash: str
     content_hash: str = ""
 
+    # P1 作用域隔离：作用域以 payload 保留键 "_scope" 承载，而非 Event 顶层字段。
+    # 原因：ChainVerifier.compute_hash 只覆盖 event_type/payload/timestamp/prev_hash，
+    # 顶层新字段会脱离哈希链（可被篡改而不破坏链）。放进 payload 天然进哈希。
+    _SCOPE_KEY = "_scope"
+    SCOPE_FIELDS = ("session_id", "user_id", "tenant", "run_id")
+
+    @property
+    def scope(self) -> Dict[str, str]:
+        """事件作用域（历史事件无此键时返回空 dict，向后兼容）。"""
+        return dict(self.payload.get(self._SCOPE_KEY, {}) or {})
+
+    def in_scope(self, scope: Dict[str, Any]) -> bool:
+        """判断事件是否匹配给定作用域（子集匹配：只比较提供的字段）。"""
+        if not scope:
+            return True
+        actual = self.scope
+        return all(actual.get(k) == v for k, v in scope.items())
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 

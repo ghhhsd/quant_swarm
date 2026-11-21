@@ -37,7 +37,19 @@ class EventLog:
                     self._last_timestamp = event.timestamp
 
     def append(self, event_type: str,
-               payload: dict) -> Event:
+               payload: dict,
+               scope: Optional[Dict[str, Any]] = None) -> Event:
+        """追加事件。
+
+        scope（session_id/user_id/tenant/run_id）写入 payload 保留键 _scope，
+        因此天然进入 content_hash 哈希链，且与历史事件完全兼容。
+        """
+        if scope:
+            payload = dict(payload)
+            payload[Event._SCOPE_KEY] = {
+                k: v for k, v in scope.items()
+                if k in Event.SCOPE_FIELDS and v is not None
+            }
         with EventLogLock(str(self.path), self._memory_lock) as f:
             timestamp = time.time()
             prev_hash = self._last_hash
@@ -69,10 +81,13 @@ class EventLog:
     def query(self, event_type: Optional[str] = None,
               start_time: Optional[float] = None,
               end_time: Optional[float] = None,
-              filter: Optional[Dict[str, Any]] = None) -> List[Event]:
+              filter: Optional[Dict[str, Any]] = None,
+              scope: Optional[Dict[str, Any]] = None) -> List[Event]:
+        """按类型/时间/payload/作用域查询（作用域为子集匹配）。"""
         with self._memory_lock:
             return EventQuery.query(
-                self.events, event_type, start_time, end_time, filter,
+                self.events, event_type, start_time, end_time,
+                filter, scope,
             )
 
     def query_latest(self, event_type: str) -> Optional[Event]:

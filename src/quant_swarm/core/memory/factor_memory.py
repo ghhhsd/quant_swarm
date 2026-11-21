@@ -43,14 +43,22 @@ class FactorMemory:
         self._records: Dict[str, FactorStateRecord] = {}
         self.rebuild()
 
+    # 本投影消费的事件类型（顺序无关，仅作过滤集）
+    _RELEVANT_EVENTS = frozenset({
+        "tree_node_added", "factor_state_transition", "factor_weight_updated",
+        "promoted", "shadow_started", "ablation_done", "shadow_ended",
+    })
+
     def rebuild(self) -> None:
-        """从事件流重建（按因果顺序回放）。"""
+        """从事件流重建（按 append 的物理因果顺序回放，非按事件类型分组）。
+
+        P0 修复：旧实现按 event_type 分组回放，导致 promoted 与
+        factor_state_transition→retired 的先后取决于类型循环顺序，而非
+        真实发生顺序。append-only 日志的物理顺序即因果顺序，直接顺序回放。
+        """
         self._records = {}
-        for event_type in (
-            "tree_node_added", "factor_state_transition", "promoted",
-            "shadow_started", "ablation_done", "shadow_ended",
-        ):
-            for event in self.event_log.query(event_type):
+        for event in self.event_log.get_events():
+            if event.event_type in self._RELEVANT_EVENTS:
                 self.apply_event(event)
 
     def _ensure_record(self, fid: str, event, family: str = "other"):
@@ -84,6 +92,12 @@ class FactorMemory:
                 record.state = FactorState(p["to_state"])
             except ValueError:
                 return
+            # P0：降权/归零必须事件化，投影层才与生命周期记忆一致。
+            if "weight_multiplier" in p:
+                try:
+                    record.weight_multiplier = float(p["weight_multiplier"])
+                except (TypeError, ValueError):
+                    pass
             record.updated_at = event.timestamp
         elif etype == "promoted":
             record = self._ensure_record(
@@ -102,6 +116,13 @@ class FactorMemory:
             record = self._ensure_record(fid, event)
             if p.get("decision") == "retracted":
                 record.state = FactorState.CANDIDATE
+            record.updated_at = event.timestamp
+        elif etype == "factor_weight_updated":
+            record = self._ensure_record(fid, event)
+            try:
+                record.weight_multiplier = float(p["weight_multiplier"])
+            except (TypeError, ValueError):
+                pass
             record.updated_at = event.timestamp
         elif etype == "ablation_done":
             result = p.get("result")

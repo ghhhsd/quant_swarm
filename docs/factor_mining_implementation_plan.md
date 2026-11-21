@@ -3,6 +3,8 @@
 > 目标：把设计文档中的阶段 0–10 因子挖掘链路，从"零件齐全、没有总装"变成一条可运行、可审计的生产路径。
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
+>
+> **最新章节**：`v5.5 上下文工程与记忆系统：设计增量（已实施）`——四条增量与两条 P0 验收用例已全部落地并通过全量测试（533 passed）。
 
 ## 实施状态（2026-11-21，收尾批次完成后）
 
@@ -84,6 +86,118 @@ Ablation / Shadow / Promotion / L7 的任何闸门规则。
 - `tests/orchestration/test_v54_dual_entry.py`
 
 **最终验收**：全量 `pytest` 为 **526 passed / 2 skipped / 0 failed / 48 warnings**。
+
+---
+
+## v5.5 上下文工程与记忆系统：设计增量（已实施）
+
+> 来源：对"上下文工程 + 记忆系统"评估的交叉复核。两路独立证据（一路读代码行号、一路读设计公理）收敛到同一结论——**系统当前风险不在设计错误，而在"设计→实现断层 + 验收清单未覆盖接通"**。核心诊断：**问题不是记忆系统不够，而是记忆系统太多、接通的太少**。
+>
+> 状态：**四条增量 + 两条 P0 已全部实施并通过测试**（2026-11-21）；第一次架构审查的 P0/P1/P2 缺口亦已全部补齐（见下方"补遗"）。准入条件统一为"可失败的验收断言"，禁止只接线不补验证。全量 `pytest` 为 **541 passed / 2 skipped / 0 failed / 48 warnings**。
+
+### 实施落地对照
+
+| 增量 | 落地文件 | 关键断言 |
+|---|---|---|
+| 1 Learnings+N | `main_tier/l2_agents/network.py`（构造前挂 provider + `learning_pairs`）、`orchestration/orchestrator.py`（`_ensure_defaults` 构造 SkillStateTracker + provider；`_l2_agent_coding` 写 `learning_injected` 且 N 溯源） | `test_learning_injection_changes_prompt_hash_and_counts_n` |
+| 2 显式压缩 | `core/context/assembler.py`（ContextAssembler：真实 token 计数、immutable 块不可裁、post_hoc 物理隔离、压缩写 `context_compacted`） | `test_compaction_is_explicit_and_immutable_protected`、`test_post_hoc_*` |
+| 3 记忆骨架 | `core/session/manager.py`（改为 `memory_recorded` 事件投影 + `apply_event`/`rebuild`；append_* 生产写入）；`orchestrator` 创建 session 并写三层记忆 | `test_session_memory_is_event_projection` |
+| 4 位点校验 | `core/memory/projection_check.py`（`verify_projection`：抽样全量重放比对，不一致写 `projection_checksum_mismatch` 并自动 rebuild） | `test_projection_seq_mismatch_triggers_rebuild` |
+
+新增事件常量：`CONTEXT_COMPACTED`、`MEMORY_RECORDED`、`PROJECTION_CHECKSUM_MISMATCH`、`LEARNING_INJECTED`（`core/events.py`）。
+新增测试文件：`tests/core/context/test_v55_context_engineering.py`（7 项）。
+
+### 补遗：第一次架构审查 P0/P1/P2 缺口（2026-11-21）
+
+首轮 v5.5 只落地了"交叉复核四刀"，第一次架构审查列出的 P0/P1/P2 仍有 3 个 P0 停留在方案状态。本轮一并补齐：
+
+| 项 | 问题 | 落地 | 测试 |
+|---|---|---|---|
+| P0-A 回放顺序 | `FactorMemory.rebuild`/`LineageGraph.rebuild` 按 event_type 分组回放，跨类型时序错乱 | 改为按 EventLog 物理 append 顺序回放（append-only 日志的天然因果序） | `test_factor_memory_rebuilds_in_append_order_not_event_type` 等 |
+| P0-B 状态机分叉 | `SkillStore.__init__` 只重建投影不重建状态机，重启后写倒退事件 | `SkillStateMachine.apply_event/rebuild`，构造时按事件流重建 | `test_skill_store_state_machine_rebuild_after_restart` |
+| P0-C 权重事件化 | `retire`/`update_state` 的 `weight_multiplier` 只写内存，投影层看不到 | 权重进 `factor_state_transition.payload`；状态不变仅降权写 `factor_weight_updated`；`FactorMemory.apply_event` 消费 | `test_weight_change_is_eventized_and_projected` 等 |
+| P1 作用域 | Event 无 session/user/tenant/run，全局日志无法隔离 | 作用域写入 payload 保留键 `_scope`（天然进哈希链、向后兼容）；`EventLog.append(..., scope=)`、`query(..., scope=)` 子集匹配 | `test_event_scope_is_hashed_and_filtered` |
+| P2 清理 | `PromptStore.retract` 空实现、Learnings 无去重、v3.4 遗留无弃用标记 | `retract` 按 hash 撤回 + 写 `prompt_retracted`；`append` 内容去重；`SharedMemory`/`RuntimeEngine` 加 `DeprecationWarning`；修 `_format_working` 丢 output_hash | `test_prompt_store_retract_and_dedup` 等 |
+
+新增测试文件：`tests/core/test_p0p2_gaps.py`（8 项）。
+
+### 裁定总表
+
+| 刀 | 批评要点 | 裁定 | 并入条款 |
+|---|---|---|---|
+| Ⅰ | Learnings 进 prompt 改变输出分布 = 新开一条会被结果筛选的搜索维度，必须计入 N | 接受 | 增量 1 |
+| Ⅱ | 静默截断改 fingerprint、破血统 | 部分接受（"绝不**静默**截断"≠"绝不截断"；超预算必须降级，但要显式化） | 增量 2 |
+| Ⅲ | "两套二选一"前提错——两套都是死代码，问题是"以哪套 schema 复活" | 接受 | 增量 3 |
+| Ⅳ | checkpoint 增量位点是缓存，必须可被全量重放证伪 | 接受 | 增量 4 |
+
+### 增量 1：Learnings 接线与 N 记账同步（对应刀Ⅰ）
+
+**问题**：`BaseAgent._inject_learnings` 的 `learnings_provider` 默认 `None` 且全项目零传入，`prompt_builder.build_prompt_with_learnings` 无生产调用点——L7 已晋升 Learnings 进不了主干 prompt。但"接线"不是纯工程：Learnings 一旦改变 LLM 输出分布，就等于新开一条会被结果筛选的搜索维度，必须计入 N，否则会重演"N 最后一米空着"。
+
+**设计约束**：
+
+1. `counted_in_n` 由 `trial_counter` 派生，**禁止生产者自报**（与 v5.4 口径唯一原则一致）。
+2. Learnings 生效的那一期，`SearchBatchCounter` 的 N 必须 +1 且可被断言；`effective_n`、`cluster_id` 沿用 v5.4 定义。
+3. 接线只打通读路径，不改变 NarrativeGate / ProxyScreener / VaGGate 的任何闸门规则（与 v5.4"来源只影响配额与记账"同构）。
+
+**落地**：orchestrator 在阶段 4 构造 `MultiAgentNetwork` 时注入 active learnings provider；在同阶段用 `GovernanceLayer.record_trial` 记录一条 `screening_level=L2_ENCODED`、`provenance=learning_injected` 的试验。
+
+**验收断言**：构造一个带 active Learnings 的 `SkillStateTracker`，跑一次 prompt 组装与记账，断言 (a) Learnings 文本出现在最终 prompt，(b) `prompt_hash` 随 Learnings 变化（证明进入血统主键而非被覆盖），(c) 该批 `get_trial_n()` 增加 1 且 `counted_in_n=True`。
+
+### 增量 2：上下文裁剪走显式压缩事件（对应刀Ⅱ）
+
+**问题**：token 全靠 `len(str)//4` 估算，`Session.max_context_tokens=128000` 定义后从未被检查；没有 compaction、没有工具结果截断、没有按优先级裁剪。
+
+**设计约束**（不可让步）：
+
+1. **绝不静默截断**。任何送入 LLM 的内容删减都必须落成一条显式 `context_compacted` 事件，含压缩前后 hash，可从事件流重算。
+2. **System Prompt 与契约层不可裁**；只允许裁工作记忆、会话摘要、工具结果。
+3. 真实 token 计数照收（替换 `len//4`），超预算必须有降级路径，否则 OOM——但降级走 `BudgetGuard` 的显式压缩钩子，不 circumvent 指纹纪律。
+
+**落地**：新增 `ContextAssembler` 统一按 `role + mode` 组装上下文（叙事 / Learnings / 因子记忆摘要 / 工具 schema / 预算），裁剪时写 `context_compacted`；`AuditedLLMClient` 的 fingerprint 基于压缩后内容计算并与事件引用对齐。
+
+**验收断言**：构造一个必然超预算的上下文，断言 (a) 产出 `context_compacted` 事件且前后 hash 可复算，(b) System Prompt 原文完整保留，(c) 压缩后 prompt 的 fingerprint 与事件中记录的一致。
+
+### 增量 3：以投影模式为骨架复活记忆层（对应刀Ⅲ）
+
+**问题**：两套记忆系统并存且都是死的——v5.1 `core/session`（`SessionManager` 只在测试/README，README 自标"骨架实现"）、v3.4 `SharedMemory`（挂在 `RuntimeEngine._call_llm` 的 `NotImplementedError` 上，全项目无人实例化）；真正跑的 `MultiAgentNetwork.run()` 不注入任何记忆，`SessionManager.append_*` / `SharedMemory.update_*` 零生产调用。
+
+**设计决策**：
+
+1. 这不是"从两个活的里选一个"，而是"以哪套 schema 复活"。以 `SessionProjection` 的 `rebuild() + apply_event()` 为**唯一骨架**——理由是它与 `EventLog` 投影纪律一致（可回放、可对账），`FactorMemory`、`LineageGraph`、`SkillStore` 均用此模式。
+2. v3.4 `SharedMemory` 整体废弃；`runtime_engine.py` 循环式编排废弃，保留 `network.py` 流水线式编排（与第 8 节"明确不做的事"一致）。
+3. 复活后的三层记忆职责：working 留内存（本轮循环）、session 落事件（本轮摘要）、long_term 用已验证 Learnings（走 `SkillStateTracker`，与 `SessionProjection` 同模式）。
+
+**验收断言**：跑一轮后，断言 (a) 新建 session 写 `session_created`、关闭写 `session_closed`，(b) `SessionProjection.rebuild()` 恢复的会话状态与增量投影一致，(c) 三层记忆各有至少一条生产写入事件，不存在零调用的方法。
+
+### 增量 4：增量位点配抽样全量重放校验（对应刀Ⅳ）
+
+**问题**：所有投影构造时全量 `rebuild()`，无增量位点；若直接加 `last_seq` 位点而不校验，位点损坏会造成"静默的投影错误"，与"applied.verified 永不翻转"是同一类隐患。
+
+**设计约束**：
+
+1. 增量位点是**可失效的缓存**，必须能被证伪：每 K 期或每次启动，对若干 session 做全量 replay 并与增量结果比对，不一致即告警并强制重建。
+2. 位点损坏不得静默吞掉——写 `projection_checksum_mismatch` 事件，升级人工审查权重。
+
+**落地**：为 `SessionProjection`（及 `FactorMemory`/`LineageGraph`）加 `last_seq` 与抽样重放钩子；校验逻辑与位点更新在同一个 `EventLog` 事务边界内。
+
+**验收断言**：人为损坏一个 `last_seq`，断言 (a) 抽样重放触发并检出不一致，(b) 写 `projection_checksum_mismatch` 事件，(c) 投影自动 rebuild 后与全量重放结果一致。
+
+### 两条新增 P0 验收用例
+
+1. **注入断言**（对应增量 1、3）：Learnings 文本进入最终 prompt 且 `prompt_hash` 随之变化；三层记忆各有生产写入者。
+2. **post_hoc 上下文层隔离**（增量外补漏）：构造一个含 `post_hoc` 因子的上下文，断言决策类 Agent 的 prompt 中不出现其结论字段——v5.4 的 `pre_registered/post_hoc` 只在 N 记账与报告层区分，未在上下文组装时做物理隔离，LLM 在生成阶段就可能看到不该用于决策的事后信息。
+
+### 推进顺序
+
+```
+增量 3（记忆骨架复活） ──┐
+                          ├──> 增量 2（ContextAssembler + 显式压缩） ──> 两条 P0 验收
+增量 1（Learnings+N）  ───┘
+增量 4（位点校验，可并行、独立验收）
+```
+
+每批结束单独跑该批断言。增量 1 的第一条验收必须是"Learnings 生效期 FDR 分母 +1 可被断言"，否则按刀Ⅰ 的原话——等于把"N 最后一米空着"原样搬进新模块。
 
 ---
 

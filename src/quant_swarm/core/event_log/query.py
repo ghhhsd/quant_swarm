@@ -14,7 +14,8 @@ class EventQuery:
               event_type: Optional[str] = None,
               start_time: Optional[float] = None,
               end_time: Optional[float] = None,
-              filter: Optional[Dict[str, Any]] = None) -> List[Event]:
+              filter: Optional[Dict[str, Any]] = None,
+              scope: Optional[Dict[str, Any]] = None) -> List[Event]:
         result = []
         for e in events:
             if event_type is not None and e.event_type != event_type:
@@ -26,6 +27,8 @@ class EventQuery:
             if filter and not all(
                 e.payload.get(k) == v for k, v in filter.items()
             ):
+                continue
+            if scope and not e.in_scope(scope):
                 continue
             result.append(e)
         return result
