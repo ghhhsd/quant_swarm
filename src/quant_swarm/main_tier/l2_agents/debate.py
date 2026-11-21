@@ -1,8 +1,18 @@
 """
-多空辩论：轮数预算 + 共识收敛判据。
+多空辩论：轮数预算 + 立场分歧收敛判据。
 
-收敛判据：每轮计算 Bull/Bear 的 strength 之差作为分歧度；
-分歧度 < convergence_threshold 时提前终止。
+v5.6 批次 B-1 修正（原 P0 语义 bug）：
+- 旧判据 `abs(bull.strength - bear.strength)` 把两个**语义相反**的量相减：
+  bull.strength 是"看多强度"、bear.strength 是"看空强度"。双方都极强
+  （0.9/0.9 = 立场完全对立）时差值为 0，被误判为"收敛"——与直觉和 L7
+  评分完全相反。
+- 新判据：把双方投影到"同一主张（该因子是否有预测力）"的立场轴：
+  bull 立场 = +bull.strength（支持），bear 立场 = -bear.strength（反对）。
+  分歧度 = 两者距离的一半 = (bull.strength + bear.strength) / 2。
+  双方都强 → 分歧大（不收敛）；双方都弱 → 分歧小（收敛于"无强信号"）。
+- `peak_divergence`（全程最大分歧）单独记录，供 L7 评价辩论**质量**，
+  与"是否收敛"解耦，消除"越成功收敛、L7 评分越低"的冲突。
+
 轮数上限由 L0 治理层配置提供。
 """
 from dataclasses import dataclass, field
@@ -10,7 +20,7 @@ from typing import Dict, Any, List
 
 from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
 from main_tier.l2_agents.schema import (
-    DEBATE_TURN_SCHEMA, DEBATE_SUMMARY_SCHEMA,
+    DEBATE_TURN_SCHEMA, DEBATE_SUMMARY_SCHEMA, kernel_schema,
 )
 from main_tier.l1_favor.narrative import Narrative
 from main_tier.l1_favor.failure import FailureType
@@ -34,6 +44,21 @@ class DebateTurn:
         }
 
 
+def compute_stance_divergence(bull_strength: float,
+                              bear_strength: float) -> float:
+    """对同一主张的立场分歧度，落在 [0, 1]。
+
+    bull/bear 的 strength 语义相反（看多强度 vs 看空强度），不能相减。
+    投影到统一立场轴后，距离的一半即为分歧度：
+        bull 立场 = +bull_strength，bear 立场 = -bear_strength
+        divergence = (bull_strength + bear_strength) / 2
+
+    双方都极强（0.9/0.9）→ 0.9（高度对立，不收敛）；
+    双方都弱（0.05/0.05）→ 0.05（趋于"无强信号"共识，收敛）。
+    """
+    return (float(bull_strength) + float(bear_strength)) / 2.0
+
+
 @dataclass
 class DebateSummary:
     n_rounds: int
@@ -43,6 +68,8 @@ class DebateSummary:
     bear_points: List[str] = field(default_factory=list)
     turns: List[DebateTurn] = field(default_factory=list)
     llm_call_hashes: List[str] = field(default_factory=list)
+    # v5.6 B-1：辩论质量用全程峰值分歧评价，与"是否收敛"解耦。
+    peak_divergence: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -51,6 +78,7 @@ class DebateSummary:
             "converged": self.converged,
             "bull_points": self.bull_points,
             "bear_points": self.bear_points,
+            "peak_divergence": self.peak_divergence,
         }
 
 
@@ -72,7 +100,10 @@ class DebateAgent(BaseAgent):
     def run(self, narrative: Narrative, round_idx: int,
             history: List[DebateTurn]) -> DebateTurn:
         prompt = self._build_prompt(narrative, round_idx, history)
-        record = self._call_llm(prompt, temperature=0.8)
+        # v5.6 B-5：内核 schema 剔除代码注入的 round_idx / side 字段。
+        record = self._call_llm(
+            prompt, temperature=0.8,
+            schema=kernel_schema(DEBATE_TURN_SCHEMA, "round_idx", "side"))
         obj = self._parse_json_output(
             record.output, DEBATE_TURN_SCHEMA,
             inject={"round_idx": round_idx, "side": self.side},
@@ -116,6 +147,7 @@ class DebateSession:
         bull_points: List[str] = []
         bear_points: List[str] = []
         final_divergence = 1.0
+        peak_divergence = 0.0
         converged = False
 
         for r in range(self.max_rounds):
@@ -127,8 +159,10 @@ class DebateSession:
             s_turn = self.bear.run(narrative, r, turns)
             turns.append(s_turn)
             bear_points.append(s_turn.argument)
-            # 收敛判据：strength 之差
-            final_divergence = abs(b_turn.strength - s_turn.strength)
+            # v5.6 B-1：对同一主张的立场分歧（非相反语义相减）。
+            final_divergence = compute_stance_divergence(
+                b_turn.strength, s_turn.strength)
+            peak_divergence = max(peak_divergence, final_divergence)
             if final_divergence < self.convergence_threshold:
                 converged = True
                 break
@@ -141,4 +175,5 @@ class DebateSession:
             bear_points=bear_points,
             turns=turns,
             llm_call_hashes=self.bull.call_hashes() + self.bear.call_hashes(),
+            peak_divergence=peak_divergence,
         )

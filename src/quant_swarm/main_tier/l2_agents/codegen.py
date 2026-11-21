@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Dict, Any, List
 
 from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
-from main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA
+from main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA, kernel_schema
 from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
 from main_tier.l1_favor.failure import FailureType
 from core.dsl.ast_layer import check_ast  # 默认 allowed_fields 已含 EXTENDED_ALLOWED_FIELDS
@@ -53,13 +53,16 @@ class CodegenAgent(BaseAgent):
     def run(self,
             narrative: Narrative,
             narrative_commitment: NarrativeCommitment,
-            debate_summary) -> CodegenReport:
+            debate_summary,
+            coding_plan=None) -> CodegenReport:
         """
         编码。
 
         前置条件：
         - narrative 由 NarrativeGate 产出
         - narrative_commitment 由 NarrativeGate 产出
+        - coding_plan（可选）：v5.6 B-2 PlanGate 前馈的结构化 CodingPlan。
+          传入后其内容进入 prompt，计划真正约束编码；不传则行为兼容旧版。
         """
         # 硬约束 1：必须已有叙事预承诺
         if narrative_commitment is None:
@@ -80,8 +83,11 @@ class CodegenAgent(BaseAgent):
         if debate_summary.n_rounds < 1:
             raise AgentFailure(FailureType.LOGIC, "辩论轮数为 0，无法编码")
 
-        prompt = self._build_prompt(narrative, debate_summary)
-        record = self._call_llm(prompt, temperature=self.default_temperature)
+        prompt = self._build_prompt(narrative, debate_summary, coding_plan)
+        # v5.6 B-5：codegen 的 required 仅 expression/rationale（其余代码注入）。
+        record = self._call_llm(
+            prompt, temperature=self.default_temperature,
+            schema=CODEGEN_REPORT_SCHEMA)
         obj = self._parse_json_output(record.output, CODEGEN_REPORT_SCHEMA)
 
         # 编码后必须过 AST 检查
@@ -102,9 +108,22 @@ class CodegenAgent(BaseAgent):
             llm_call_hashes=self.call_hashes(),
         )
 
-    def _build_prompt(self, narrative: Narrative, debate_summary) -> str:
+    def _build_prompt(self, narrative: Narrative, debate_summary,
+                      coding_plan=None) -> str:
         bull = "\n".join(f"- {p}" for p in debate_summary.bull_points[-2:])
         bear = "\n".join(f"- {p}" for p in debate_summary.bear_points[-2:])
+        # v5.6 B-2：PlanGate 前馈。计划字段进入 prompt 才叫"前馈控制"；
+        # 生成了却没人读的中间产物（旧行为）禁止保留。
+        plan_block = ""
+        if coding_plan is not None:
+            plan_block = (
+                f"\n【编码前结构化计划（必须遵守）】\n"
+                f"目标函数：{', '.join(coding_plan.target_functions)}\n"
+                f"目标字段：{', '.join(coding_plan.target_fields)}\n"
+                f"预期方向：{coding_plan.expected_direction}\n"
+                f"不做什么：{', '.join(coding_plan.out_of_scope)}\n"
+                f"计划依据：{coding_plan.rationale}\n"
+            )
         return (
             f"你是量化策略研究员。基于以下信息生成一个受限 DSL 因子表达式：\n"
             f"假设：{narrative.economic_logic}\n"
@@ -113,6 +132,7 @@ class CodegenAgent(BaseAgent):
             f"辩论共识（分歧度 {debate_summary.final_divergence:.2f}）：\n"
             f"多头观点：\n{bull}\n"
             f"空头观点：\n{bear}\n"
+            f"{plan_block}"
             f"可用字段：returns/close/volume/turnover/pe_ratio/market_cap\n"
             f"可用特征：skewness_20/skewness_60/kurtosis_20/"
             f"vwap_deviation_20/oib_proxy/amihud/turnover_acceleration/"

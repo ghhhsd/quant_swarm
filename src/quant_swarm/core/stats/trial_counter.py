@@ -16,6 +16,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set
+import threading
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
@@ -91,6 +92,10 @@ class SearchBatchCounter:
         self._counted_hids: Dict[str, Set[str]] = {}
         self._acceptance_hids: Dict[str, Set[str]] = {}
         self._clusters: Dict[str, Dict[str, Set[str]]] = {}
+        # v5.6 批次 A：并发记账的单一序列化点。N 口径是统计合法性地基，
+        # 并发下三处容器（_trials/_counted_hids/_clusters）必须原子更新，
+        # 否则 idx 与 effective_n 都会竞态导致漏计/重计。
+        self._lock = threading.RLock()
 
     def record(self, batch_id: str, hid: str,
                screening_level: ScreeningLevel,
@@ -118,47 +123,48 @@ class SearchBatchCounter:
             net_sharpe = old_net_sharpe
             n_obs = old_n_obs
 
-        idx = len(self._trials.get(batch_id, [])) + 1
-        mode_value = getattr(mode, "value", str(mode))
-        counted = (
-            mode_value == "production"
-            and not post_hoc
-            and screening_level != ScreeningLevel.PROPOSED
-        )
-        cluster_key = str(cluster_id or hid)
-        clusters = self._clusters.setdefault(batch_id, {})
-        cluster_hids = clusters.setdefault(cluster_key, set())
-        cluster_hids.add(hid)
-        effective_n = round(1.0 / len(cluster_hids), 6) if counted else 0.0
+        with self._lock:
+            idx = len(self._trials.get(batch_id, [])) + 1
+            mode_value = getattr(mode, "value", str(mode))
+            counted = (
+                mode_value == "production"
+                and not post_hoc
+                and screening_level != ScreeningLevel.PROPOSED
+            )
+            cluster_key = str(cluster_id or hid)
+            clusters = self._clusters.setdefault(batch_id, {})
+            cluster_hids = clusters.setdefault(cluster_key, set())
+            cluster_hids.add(hid)
+            effective_n = round(1.0 / len(cluster_hids), 6) if counted else 0.0
 
-        record = TrialRecord(
-            batch_id=batch_id,
-            hid=hid,
-            screening_level=screening_level.value,
-            net_sharpe=net_sharpe,
-            n_obs=n_obs,
-            timestamp=time.time(),
-            proxy_score=proxy_score,
-            trial_index=idx,
-            narrative_hash=narrative_hash,
-            policy_hash=policy_hash,
-            dedup_skipped=dedup_skipped,
-            provenance=dict(provenance or {}),
-            mode=mode_value,
-            post_hoc=bool(post_hoc),
-            suspected_post_hoc=bool(suspected_post_hoc),
-            cluster_id=cluster_key,
-            counted_in_n=bool(counted),
-            effective_n=effective_n,
-        )
-        self._trials.setdefault(batch_id, []).append(record)
-        if counted:
-            self._counted_hids.setdefault(batch_id, set()).add(hid)
-        elif mode_value == "acceptance" \
-                and screening_level != ScreeningLevel.PROPOSED:
-            self._acceptance_hids.setdefault(batch_id, set()).add(hid)
-        self.event_log.append(flow_events.TRIAL_RECORDED, record.to_dict())
-        return record
+            record = TrialRecord(
+                batch_id=batch_id,
+                hid=hid,
+                screening_level=screening_level.value,
+                net_sharpe=net_sharpe,
+                n_obs=n_obs,
+                timestamp=time.time(),
+                proxy_score=proxy_score,
+                trial_index=idx,
+                narrative_hash=narrative_hash,
+                policy_hash=policy_hash,
+                dedup_skipped=dedup_skipped,
+                provenance=dict(provenance or {}),
+                mode=mode_value,
+                post_hoc=bool(post_hoc),
+                suspected_post_hoc=bool(suspected_post_hoc),
+                cluster_id=cluster_key,
+                counted_in_n=bool(counted),
+                effective_n=effective_n,
+            )
+            self._trials.setdefault(batch_id, []).append(record)
+            if counted:
+                self._counted_hids.setdefault(batch_id, set()).add(hid)
+            elif mode_value == "acceptance" \
+                    and screening_level != ScreeningLevel.PROPOSED:
+                self._acceptance_hids.setdefault(batch_id, set()).add(hid)
+            self.event_log.append(flow_events.TRIAL_RECORDED, record.to_dict())
+            return record
 
     def get_n(self, batch_id: str) -> int:
         """获取该批次的生产 N（被统计筛过且非 post_hoc，去重）。"""

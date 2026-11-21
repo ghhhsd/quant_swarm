@@ -20,6 +20,7 @@ from typing import Dict, List, Optional
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from core import events as flow_events
 # 状态枚举统一到 core.memory，避免投影层与本层的枚举漂移。
 from core.memory.factor_memory import FactorState
 
@@ -33,6 +34,38 @@ STATE_TRANSITIONS = {
     FactorState.DECAYING: FactorState.DOWNWEIGHT,
     FactorState.DOWNWEIGHT: FactorState.RETIRED,
 }
+
+
+class IllegalTransitionError(ValueError):
+    """FSM 非法迁移（跳跃/倒退/复活）。v5.6 批次 A 断言"非法迁移拒绝"。"""
+
+
+# 显式合法迁移边集合（v5.6 §4：把校验上移到编排层，越权迁移直接拒绝）。
+# 说明：
+# - 正向链路逐条列出，禁止跳跃（如 CANDIDATE→WATCH）与倒退（WATCH→ACTIVE）。
+# - CANDIDATE→ACTIVE 为历史 fast-path（promote 可跳过 shadow），保留兼容
+#   但不能再跳到 WATCH/DECAYING/DOWNWEIGHT。
+# - 任意状态→RETIRED 为显式退场，合法（retire 的语义）。
+# - None→CANDIDATE 为 register 初始化。
+LEGAL_TRANSITIONS = frozenset({
+    (None, FactorState.CANDIDATE),
+    (FactorState.CANDIDATE, FactorState.SHADOW),
+    (FactorState.CANDIDATE, FactorState.ACTIVE),   # 历史 fast-path
+    (FactorState.SHADOW, FactorState.ACTIVE),
+    (FactorState.ACTIVE, FactorState.WATCH),
+    (FactorState.WATCH, FactorState.DECAYING),
+    (FactorState.DECAYING, FactorState.DOWNWEIGHT),
+    (FactorState.DOWNWEIGHT, FactorState.RETIRED),
+}) | frozenset(
+    (s, FactorState.RETIRED) for s in FactorState
+)  # 任意状态允许显式退场
+
+
+def is_legal_transition(old_state, new_state) -> bool:
+    """判断 FSM 迁移是否合法（同状态 no-op 恒合法）。"""
+    if old_state == new_state:
+        return True
+    return (old_state, new_state) in LEGAL_TRANSITIONS
 
 
 @dataclass
@@ -98,6 +131,23 @@ class FactorLifecycleManager:
         """
         record = self._states[fid]
         old_state = record.current_state
+
+        # v5.6 批次 A：FSM 校验上移——跳跃/倒退/复活迁移直接拒绝并留痕。
+        # 用事件而非静默返回，保证"拒绝"可被断言与审计（可失败断言的生产证据）。
+        if old_state != new_state and not is_legal_transition(old_state, new_state):
+            reject_payload = {
+                "fid": fid,
+                "from_state": old_state.value,
+                "to_state": new_state.value,
+                "reason": reason,
+                "rejected_at": time.time(),
+            }
+            self.event_log.append(flow_events.FACTOR_TRANSITION_REJECTED,
+                                  reject_payload)
+            raise IllegalTransitionError(
+                f"非法迁移 {old_state.value}→{new_state.value} (fid={fid})"
+            )
+
         old_weight = record.weight_multiplier
         if weight_multiplier is not None:
             record.weight_multiplier = weight_multiplier
@@ -134,6 +184,19 @@ class FactorLifecycleManager:
                 "reason": reason or "capacity-driven reweight",
             })
         return record
+
+    def transition_to(self, fid: str, target: FactorState,
+                      reason: str = "", **kwargs) -> FactorLifecycleRecord:
+        """显式 FSM 迁移入口（v5.6 §4：校验上移的唯一调用点）。
+
+        非法迁移写 factor_transition_rejected 事件后抛
+        IllegalTransitionError，绝不静默降级。kwargs 透传给 _transition
+        （oos_sharpe / oos_ic / capacity_status / weight_multiplier）。
+        """
+        if fid not in self._states:
+            raise IllegalTransitionError(
+                f"未注册因子不可迁移: {fid}")
+        return self._transition(fid, target, reason, **kwargs)
 
     def register(self, fid: str,
                  initial_state: FactorState = FactorState.CANDIDATE) -> None:

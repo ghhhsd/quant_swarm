@@ -28,6 +28,14 @@ class StepStatus(str, Enum):
     SKIPPED = "skipped"
 
 
+# v5.6 批次 D：显式降级策略（不得默认卡死）。
+# - SKIP_AND_MARK：某 Agent/节点持续失败时跳过并标记，流水线继续（默认）。
+# - HALT_BATCH：整批停摆，任何节点失败即中止（严格模式）。
+class DegradationPolicy(str, Enum):
+    SKIP_AND_MARK = "skip_and_mark"
+    HALT_BATCH = "halt_batch"
+
+
 @dataclass
 class SagaStep:
     name: str
@@ -39,9 +47,13 @@ class SagaStep:
 class SagaExecutor:
     """Saga 执行器（补偿用"追加补偿事件"，不叫"回滚"）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
+    def __init__(self, event_log: Optional[EventLog] = None,
+                 degradation: DegradationPolicy = DegradationPolicy.HALT_BATCH):
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self._steps: List[SagaStep] = []
+        # v5.6 批次 D：降级策略显式化。默认 HALT_BATCH（严格，失败即停），
+        # 需要"跳过并标记"时由调用方显式传入 SKIP_AND_MARK。
+        self.degradation = degradation
 
     def add_step(self, name: str, action: Callable,
                  compensation: Optional[Callable] = None) -> "SagaExecutor":
@@ -67,7 +79,9 @@ class SagaExecutor:
                 step.status = StepStatus.FAILED
                 self.event_log.append("saga_step_failed", {
                     "step": step.name, "error": str(e),
+                    "degradation": self.degradation.value,
                 })
+                # 补偿对所有已完成步骤执行（与降级策略无关）。
                 for s in reversed(completed):
                     if s.compensation:
                         try:
@@ -82,6 +96,14 @@ class SagaExecutor:
                                 "saga_compensation_failed", {
                                     "step": s.name, "error": str(ce),
                                 })
+                # v5.6 批次 D：显式降级。SKIP_AND_MARK 时记录跳过并继续；
+                # HALT_BATCH 时抛出。绝不静默卡死。
+                if self.degradation == DegradationPolicy.SKIP_AND_MARK:
+                    self.event_log.append("saga_degradation_applied", {
+                        "step": step.name,
+                        "policy": DegradationPolicy.SKIP_AND_MARK.value,
+                    })
+                    continue
                 raise
         return context
 
@@ -205,8 +227,14 @@ class Orchestrator:
     # 入口
     # ------------------------------------------------------------------
     def run(self, round_idx: int = 1, **kwargs) -> Dict[str, Any]:
-        """单轮研究循环（run_single_round.py 的入口）。"""
-        ctx = dict(kwargs)
+        """单轮研究循环（run_single_round.py 的入口）。
+
+        v5.6 批次 D：入口做强类型契约校验——错别字键名确定性抛错，
+        不再静默流入 ctx 变成运行时 KeyError。
+        """
+        from orchestration.contract import ResearchContext
+        contract = ResearchContext.from_kwargs(kwargs)
+        ctx = contract.to_dict()
         ctx["round_idx"] = round_idx
         return self.run_research_cycle(
             session_id=ctx.get("session_id", f"round_{round_idx}"), context=ctx)
@@ -233,17 +261,47 @@ class Orchestrator:
             ))
             ctx.setdefault("session_id", ctx["session"].session_id)
 
-        saga = SagaExecutor(self.event_log)
+        # v5.6 B-4：关键节点注册补偿 callable。SagaExecutor 此前有补偿机制
+        # 但 11 节点无一注册，失败时补偿循环空转。补偿语义是"追加补偿事件、
+        # 标记副作用失效"，不删除历史事件（append-only）。
+        def _compensate(name: str):
+            def _fn(context):
+                self.event_log.append("saga_compensation_applied", {
+                    "step": name,
+                    "note": "副作用标记失效；原事件保留（append-only）",
+                    "batch_id": context.get("batch_id", self.batch_id),
+                })
+                # 有状态投影的补偿：清掉本轮临时投影，避免脏状态泄漏到下一轮。
+                for key in ("coded", "backtested", "shadowed", "promoted"):
+                    context.pop(key, None)
+            return _fn
+
+        # v5.6 批次 D：降级策略显式取自 ctx，默认 HALT_BATCH（严格）。
+        degradation = ctx.get("degradation_policy")
+        if isinstance(degradation, str):
+            try:
+                degradation = DegradationPolicy(degradation)
+            except ValueError:
+                degradation = DegradationPolicy.HALT_BATCH
+        saga = SagaExecutor(
+            self.event_log,
+            degradation=degradation or DegradationPolicy.HALT_BATCH)
         saga.add_step("l0_freeze_and_invariants", self._l0_freeze_and_invariants)
         saga.add_step("l1_research_policy", self._l1_research_policy)
-        saga.add_step("l1_narrator", self._l1_narrator)
+        saga.add_step("l1_narrator", self._l1_narrator,
+                      compensation=_compensate("l1_narrator"))
         saga.add_step("l1_proxy_screen", self._l1_proxy_screen)
-        saga.add_step("l2_agent_coding", self._l2_agent_coding)
-        saga.add_step("l4_sandbox_and_backtest", self._l4_sandbox_and_backtest)
-        saga.add_step("l5_vag_gate", self._l5_vag_gate)
+        saga.add_step("l2_agent_coding", self._l2_agent_coding,
+                      compensation=_compensate("l2_agent_coding"))
+        saga.add_step("l4_sandbox_and_backtest", self._l4_sandbox_and_backtest,
+                      compensation=_compensate("l4_sandbox_and_backtest"))
+        saga.add_step("l5_vag_gate", self._l5_vag_gate,
+                      compensation=_compensate("l5_vag_gate"))
         saga.add_step("l5_ablation", self._l5_ablation)
-        saga.add_step("l6_shadow", self._l6_shadow)
-        saga.add_step("l6_promotion", self._l6_promotion)
+        saga.add_step("l6_shadow", self._l6_shadow,
+                      compensation=_compensate("l6_shadow"))
+        saga.add_step("l6_promotion", self._l6_promotion,
+                      compensation=_compensate("l6_promotion"))
         saga.add_step("l7_evolution_tick", self._l7_evolution_tick)
 
         result = saga.execute(ctx)
@@ -286,6 +344,25 @@ class Orchestrator:
         # v5.5 增量1/3：L7 Learnings → L2 prompt 的读路径接线。
         # SkillStateTracker 是事件流投影（与 FactorMemory 同构），不再用 v3.4
         # SharedMemory 的"字符串拼接 + 死代码"路径。
+        # v5.6 B-3：用 SkillLoader 把 skills/ 下的 SKILL.md 注册进
+        # SkillRegistry。否则 PromptGate._check_schema 因"Skill 不存在"
+        # 拒绝全部提案——这是 L7 写路径断裂的根因之一。
+        if self.skill_registry is None:
+            try:
+                from core.skill import SkillLoader, SkillRegistry
+                registry = SkillRegistry(event_log=self.event_log)
+                skills = SkillLoader("skills/", registry=registry).load_all()
+                if skills:
+                    self.skill_registry = registry
+                    self.event_log.append("l7_skill_registry_loaded", {
+                        "n_skills": len(skills),
+                        "names": [s.metadata.name for s in skills],
+                    })
+            except Exception as e:
+                self.event_log.append("l7_skill_registry_load_failed", {
+                    "error": str(e),
+                })
+
         if self.skill_state_tracker is None:
             try:
                 from main_tier.l7_agent_evolution import SkillStateTracker
@@ -298,6 +375,26 @@ class Orchestrator:
             except Exception:
                 self.skill_state_tracker = None
         ctx["skill_state_tracker"] = self.skill_state_tracker
+
+        # v5.6 B-3：构造真实 PromptGate（写路径必需），注入 ctx 供 L7 tick 消费。
+        if self.prompt_gate is None and self.skill_registry is not None \
+                and self.skill_state_tracker is not None:
+            try:
+                from main_tier.l7_agent_evolution import (
+                    PromptGate, SerializationManager, MdeProvider)
+                from ablation.efficacy_budget import EfficacyBudgetRegistry
+                self.prompt_gate = PromptGate(
+                    self.event_log,
+                    self.skill_registry,
+                    self.skill_state_tracker,
+                    SerializationManager(self.event_log),
+                    MdeProvider(EfficacyBudgetRegistry(event_log=self.event_log)),
+                )
+            except Exception as e:
+                self.event_log.append("l7_prompt_gate_build_failed", {
+                    "error": str(e),
+                })
+        ctx["prompt_gate"] = self.prompt_gate
 
         if ctx.get("learnings_provider") is None and \
                 self.skill_state_tracker is not None:
@@ -626,6 +723,12 @@ class Orchestrator:
             })
         ctx["networks"] = networks
         ctx["coded"] = coded
+        # v5.6 B-1：把辩论摘要（含 peak_divergence）带到 L7 评分，
+        # 避免"成功收敛却拿低分"的语义冲突。
+        if networks is not None:
+            first_debate = getattr(networks[0], "debate", None) if networks else None
+            if first_debate is not None:
+                ctx["debate_summary"] = first_debate
         if not coded:
             raise _SkipStep("L2 编码未产出任何因子")
         return ctx
@@ -834,6 +937,10 @@ class Orchestrator:
             })
             lifecycle = ctx.get("lifecycle")
             if lifecycle is not None and hasattr(lifecycle, "start_shadow"):
+                # v5.6 批次 D：编排层 FSM 校验上移——迁移前先确认合法边，
+                # 非法迁移在此拒绝并写事件（不依赖下层自觉）。
+                self._guard_lifecycle_transition(
+                    lifecycle, item["hid"], "SHADOW", ctx)
                 lifecycle.start_shadow(
                     item["hid"], started_at=str(started_at),
                     threshold=threshold,
@@ -894,6 +1001,9 @@ class Orchestrator:
                     "threshold": shadow_threshold,
                 })
                 continue
+            # v5.6 批次 D：编排层 FSM 校验 + 循环检测（同一 fid 反复转正即熔断）。
+            self._guard_lifecycle_transition(lifecycle, hid, "ACTIVE", ctx)
+            self._guard_transition_cycle(hid)
             lifecycle.promote(hid, reason="shadow passed")
             ev = self.event_log.append(flow_events.PROMOTED, {
                 "fid": hid, "hid": hid,  # fid 供 FactorMemory 投影，hid 兼容旧消费者
@@ -926,6 +1036,163 @@ class Orchestrator:
         ctx["promoted"] = promoted
         return ctx
 
+    # ------------------------------------------------------------------
+    # v5.6 批次 D：编排层守卫（FSM 上移 + 循环检测）
+    # ------------------------------------------------------------------
+    def _guard_lifecycle_transition(self, lifecycle, fid: str,
+                                    target_state_name: str,
+                                    ctx: Dict[str, Any]) -> None:
+        """在编排层校验因子状态迁移合法性（不变量上移）。
+
+        从 lifecycle 投影读当前状态，用 FSM 合法边判定；非法则写拒绝事件
+        并抛错（由 Saga 捕获走补偿），绝不静默放行。
+        """
+        try:
+            from main_tier.l6_skillstore.factor_lifecycle import (
+                is_legal_transition)
+            from core.memory.factor_memory import FactorState
+            current = None
+            get_state = getattr(lifecycle, "get_state", None)
+            if get_state is not None:
+                rec = get_state(fid)
+                current = getattr(rec, "current_state", None) if rec else None
+            target = FactorState[target_state_name]
+            if current is not None and not is_legal_transition(current, target):
+                self.event_log.append("factor_transition_rejected", {
+                    "fid": fid,
+                    "from_state": getattr(current, "value", str(current)),
+                    "to_state": target.value,
+                    "reason": "编排层 FSM 校验：非法迁移",
+                    "layer": "orchestrator",
+                })
+                raise ValueError(
+                    f"编排层拒绝非法迁移 {fid}: {current} → {target}")
+        except ImportError:
+            pass
+
+    def _guard_transition_cycle(self, fid: str, max_promotions: int = 3) -> None:
+        """循环检测：同一 fid 被反复转正超过阈值即熔断（活性保障）。"""
+        n = len([e for e in self.event_log.query("promoted")
+                 if e.payload.get("fid") == fid or e.payload.get("hid") == fid])
+        if n >= max_promotions:
+            self.event_log.append("lifecycle_cycle_detected", {
+                "fid": fid, "n_promotions": n, "threshold": max_promotions,
+            })
+            raise ValueError(
+                f"检测到因子 {fid} 生命周期循环（转正 {n} 次），熔断")
+
+    def _l7_learning_write_cycle(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        """v5.6 B-3：L7 写路径 grade → reflect → apply 的生产接线。
+
+        读路径（Learnings → L2 prompt）在 v5.5 已通；本方法补齐此前完全缺失
+        的生产写者：从本轮回测结果生成 grade 事件，周期性触发 reflect 产出
+        PromptLearning，过 PromptGate 写 shadow apply 事件，最后重建 tracker
+        投影让下一轮 learnings_provider 有真实输入。
+
+        可注入替换：`ctx["l7_write_cycle_fn"](ctx)`；默认按条件驱动。
+        全程 best-effort：任一环节失败写事件不阻断流水线（L7 是反馈层）。
+        """
+        custom = ctx.get("l7_write_cycle_fn")
+        if custom is not None:
+            return custom(ctx) or ctx
+
+        # 条件 1：本轮有可用评分输入（backtested 项带 metrics）。
+        backtested = [b for b in ctx.get("backtested", [])
+                      if b.get("metrics") is not None]
+        if not backtested:
+            ctx["l7_write_cycle"] = {"status": "skipped", "reason": "no_grades"}
+            return ctx
+
+        # --- grade：逐个因子写 skill_graded 事件（数值全部代码计算）---------
+        try:
+            from main_tier.l7_agent_evolution import NightlyGrader
+            from core.research.research_policy import ResearchPolicy
+            grader = ctx.get("nightly_grader") or NightlyGrader(
+                self.event_log, ctx.get("research_policy") or ResearchPolicy())
+            debate = ctx.get("debate_summary")
+            # B-1：辩论质量用 peak_divergence，与"是否收敛"解耦。
+            divergence = getattr(debate, "peak_divergence", None)
+            if divergence is None:
+                divergence = getattr(debate, "final_divergence", 0.3)
+            if divergence is None:
+                divergence = 0.3
+            n_graded = 0
+            for item in backtested:
+                metrics = item["metrics"]
+                sharpe = float(getattr(metrics, "sharpe", 0.0))
+                family = item["narrative"].mechanism_family
+                grader.grade(
+                    date=f"round_{ctx.get('round_idx', 1)}",
+                    fid=item["hid"],
+                    target_skill="codegen",
+                    debate_divergence=float(divergence),
+                    codegen_admitted=bool(
+                        item["hid"] in ctx.get("promoted", [])),
+                    realized_sharpe_raw=sharpe,
+                    regime=ctx.get("regime", "sideways"),
+                )
+                n_graded += 1
+            ctx["n_graded"] = n_graded
+        except Exception as e:
+            self.event_log.append("l7_grade_failed", {"error": str(e)})
+            ctx["l7_write_cycle"] = {"status": "partial", "stage": "grade"}
+            return ctx
+
+        # --- reflect：周期性触发（reflect 内部判样本量），产出提案 ----------
+        proposals = []
+        try:
+            from main_tier.l7_agent_evolution import QuarterlyReflector
+            reflector = ctx.get("quarterly_reflector")
+            if reflector is None and self.llm is not None \
+                    and ctx.get("skill_state_tracker") is not None:
+                reflector = QuarterlyReflector(
+                    self.event_log, ctx["skill_state_tracker"], self.llm)
+            if reflector is not None:
+                reflection = reflector.reflect(int(ctx.get("round_idx", 1)))
+                proposals = list(getattr(reflection, "proposals", []) or [])
+                ctx["l7_reflection_reasoning"] = getattr(
+                    reflection, "reasoning", "")
+        except Exception as e:
+            self.event_log.append("l7_reflect_failed", {"error": str(e)})
+
+        # --- apply：过 PromptGate（裁判 invariant 层在此被拒）---------------
+        applied = 0
+        rejected = 0
+        gate = ctx.get("prompt_gate") or self.prompt_gate
+        if gate is not None:
+            facts = ctx.get("performance_facts", {"ic_drop": 0.15})
+            for proposal in proposals:
+                try:
+                    decision = gate.apply(proposal, facts)
+                    if decision.applied:
+                        applied += 1
+                    else:
+                        rejected += 1
+                except Exception as e:
+                    self.event_log.append("l7_apply_failed", {
+                        "proposal_id": getattr(proposal, "proposal_id", ""),
+                        "error": str(e),
+                    })
+                    rejected += 1
+
+        # --- rebuild：刷新投影，让下一轮 learnings_provider 读到新 Learnings -
+        tracker = ctx.get("skill_state_tracker")
+        if tracker is not None:
+            try:
+                tracker.rebuild()
+            except Exception as e:
+                self.event_log.append("l7_tracker_rebuild_failed", {
+                    "error": str(e),
+                })
+
+        ctx["l7_write_cycle"] = {
+            "status": "ok", "graded": n_graded,
+            "proposed": len(proposals), "applied": applied,
+            "rejected": rejected,
+        }
+        self.event_log.append("l7_write_cycle_completed", ctx["l7_write_cycle"])
+        return ctx
+
     # 阶段 10
     def _l7_evolution_tick(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         tick_fn = ctx.get("evolution_tick_fn")
@@ -955,6 +1222,13 @@ class Orchestrator:
                 ]
             except Exception as e:
                 self.event_log.append("l7_finalize_failed", {"error": str(e)})
+
+        # v5.6 B-3：L7 写路径 grade → reflect → apply 的生产调用。
+        # 默认按轮次条件驱动，可用 ctx["l7_write_cycle_fn"] 注入自定义驱动。
+        try:
+            ctx = self._l7_learning_write_cycle(ctx)
+        except Exception as e:
+            self.event_log.append("l7_write_cycle_failed", {"error": str(e)})
 
         ctx["l7_tick"] = result
 

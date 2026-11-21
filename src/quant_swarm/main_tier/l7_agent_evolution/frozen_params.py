@@ -27,6 +27,11 @@ from core.event_log import EventLog, GLOBAL_EVENT_LOG
 class GradingParams:
     """评分参数（冻结）。"""
     # 辩论质量区间映射（无文献依据，待消融校准）
+    # v5.6 B-1 语义对齐：divergence 现在由 compute_stance_divergence 产生
+    # （对同一主张的立场分歧 = (bull+bear)/2，双方都强=高分歧）。
+    # 数值保持冻结不变：0.15-0.5 表示"有实质对抗但未完全撕裂"是健康辩论。
+    # 关键解耦：L7 评辩论质量用 peak_divergence，收敛判据用 final_divergence，
+    # 因此"成功收敛"不再被 L7 当成低质量惩罚（消除原语义冲突）。
     debate_quality_divergence_optimal_low: float = 0.15
     debate_quality_divergence_optimal_high: float = 0.5
     debate_quality_score_optimal: float = 1.0

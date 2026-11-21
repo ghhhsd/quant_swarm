@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, Any
 
 from main_tier.l2_agents.base_agent import BaseAgent
-from main_tier.l2_agents.schema import ANALYST_REPORT_SCHEMA
+from main_tier.l2_agents.schema import ANALYST_REPORT_SCHEMA, kernel_schema
 from main_tier.l1_favor.narrative import Narrative
 
 
@@ -40,7 +40,10 @@ class AnalystAgent(BaseAgent):
 
     def run(self, narrative: Narrative) -> AnalystReport:
         prompt = self._build_prompt(narrative)
-        record = self._call_llm(prompt, temperature=0.5)
+        # v5.6 B-5：内核 schema 剔除代码注入的 analyst 字段。
+        record = self._call_llm(
+            prompt, temperature=0.5,
+            schema=kernel_schema(ANALYST_REPORT_SCHEMA, "analyst"))
         obj = self._parse_json_output(
             record.output, ANALYST_REPORT_SCHEMA,
             inject={"analyst": self.specialty},

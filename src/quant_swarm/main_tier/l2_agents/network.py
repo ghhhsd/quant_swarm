@@ -150,8 +150,9 @@ class MultiAgentNetwork:
         # 3) 计划门（v3.4 前馈控制）
         plan = plan_gate.run(narrative, debate) if plan_gate is not None else None
 
-        # 4) 编码
-        report = codegen.run(narrative, narrative_commitment, debate)
+        # 4) 编码（v5.6 B-2：把 plan 真正前馈进 codegen，消除"生成但没人读"）
+        report = codegen.run(narrative, narrative_commitment, debate,
+                             coding_plan=plan)
 
         # 5) 累积所有 LLM 调用记录（供 L6 路 A）
         self.all_calls = (

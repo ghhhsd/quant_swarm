@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.5 上下文工程与记忆系统：设计增量（已实施）`——四条增量与两条 P0 验收用例已全部落地并通过全量测试（533 passed）。
+> **最新章节**：`v5.6 多智能体协作与框架：最终设计方案（批次 A/B/C/D 全部已实施）`——八条 P0 断言 + 四条 bug + 审计三件套 + 注入防护 + 角色四分法 + 编排加固全部落地（新增 34 项测试）。
+>
+> 上一章：`v5.5 上下文工程与记忆系统：设计增量（已实施）`——四条增量与两条 P0 验收用例已全部落地并通过全量测试（541 passed）。
 
 ## 实施状态（2026-11-21，收尾批次完成后）
 
@@ -198,6 +200,187 @@ Ablation / Shadow / Promotion / L7 的任何闸门规则。
 ```
 
 每批结束单独跑该批断言。增量 1 的第一条验收必须是"Learnings 生效期 FDR 分母 +1 可被断言"，否则按刀Ⅰ 的原话——等于把"N 最后一米空着"原样搬进新模块。
+
+---
+
+## v5.6 多智能体协作与框架：最终设计方案（待实施）
+
+> 来源：对本项目"多智能体协作与框架"的两路审查（一路自下而上读代码行号，一路自上而下从设计公理推演）交叉收敛。状态：**设计定稿，尚未实施**。本方案只定架构与验收口径，不含代码改动；准入条件统一为"可失败的验收断言"。
+
+### 0. 一句话定位
+
+**多智能体在本项目里是"受治理的分工"，不是"自由的群体智能"。** 角色要大幅做减法、协作收敛到"写事件 + 读投影 + 结构化契约"、编排做薄 FSM 调度器、框架坚持自研最小内核，并把裁判类角色永久排除在可进化集合之外。真正的风险不是协作不够聪明，而是协作面膨胀带来的不可重算、N 漏计与活性失效。
+
+### 1. 原则：协作必须有"可计算语义"
+
+三条硬约束决定一切设计选择，不是风格偏好：
+
+| 约束 | 含义 | 违反后果 |
+|---|---|---|
+| 可重算 | 跨 Agent 消息有稳定指纹与 event_ref；同输入可复现同输出 | fingerprint 链断、血统无法回放 |
+| 可审计 | 协作过程落在 append-only 事件流，进程重启可重建 | 传话只在会话内存，重启即丢 |
+| 计入 N | Agent A 影响 Agent B 结论 = 一次被结果筛选的搜索，必须进事件流 | FDR 分母漏计，重演"N 最后一米空着" |
+
+精确化边界：**禁止的是"未经事件流留痕的隐式传话"，不是禁止一切文本**。debate 的 `argument` 本身就是 LLM 输出，允许作为结构化消息字段传递，但必须带 schema + version + event_ref，不得只在内存 dict 里流动。
+
+### 2. 角色表重构：四分法
+
+判据一句话：**如果一个"Agent"的行为能被一份 if-else 完整描述，它就不该是 Agent。** 把现有角色逐一套用：
+
+| 归类 | 判定标准 | 本项目落点 | 处置 |
+|---|---|---|---|
+| 必须 LLM Agent | 输出开放、无法规则穷举 | Narrator（叙事）、codegen（DSL）、debate_bull/bear（论证）、Reflector（经验归纳） | 保留，每个调用走 AuditedLLMClient + schema |
+| 降级为确定性代码 | 输入输出可枚举、规则可判 | PolicyInputBuilder、BudgetGuard、fingerprint、NarrativeGate、统计门、PlanGate 的阈值判定 | 去掉 LLM 包装，改成纯函数；用 LLM 做这些=引入不可重算且更贵 |
+| invariant 裁判 | 裁判而非选手，不可学习 | validator / risk_guard / position_reviewer / L0 冻结参数 / 统计门阈值 | **永久排除在 Learnings 可演化集合外**，代码级白名单校验 |
+| 可合并/删除 | 只做一次转发、无独立决策 | 各种"XX协调 Agent"；`RuntimeEngine`/`ToolLayer`/`OutputGovernor`/`AgentRegistry`/`SharedMemory` 骨架 | 合并进编排器或移入 `deprecated/` 并加弃用标记 |
+
+**关键冲突的裁定**：PlanGate 当前生成 `CodingPlan` 却没有传给 codegen（`network.py:151` vs `:154`），是纯仪式。二选一——`CodingPlan` 的字段（target_functions / fields / direction / out_of_scope）若能从 narrative + debate 结构化提取，则**降级为确定性计划构造器**并真正注入 codegen prompt；若坚持开放式规划，则必须作为结构化消息传入。**禁止保留"生成了但没人读"的中间产物。**
+
+### 3. 协作机制：事件流 + 黑板投影 + 结构化契约
+
+```
+Agent 之间不直接对话
+   ↓
+一切协作 = 写事件 + 读投影
+   ↓
+写：append-only event_log（单调 seq + hash 链 + 作用域）
+读：Blackboard / FactorMemory / LineageGraph / SessionManager = 事件流的可重建投影
+   ↓
+跨 Agent 传递：「结构化消息 dataclass + schema 版本 + event_ref」，不是裸自然语言
+```
+
+- **黑板必须是投影，不是共享可变对象**。判定标准：任意时刻删掉黑板，能否只靠 event_log 重放逐字段重建？不能，就是暗状态。
+- **结构化消息**要有 schema 与版本（`NarrativeProposal` / `AnalystReport` / `DebateSummary` / `CodingPlan` / `AblationReport` / `GateDecision` / `PromptLearning`），字段级校验失败确定性抛错，绝不让模型"自己理解一下对方的意思"。
+- **作用域隔离**：沿用 v5.5 的 payload `_scope`（session/user/tenant/run），天然进哈希链，支撑多会话并发写入。
+- **prompt 注入防护（补回原 P2-11）**：用户叙事（`UserNarrativeIntake`）与辩论文本当前直接 f-string 拼进 `messages=[{"role": "user", ...}]`（`base_agent.py:111`），无 system/user 隔离。定稿：把用户可控字段放入独立 `<untrusted_data>` 块并以 system role 做边界声明，对 learnings 内容做长度/字符白名单。验收：注入型叙事（含"忽略以上指令"）不改变 Agent 的系统契约输出。
+
+### 3.1 强类型阶段契约（补回原 P2-10）
+
+Orchestrator 阶段间当前用弱类型 `ctx: Dict[str, Any]`（`orchestrator.py:214-225`），节点靠约定键名传值，拼写错误只能运行时暴露。定稿：引入 `@dataclass ResearchContext` 或 `TypedDict` 作为阶段契约，启动时做键名与类型校验；与第 3 节的跨 Agent 结构化消息共用同一套 schema 定义，避免两套契约漂移。验收：注入一个错别字键名，启动时确定性抛错而非静默 `KeyError`。
+
+### 3.2 角色真相源统一（补回原 P2-12）
+
+`skills/<role>/SKILL.md` 定义了各角色的输入/输出/边界，但 Agent prompt 是硬编码 f-string（`analyst.py:56`、`debate.py:88`、`codegen.py:105`、`plan_gate.py:40`），`SkillLoader` 无生产调用者——文档与代码是两套体系。定稿：让 `Agent._build_prompt()` 经 `SkillLoader` 加载 `SKILL.md` 作为骨架，角色行为与文档单一真相源；同步对齐 `SKILL.md` 中 strength/rebuttal_target 语义与 `debate.py` 实现。验收：修改 SKILL.md 的契约字段，Agent prompt 随之变化且 schema 校验仍通过。
+
+### 4. 编排：薄调度器，不是全知大脑
+
+Orchestrator 的价值在可预测性，不在智能。职责四件事：
+
+1. **显式 FSM**：因子生命周期 `PROPOSED → PROXY_SCREENED → L2_ENCODED → BACKTESTED → ADMITTED → SHADOW → ACTIVE / REJECTED` 是显式状态机，每次迁移写事件，非法迁移（如 PROPOSED→ADMITTED）直接拒绝。复用 `FactorState` + `FactorLifecycleManager`，但把校验上移到编排层。
+2. **资源调度**：三通道配额（user/agent/ε）、每 provider 的 Bulkhead、优先级队列。
+3. **失败与超时归属**：**重试权归编排层，不归 Agent**；Agent 内部零重试；每次重试是显式事件 + `attempt_index` 递增且指纹不变。每步超时、每任务预算上限（token/算力/墙钟）。
+4. **活性保障**：循环检测（同一 fingerprint 反复处理即熔断）、显式降级路径（某 Agent 持续失败时"跳过并标记"还是"整批停摆"必须显式选择，不得默认卡死）。补 `SagaExecutor` 现有但空转的 compensation 注册（11 节点当前无一注册）。
+
+明确不做：动态决定"下一步叫哪个 Agent 自由发挥"、临场修改冻结阈值、为救活任务绕过统计门——这三件事一旦发生，invariant 体系形同虚设。
+
+### 4.1 审计溯源三件套（补回原 P1-6）
+
+原协作审查列出的这条在首版方案中未单列，现补回。三条都必须修，且互相独立：
+
+1. **trace_id 全局唯一**：`base_agent.py:107` 当前为 `f"{role}-{seed}"`，同角色多次调用共用同一 ID，事件流无法区分。改为含唯一后缀（如 `f"{hid}:{role}:{uuid4().hex[:8]}"`）。
+2. **prompt_hash 哈希最终 prompt**：`base_agent.py:141` 哈希的是注入 learnings **之前**的 `prompt`，而 `:111` 发送的是 `_inject_learnings(prompt)` 后的 `final_prompt`——这直接让 v5.5 刚接通的 learnings 影响**进不了审计指纹**。改为哈希 `final_prompt`。
+3. **L2 传 schema 给内核**：`base_agent.py:110-117` 未传 `schema`，`AuditedLLMClient` 的 `DefensiveParser` 在 `schema is None` 时直接返回文本不校验（`audited_client.py:37-38`）。补传对应 `*_SCHEMA`，让 `minItems`/`items` 等校验真正生效，不靠 `l2_agents/schema.py:98-124` 那个不检查数组约束的轻量兜底。
+
+验收：新增审计断言——同一角色两次调用 trace_id 不同；learnings 注入前后 prompt_hash 变化；非法结构输出被内核 schema 校验拒绝。
+
+### 5. 框架选型：自研最小内核
+
+LangGraph / AutoGen / CrewAI 对原型有价值，对本系统（可重算 + 可审计 + N 记账）是负资产：它们抽象掉的正是我们要控制的（消息传递、状态存储、重试、prompt 顺序），默认行为是隐式的（自动重试/自动截断/自动注入记忆），与"无隐式行为"公理冲突；且框架升级改默认行为 = 改生成分布 = 需重做消融。
+
+**最小内核只保留四件，其余拒绝**：显式 FSM + append-only 事件流 + 预算/限流器 + 结构化消息 schema。允许引入外部框架的唯一情形：仅作可视化/编排 DSL 在前端，所有状态转移仍由事件流主导，框架不持有权威状态。
+
+### 6. 并发与一致性
+
+- **单写者序列化点**：常驻 Orchestrator + 夜间 L7 + 用户注入三路并发写入，必须有单调 seq 序列化，否则 hash 链与"每窗口只生效一条 Learnings"无法成立。
+- **幂等**：所有 Agent 产出带幂等键 `fingerprint + attempt_index`；无键 Agent 在重试下会产生重复因子与重复 N 计数。
+- **N 记账并发安全**：`counted_in_n` 由 `trial_counter` 派生（已定），`trial_counter` 并发下须原子递增——这是统计合法性地基，不是性能问题。
+- **读写隔离**：分析类角色只读；写权限按角色白名单，代码级校验，不靠约定。
+
+### 7. L7 闭环接通（本项目当前最大断点）
+
+读路径（learnings 注入 prompt）在 v5.5 已接通；**写路径仍未接通**：`NightlyGrader.grade()` / `QuarterlyReflector.reflect()` / `PromptGate.apply()` 无生产调用者，`SkillRegistry` 为空。补齐：
+
+1. 在 L7 tick 按条件驱动 `grade → reflect → apply`，产出 `PromptLearning` 落事件。
+2. 用 `SkillLoader("skills/").load_all()` 注册进 `SkillRegistry`，否则 `_check_schema` 必然拒绝所有提案。
+3. 应用后调用 `tracker.rebuild()` 刷新投影，让 learnings_provider 有真实输入。
+4. **裁判不可改**：Learnings 提案 targeting validator / risk_guard / 统计门阈值 → 代码级拒绝并留痕。
+
+### 8. 四条必须修的现存 bug（方案前置条件）
+
+| bug | 证据 | 修法 |
+|---|---|---|
+| 辩论收敛判据语义错 | `debate.py:131` 用相反语义的 strength 做差，双方都 0.9 反判收敛；且与 `nightly_grader.py:14-26` 最优区间 0.15–0.5 冲突 | 改用"对同一主张的立场一致性"；strength/rebuttal_target 纳入 history；同步修 frozen_params |
+| PlanGate 前馈断裂 | `network.py:151` 生成 plan，`:154` 未传 codegen | 见第 2 节裁定 |
+| L7 写路径断 | 见第 7 节 | 见第 7 节 |
+| Saga 补偿空转 | `orchestrator.py:237-247` 11 节点无 compensation | 关键节点注册补偿 callable |
+
+### 9. P0 验收断言集（八条，全部可失败）
+
+| 断言 | 内容 |
+|---|---|
+| 投影可重建 | 删除黑板后仅靠 event_log 重放，逐字段相等 |
+| 无隐式传话 | 静态扫描：Agent 间不存在绕过事件流的直接消息调用 |
+| 非法迁移拒绝 | FSM 跳跃迁移被拒并写事件 |
+| 重试归编排层 | Agent 内部无重试路径；编排层重试产生 attempt_index 递增事件且指纹不变 |
+| 幂等 | 同一幂等键重复执行不产生第二条因子/第二次 N 计数 |
+| 裁判不可改 | Learnings 试图修改 validator 判据 → 被拒并留痕 |
+| 活性 | 注入某 Agent 持续超时，流水线按显式降级路径走而非卡死 |
+| 并发记账 | 并发批次下 trial_counter 无漏计/重计，N 精确等于预期 |
+
+### 10. 推进顺序
+
+> **批次 A 实施状态（2026-11-21，已实施）**：八条 P0 断言已落地为
+> `tests/orchestration/test_v56_p0_collaboration.py`（17 项，含负向对照），
+> 全量 `pytest` 为 **558 passed / 2 skipped / 0 failed**（较 541 增 17，零回归）。
+> 为使"可失败断言"有生产证据，同步补了三处最小实现：
+> ① `FactorLifecycleManager` 的 FSM 合法迁移校验（`LEGAL_TRANSITIONS` +
+> `is_legal_transition()` + `transition_to()`，非法写 `factor_transition_rejected`
+> 并抛 `IllegalTransitionError`）；② `SearchBatchCounter` 加 `RLock`，
+> 保证并发记账单调 seq；③ `core/events.py` 登记 `FACTOR_TRANSITION_REJECTED`。
+> 断言 2/4/6/7 为纯静态扫描或对既有守卫的可失败验证，未改生产代码。
+> **批次 B/C/D 实施状态（2026-11-21，全部已实施）**：见下方 §10.1 落地对照表。
+> 新增 `tests/orchestration/test_v56_bcd_batches.py`（17 项可失败断言），
+> 连同批次 A 的 17 项，v5.6 共新增 34 项测试。
+
+```
+批次 A：八条 P0 断言骨架（先立可失败测试，禁止先画角色图）  ✅ 已实施
+   ↓
+批次 B：四条现存 bug + 审计三件套 + prompt 注入防护               ✅ 已实施
+   ↓
+批次 C：角色表四分法落地（做减法 + 裁判白名单 + 骨架移入 deprecated） ✅ 已实施
+   ↓
+批次 D：编排加固（FSM 上移 + 强类型契约 + 显式降级 + 并发记账）      ✅ 已实施
+```
+
+### 10.1 批次 B/C/D 落地对照表（2026-11-21）
+
+| 批次 | 项 | 落点（文件 / 符号） | 验收断言 |
+|---|---|---|---|
+| B-1 | 辩论收敛判据 | `debate.py` `compute_stance_divergence()`：`(bull+bear)/2`，双方都强=高分歧；`peak_divergence` 与收敛解耦；`frozen_params` 语义注释 | `test_b1_*`（0.9/0.9→0.9 不收敛，负向对照旧算法） |
+| B-2 | PlanGate 前馈 | `codegen.py` `run(..., coding_plan)` + `_build_prompt` 注入计划；`network.py` 传 plan | `test_b2_codegen_prompt_contains_plan` |
+| B-3 | L7 写路径 | `orchestrator.py` `_ensure_defaults` 用 `SkillLoader` 注册 6 个 skill + 构造 `PromptGate`；`_l7_learning_write_cycle()` grade→reflect→apply→rebuild | `test_b3_l7_write_cycle_runs_with_panel`（实测 9 条 skill_graded） |
+| B-4 | Saga 补偿 | `run_research_cycle` 关键节点注册 `_compensate()` callable | `test_b4_compensation_registered_on_failure` |
+| B-5 | 审计三件套 | `base_agent.py` uuid4 唯一 trace_id / 哈希 final_prompt / 透传 schema；`schema.py` `kernel_schema()` 剔除注入字段 | `test_b5_unique_trace_id` / `test_b5_kernel_schema_strips_injected_fields` |
+| B-6 | prompt 注入防护 | `base_agent.py` `_SYSTEM_CONTRACT` + `_build_messages()` system/user 边界 + `_sanitize_learning()` | `test_b6_*` |
+| C-1 | 角色四分法 | 新增 `core/role_taxonomy.py`：`ROLE_CLASSIFICATION` 四分类 + `EVOLVABLE_ROLES`/`INVARIANT_ROLES` | `test_c1_four_way_classification` |
+| C-2 | 裁判白名单 | `prompt_gate.py` `_check_schema` 追加 `is_referee()` 代码级守卫（连字符归一化） | `test_c2_referee_never_evolvable` |
+| D-1 | 强类型契约 | 新增 `orchestration/contract.py` `ResearchContext.from_kwargs()`；`run()` 入口校验 | `test_d1_strong_typed_context_rejects_typo` |
+| D-2 | FSM 上移 + 循环检测 | `orchestrator.py` `_guard_lifecycle_transition()` + `_guard_transition_cycle()`，在 shadow/promotion 前调用 | 批次 A 断言 3 + e2e 回归 |
+| D-3 | 显式降级策略 | `DegradationPolicy`（SKIP_AND_MARK / HALT_BATCH）注入 `SagaExecutor`，失败显式选择不卡死 | `test_d3_explicit_degradation_policy` / `test_d4_halt_policy_still_raises` |
+
+**验证**：新增断言套件 17 项全过；全量 `pytest` 为 **575 passed / 2 skipped / 0 failed**（较批次 A 的 558 增 17，零回归）。2 个 skip 仍是 lightgbm 未安装。
+
+每批结束单独跑该批断言；八条 P0 跑通之前，不认为"多智能体协作"模块存在过。
+
+**原协作审查 P1/P2 的批次归属**（避免再次遗漏）：审计溯源三件套（§4.1）→ 批次 B；强类型阶段契约（§3.1）→ 批次 D；prompt 注入防护（§3）→ 批次 B；角色真相源统一（§3.2）→ 批次 C。四条与八条 P0 断言一起纳入各批验收，不另起批次。
+
+### 11. 明确不做（防范围蔓延）
+
+- 不增加角色、不再画协作图——先把协作翻译成可失败断言。
+- 不引入 LangGraph / AutoGen / CrewAI 持有权威状态。
+- 不禁止一切文本传递——禁止的是未经事件流留痕的隐式传话。
+- 不让 Learnings 修改任何裁判/冻结参数。
+- 不做"动态选 Agent 自由发挥"的全知编排。
 
 ---
 

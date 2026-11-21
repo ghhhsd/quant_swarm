@@ -52,6 +52,16 @@ class PromptGate:
             return False, f"Skill {learning.target_skill} 不存在"
         if getattr(skill.metadata, "layer", None) != "evolvable":
             return False, f"Skill {learning.target_skill} 不是 evolvable 层"
+        # v5.6 批次 C：角色真相源的代码级裁判守卫。
+        # 即使某 Skill 被错标为 evolvable，invariant 裁判仍永久拒绝进化。
+        try:
+            from core.role_taxonomy import is_referee
+            if is_referee(learning.target_skill):
+                return False, (
+                    f"裁判角色 {learning.target_skill} 永久不可被 Learnings 修改"
+                )
+        except ImportError:  # pragma: no cover - taxonomy 为内置模块
+            pass
         if not (20 <= len(learning.content) <= 300):
             return False, f"content 长度 {len(learning.content)} 不在 [20, 300]"
         if len(learning.justification) < 40:

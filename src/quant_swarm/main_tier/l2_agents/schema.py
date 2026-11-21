@@ -95,6 +95,21 @@ REFLECTION_SCHEMA = {
 }
 
 
+def kernel_schema(schema: dict, *injected_keys: str) -> dict:
+    """v5.6 B-5：生成"内核用 schema"——剔除由代码注入的必填字段。
+
+    LLM 原始输出不含注入字段（如 analyst / round_idx / side），若把含这些
+    字段的完整 schema 交给内核 DefensiveParser 会误判 schema 违规。这里复制
+    一份 schema，仅从 required 中移除注入键，其余约束（minItems/items/enum）
+    原样保留，让内核校验真正生效。
+    """
+    import copy
+    ks = copy.deepcopy(schema)
+    ks["required"] = [k for k in ks.get("required", [])
+                      if k not in injected_keys]
+    return ks
+
+
 def validate_schema(obj: dict, schema: dict) -> tuple:
     """轻量 schema 校验（不引入 jsonschema 依赖，仅校验 required + type + enum）。"""
     for key in schema.get("required", []):

@@ -11,7 +11,7 @@
 from dataclasses import dataclass
 from typing import List, Optional
 from main_tier.l2_agents.base_agent import BaseAgent
-from main_tier.l2_agents.schema import PLAN_SCHEMA
+from main_tier.l2_agents.schema import PLAN_SCHEMA, kernel_schema
 from main_tier.l1_favor.narrative import Narrative
 
 
@@ -33,7 +33,8 @@ class PlanGate(BaseAgent):
 
     def run(self, narrative: Narrative, debate_summary) -> CodingPlan:
         prompt = self._build_prompt(narrative, debate_summary)
-        record = self._call_llm(prompt, temperature=self.default_temperature)
+        record = self._call_llm(
+            prompt, temperature=self.default_temperature, schema=PLAN_SCHEMA)
         obj = self._parse_json_output(record.output, PLAN_SCHEMA)
         return CodingPlan(**obj)
 
