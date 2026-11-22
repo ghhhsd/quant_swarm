@@ -9,8 +9,14 @@ from core.event_log.event_log import EventLog, GLOBAL_EVENT_LOG
 from core.event_log.query import EventQuery
 from core.event_log.chain_verifier import ChainVerifier
 from core.event_log.concurrency import EventLogLock, FileLock
+from core.event_log.checkpoint import (
+    Checkpoint, CheckpointStore, CheckpointError, Projection,
+    default_checkpoint_dir, verify_checkpoint, replay_from,
+)
 
 __all__ = [
     "Event", "EventLog", "GLOBAL_EVENT_LOG",
     "EventQuery", "ChainVerifier", "EventLogLock", "FileLock",
+    "Checkpoint", "CheckpointStore", "CheckpointError", "Projection",
+    "default_checkpoint_dir", "verify_checkpoint", "replay_from",
 ]

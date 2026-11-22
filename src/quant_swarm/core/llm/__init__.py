@@ -29,6 +29,20 @@ from core.llm.circuit_breaker import CircuitBreaker, CircuitBreakerOpen
 from core.llm.budget_guard import BudgetGuard, BudgetResult
 from core.llm.retry_policy import RetryPolicy, RetryDecision
 from core.llm.cache import LLMCache
+from core.llm.routing import (
+    ROLE_PROFILE, PROFILE_PROVIDER, HETEROGENEITY_LIMIT,
+    RoutingDecision, NonLLMRoleError, RoutingViolationError,
+    HeterogeneityLimitError, routing_table_hash, validate_routing_table,
+    resolve_provider, assert_route_honored,
+)
+from core.llm.model_lineage import (
+    ModelConfigRegistry, ScorePoint, config_key, segment_scores,
+    assert_same_segment, assert_series_same_segment,
+    mark_degraded, is_degraded, assert_countable_in_n, assert_promotable,
+    assert_no_implicit_fallback, audit_provider_switch, reject_fallback,
+    quarantine, CrossSegmentComparisonError, DegradedProductError,
+    ImplicitFallbackError,
+)
 from core.llm.audited_client import (
     AuditedLLMClient, LLMResponse, create_llm_client,
 )
@@ -63,4 +77,16 @@ __all__ = [
     "LLMCache",
     # client / factory
     "AuditedLLMClient", "LLMResponse", "create_llm_client",
+    # v6.0 provider lineage
+    "ROLE_PROFILE", "PROFILE_PROVIDER", "HETEROGENEITY_LIMIT",
+    "RoutingDecision", "NonLLMRoleError", "RoutingViolationError",
+    "HeterogeneityLimitError", "routing_table_hash", "validate_routing_table",
+    "resolve_provider", "assert_route_honored",
+    "ModelConfigRegistry", "ScorePoint", "config_key", "segment_scores",
+    "assert_same_segment", "assert_series_same_segment",
+    "mark_degraded", "is_degraded", "assert_countable_in_n",
+    "assert_promotable", "assert_no_implicit_fallback",
+    "audit_provider_switch", "reject_fallback", "quarantine",
+    "CrossSegmentComparisonError", "DegradedProductError",
+    "ImplicitFallbackError",
 ]

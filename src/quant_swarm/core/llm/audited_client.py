@@ -29,7 +29,12 @@ from core.llm.circuit_breaker import CircuitBreaker
 from core.llm.config import PROVIDERS, ProviderConfig, get_provider_config
 from core.llm.defensive_parser import DefensiveParser
 from core.llm.fingerprint import RequestFingerprint
+from core.llm.model_lineage import ModelConfigRegistry, reject_fallback
 from core.llm.rate_limiter import RateLimiter, Priority
+from core.llm.routing import (
+    NonLLMRoleError, RoutingViolationError, resolve_provider,
+    assert_route_honored,
+)
 from core.llm.snapshot_store import SnapshotStore
 
 
@@ -45,6 +50,8 @@ class LLMResponse:
     cache_hit: bool = False
     usage: Optional[Dict] = None
     error: Optional[str] = None
+    served_model: str = ""      # 服务端实际版本（v6.0）
+    eval_anchor: str = ""       # 当前模型配置段锚点（v6.0）
 
 
 class AuditedLLMClient:
@@ -59,10 +66,20 @@ class AuditedLLMClient:
                  cache: Optional[LLMCache] = None,
                  providers: Optional[Dict[str, ProviderConfig]] = None,
                  default_provider: Optional[str] = None,
-                 stub_backend=None):
+                 stub_backend=None,
+                 enforce_role_routing: bool = False,
+                 routing_profiles: Optional[Dict[str, str]] = None,
+                 routing_mapping: Optional[Dict[str, str]] = None,
+                 model_config_registry: Optional[ModelConfigRegistry] = None):
         """stub_backend：可选测试后端（旧 LLMClient 接口，见
         main_tier.l2_agents.llm_client.LLMClient）。存在时 complete() 走桩，
         但指纹/快照/事件/缓存等审计环节照常执行。生产环境不传。
+
+        v6.0：
+        - enforce_role_routing=True 时，provider 由冻结角色路由表决定，
+          Agent 显式传入的 provider 必须与决策一致，否则拒绝（不静默 fallback）。
+        - 裁判 / 确定性 / 骨架角色无 provider，直接拒绝调用。
+        - model_config_registry 观测服务端实际版本，变更写 model_config_changed。
         """
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self.snapshot_store = snapshot_store or SnapshotStore()
@@ -73,6 +90,11 @@ class AuditedLLMClient:
         self.stub_backend = stub_backend
         self.providers = providers or PROVIDERS
         self._default_provider = default_provider
+        self.enforce_role_routing = enforce_role_routing
+        self.routing_profiles = routing_profiles
+        self.routing_mapping = routing_mapping
+        self.model_config_registry = (
+            model_config_registry or ModelConfigRegistry())
         self._adapters: Dict[str, OpenAICompatibleAdapter] = {
             name: OpenAICompatibleAdapter(cfg)
             for name, cfg in self.providers.items()
@@ -104,12 +126,33 @@ class AuditedLLMClient:
                        tools: Optional[list] = None,
                        priority: int = Priority.ANALYST,
                        role: str = "") -> LLMResponse:
-        """发起调用（无隐式重试）。role 透传给桩后端以生成角色化输出。"""
+        """发起调用（无隐式重试）。role 透传给桩后端以生成角色化输出。
+
+        v6.0：enforce_role_routing 开启时先按冻结表解析 provider；显式传入
+        的 provider 与决策不一致一律拒绝，绝不"为了省钱"临场改写。
+        """
+        decision = None
+        if self.enforce_role_routing and role:
+            try:
+                decision = resolve_provider(
+                    role,
+                    profiles=self.routing_profiles,
+                    mapping=self.routing_mapping,
+                    available_providers=set(self.providers),
+                )
+                assert_route_honored(decision, provider)
+            except (NonLLMRoleError, RoutingViolationError) as e:
+                self.event_log.append("provider_routing_violation", {
+                    "role": role, "provider": provider,
+                    "reason": str(e), "trace_id": trace_id,
+                })
+                return LLMResponse(ok=False, error=str(e), trace_id=trace_id)
+
         if provider not in self.providers:
             return LLMResponse(ok=False, error=f"未知 provider: {provider}")
         cfg = self.providers[provider]
 
-        # 1) 指纹
+        # 1) 指纹（调用前只有 provider + 配置期 model；served_model 响应后回填）
         params = {"temperature": temperature, "max_tokens": max_tokens}
         fp = RequestFingerprint.compute(
             provider, cfg.pinned_model, messages, params, schema)
@@ -118,26 +161,43 @@ class AuditedLLMClient:
         if self.stub_backend is not None:
             return await self._complete_with_stub(
                 messages, provider, trace_id, fp, schema,
-                temperature, max_tokens, priority, role)
+                temperature, max_tokens, priority, role, decision)
 
         # 2) 缓存检查（仅 temperature=0 且无 tools）
+        # v6.0：缓存条目携带 served_model；服务端版本已变化而缓存还是旧版本
+        # 时视为失效，继续真实调用，绝不让"同指纹复用"吞掉版本漂移。
         if self.cache.can_use(temperature, tools):
             cached = self.cache.get(fp.combined_hash)
-            if cached is not None:
+            known_served = self.model_config_registry.served_model(
+                provider, cfg.pinned_model)
+            if cached is not None and (
+                not known_served
+                or cached.get("served_model", known_served) == known_served
+            ):
                 self.event_log.append("llm_call_completed", {
                     "fingerprint": fp.combined_hash,
                     "trace_id": trace_id,
                     "cache_hit": True,
+                    "provider": provider,
+                    "served_model": cached.get("served_model", ""),
                 })
                 return LLMResponse(
                     ok=True, output=cached.get("text", ""),
                     data=cached.get("data"), fingerprint=fp.combined_hash,
                     trace_id=trace_id, cache_hit=True,
                     usage=cached.get("usage"),
+                    served_model=cached.get("served_model", ""),
                 )
 
-        # 3) 熔断 + 限流
-        self.circuit_breaker.ensure_closed(provider)
+        # 3) 熔断 + 限流。熔断时拒绝切换 provider，候选挂起。
+        try:
+            self.circuit_breaker.ensure_closed(provider)
+        except Exception as e:
+            reject_fallback(
+                self.event_log, provider=provider, role=role,
+                trace_id=trace_id, reason=f"circuit open: {e}")
+            return LLMResponse(
+                ok=False, error=f"circuit open: {e}", trace_id=trace_id)
         await self.rate_limiter.acquire(
             provider, cfg.rpm, cfg.max_concurrency, priority)
         try:
@@ -176,25 +236,47 @@ class AuditedLLMClient:
                     "trace_id": trace_id,
                     "error": type(e).__name__,
                     "req_ref": req_ref,
+                    "provider": provider,
+                    "role": role,
                 })
                 self.circuit_breaker.record_failure(provider, e)
+                reject_fallback(
+                    self.event_log, provider=provider, role=role,
+                    trace_id=trace_id, reason=f"{type(e).__name__}: {e}")
                 return LLMResponse(
                     ok=False, fingerprint=fp.combined_hash,
                     trace_id=trace_id, snapshot_ref=req_ref,
                     error=f"{type(e).__name__}: {e}",
                 )
 
-            # 7) 快照响应 + 用量归一化
+            # 7) 服务端实际版本 → effective 指纹 + 模型血统段
+            served = str(raw.get("model") or cfg.pinned_model)
+            fp_eff = fp.for_served_model(served)
+            anchor = self.model_config_registry.observe(
+                provider, cfg.pinned_model, served,
+                event_log=self.event_log, trace_id=trace_id,
+                fingerprint=fp_eff.combined_hash)
+            if decision is not None:
+                decision = decision.with_served_model(served)
+
+            # 8) 快照响应 + 用量归一化
             resp_ref = self.snapshot_store.put_response(
-                fp.combined_hash, raw)
+                fp_eff.combined_hash, raw)
             usage = self._normalize_usage(raw)
             self.event_log.append("llm_call_completed", {
-                "fingerprint": fp.combined_hash,
+                "fingerprint": fp_eff.combined_hash,
+                "request_fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
                 "req_ref": req_ref,
                 "resp_ref": resp_ref,
                 "usage": usage,
                 "cache_hit": False,
+                "provider": provider,
+                "served_model": served,
+                "eval_anchor": anchor or self.model_config_registry.eval_anchor(
+                    provider, cfg.pinned_model),
+                "routing": decision.to_dict() if decision else None,
+                **({"model_config_changed": True} if anchor else {}),
             })
             self.circuit_breaker.record_success(provider)
 
@@ -206,15 +288,19 @@ class AuditedLLMClient:
                 text = parsed["text"]
                 data = parsed["data"]
 
-            # 9) 写缓存（仅 temperature=0 且无 tools）
+            # 10) 写缓存（仅 temperature=0 且无 tools）
             if self.cache.can_use(temperature, tools):
                 self.cache.put(fp.combined_hash,
-                               {"text": text, "data": data, "usage": usage})
+                               {"text": text, "data": data, "usage": usage,
+                                "served_model": served})
 
             return LLMResponse(
                 ok=True, output=text, data=data,
-                fingerprint=fp.combined_hash, trace_id=trace_id,
+                fingerprint=fp_eff.combined_hash, trace_id=trace_id,
                 snapshot_ref=resp_ref, usage=usage,
+                served_model=served,
+                eval_anchor=anchor or self.model_config_registry.eval_anchor(
+                    provider, cfg.pinned_model),
             )
         finally:
             self.rate_limiter.release(provider)
@@ -234,7 +320,17 @@ class AuditedLLMClient:
         注意：不要在已运行的事件循环内调用（会抛 RuntimeError）。
         L1/L2/L7 均为同步代码，符合约束。
         """
-        provider = provider or self.default_provider
+        # v6.0：provider 由冻结角色表在内核解析；Agent 不得自行传 provider。
+        if provider is None and self.enforce_role_routing and role:
+            decision = resolve_provider(
+                role,
+                profiles=self.routing_profiles,
+                mapping=self.routing_mapping,
+                available_providers=set(self.providers),
+            )
+            provider = decision.provider
+        else:
+            provider = provider or self.default_provider
         trace_id = trace_id or f"sync-{id(self)}"
         try:
             asyncio.get_running_loop()
@@ -261,14 +357,20 @@ class AuditedLLMClient:
 
     async def _complete_with_stub(self, messages, provider, trace_id, fp,
                                   schema, temperature, max_tokens,
-                                  priority, role="") -> LLMResponse:
+                                  priority, role="", decision=None,
+                                  served_model="") -> LLMResponse:
         """桩后端路径：复用同一套指纹/事件/快照，但不发 HTTP。"""
         prompt = "\n".join(str(m.get("content", "")) for m in messages)
+        served = str(served_model or fp.model)
+        fp_eff = fp.for_served_model(served)
+        if decision is not None:
+            decision = decision.with_served_model(served)
         self.event_log.append("llm_call_initiated", {
             "fingerprint": fp.combined_hash,
             "trace_id": trace_id,
             "provider": provider,
             "stub": True,
+            "role": role,
         })
         try:
             record = self.stub_backend.complete(
@@ -285,28 +387,44 @@ class AuditedLLMClient:
             return LLMResponse(ok=False, fingerprint=fp.combined_hash,
                                trace_id=trace_id, error=str(e))
 
-        raw = {"choices": [{"message": {"content": output}}], "usage": {}}
+        raw = {"choices": [{"message": {"content": output}}],
+               "usage": {}, "model": served}
         req_ref = self.snapshot_store.put_request(
             fp.combined_hash, {"messages": messages, "stub": True})
-        resp_ref = self.snapshot_store.put_response(fp.combined_hash, raw)
+        resp_ref = self.snapshot_store.put_response(fp_eff.combined_hash, raw)
         usage = self._normalize_usage(raw)
         data = None
         if schema is not None:
             parsed = DefensiveParser.parse_structured(raw, schema)
             output, data = parsed["text"], parsed["data"]
+        anchor = self.model_config_registry.observe(
+            provider, fp.model, served,
+            event_log=self.event_log, trace_id=trace_id,
+            fingerprint=fp_eff.combined_hash)
         self.event_log.append("llm_call_completed", {
-            "fingerprint": fp.combined_hash,
+            "fingerprint": fp_eff.combined_hash,
+            "request_fingerprint": fp.combined_hash,
             "trace_id": trace_id,
             "req_ref": req_ref,
             "resp_ref": resp_ref,
             "usage": usage,
             "cache_hit": False,
             "stub": True,
+            "provider": provider,
+            "role": role,
+            "served_model": served,
+            "eval_anchor": anchor or self.model_config_registry.eval_anchor(
+                provider, fp.model),
+            "routing": decision.to_dict() if decision else None,
+            **({"model_config_changed": True} if anchor else {}),
         })
         return LLMResponse(
             ok=True, output=output, data=data,
-            fingerprint=fp.combined_hash, trace_id=trace_id,
+            fingerprint=fp_eff.combined_hash, trace_id=trace_id,
             snapshot_ref=resp_ref, usage=usage,
+            served_model=served,
+            eval_anchor=anchor or self.model_config_registry.eval_anchor(
+                provider, fp.model),
         )
 
     @staticmethod
@@ -322,15 +440,19 @@ class AuditedLLMClient:
 
 def create_llm_client(provider: Optional[str] = None,
                       event_log: Optional[EventLog] = None,
+                      *,
+                      enforce_role_routing: bool = True,
                       **kwargs) -> AuditedLLMClient:
     """构造统一审计客户端（取代旧的按厂商选路工厂）。
 
-    provider 缺省时取环境变量 LLM_PROVIDER；未设置则由内核用配置中
-    第一个 provider。API Key 由 adapter 从 env/KMS 读取，不入代码。
+    v6.0：工厂默认开启冻结角色路由（enforce_role_routing=True），因为工厂
+    是生产入口；需要旧行为的测试可显式传 enforce_role_routing=False。
+    provider 参数只设置 default_provider（无 role 时的兜底），不再覆盖角色路由。
     """
     if provider is None:
         provider = os.environ.get("LLM_PROVIDER") or None
     if provider is not None:
         get_provider_config(provider)  # 未知 provider 显式报错
     return AuditedLLMClient(
-        event_log=event_log, default_provider=provider, **kwargs)
+        event_log=event_log, default_provider=provider,
+        enforce_role_routing=enforce_role_routing, **kwargs)

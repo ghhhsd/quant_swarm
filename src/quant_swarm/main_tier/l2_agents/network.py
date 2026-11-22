@@ -12,8 +12,13 @@ v3.2 接口变更：
 - 新：run(narrative, commitment) —— 只依赖叙事 + 承诺
 """
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Callable
+import hashlib
+import json
+import uuid
 
+from core import events as flow_events
+from core.observability.tracer import get_tracer
 from main_tier.l2_agents.llm_client import LLMCallRecord, as_audited_client
 from core.llm import AuditedLLMClient
 from main_tier.l2_agents.analyst import AnalystAgent, AnalystReport
@@ -67,9 +72,14 @@ class MultiAgentNetwork:
                  convergence_threshold: float = 0.15,
                  enable_plan_gate: bool = True,
                  learnings_provider=None,
-                 learning_trace=None):
+                 learning_trace=None,
+                 session_memory_provider=None,
+                 session_memory_trace=None):
         self.gov = governance
         event_log = getattr(governance, "event_log", None)
+        self._event_log = event_log
+        self._tracer = get_tracer()
+        self.trace_id = uuid.uuid4().hex
         # 同源检查在适配之前做（适配会把每个 Stub 包成不同实例）
         if codegen_llm is analyst_llm:
             print("[WARN] codegen 与 analyst 共用同一 LLM 实例，"
@@ -88,8 +98,54 @@ class MultiAgentNetwork:
         self.enable_plan_gate = enable_plan_gate
         self.learnings_provider = learnings_provider
         self.learning_trace = learning_trace  # callable(role, pairs) -> None，记录注入
+        # v5.8 P0：Session 记忆读回（callable(role) -> str）。默认 None 保持兼容。
+        self.session_memory_provider = session_memory_provider
+        self.session_memory_trace = session_memory_trace
         self.learning_pairs: Dict[str, List[tuple]] = {}
         self.all_calls: List[LLMCallRecord] = []
+
+    @staticmethod
+    def _hop_fingerprint(value: Any) -> str:
+        try:
+            text = json.dumps(value, sort_keys=True, default=str,
+                              ensure_ascii=False)
+        except Exception:
+            text = str(value)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+    def _trace_hop(self, hid: str, role: str, fn: Callable,
+                   input_value: Any = None) -> Any:
+        """v5.9 G5：一次 agent-hop = 一个 span + 两条权威事件。
+
+        span 只持有 event_log_ref；输入/输出指纹与成败住事件流。
+        """
+        span = self._tracer.start_agent_hop(hid, role, trace_id=self.trace_id)
+        if self._event_log is not None:
+            started = self._event_log.append(flow_events.AGENT_HOP_STARTED, {
+                "hid": hid, "role": role, "trace_id": self.trace_id,
+                "span_id": span.span_id,
+                "input_fingerprint": self._hop_fingerprint(
+                    hid if input_value is None else input_value),
+            })
+            span.set_event_log_ref(started.content_hash)
+        ok = True
+        error = ""
+        try:
+            result = fn()
+            return result
+        except Exception as e:
+            ok = False
+            error = str(e)
+            raise
+        finally:
+            if self._event_log is not None:
+                self._event_log.append(flow_events.AGENT_HOP_COMPLETED, {
+                    "hid": hid, "role": role, "trace_id": self.trace_id,
+                    "span_id": span.span_id, "ok": ok, "error": error,
+                    "output_fingerprint": self._hop_fingerprint(
+                        locals().get("result")),
+                })
+            span.end()
 
     @classmethod
     def from_single_client(cls, governance: GovernanceLayer,
@@ -139,20 +195,39 @@ class MultiAgentNetwork:
 
         # 在任何一个 run() 之前注入，learnings 才会进入 prompt 与 prompt_hash。
         self.learning_pairs = self._inject_learnings_to(all_agents)
+        self._inject_session_memory_to(all_agents)
 
-        analysts = [tech.run(narrative), fund.run(narrative)]
+        analysts = [
+            self._trace_hop(
+                narrative.hid, "analyst_technical",
+                lambda a=tech: a.run(narrative), input_value=narrative.hid),
+            self._trace_hop(
+                narrative.hid, "analyst_fundamental",
+                lambda a=fund: a.run(narrative), input_value=narrative.hid),
+        ]
 
         # 2) 多空辩论
         session = DebateSession(
             bull, bear, self.max_debate_rounds, self.convergence_threshold)
-        debate = session.run(narrative)
+        debate = self._trace_hop(
+            narrative.hid, "debate", lambda: session.run(narrative),
+            input_value=[r.to_dict() if hasattr(r, "to_dict") else str(r)
+                         for r in analysts])
 
         # 3) 计划门（v3.4 前馈控制）
-        plan = plan_gate.run(narrative, debate) if plan_gate is not None else None
+        plan = None
+        if plan_gate is not None:
+            plan = self._trace_hop(
+                narrative.hid, "plan_gate",
+                lambda: plan_gate.run(narrative, debate),
+                input_value=debate)
 
         # 4) 编码（v5.6 B-2：把 plan 真正前馈进 codegen，消除"生成但没人读"）
-        report = codegen.run(narrative, narrative_commitment, debate,
-                             coding_plan=plan)
+        report = self._trace_hop(
+            narrative.hid, "codegen",
+            lambda: codegen.run(narrative, narrative_commitment, debate,
+                                coding_plan=plan),
+            input_value={"debate": debate, "plan": plan})
 
         # 5) 累积所有 LLM 调用记录（供 L6 路 A）
         self.all_calls = (
@@ -198,6 +273,23 @@ class MultiAgentNetwork:
                     except Exception:
                         pass
         return injected
+
+    def _inject_session_memory_to(self, agents: List) -> None:
+        """v5.8 P0：把 Session 记忆 provider 挂到每个 agent 并留痕。"""
+        if self.session_memory_provider is None:
+            return
+        for agent in agents:
+            role = getattr(agent, "role", "unknown")
+            try:
+                text = self.session_memory_provider(role) or ""
+            except Exception:
+                text = ""
+            agent.session_memory_provider = self.session_memory_provider
+            if text and self.session_memory_trace is not None:
+                try:
+                    self.session_memory_trace(role, text)
+                except Exception:
+                    pass
 
     def _reset_agents(self) -> None:
         self.all_calls.clear()

@@ -14,6 +14,7 @@ v5.5 修正（增量3/4）：
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
+import time
 
 from core.session.schema import Session, MemoryContext, SessionState
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
@@ -76,6 +77,10 @@ class SessionManager:
             sid = p.get("session_id")
             if sid in self._sessions:
                 self._sessions[sid].state = SessionState.CLOSED
+        elif etype == "session_resumed":
+            sid = p.get("session_id")
+            if sid in self._sessions:
+                self._sessions[sid].state = SessionState.ACTIVE
         elif etype == "memory_recorded":
             self._apply_memory_event(p)
 
@@ -103,6 +108,54 @@ class SessionManager:
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
+        })
+        self.apply_event(ev)
+        self._last_seq += 1
+        return session
+
+    def attach_session(self, session_id: str, user_id: str = "",
+                       purpose: str = "") -> Session:
+        """按显式 session_id 跨轮复用 Session（v5.8 P0）。
+
+        与 create_session 的区别：id 由调用方给定并保持稳定，因此多轮研究
+        共享同一份会话记忆投影；不存在时创建指定 id 的 Session。
+
+        租户隔离：若已存在 Session 的 user_id 与请求不一致，写
+        session_id_mismatch 事件后确定性拒绝，不允许跨用户串用记忆。
+        """
+        existing = self._sessions.get(session_id)
+        if existing is not None:
+            if (user_id and existing.user_id
+                    and user_id != existing.user_id):
+                self.event_log.append("session_id_mismatch", {
+                    "session_id": session_id,
+                    "requested_user_id": user_id,
+                    "owner_user_id": existing.user_id,
+                })
+                raise ValueError(
+                    f"session_id {session_id} 属于 {existing.user_id}，"
+                    f"拒绝被 {user_id} 复用")
+            ev = self.event_log.append("session_resumed", {
+                "session_id": session_id,
+                "reason": "cross_round_reuse",
+                "was_closed": existing.state == SessionState.CLOSED,
+            })
+            self.apply_event(ev)
+            self._last_seq += 1
+            return self._sessions[session_id]
+
+        session = Session(
+            session_id=session_id,
+            user_id=user_id,
+            purpose=purpose,
+            state=SessionState.ACTIVE,
+            created_at=time.time(),
+        )
+        ev = self.event_log.append("session_created", {
+            "session_id": session.session_id,
+            "user_id": user_id,
+            "purpose": purpose,
+            "explicit_id": True,
         })
         self.apply_event(ev)
         self._last_seq += 1
@@ -158,9 +211,10 @@ class SessionManager:
         elif agent_role == "codegen":
             session = self._session_memory.get(session_id, [])
             long_term = self._long_term_memory.get(session_id, [])[-5:]
-        # 分析师：市场状态（只取首条，避免污染）
+        # 分析师：v5.8 P0 起取最近 3 轮会话摘要——跨轮延续后必须让上一轮
+        # 的研究语境可见；仅取首条会让"延续"退化成只读第一轮。
         else:
-            session = self._session_memory.get(session_id, [])[:1]
+            session = self._session_memory.get(session_id, [])[-3:]
             long_term = []
 
         est = self.estimate_tokens(working + session + long_term)
@@ -229,3 +283,49 @@ class SessionManager:
     @property
     def last_seq(self) -> int:
         return self._last_seq
+
+    # ------------------------------------------------------------------
+    # 检查点序列化（v5.8 P1：增量投影的起点）
+    # ------------------------------------------------------------------
+    def export_state(self) -> Dict[str, Any]:
+        """导出可 JSON 序列化的投影状态，供 EventLog 检查点使用。"""
+        sessions: Dict[str, Any] = {}
+        for sid, s in self._sessions.items():
+            sessions[sid] = {
+                "session_id": s.session_id,
+                "user_id": s.user_id,
+                "purpose": s.purpose,
+                "state": s.state.value,
+                "created_at": s.created_at,
+                "max_context_tokens": s.max_context_tokens,
+                "current_context_tokens": s.current_context_tokens,
+            }
+        return {
+            "sessions": sessions,
+            "working_memory": self._working_memory,
+            "session_memory": self._session_memory,
+            "long_term_memory": self._long_term_memory,
+        }
+
+    def restore_state(self, state: Dict[str, Any]) -> None:
+        """从检查点恢复投影状态（恢复后由 EventLog 增量回放后续事件）。"""
+        self._sessions = {}
+        for sid, raw in (state.get("sessions") or {}).items():
+            self._sessions[sid] = Session(
+                session_id=raw["session_id"],
+                user_id=raw.get("user_id", ""),
+                purpose=raw.get("purpose", ""),
+                state=SessionState(raw.get("state", SessionState.ACTIVE.value)),
+                created_at=float(raw.get("created_at", 0.0)),
+                max_context_tokens=int(raw.get(
+                    "max_context_tokens", 128000)),
+                current_context_tokens=int(raw.get(
+                    "current_context_tokens", 0)),
+            )
+        self._working_memory = dict(state.get("working_memory") or {})
+        self._session_memory = dict(state.get("session_memory") or {})
+        self._long_term_memory = dict(state.get("long_term_memory") or {})
+
+    def set_replay_position(self, last_seq: int) -> None:
+        """由检查点恢复设置位点，后续与全量 rebuild 的位点校验口径一致。"""
+        self._last_seq = int(last_seq)

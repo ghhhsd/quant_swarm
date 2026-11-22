@@ -14,6 +14,8 @@ v5.6 变更：
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
+import hashlib
+import json
 
 from core import events as flow_events
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
@@ -60,24 +62,52 @@ class SagaExecutor:
         self._steps.append(SagaStep(name, action, compensation))
         return self
 
+    @staticmethod
+    def _fingerprint(context: Dict[str, Any]) -> str:
+        """上下文的可重放指纹（只取标量，排除 panel/client 等服务对象）。"""
+        selected = {
+            k: v for k, v in context.items()
+            if isinstance(v, (str, int, float, bool)) and not k.startswith("_")
+        }
+        payload = json.dumps(selected, sort_keys=True, default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
     def execute(self, context: Dict[str, Any]) -> Dict[str, Any]:
         completed: List[SagaStep] = []
         for step in self._steps:
             step.status = StepStatus.RUNNING
+            in_fp = self._fingerprint(context)
+            # v5.9 G1：三态留痕的"触发"态。跳过/失败/补偿态在下方分支写。
+            self.event_log.append(flow_events.SAGA_STEP_STARTED, {
+                "step": step.name,
+                "input_fingerprint": in_fp,
+                "batch_id": context.get("batch_id", ""),
+                "round_idx": context.get("round_idx", 0),
+            })
             try:
                 result = step.action(context)
                 if result is not None:
                     context = result
                 step.status = StepStatus.COMPLETED
                 completed.append(step)
+                self.event_log.append(flow_events.SAGA_STEP_COMPLETED, {
+                    "step": step.name,
+                    "input_fingerprint": in_fp,
+                    "output_fingerprint": self._fingerprint(context),
+                })
             except _SkipStep as e:
                 step.status = StepStatus.SKIPPED
-                self.event_log.append("saga_step_skipped", {
-                    "step": step.name, "reason": str(e),
+                self.event_log.append(flow_events.SAGA_STEP_SKIPPED, {
+                    "step": step.name,
+                    "skip_reason": str(e),
+                    "skip_kind": "precondition_unmet",
+                    "edge": e.edge,
+                    "hid": e.hid,
+                    "input_fingerprint": in_fp,
                 })
             except Exception as e:
                 step.status = StepStatus.FAILED
-                self.event_log.append("saga_step_failed", {
+                self.event_log.append(flow_events.SAGA_STEP_FAILED, {
                     "step": step.name, "error": str(e),
                     "degradation": self.degradation.value,
                 })
@@ -87,10 +117,14 @@ class SagaExecutor:
                         try:
                             s.compensation(context)
                             s.status = StepStatus.COMPENSATED
-                            self.event_log.append("saga_step_compensated", {
-                                "step": s.name,
-                                "note": "追加补偿事件（不删原事件）",
-                            })
+                            self.event_log.append(
+                                flow_events.SAGA_STEP_COMPENSATED, {
+                                    "step": s.name,
+                                    "note": "追加补偿事件（不删原事件）",
+                                    # v5.9 G3：补偿只迁移状态，绝不冲销 N。
+                                    "n_immutable": True,
+                                    "compensated_by": step.name,
+                                })
                         except Exception as ce:
                             self.event_log.append(
                                 "saga_compensation_failed", {
@@ -109,7 +143,14 @@ class SagaExecutor:
 
 
 class _SkipStep(Exception):
-    """节点主动跳过（如无叙事可供编码）。"""
+    """节点/边因前置条件未满足而正常跳过（不是失败）。"""
+
+    def __init__(self, reason: str, *, edge: Optional[str] = None,
+                 hid: Optional[str] = None):
+        super().__init__(reason)
+        self.reason = reason
+        self.edge = edge
+        self.hid = hid
 
 
 class CircuitBreaker:
@@ -160,7 +201,12 @@ class Bulkhead:
 
 
 class Orchestrator:
-    """蜂群编排器（L0–L7 因子挖掘流水线）。"""
+    """受治理多智能体编排器（L0–L7 因子挖掘流水线）。
+
+    v5.8 P2 正名：这里实现的是固定角色 + 事件/投影/契约 + 裁判不可进化 +
+    Saga + FSM 的受治理分工，不具备涌现分工、动态招募等自组织行为。
+    用自组织系统的口径做验收，会引导寻找并不存在的涌现指标。
+    """
 
     def __init__(self,
                  agent_registry=None,
@@ -236,6 +282,10 @@ class Orchestrator:
         contract = ResearchContext.from_kwargs(kwargs)
         ctx = contract.to_dict()
         ctx["round_idx"] = round_idx
+        # v5.8 P0：显式传入 session_id 表示跨轮复用；未传则沿用每轮新建。
+        ctx["_session_id_explicit"] = bool(
+            kwargs.get("session_id")) and isinstance(
+                kwargs.get("session_id"), str)
         return self.run_research_cycle(
             session_id=ctx.get("session_id", f"round_{round_idx}"), context=ctx)
 
@@ -252,28 +302,66 @@ class Orchestrator:
 
         self._ensure_defaults(ctx)
 
-        # v5.5 增量3：会话记忆作为事件流投影的生产写入点。
-        # 有 SessionManager 时创建 session 并在轮末写一条会话摘要。
+        # v5.8 P0：Session 跨轮延续。显式 session_id → attach（复用同一投影）；
+        # 未显式传入 → 保持旧行为每轮新建。ctx["session_id"] 始终等于真实
+        # session.session_id，修复此前"外部 id 与投影 id 分叉"的写读错位。
         if self.session_manager is not None:
-            ctx.setdefault("session", self.session_manager.create_session(
-                user_id=ctx.get("user_id", "system"),
-                purpose=ctx.get("purpose", f"research_round_{ctx['round_idx']}"),
-            ))
-            ctx.setdefault("session_id", ctx["session"].session_id)
+            explicit = bool(ctx.get("_session_id_explicit"))
+            existing = ctx.get("session")
+            if (existing is not None and
+                    getattr(existing, "session_id", None) == ctx.get("session_id")):
+                session = existing
+            elif explicit:
+                session = self.session_manager.attach_session(
+                    session_id=ctx["session_id"],
+                    user_id=ctx.get("user_id", "system"),
+                    purpose=ctx.get("purpose", f"research_{ctx['round_idx']}"),
+                )
+            else:
+                session = self.session_manager.create_session(
+                    user_id=ctx.get("user_id", "system"),
+                    purpose=ctx.get("purpose", f"research_round_{ctx['round_idx']}"),
+                )
+            ctx["session"] = session
+            ctx["session_id"] = session.session_id
 
         # v5.6 B-4：关键节点注册补偿 callable。SagaExecutor 此前有补偿机制
         # 但 11 节点无一注册，失败时补偿循环空转。补偿语义是"追加补偿事件、
         # 标记副作用失效"，不删除历史事件（append-only）。
         def _compensate(name: str):
             def _fn(context):
+                gov = context.get("gov")
+                batch = context.get("batch_id", self.batch_id)
+                n_before = (gov.get_trial_n(batch)
+                            if gov is not None else None)
                 self.event_log.append("saga_compensation_applied", {
                     "step": name,
                     "note": "副作用标记失效；原事件保留（append-only）",
-                    "batch_id": context.get("batch_id", self.batch_id),
+                    "batch_id": batch,
+                    # v5.9 G3：补偿只迁移候选状态，绝不冲销 N。
+                    "n_immutable": True,
+                    "n_before": n_before,
+                    "history_events_preserved": True,
                 })
                 # 有状态投影的补偿：清掉本轮临时投影，避免脏状态泄漏到下一轮。
                 for key in ("coded", "backtested", "shadowed", "promoted"):
                     context.pop(key, None)
+                n_after = (gov.get_trial_n(batch)
+                           if gov is not None else None)
+                if n_before is not None and n_after != n_before:
+                    # 硬失败：任何试图"补偿干净"而缩小 FDR 分母的实现都必须
+                    # 在这里炸掉，而不是悄悄污染统计口径。
+                    self.event_log.append(
+                        flow_events.SAGA_COMPENSATION_N_VIOLATION, {
+                        "step": name, "n_before": n_before,
+                        "n_after": n_after,
+                    })
+                    raise RuntimeError(
+                        f"补偿 {name} 冲销了 N（{n_before} -> {n_after}），"
+                        f"FDR 分母不可倒退")
+                self.event_log.append(flow_events.SAGA_COMPENSATION_N_PRESERVED, {
+                    "step": name, "n_before": n_before, "n_after": n_after,
+                })
             return _fn
 
         # v5.6 批次 D：降级策略显式取自 ctx，默认 HALT_BATCH（严格）。
@@ -295,6 +383,8 @@ class Orchestrator:
                       compensation=_compensate("l2_agent_coding"))
         saga.add_step("l4_sandbox_and_backtest", self._l4_sandbox_and_backtest,
                       compensation=_compensate("l4_sandbox_and_backtest"))
+        # v5.9 G4：裁判三票作为 Saga 确定性子状态（串行短路 + 短路点留痕）
+        saga.add_step("l5_invariant_referees", self._l5_invariant_referees)
         saga.add_step("l5_vag_gate", self._l5_vag_gate,
                       compensation=_compensate("l5_vag_gate"))
         saga.add_step("l5_ablation", self._l5_ablation)
@@ -429,6 +519,43 @@ class Orchestrator:
                     pairs = tracker.get_active_learnings(role)
                 return pairs
             ctx["learnings_provider"] = _learnings_provider
+
+        # v5.8 P0：Session 记忆读回路径。此前 inject_memory/ContextAssembler
+        # 只有定义没有调用点——写进事件流却从不回流进 prompt。这里构造 provider，
+        # 经 ContextAssembler 组装（预算 + post_hoc 隔离 + 显式压缩留痕）后
+        # 交给 L2 agents；按 (session_id, role) 缓存，避免重复压缩事件。
+        if ctx.get("session_memory_provider") is None and \
+                self.session_manager is not None:
+            from core.context.assembler import ContextAssembler, ContextBlock
+            assembler = ContextAssembler(self.event_log)
+            memory_cache: Dict[str, str] = {}
+
+            def _session_memory_provider(role: str) -> str:
+                sid = ctx.get("session_id", "")
+                if not sid:
+                    return ""
+                key = f"{sid}:{role}"
+                if key in memory_cache:
+                    return memory_cache[key]
+                mctx = self.session_manager.get_memory_for_agent(sid, role)
+                items = (mctx.working_memory + mctx.session_memory
+                         + mctx.long_term_memory)
+                if not items:
+                    memory_cache[key] = ""
+                    return ""
+                assembled = assembler.assemble(
+                    [ContextBlock(
+                        name="session_memory",
+                        content="\n".join(str(i) for i in items),
+                        priority=3,
+                        post_hoc=False,
+                    )],
+                    role=role, mode="decision", session_id=sid,
+                )
+                memory_cache[key] = assembled.text
+                return assembled.text
+
+            ctx["session_memory_provider"] = _session_memory_provider
 
         if self.lifecycle is None:
             from main_tier.l6_skillstore.factor_lifecycle import (
@@ -599,6 +726,25 @@ class Orchestrator:
             raise _SkipStep("双入口未产出任何有效叙事")
         return ctx
 
+    def _record_edge(self, ctx: Dict[str, Any], edge: str, *, hid: str = "",
+                     traversed: bool = True, skip_reason: str = "") -> None:
+        """v5.9 G1：记录候选在协作图某条边上的通行/跳过。
+
+        跳过必须带 skip_reason——"未走某一跳"要能证明是前置条件未满足，
+        而不是被漏执行。权威数据在事件流，trace 只引用（见 G5）。
+        """
+        self.event_log.append(
+            flow_events.SAGA_EDGE_TRAVERSED if traversed
+            else flow_events.SAGA_EDGE_SKIPPED,
+            {
+                "edge": edge,
+                "hid": hid,
+                "batch_id": ctx.get("batch_id", ""),
+                "round_idx": ctx.get("round_idx", 0),
+                "skip_reason": skip_reason if not traversed else "",
+            },
+        )
+
     @staticmethod
     def _narrative_meta(ctx: Dict[str, Any], hid: str) -> Dict[str, Any]:
         """下游统一读取来源元数据；不得按 source 改变闸门行为。"""
@@ -681,6 +827,7 @@ class Orchestrator:
         coded: List[Dict[str, Any]] = []
         for narrative, commitment in zip(ctx["screened_narratives"],
                                         ctx["screened_commitments"]):
+            self._record_edge(ctx, "screen_to_l2", hid=narrative.hid)
             network = ctx.get("network_factory")
             if network is None:
                 learning_trace = None
@@ -697,6 +844,15 @@ class Orchestrator:
                     codegen_llm=ctx["llm"],
                     learnings_provider=ctx.get("learnings_provider"),
                     learning_trace=learning_trace,
+                    session_memory_provider=ctx.get("session_memory_provider"),
+                    session_memory_trace=lambda role, text, _hid=narrative.hid: (
+                        self.event_log.append(flow_events.SESSION_MEMORY_INJECTED, {
+                            "hid": _hid,
+                            "agent_role": role,
+                            "session_id": ctx.get("session_id", ""),
+                            "chars": len(text or ""),
+                        })
+                    ) if ctx.get("session_memory_provider") is not None else None,
                 )
             try:
                 result = network.run(narrative, commitment)
@@ -832,11 +988,42 @@ class Orchestrator:
             ic = 0.0
         return _M(ic, ic * 3.0, arr.shape[0] if arr.ndim else 0, arr)
 
+    # 阶段 5 前置：裁判三票（固定顺序，串行短路）
+    def _l5_invariant_referees(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        from core.invariant.referee_panel import InvariantRefereePanel
+
+        panel = ctx.get("referee_panel")
+        if panel is None:
+            panel = InvariantRefereePanel(event_log=self.event_log)
+            ctx["referee_panel"] = panel
+
+        passed: List[Dict[str, Any]] = []
+        for item in ctx.get("backtested", []):
+            votes = panel.evaluate(item, ctx)
+            item["referee_votes"] = [v.to_dict() for v in votes]
+            rejected = [v for v in votes if v.executed and not v.admitted]
+            if rejected:
+                self.event_log.append(flow_events.FACTOR_REFEREE_REJECTED, {
+                    "hid": item.get("hid", ""),
+                    "rejected_by": [v.role for v in rejected],
+                    "reason": rejected[0].reason,
+                })
+                continue
+            passed.append(item)
+        ctx["referee_passed"] = passed
+        return ctx
+
     # 阶段 6
     def _l5_vag_gate(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         import numpy as np
         admitted: List[Dict[str, Any]] = []
+        # v5.9 G4：三票拒绝的候选不进统计门（不产生 gate_decision 事件）。
+        referee_passed = ctx.get("referee_passed")
+        passed_ids = ({i.get("hid") for i in referee_passed}
+                      if referee_passed is not None else None)
         for item in ctx["backtested"]:
+            if passed_ids is not None and item.get("hid") not in passed_ids:
+                continue
             metrics = item["metrics"]
             if metrics.values.size == 0:
                 continue
@@ -888,7 +1075,11 @@ class Orchestrator:
         panel = ctx.get("panel")
         results: List[Dict[str, Any]] = []
 
-        for item in ctx.get("admitted", []):
+        admitted = ctx.get("admitted", [])
+        if not admitted:
+            self._record_edge(ctx, "gate_to_ablation", traversed=False,
+                              skip_reason="no_admitted_after_statistical_gate")
+        for item in admitted:
             if ablation_fn is not None:
                 try:
                     result = ablation_fn(item)
@@ -912,6 +1103,13 @@ class Orchestrator:
                 }
             item["ablation"] = payload
             results.append({"hid": item["hid"], "result": payload})
+            if payload.get("skipped"):
+                self._record_edge(
+                    ctx, "gate_to_ablation", hid=item["hid"],
+                    traversed=False,
+                    skip_reason=str(payload.get("reason") or "ablation_skipped"))
+            else:
+                self._record_edge(ctx, "gate_to_ablation", hid=item["hid"])
             ev = self.event_log.append(flow_events.ABLATION_DONE, {
                 "hid": item["hid"], "expression": item["expression"],
                 "round_idx": ctx["round_idx"],
@@ -950,7 +1148,11 @@ class Orchestrator:
                 self.event_log.append(flow_events.RETRACTED, {
                     "hid": item["hid"], "reason": "消融不稳健，退回 CANDIDATE",
                 })
+                self._record_edge(
+                    ctx, "ablation_to_shadow", hid=item["hid"],
+                    traversed=False, skip_reason="ablation_not_robust")
                 continue
+            self._record_edge(ctx, "ablation_to_shadow", hid=item["hid"])
             self.event_log.append(flow_events.SHADOW_STARTED, {
                 "hid": item["hid"], "expression": item["expression"],
                 "started_at": started_at,

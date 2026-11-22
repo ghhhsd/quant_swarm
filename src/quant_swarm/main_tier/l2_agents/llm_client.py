@@ -174,7 +174,11 @@ def as_audited_client(llm, event_log=None):
     from core.llm import AuditedLLMClient, create_llm_client
     if isinstance(llm, AuditedLLMClient):
         return llm
-    return create_llm_client(event_log=event_log, stub_backend=llm)
+    # 这是旧 LLMClient 的兼容适配器，不是生产选路入口：显式关闭角色路由
+    # 强制，避免旧测试里的 "validator" 等语义角色被 INVARIANT_REFEREE 守卫
+    # 误拦。生产路径（AuditedLLMClient 直传 / create_llm_client）默认强制。
+    return create_llm_client(
+        event_log=event_log, stub_backend=llm, enforce_role_routing=False)
 
 
 class OpenAIClient(LLMClient):

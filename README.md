@@ -1,24 +1,30 @@
-# 量化科研多 Agent 自主进化系统 (v5.3)
+# 量化科研多 Agent 自主进化系统（设计版本 v6.0）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
 
+> 本文件描述**当前设计与实现状态**。设计正文见
+> `docs/factor_mining_implementation_plan.md`，最新章节为 §14（v6.0 provider 血统治理）。
+> 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
+> 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
+
 ## 目录
 
 - [核心特性](#核心特性)
-- [v5.3 相对 v5.2 的修正](#v53-相对-v52-的修正)
-- [五个架构目标](#五个架构目标)
+- [架构目标与当前状态](#架构目标与当前状态)
+- [v5.4–v6.0 关键演进](#v54v60-关键演进)
 - [概念出处](#概念出处)
 - [版本演进](#版本演进)
 - [快速开始](#快速开始)
+- [运行测试](#运行测试)
 - [目录结构](#目录结构)
 - [存储层三层职责](#存储层三层职责)
 - [核心纪律](#核心纪律)
 - [使用方式](#使用方式)
-- [运行测试](#运行测试)
 - [文档](#文档)
 - [实现状态](#实现状态)
-- [未实现项与 TODO](#未实现项与-todo)
+- [未实现项与明确不做的事](#未实现项与明确不做的事)
+- [维护约定](#维护约定)
 - [许可](#许可)
 
 ## 核心特性
@@ -61,53 +67,59 @@
 | **C3+ 持仓拥挤度** | 内部持仓重叠 + 外部拥挤代理 + 因子级共拥挤 | 中（mde=0.08） |
 | **C5.5 实盘经济性** | 三档成本后 Sharpe + 容量档位 + 衰减监控 | 大（mde=0.15） |
 | **C6 慢环** | 前向验证 + 双向盲样 + 审批协议 | 中（mde=0.10） |
-| **C7 ML 合成** | LightGBM 非线性合成 | 待验证 |
-| **L7 Agent 自进化** | 夜间评分 + 季度反思 + 确定性门控 | 待验证 |
+| **C7 ML 合成** | LightGBM 非线性合成（可选依赖，未安装时测试跳过） | 待验证 |
+| **L7 Agent 自进化** | 夜间评分 + 季度反思 + 确定性门控 + 双层 Skill 治理 | 已接线，真实 LLM 待验证 |
 
-## v5.3 相对 v5.2 的修正
+### v5.5–v6.0 新增能力
 
-v5.3 补齐 v5.2 遗留的四处实伤，并新增三项落地：
+- **可重算上下文（v5.5）**：`ContextAssembler` 按 role + mode 组装；System/契约层不可裁剪；任何删减写 `context_compacted` 事件并带前后 hash；真实 tiktoken 计数；post_hoc 信息在决策模式下物理隔离。
+- **事件投影与位点校验（v5.5）**：FactorMemory / SessionManager / SkillStateTracker 均从事件流重建；位点落后或领先时抽样全量重放，不一致写 `projection_checksum_mismatch`。
+- **受治理多智能体（v5.6）**：写事件 + 读投影 + 结构化契约；禁止未留痕的隐式传话；裁判角色不可进化（代码级守卫）；Saga 补偿、FSM、幂等、超时降级；强类型入口契约（错别字确定性抛错）。
+- **Skill 双层契约（v5.7）**：冻结的 `SKILL.md` / `spec.yaml` / `golden_cases.yaml` 与可进化的 `LEARNINGS.md` 物理分离；契约哈希不随经验变化；经验受容量老化、scope 作用域、冲突清算、基线回滚、N 从计数器派生五重治理；评估锚点是开启进化的准入门槛。
+- **架构目标闭环（v5.8）**：Session 跨轮延续 + 记忆读回进 prompt；EventLog 检查点 + 增量投影；"蜂群协同"正名为"受治理多智能体协作"。
+- **协作可审计性（v5.9）**：Saga 节点三态 + 边通行记录（`skip_reason`）；事件流写序列化点与跨进程链尾修复；补偿不冲销 N 硬断言；裁判三票串行短路接线；agent-hop span 只挂 `event_ref`。
+- **Provider 血统治理（v6.0）**：角色→provider 冻结路由表（带哈希、异构有上限）；服务端实际版本 `raw["model"]` 进 effective 指纹并写 `model_config_changed`；评分序列按模型配置段切分；禁止静默 fallback，降级产物隔离且不计 N、不得 promotion；裁判/确定性角色无 provider。
 
-### 修正（延续 v5.2 未完成项）
+## 架构目标与当前状态
 
-1. **L7 Agent 自进化骨架落地**：`main_tier/l7_agent_evolution/` 从"设计规格完整、代码未写"改为"骨架实现"——夜间评分、季度反思、确定性门控、共享记忆四个组件的最小可运行版本。
-2. **血统链贯通 L2 → L7**：`LineageGraph` 从"骨架实现，血统链尚未贯通"改为"L2 → L3 → L6 → L7 贯通"——`agent_trace` 事件、`skill_call` 事件、`factor_state_transition` 事件统一进 `LineageGraph`。
-3. **tracer 显式声明"只引用不持有"**：`core/observability/tracer.py` 文档明确标注——tracer 只持有 `span_id` 引用，权威源在 `event_log`；OTel 红线：observability 数据是 sampled、ephemeral、observability-tier，不进事实层。
-4. **AuditedLLMClient 真正接入 L2 主链路**：`main_tier/l2_agents/base_agent.py` 的 `_call_llm` 从"直接调 LLMClient"改为"调 AuditedLLMClient"，请求指纹 + 快照 + 限流全部生效。
+四个目标是一条纵向依赖链，而非并列功能：**持久化记忆（地基）→ Session 记忆 / Skill（两种时间尺度的记忆载体）→ 受治理多智能体协作（消费层）**。
 
-### 新增（v5.3 首次落地）
-
-5. **`core/skill/loader.py` 支持 Progressive Disclosure**：Skill 加载从"一次性读全量正文"改为"启动时仅读 name + description，正文按需加载"——对齐 Agent Skills 开放标准的加载模式。
-6. **`core/tool/registry.py` 加 Tool 版本管理**：ToolContract 新增 `version` 字段，ToolRegistry 支持按 semver 查询，Skill 的 `required_tools` 可声明版本约束（如 `dsl_generation@>=1.0.0`）。
-7. **`core/llm/throttler.py` 加优先级队列**：从"单一令牌桶"改为"按 Priority 分级的令牌桶"——Supervisor / VaG 门控请求优先于普通探索请求。
-
-## 五个架构目标
-
-| 目标 | 核心组件 | 状态 |
+| 目标 | 核心组件 | 当前状态 |
 |---|---|---|
-| **蜂群式 Agent 协同** | Orchestrator + Saga + Bulkhead + CircuitBreaker | ✅ 骨架实现，⚠️ 真并发未跑 |
-| **Agent 自主进化** | L7 夜间评分 + 季度反思 + 提示词门控 | ✅ 骨架实现（v5.3 落地），⚠️ 真实 LLM 下未验证 |
-| **Session 记忆协同** | SessionManager + 三层记忆 + Context Window | ✅ 骨架实现 |
-| **Skill 驱动研究闭环** | SkillRegistry + SkillExecutor + ToolRegistry + Progressive Disclosure | ✅ 骨架实现（v5.3 加 Progressive Disclosure） |
-| **持久化因子记忆** | FactorMemory（事件流投影） | ✅ 骨架实现 |
-| **血统可追踪因子进化** | LineageGraph（networkx）+ RequestFingerprint + 快照 | ✅ L2 → L7 贯通（v5.3） |
+| **受治理多智能体协同** | Orchestrator + Saga + Bulkhead + CircuitBreaker + 结构化契约 + 裁判三票 | 已实现：固定角色分工、事件/投影/契约、裁判不可进化；节点三态与边通行可重放。非涌现式蜂群；真并发未跑 |
+| **Agent 自主进化** | L7 夜间评分 + 季度反思 + 提示词门控 | 已实现：grade → reflect → gate → apply → rebuild 全链接通；真实 LLM 下待验证 |
+| **Session 记忆协同** | SessionManager + 三层记忆 + ContextAssembler | 已实现闭环：跨轮复用同一 session_id，记忆经 Assembler 回流进 agent prompt 并留审计事件 |
+| **Skill 驱动研究闭环** | SkillRegistry + SkillExecutor + ToolRegistry + 双层契约 + 五重治理 | 已实现闭环：写/读/评/撤回四段齐全，十条 P0 断言落地 |
+| **持久化因子记忆** | FactorMemory（事件流投影）+ CheckpointStore | 已实现：append-only 事件流为真相源；写序列化点 = 进程内锁 + 跨进程文件锁，支持检查点恢复与增量回放 |
+| **血统可追踪因子进化** | LineageGraph（networkx）+ RequestFingerprint + 快照 + agent-hop trace | 已实现：L2 → L7 贯通；provider 与服务端实际版本均进指纹；每跳一个 span，只携带 event_ref |
+| **Provider 路由血统** | `core/llm/routing.py` + `model_lineage.py` | 已实现：冻结角色表 + 表哈希进快照；版本变更派生新 eval_anchor；失败只挂起不切换；降级产物隔离 |
 
-**v5.3 修正**：L7 从"待实现"改为"骨架实现"；血统链从"尚未贯通"改为"L2 → L7 贯通"。
+## v5.4–v6.0 关键演进
+
+| 版本 | 关键变更 |
+|---|---|
+| **v5.4** | 双入口研究模式：用户叙事驱动（`user_directed`）+ 自主系统探索（`agent_autonomous` / `epsilon_explore`）；新增 NarrativeIntake、BudgetSplit、TaxonomyRegistry、DriftSentinel |
+| **v5.5** | ContextAssembler 与真实 token 计数；显式压缩事件；Session/技能状态改为事件流投影与位点校验；权重进入事件 payload |
+| **v5.6** | 多智能体协作治理定稿：受治理分工、写事件+读投影+强类型契约、审计三件套、prompt 注入防护、角色四分法、FSM 与降级策略 |
+| **v5.7** | Skill 双层契约：契约冻结 + Learnings 五重治理 + 评估锚点准入 + N 从 trial_counter 派生；E1/E2/E3/E4 全部实施 |
+| **v5.8** | 架构目标闭环：Session 跨轮延续与记忆读回；EventLog 检查点与增量投影；"蜂群"正名为"受治理多智能体协作" |
+| **v5.9** | 协作可审计性：Saga 三态与边通行记录；写序列化点与跨进程链尾修复；补偿不冲销 N；裁判三票串行短路；agent-hop trace |
+| **v6.0** | Provider 血统治理：冻结角色路由表 + 服务商实际版本进指纹 + 评分分段 + 降级隔离；裁判无 provider |
 
 ## 概念出处
 
 | 概念 | 出处 | 本项目用法 |
 |---|---|---|
-| **Skill** | Agent Skills 开放标准（Linux Foundation AAIF） | 行为规范 `skills/<name>/SKILL.md` |
-| **Tool** | MCP 规范 / OpenAI Function Calling | 可执行动作 `ToolContract` |
-| **Event Sourcing / CQRS** | Martin Fowler / Greg Young | 事件流写、投影读 |
-| **Atomic File Replacement** | POSIX `rename(2)` 原子语义 | Parquet 写入原子性（**不叫 2PC**） |
-| **Compensating Event** | 事件溯源模式 | 失败后追加补偿事件（**不叫"回滚"**） |
+| **Skill** | Agent Skills 开放标准（Linux Foundation AAIF） | 契约 `skills/<name>/SKILL.md` + 经验 `LEARNINGS.md`（v5.7 双层） |
+| **Tool** | MCP 规范 / OpenAI Function Calling | 可执行动作 `ToolContract`；Skill 只声明白名单，注册权在 ToolRegistry |
+| **Event Sourcing / CQRS** | Martin Fowler / Greg Young | 事件流写、投影读；快照只是加速结构，真相源是事件流 |
+| **Atomic File Replacement** | POSIX `rename(2)` 原子语义 | Parquet 写入原子性（不叫 2PC） |
+| **Compensating Event** | 事件溯源模式 | 失败后追加补偿事件（不叫"回滚"） |
 | **Circuit Breaker / Bulkhead** | Michael Nygard《Release It!》 | LLM 熔断 / Agent 级资源隔离 |
-| **OpenTelemetry** | CNCF 标准 | 可观测性（**sampled、ephemeral、observability-tier**；权威源在 `event_log`） |
+| **OpenTelemetry** | CNCF 标准 | 可观测性（sampled、ephemeral、observability-tier；权威源在 `event_log`） |
 | **W3C Trace Context** | W3C 标准 | `trace_id` / `span_id` 传播 |
 | **Progressive Disclosure** | Agent Skills 开放标准 | Skill 元数据常驻、正文按需加载 |
-| **ResearchPolicy** | **本项目自研概念**（三方对话中形成，不对应任何现成标准；QuantaAlpha / CogAlpha 中无此抽象） | 确定性方向打分（policy of the policy） |
+| **ResearchPolicy** | 本项目自研概念（不对应任何现成标准） | 确定性方向打分（policy of the policy） |
 
 ## 版本演进
 
@@ -130,13 +142,18 @@ v5.3 补齐 v5.2 遗留的四处实伤，并新增三项落地：
 | **v4.2** | N 口径设计 + 确定性 ResearchPolicy 设计 + 代理打分级联设计 + 族体系开放化 | 第三方自主发掘评论 |
 | **v4.3** | Skill 系统对齐 Agent Skills 开放标准（删除 AgentPlaybook） | Agent Skills 标准 |
 | **v5.0** | （已被 v5.1 修正）生产级可靠性方案，但存在 2PC/Saga 错配、科研纪律塌缩 | 第三方 v5.0 评审 |
-| **v5.1** | N 口径实现（v4.2 设计、v5.1 实现）+ ResearchPolicy 实现（v4.2 设计、v5.1 实现）+ Tool/Skill/Session/Memory/Lineage/LLM 补全 | 三方共识修正表 |
-| **v5.2** | 补齐 v5.1 六处实伤：ResearchPolicy 出处单列、AtomicFileCommitter 改名、AuditedLLMClient 接入 L2、目标状态拆"协同/进化"、版本演进补注、tracer 只引用不持有 | 第三方 v5.1 评审 |
+| **v5.1** | N 口径实现 + ResearchPolicy 实现 + Tool/Skill/Session/Memory/Lineage/LLM 补全 | 三方共识修正表 |
+| **v5.2** | 补齐 v5.1 六处实伤：ResearchPolicy 出处单列、AtomicFileCommitter 改名、AuditedLLMClient 接入 L2、目标状态拆分、版本演进补注、tracer 只引用不持有 | 第三方 v5.1 评审 |
 | **v5.3** | L7 骨架落地 + 血统链 L2→L7 贯通 + Progressive Disclosure + Tool 版本管理 + 优先级队列 | 第三方 v5.2 评审 |
+| **v5.4** | 用户叙事 + 自主探索双入口；NarrativeIntake / BudgetSplit / TaxonomyRegistry / DriftSentinel | 本地 v5.4 架构设计文档 |
+| **v5.5** | 上下文工程与记忆系统：ContextAssembler、显式压缩、事件投影与位点校验 | 第三方 context/memory 评审 |
+| **v5.6** | 多智能体协作与框架：受治理分工、契约、审计、注入防护、角色四分法、编排加固 | 第三方多智能体评审 |
+| **v5.7** | Skill 双层契约与五重治理；十条 P0 断言 | 第三方 Skill 评审 |
+| **v5.8** | Session 读回闭环 + EventLog 检查点 + 目标命名正名 | 架构目标评审 |
+| **v5.9** | 协作可审计性五条：Saga 三态 / 写序列化点 / 补偿不冲销 N / 裁判三票 / agent-hop trace | 第三方多智能体评审 |
+| **v6.0** | Provider 血统治理：冻结角色路由 + 服务端版本进指纹 + 评分分段 + 降级隔离 | 第三方 provider 评审（按本项目现状修正） |
 
 ## 快速开始
-
-### 安装
 
 ```bash
 git clone <repo-url>
@@ -145,160 +162,177 @@ cd quant_swarm
 # 用 uv 安装（推荐）
 uv sync --extra dev
 
-# 可选：ML 合成依赖
+# 可选：ML 合成依赖（LightGBM）
 uv sync --extra ml
 ```
 
-## 存储层三层职责
+## 运行测试
 
+```bash
+# 在项目根目录
+uv run pytest
+
+# 或用已创建的虚拟环境
+.venv/Scripts/python.exe -m pytest       # Windows
+.venv/bin/python -m pytest               # macOS / Linux
+```
+
+当前基线：**632 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+
+## 目录结构
+
+```text
 quant_swarm/
 ├── README.md                      本文件
 ├── pyproject.toml                 依赖 + 测试配置 + CLI 入口
 ├── events_dir/                    事件流目录（v4.0 分段）
 │
 ├── src/quant_swarm/
-│   ├── __init__.py
-│   │
 │   ├── core/                      基础设施
 │   │   ├── config.py              不变核心 + 冻结阈值 + 全局配置 + 族体系
-│   │   ├── event_log/             不可变事件日志（分段 + 链头）
-│   │   ├── storage/               存储层协议
-│   │   │   ├── tier_contract.py   三层职责定义
-│   │   │   ├── atomic_replace.py  原子文件替换（v5.2 改名，不叫 2PC）
-│   │   │   ├── manifest_v2.py     manifest（含 runtime_fingerprint）
-│   │   │   ├── segment_log.py     事件流分段 + 链头
-│   │   │   ├── retention.py       保留策略
-│   │   │   ├── holdout_isolation.py holdout 物理隔离
-│   │   │   ├── backup.py          备份与恢复
-│   │   │   └── observability.py   存储 SLO
-│   │   ├── invariant/             不变核心访问
-│   │   ├── threshold_commit.py    冻结阈值 commit
-│   │   ├── data/                  数据契约 + 合成数据 + 真实接口桩
-│   │   │   ├── contract.py
-│   │   │   ├── synthetic.py
-│   │   │   ├── source.py
-│   │   │   ├── parquet_source.py  Parquet 数据源
-│   │   │   ├── manifest.py        manifest
-│   │   │   ├── dtype_contract.py  dtype 代码强制
-│   │   │   └── index_manager.py   MultiIndex 标准化
-│   │   ├── features/              特征工程层
-│   │   │   ├── library.py         特征库（9 个硬编码）
-│   │   │   ├── builder.py         特征构造器
-│   │   │   ├── cache.py           增量缓存
-│   │   │   └── registry.py        特征注册表
-│   │   ├── dsl/                   受限 DSL（AST + 语义 + 契约）
-│   │   ├── executor/              受限执行（子进程/Docker）
-│   │   ├── cost/                  成本模型 + 情景敏感性 + 容量曲线
-│   │   ├── backtest/              向量化回测
-│   │   ├── stats/                 统计工具
-│   │   │   ├── trial_counter.py   N 口径（按"被统计结果筛过"）
-│   │   │   ├── deflated_sharpe.py DSR
-│   │   │   ├── bh_fdr.py          BH-FDR
-│   │   │   └── pvalue.py          p 值
+│   │   ├── events.py              事件常量与 FLOW_EVENTS
+│   │   ├── role_taxonomy.py       角色四分法（可进化 / 不可变裁判，v5.6）
+│   │   ├── event_log/             append-only 事件日志（哈希链 + 并发锁）
+│   │   │   ├── event_log.py       写入/查询/检查点封装
+│   │   │   ├── checkpoint.py      v5.8 检查点与增量投影
+│   │   │   └── chain_verifier.py  哈希链校验
+│   │   ├── context/               v5.5 ContextAssembler（可重算上下文 + 显式压缩）
+│   │   ├── session/               SessionManager（三层记忆 + 跨轮 attach + 检查点恢复）
+│   │   ├── memory/                FactorMemory + projection_check（位点校验）
+│   │   ├── skill/                 Skill 系统
+│   │   │   ├── schema.py          Skill / SkillMetadata 双哈希（contract_hash / learnings_version）
+│   │   │   ├── spec.py            v5.7 spec.yaml / golden_cases.yaml 解析与对账
+│   │   │   ├── contract_guard.py  v5.7 契约红线（禁止自动机制写契约层）
+│   │   │   ├── graph.py           v5.7 技能图无环 + 工具白名单检查
+│   │   │   ├── learnings_governance.py  v5.7 容量老化 / scope / 冲突检测
+│   │   │   ├── baseline.py        v5.7 黄金用例基线对比与回归判定
+│   │   │   └── registry.py / loader.py / validator.py / parser.py / executor.py
+│   │   ├── stats/                 trial_counter（N 口径 + SearchBatchCounter）、DSR、BH-FDR
 │   │   ├── research/              确定性 ResearchPolicy（本项目自研概念）
-│   │   │   └── research_policy.py
-│   │   ├── tool/                  Tool 层（MCP 对齐）
-│   │   │   ├── contract.py        ToolContract（v5.3 加 version）
-│   │   │   ├── registry.py        ToolRegistry（v5.3 支持 semver）
-│   │   │   └── executor.py        ToolExecutor
-│   │   ├── skill/                 Skill 系统（对齐 Agent Skills）
-│   │   │   ├── schema.py
-│   │   │   ├── parser.py
-│   │   │   ├── validator.py
-│   │   │   ├── registry.py
-│   │   │   ├── loader.py          v5.3 支持 Progressive Disclosure
-│   │   │   └── executor.py        SkillExecutor
-│   │   ├── session/               Session 层
-│   │   │   ├── schema.py
-│   │   │   ├── manager.py         SessionManager（三层记忆）
-│   │   │   └── projection.py      投影重建
-│   │   ├── memory/                因子记忆
-│   │   │   └── factor_memory.py   事件流投影
-│   │   ├── lineage/               跨层血统
-│   │   │   └── lineage_graph.py   networkx 实现（v5.3 L2→L7 贯通）
-│   │   ├── llm/                   AuditedLLMClient
-│   │   │   ├── fingerprint.py
-│   │   │   ├── snapshot_store.py
-│   │   │   ├── defensive_parser.py
-│   │   │   ├── throttler.py       v5.3 加优先级队列
-│   │   │   └── audited_client.py
-│   │   ├── observability/         可观测性
-│   │   │   └── tracer.py          只引用不持有，权威源在 event_log
-│   │   ├── execution/             实盘执行
-│   │   │   └── broker_adapter.py
+│   │   ├── tool/                  ToolContract（含 version）+ ToolRegistry + ToolExecutor
+│   │   ├── data/ / features/ / dsl/ / executor/ / cost/ / backtest/
+│   │   ├── intake/                v5.4 叙事入口（NarrativeIntake + BudgetSplit）
+│   │   ├── taxonomy/              v5.4 因子分类与配额（TaxonomyRegistry）
+│   │   ├── drift/                 v5.4 漂移哨兵（DriftSentinel）
+│   │   ├── invariant/             不变核心访问 + referee_panel.py（v5.9 三票串行短路）
+│   │   ├── observability/         tracer.py（span 只引用 event_log_ref + agent-hop span）
+│   │   ├── storage/ / llm/
+│   │   │   ├── routing.py              v6.0 冻结角色→provider 表（含表哈希与异构上限）
+│   │   │   └── model_lineage.py        v6.0 服务端版本 / 评分分段 / 降级隔离守卫
 │   │   └── portfolio/             组合层（主干，最终指标）
 │   │
 │   ├── main_tier/                 主干层
-│   │   ├── l0_governance/
+│   │   ├── l0_governance/         治理层 + 轮次配额
 │   │   ├── l1_favor/              FaVOR（叙事门 + 因子门）
-│   │   ├── l2_agents/             多 Agent 协作
-│   │   │   └── base_agent.py      v5.3 接入 AuditedLLMClient
+│   │   ├── l2_agents/             多 Agent 协作（base_agent / network / analyst / debate / codegen）
 │   │   ├── l3_evolution/          进化发育树
 │   │   ├── l4_sandbox/            沙箱
 │   │   ├── l5_vag/                预提交门控
-│   │   ├── l6_skillstore/         技能库
-│   │   └── l7_agent_evolution/    Agent 自进化（v5.3 骨架落地）
-│   │       ├── nightly_grader.py
-│   │       ├── quarterly_reflector.py
-│   │       ├── prompt_gate.py
-│   │       ├── prompt_store.py
-│   │       └── shared_memory.py
+│   │   ├── l6_skillstore/         因子制品生命周期（注意：不是 Agent Skill）
+│   │   └── l7_agent_evolution/    Agent 自进化
+│   │       ├── nightly_grader.py / quarterly_reflector.py
+│   │       ├── prompt_gate.py / prompt_store.py
+│   │       └── skill_state_tracker.py  Learnings 事件投影 + 五重治理
 │   │
-│   ├── candidate_tier/            候选层（shadow mode）
-│   │   ├── c1_5_novelty/
-│   │   ├── c3_plus_crowding/
-│   │   ├── c5_5_economic/
-│   │   ├── c6_slow_loop/
-│   │   └── c7_ml_synthesis/
-│   │
+│   ├── candidate_tier/            候选层（C1.5 / C3+ / C5.5 / C6 / C7）
 │   ├── ablation/                  横切层：消融与可证伪基准
-│   │
 │   └── orchestration/             主流程编排
-│       ├── run_min_kernel.py
-│       ├── run_single_round.py
-│       ├── run_shadow.py
-│       ├── run_ablation.py
-│       ├── run_full.py
-│       └── orchestrator.py        Saga + CircuitBreaker + Bulkhead
+│       ├── orchestrator.py        受治理多智能体编排（Saga + FSM + 降级）
+│       ├── contract.py            v5.6 强类型入口契约
+│       └── run_min_kernel.py / run_single_round.py / run_shadow.py / run_ablation.py / run_full.py
 │
-├── skills/                        Skill 目录
-│   ├── analyst-technical/SKILL.md
-│   ├── analyst-fundamental/SKILL.md
-│   ├── debate-bull/SKILL.md
-│   ├── debate-bear/SKILL.md
-│   ├── codegen/SKILL.md
-│   └── validator/SKILL.md
+├── src/quant_swarm/skills/         Agent Skill 目录（v5.7 每目录三件套）
+│   ├── analyst-technical/    SKILL.md + spec.yaml + golden_cases.yaml
+│   ├── analyst-fundamental/  SKILL.md + spec.yaml + golden_cases.yaml
+│   ├── debate-bull/          SKILL.md + spec.yaml + golden_cases.yaml
+│   ├── debate-bear/          SKILL.md + spec.yaml + golden_cases.yaml
+│   ├── codegen/              SKILL.md + spec.yaml + golden_cases.yaml
+│   └── validator/            SKILL.md + spec.yaml + golden_cases.yaml（不可进化裁判）
 │
-├── docs/                          文档
-│   ├── architecture.md
-│   ├── data_contract.md
-│   ├── dsl_reference.md
-│   ├── glossary.md
-│   ├── success_criteria.md
-│   ├── harness_engineering.md
-│   └── storage_protocol.md
+├── docs/                          设计与协议文档
+│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 v6.0 §14）
+│   ├── architecture.md / data_contract.md / dsl_reference.md
+│   ├── glossary.md / storage_protocol.md
 │
-├── scripts/                       脚本
-│   ├── verify_chain.py
-│   ├── export_report.py
-│   ├── calibrate_capacity.py
-│   └── migrate_csv_to_parquet.py
-│
-└── tests/                         测试
-    ├── conftest.py
-    ├── core/
-    │   ├── stats/test_trial_counter_v2.py
-    │   ├── research/test_research_policy.py
-    │   ├── tool/test_tool_registry.py
-    │   ├── skill/test_skill_executor.py
-    │   ├── session/test_session_manager.py
-    │   ├── memory/test_factor_memory.py
-    │   ├── lineage/test_lineage_graph.py
-    │   ├── llm/test_audited_client.py
-    │   ├── observability/test_tracer.py
-    │   └── execution/test_broker_adapter.py
-    ├── main_tier/
-    │   └── l7_agent_evolution/test_l7.py        【v5.3 新增】
-    ├── candidate_tier/
-    ├── ablation/
-    └── orchestration/test_orchestrator.py
+├── scripts/                       运维脚本
+└── src/quant_swarm/tests/         测试（含 v5.5/v5.6/v5.7/v5.8/v5.9/v6.0 断言测试，含负向对照）
+```
+
+## 存储层三层职责
+
+三层职责的权威定义在 `core/storage/tier_contract.py`；协议细节见 `docs/storage_protocol.md`。原则：
+
+- **事件层**：append-only 事件流是唯一事实源，哈希链保证不可篡改。
+- **投影层**：FactorMemory / SessionManager / SkillStateTracker 等读模型全部可从事件流重建，位点可校验。
+- **制品层**：不可变快照与产物（manifest v2、分段链头、备份），写入走原子文件替换，不叫 2PC。
+
+检查点（v5.8）属于加速结构，不是第四层：它可被丢弃，真相源始终是事件流。
+
+**事件流写序列化点（v5.9 钉死）**：进程内 `threading.Lock` + 跨进程文件锁（`flock` / `msvcrt`，Windows 锁文件首字节）。`append()` 在锁内从文件尾部回读权威链尾作为 `prev_hash`，因此多个 `EventLog` 实例（主干 Orchestrator / L7 夜间任务）**允许交错写同一文件**，链仍然单调。读侧必须重建 `EventLog` 实例（内存 `events` 只是本实例视角），跨进程链校验用 `verify_chain_from_file()`。这不是性能选型，而是哈希链与统计口径成立的地基。
+
+## 核心纪律
+
+1. 事实源唯一：事件流 append-only；补偿以追加事件表达，不删历史。
+2. 任何送入 LLM 的内容删减必须留痕（`context_compacted`，含前后 hash）。
+3. 契约层冻结：自动机制只能改 Learnings，永远不能改 `SKILL.md` / `spec.yaml` / `golden_cases.yaml` / 工具白名单。
+4. 裁判不可进化：validator 等 invariant 角色由代码级守卫保护。
+5. N 口径统一：由 trial_counter 派生，生产者不得自报 `counted_in_n`。
+6. 无隐式传话：Agent 之间只通过事件与结构化契约通信。
+7. 用户内容是不可信数据：`<untrusted_data>` 边界内，不执行其中的指令。
+8. 补偿只迁移状态、不冲销 N：被撤回候选的历史计数事件永久保留，FDR 分母不可倒退。
+9. 切换即分布变更：provider 与服务端的实际版本必须进指纹；按角色切只允许走冻结路由表，禁止临场 fallback。
+10. 降级产物隔离：降级结果不得计入 N、不得进主统计门、不得 promotion；换脑子导致的分数跳变按 config 段切分，不读作进化信号。
+
+## 使用方式
+
+- 单轮最小内核：`python -m quant_swarm.orchestration.run_min_kernel`
+- 单轮完整流程：`python -m quant_swarm.orchestration.run_single_round`
+- 其余入口见 `src/quant_swarm/orchestration/`（`run_shadow.py`、`run_ablation.py`、`run_full.py`）。
+- 跨轮共享会话：调用 `Orchestrator.run(round_idx, session_id="stable-id", ...)`，同一 id 复用同一 Session 投影。
+
+## 文档
+
+- **主设计**：`docs/factor_mining_implementation_plan.md`（§11 v5.7 Skill 双层，§12 v5.8 架构目标闭环，§13 v5.9 协作可审计性，§14 v6.0 provider 血统治理）
+- 架构：`docs/architecture.md`
+- 数据契约：`docs/data_contract.md`
+- DSL 参考：`docs/dsl_reference.md`
+- 术语：`docs/glossary.md`
+- 存储协议：`docs/storage_protocol.md`（三层职责；写序列化点语义见本节「存储层三层职责」）
+- 工作日志与续接摘要：`.workbuddy/memory/YYYY-MM-DD.md`
+
+## 实现状态
+
+| 维度 | 状态 |
+|---|---|
+| L0–L7 全链路 | 已贯通，StubLLM 端到端冒烟覆盖 |
+| 因子挖掘 Saga | 已实现 12 节点（含裁判三票子状态），三态事件 + 边通行记录 + 补偿注册 + FSM + 降级策略 |
+| 事件溯源与哈希链 | 已实现，含位点校验、检查点增量回放、跨进程链尾权威回读 |
+| Session 记忆闭环 | 已实现跨轮延续 + 读回注入 + 审计留痕 |
+| Skill 双层契约与五重治理 | 已实现，十条 P0 断言全部落地 |
+| 受治理多智能体协作 | 已实现，八条 P0 断言 + B/C/D 批次落地；三票串行短路 + 五跳 agent-hop trace |
+| Provider 血统治理 | 已实现：冻结角色路由表 + effective 指纹 + 版本变更事件与评分分段 + 降级隔离；12 项 P0 断言 |
+| 测试基线 | 632 passed / 2 skipped / 0 failed |
+
+## 未实现项与明确不做的事
+
+**尚未完成**
+
+- Bulkhead / CircuitBreaker 的真并发场景未跑过（当前为受治理串行分工）。
+- 真实 LLM 供应商下的 L7 进化闭环未验证（目前用 StubLLM 覆盖）；服务端 `model` 版本字段的真实响应形态也待真机核对（当前用 mock 覆盖）。
+- 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
+- LightGBM 为可选依赖，未安装时 2 项测试跳过。
+- 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
+
+**明确不做（评审列为反模式）**
+
+- 技能市场、技能自动发现、技能自动生成： Skill 由人编写，机器只改 Learnings。
+- 涌现式蜂群（动态角色、自组织招募）：与 v5.6 治理基线冲突，若要做需先改治理前提。
+- Agent 自行修改契约层与工具白名单。
+
+## 维护约定
+
+**设计文档 `docs/factor_mining_implementation_plan.md` 有任何变更时，必须同步更新本 README.md**，至少覆盖：架构目标与状态、核心特性（v5.4–v6.0 新增能力）、版本演进、目录结构、实现状态、未实现项。每批实施完成后一并更新测试基线数字，并在 `.workbuddy/memory/YYYY-MM-DD.md` 留下续接摘要。
+
+## 许可
+
+MIT（见 `pyproject.toml`）。

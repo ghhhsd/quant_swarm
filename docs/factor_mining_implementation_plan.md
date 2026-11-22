@@ -4,7 +4,11 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.7 Skill 双层契约：E1/E2/E3 全部已实施`——E1 契约/经验双哈希分离 + spec/golden_cases + 红线守卫 + 技能图；E2 五重治理（容量老化/scope/冲突清算）；E3 评估闭环（eval_anchor 准入/基线回滚/N 派生）。十条 P0 断言全部落地（E1 12 项 + E2/E3 12 项，全量零回归）。见下方「§11 v5.7 Skill 双层设计」。
+> **最新章节**：`v6.0 provider 血统治理：角色冻结路由 + 服务端版本进指纹 + 降级隔离`——按角色切 provider 是"更换搜索者"的分布变更事件：路由表冻结并进任务快照，provider 早已在指纹中，现补服务端实际版本（`raw["model"]`）进 effective 指纹并写 `model_config_changed`，评分序列按 config 段切分；禁止静默 fallback，降级产物隔离不计 N、不得 promotion；裁判/确定性角色没有 provider。见下方「§14 v6.0 provider 血统治理」。
+>
+> 上一章：`v5.8 四大架构目标闭环：P0/P1/P2 全部已实施`——P0 Session 跨轮延续 + 记忆读回进 prompt（此前只写不读）；P1 EventLog 检查点 + 增量投影；P2 "蜂群协同"正名为"受治理多智能体协作"（新增 10 项断言）。见下方「§12 v5.8 架构目标闭环」。
+>
+> 上一章：`v5.7 Skill 双层契约：E1/E2/E3 全部已实施`——E1 契约/经验双哈希分离 + spec/golden_cases + 红线守卫 + 技能图；E2 五重治理（容量老化/scope/冲突清算）；E3 评估闭环（eval_anchor 准入/基线回滚/N 派生）。十条 P0 断言全部落地（E1 12 项 + E2/E3 12 项，全量零回归）。见下方「§11 v5.7 Skill 双层设计」。
 >
 > 上一章：`v5.6 多智能体协作与框架：最终设计方案（批次 A/B/C/D 全部已实施）`——八条 P0 断言 + 四条 bug + 审计三件套 + 注入防护 + 角色四分法 + 编排加固全部落地（新增 34 项测试）。
 >
@@ -717,3 +721,107 @@ class Narrator:
 - 十断言全部有可失败测试（E1 12 项 + E2/E3 12 项，均带负向对照）。
 - 技能图静态扫描 `assert_no_implicit_skill_calls` / `assert_acyclic` 已在 E1 测试覆盖；生产 skill 目录零隐式互调痕迹。
 - 全量 pytest 零回归。**至此 v5.7 Skill 双层契约的 E1/E2/E3/E4 全部完成。**
+
+## 12 v5.8 四大架构目标闭环（P0/P1/P2 全部已实施，2026-11-22）
+
+### 12.1 评价结论
+
+四个目标不是并列功能，而是一条纵向依赖链：**持久化记忆（地基）→ Session 记忆 / Skill（两种时间尺度的记忆载体）→ 受治理多智能体协作（消费层）**。按"写→读闭环是否闭合"评估：
+
+| 目标 | 结论 | 本轮动作 |
+|---|---|---|
+| 持久化记忆 | 最扎实，但每次重启全量回放，无检查点 | P1 补检查点 + 增量投影 |
+| Session 记忆 | 危险的"假完成"：每轮新建 session_id，只写不读 | P0 补跨轮延续 + 读回进 prompt |
+| Skill 闭环 | 四段（写/读/评/撤回）全闭合，作为参照模板 | 保持，不再加功能 |
+| 蜂群协同 | 命名超前于实现，无涌现分工 | P2 正名为"受治理多智能体协作" |
+
+### 12.2 P0：Session 跨轮延续与记忆读回
+
+- `SessionManager.attach_session(session_id, user_id, purpose)`：显式 id 跨轮复用，写 `session_resumed`；跨用户复用写 `session_id_mismatch` 后确定性拒绝（租户隔离负向对照）。
+- `Orchestrator.run()` 标记 `_session_id_explicit`；`run_research_cycle()` 统一 `ctx["session_id"]` 与投影 id，修复此前"外部 id 与真实 session id 分叉"的写读错位。未显式传 id 时保持每轮新建的旧行为。
+- 读回路径：`_ensure_defaults()` 构造 `session_memory_provider`，走 `ContextAssembler.assemble()`（预算 + post_hoc 物理隔离 + 显式压缩事件）后交给 `MultiAgentNetwork` → `BaseAgent._inject_session_memory()`；内容经字符白名单 + 2000 字上限净化，仍处于 `<untrusted_data>` 边界内；注入留 `session_memory_injected` 事件。
+- 分析师取最近 3 条会话摘要（原仅取首条，会让"跨轮延续"退化成只读第一轮）。
+
+### 12.3 P1：EventLog 检查点与增量投影
+
+- 新增 `core/event_log/checkpoint.py`：`Checkpoint`（last_seq + 链尾 hash + 各投影 state）、`CheckpointStore`（JSON 原子落盘）、`verify_checkpoint`（版本/位点/哈希对账）、`replay_from`（restore_state 后只回放 `events[last_seq:]`）。
+- `EventLog.create_checkpoint/restore_checkpoint` 封装，分别写 `checkpoint_created` / `checkpoint_restored` / `checkpoint_rejected`。检查点是可丢弃的加速结构，真相源始终是事件流；对账失败确定性拒绝，调用方可退化全量 rebuild。
+- `SessionManager` 实现 `export_state/restore_state/set_replay_position`。
+
+### 12.4 P2：命名正名
+
+`Orchestrator` docstring 与 `README.md` 架构目标表中的"蜂群"改为"受治理多智能体协同"，并注明其边界（固定角色 + 事件/投影/契约 + 裁判不可进化 + Saga + FSM，无涌现分工/动态招募）。不改任何行为。
+
+### 12.5 验收
+
+新增 `tests/core/test_v58_architecture_goals.py`（10 项，含四项负向对照：跨用户复用、链哈希篡改、位点越界、旧命名回流）。**全量 pytest：609 passed / 2 skipped / 0 failed**（599 + 10，零回归）。
+
+## 13 v5.9 协作可审计性（G1–G5 全部已实施，2026-11-22）
+
+前提确认：v5.6 定死固定角色、不做涌现蜂群，本轮不改变该基线。第三方五条意见中，三、五属于"已有雏形但没做实"，四、六属于真缺口，七属于基础设施存在但没接线。
+
+### 13.1 G1：Saga 三态与协作图通行记录
+
+- `SagaExecutor` 每个节点写 `saga_step_started`（含 `input_fingerprint`），完成写 `saga_step_completed`（含输出指纹），前置未满足写 `saga_step_skipped`（`skip_kind=precondition_unmet` + `skip_reason` + 可选 `edge`/`hid`），失败写 `saga_step_failed`，补偿写 `saga_step_compensated`。
+- 候选级边通行记录：`screen_to_l2`、`gate_to_ablation`、`ablation_to_shadow` 三条边分别写 `saga_edge_traversed` / `saga_edge_skipped`；跳过的边必须带 `skip_reason`（如 `no_admitted_after_statistical_gate`、`ablation_not_robust`）。
+- 效果："这条候选为什么没走某一跳"可在事件流重放，而不是靠日志猜测。
+
+### 13.2 G2：写序列化点与跨进程链尾（真 bug 修复）
+
+- **缺陷**：`EventLog.append()` 过去用实例内存 `_last_hash` 作 `prev_hash`。文件锁只防止写交错，不防止多实例各自维护的链尾分叉——L7 夜间任务与主干 Orchestrator 若各持一个 `EventLog` 实例共写同一文件，哈希链会断。
+- **修复**：持有写锁期间从事件文件尾部回读权威 `content_hash` 作为 `prev_hash`（二进制读尾部再解码，避免多字节字符截断）；Windows 文件锁改为锁文件首字节而非当前位置；检查点创建也改为读文件权威链尾。
+- **序列化点定义**：进程内 `threading.Lock` + 跨进程文件锁（`flock` / `msvcrt`）；链单调性由"锁内回读文件链尾"保证。L7 与主干允许交错写，但读侧必须重建 `EventLog` 实例（内存 `events` 只是本实例视角）；校验跨进程结果用 `verify_chain_from_file()`。
+
+### 13.3 G3：补偿绝不冲销 N
+
+- `SagaExecutor` 的补偿事件与 `_compensate()` 均携带 `n_immutable=True`；`saga_compensation_applied` 额外记录 `n_before` 与 `history_events_preserved=True`。
+- 补偿执行前后对比 `gov.get_trial_n(batch)`，不等则写 `saga_compensation_n_violation` 并抛 `RuntimeError`——任何为了"补偿干净"而缩小 FDR 分母的实现都会硬失败。
+- 被补偿撤回候选的 `backtested` / `gate_decision` 历史事件保持原样、仍计入 N（append-only 天然满足，现有断言验证）。
+
+### 13.4 G4：裁判三票编排语义
+
+- 此前 `validator` / `risk_guard` / `position_reviewer` 只在 `role_taxonomy` 与配置里定义，**编排零调用点**（死配置）。新增 `core/invariant/referee_panel.py`，固定顺序 validator → risk_guard → position_reviewer，全部不可进化。
+- 语义定为**串行短路**：一票拒绝即停；被短路的票仍写 `referee_vote_cast(executed=False, reason="短路未执行：X 已拒绝")`，不伪造判定结果；另写 `referee_short_circuit(stopped_at, skipped_roles)`。默认票 `conservative_vote` 只在明确违规时拒绝，避免误杀。
+- Saga 新增确定性子状态节点 `l5_invariant_referees`（位于 `l5_vag_gate` 之前），被三票拒绝的候选不进统计门、不产生 `gate_decision` 事件。
+
+### 13.5 G5：协作图 trace 视图
+
+- `Tracer.start_agent_hop()` 为每跳建 span，只携带 `hid`/`agent_role` 关联锚点与 `event_log_ref`；权威的输入/输出指纹、成败、耗时写 `agent_hop_started` / `agent_hop_completed` 事件。
+- `MultiAgentNetwork` 的 analyst_technical / analyst_fundamental / debate / plan_gate / codegen 五跳全部接入，span 的 `event_log_ref` 指向真实事件哈希。
+- 附带修复：发现并删除了 `core/observability/tracer.py` 中被重复写入两遍的 `Span` / `Tracer` 定义。
+
+### 13.6 验收
+
+新增 `tests/core/test_v59_collaboration_auditability.py`（11 项，含五项负向对照：补偿事件断言、篡改链检测、三票短路未执行、全通过无短路、tracer 重复定义）。**全量 pytest：620 passed / 2 skipped / 0 failed**（609 + 11，零回归）。
+
+## 14 v6.0 provider 血统治理（2026-11-22）
+
+前提：先独立判断，再对照第三方"按角色切 provider"评审，最后按本项目真实状态综合。结论是**应该按角色切，但这是分布变更治理，不是省钱调度**；三种切换中只做①，②③必须堵死。
+
+### 14.1 三种切换的分级
+
+| 类型 | 触发 | 处置 |
+|---|---|---|
+| ① 主动按角色路由 | 部署期冻结映射表，可预期可重放 | 允许，但表本身是冻结件、带哈希、进任务快照 |
+| ② 故障 fallback | 超时/限流/熔断时临时切换 | 禁止；失败只返回 `ok=False` + `provider_fallback_rejected`，候选挂起 |
+| ③ 服务端静默升级 | 同 API 名，服务端实际版本漂移 | 必须抓 `raw["model"]`，进 effective 指纹 + 写 `model_config_changed` |
+
+### 14.2 与第三方意见的对照（本项目已领先两条）
+
+- **provider 进指纹**：`RequestFingerprint.compute()` 的 `combined_hash` 早已含 `provider`，"同 prompt 仅换 provider 误命中旧缓存"在本项目不成立；本版只是把 provider 显式存为字段，便于响应后重算。
+- **裁判锁 provider / 禁 fallback**：本项目裁判已是纯确定性代码（`conservative_vote` + `RoleClass.INVARIANT_REFEREE`），没有 provider 可切，比"锁死单一 provider"更强。
+- **N 计数分支收得更严**：第三方给 fallback 两条出路（degraded 隔离重跑 / 作为新搜索维度计入 N），本项目只保留前者——"fallback 算一次新搜索"会给 N 自报开后门，污染 FDR 分母。
+- **评分分段落点**：不是泛泛的 NightlyGrader，而是 v5.7 的 `eval_anchor` / 基线回滚 + Skill Learnings 断点检验；provider 变更必须触发新 anchor。
+
+### 14.3 实现要点
+
+- `core/llm/routing.py`：`ROLE_PROFILE` / `PROFILE_PROVIDER` / `HETEROGENEITY_LIMIT=3` 组成冻结表；`resolve_provider()` 按 `role_class()` 查表，未知角色保守走 reasoning；LLM_AGENT 之外的角色直接 `NonLLMRoleError`；`routing_table_hash()` 把表 + 异构上限哈希进任务快照；`assert_route_honored()` 硬拦临场改写。
+- 异构的正当用途只有去相关：`debate_bull` 走 reasoning 档、`debate_bear` 走 diverse 档；异构度上限写进表哈希，防止"多接几家显得专业"。
+- `AuditedLLMClient` 是唯一收口：`create_llm_client()` 默认 `enforce_role_routing=True`，Agent 不得自行传 provider；显式 provider 与冻结决策不一致写 `provider_routing_violation` 并返回失败。旧 `LLMClient` 的兼容适配器 `as_audited_client()` 显式关闭强制，避免旧测试里的语义角色被守卫误拦（生产路径不受影响）。
+- `core/llm/model_lineage.py`：`ModelConfigRegistry.observe()` 用 `(provider, requested_model)` 跟踪服务端实际版本，首次观测不写事件（冷启动不是变更），之后变化写 `model_config_changed` 并派生 `segN` 的新 `eval_anchor`；`segment_scores()` / `assert_same_segment()` 让跨段比较硬失败；`mark_degraded()` / `assert_promotable()` / `assert_countable_in_n()` 让降级产物即便过全 schema 也不进统计门与 N。
+- `RequestFingerprint.for_served_model()` 生成 effective 指纹；响应快照、完成事件、`LLMResponse.fingerprint` 全用 effective 值；缓存条目携带 `served_model`，版本漂移时缓存自动失效。
+- 新增事件：`model_config_changed`、`provider_switched`（仅显式带审批）、`provider_fallback_rejected`、`provider_routing_violation`、`degraded_product_quarantined`，全部登记进 `FLOW_EVENTS`。
+
+### 14.4 验收
+
+新增 `tests/core/llm/test_v60_provider_routing.py`（12 项，含负向对照：显式覆盖 provider 被拒、无审批切换被拒、裁判被拒、跨段评分被拒、降级产物被拒、熔断只拒绝不切换）。**全量 pytest：632 passed / 2 skipped / 0 failed**（620 + 12，零回归）。
