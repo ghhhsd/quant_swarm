@@ -12,6 +12,9 @@ class FailureType(str, Enum):
     DATA = "data"
     BACKTEST = "backtest"
     GATE_REJECTED = "gate_rejected"
+    # v6.1：工具基础设施故障（外部行情超时 / 熔断 / 返回不合 schema）。
+    # 它没有构成一次真实试验，不产生 N 计数，与"结果性拒绝"严格分开。
+    TOOL_INFRA = "tool_infra"
 
 
 HEAL_STRATEGY = {
@@ -20,6 +23,7 @@ HEAL_STRATEGY = {
     FailureType.DATA: "fix_data_contract",
     FailureType.BACKTEST: "reduce_complexity",
     FailureType.GATE_REJECTED: "record_negative",
+    FailureType.TOOL_INFRA: "retry_tool_with_backoff",
 }
 
 RETRYABLE = {
@@ -28,6 +32,7 @@ RETRYABLE = {
     FailureType.DATA: True,
     FailureType.BACKTEST: True,
     FailureType.GATE_REJECTED: False,
+    FailureType.TOOL_INFRA: True,
 }
 
 

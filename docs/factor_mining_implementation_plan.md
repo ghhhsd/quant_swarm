@@ -4,7 +4,7 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v6.0 provider 血统治理：角色冻结路由 + 服务端版本进指纹 + 降级隔离`——按角色切 provider 是"更换搜索者"的分布变更事件：路由表冻结并进任务快照，provider 早已在指纹中，现补服务端实际版本（`raw["model"]`）进 effective 指纹并写 `model_config_changed`，评分序列按 config 段切分；禁止静默 fallback，降级产物隔离不计 N、不得 promotion；裁判/确定性角色没有 provider。见下方「§14 v6.0 provider 血统治理」。
+> **最新章节**：`v6.1 工具层血统：purity 二分 + effectful 可重放语义 + 参数级 PIT + 系统派生 N + MCP 边界`——Tool 是系统里唯一伸手改外部世界的组件；先补上代码里根本不存在的 `version`，再把工具拆成 pure / effectful 两类并对 effectful 钉死三选一重放语义，工具调用事件化、聚合工具内部试验数经 trial_counter 派生进 N、实现哈希/依赖/数据快照进指纹、PIT/holdout 下沉为参数级 invariant、基础设施失败不计 N、MCP 请求响应落事件流且外部禁隐状态。见下方「§15 v6.1 工具层血统」。
 >
 > 上一章：`v5.8 四大架构目标闭环：P0/P1/P2 全部已实施`——P0 Session 跨轮延续 + 记忆读回进 prompt（此前只写不读）；P1 EventLog 检查点 + 增量投影；P2 "蜂群协同"正名为"受治理多智能体协作"（新增 10 项断言）。见下方「§12 v5.8 架构目标闭环」。
 >
@@ -825,3 +825,31 @@ class Narrator:
 ### 14.4 验收
 
 新增 `tests/core/llm/test_v60_provider_routing.py`（12 项，含负向对照：显式覆盖 provider 被拒、无审批切换被拒、裁判被拒、跨段评分被拒、降级产物被拒、熔断只拒绝不切换）。**全量 pytest：632 passed / 2 skipped / 0 failed**（620 + 12，零回归）。
+
+## 15 v6.1 工具层血统（2026-11-22）
+
+前提：先读本项目代码再对照第三方长评。本项目静态治理做对了（Tool/Skill 解耦、装载期白名单、注册权在 ToolRegistry、失败不隐式重试、禁技能自动生成），但代码事实比第三方假设更薄弱：
+
+1. `ToolContract` 根本没有 `version` 字段——README 与版本表声称"Tool 版本管理"，实际契约只有 name/description/schemas/permission/handler/failure_fallback/lineage_fields。第三方说的"version 必要非充分"在本项目是连必要那步都没有。
+2. `ToolExecutor.execute()` 只有 15 行，完全不写事件。第三方建议的"先写 `tool_invoked` 事件，重放命中跳过"的前提事件不存在——工具调用在事件流里隐形。
+3. purity 二分、实现哈希、参数级 PIT、聚合计 N、基础设施失败归属、MCP 边界六项全缺；测试只覆盖注册/重复/执行/缺参/未注册/异常/列举 7 项。
+
+### 15.1 对第三方方案的修正
+
+- "默认按 effectful 处理"采纳，但重放语义只在 `replay=True` 路径拦截，正常调用不受影响，否则既有 7 项测试全挂。
+- "命中跳过、读回结果"补上"结果/结果引用固化进事件"——`tool_completed` 写 `output_hash` 与 `output`，否则跳过后拿不到结果。
+- 新增 `TOOL_INFRA` 失败类型时同步补 `HEAL_STRATEGY` 与 `RETRYABLE` 字典，否则 `FailureTrace.__post_init__` 会 KeyError。
+- N 记账采用"注册期声明 `internal_trials` + 执行期由系统派生 hids 调 `trial_counter.record()`"，明确忽略工具返回值里的 `counted_in_n`（工具是生产者，不得自报）。
+
+### 15.2 实现要点
+
+- `ToolContract` 新增 `version` / `purity` / `replay_policy` / `impl_hash` / `dependency_versions` / `data_snapshot_version` / `internal_trials` / `is_mcp` / `external_stateful`；默认 `EFFECTFUL + UNREPLAYABLE`（保守）。
+- `core/tool/fingerprint.py`：指纹 = name + version + impl_hash + 依赖版本 + 数据快照版本 + 参数 hash + purity + replay_policy；`impl_hash` 为空时从 handler 源码最佳努力推导，生产工具应显式传值保证跨进程稳定。
+- `ToolExecutor` 重写为事件化执行：`tool_invoked`（调用前，含指纹）→ `tool_completed`（成功，含输出哈希与固化结果）/ `tool_infra_failure`（失败，不计 N）；重放路径支持 pure 重算、idempotent_key 安全重执行、executed_record 读回事件固化结果、unreplayable 硬拒。
+- `core/tool/pit_guard.py`：`PITGuard` 是执行前置不变量，检查未来日期开关、`as_of` / cutoff 越界、holdout 分区访问（仅 `final_eval` / `audit` 可授权），违规写 `tool_pit_violation` 并在 handler 之前确定性拒绝。白名单管装载，守卫管参数，两者互补。
+- MCP 边界：注册期 `is_mcp and external_stateful` 直接拒绝并写 `mcp_hidden_state_rejected`；每次调用写 `mcp_call_audited`，携带请求事件哈希、响应事件哈希与响应哈希。
+- 新增事件登记进 `FLOW_EVENTS`：`tool_invoked` / `tool_completed` / `tool_replay_skipped` / `tool_replay_rejected` / `tool_pit_violation` / `tool_trial_accounting` / `tool_infra_failure` / `mcp_call_audited` / `mcp_hidden_state_rejected`。
+
+### 15.3 验收
+
+新增 `tests/core/tool/test_v61_tool_lineage.py`（15 项，含负向对照：无内部试验不得增 N、PIT 未授权不得触达 handler、不可重放工具重放被拒、MCP 隐状态注册被拒、工具事件哈希链完好）。**全量 pytest：647 passed / 2 skipped / 0 failed**（632 + 15，零回归）。

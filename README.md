@@ -1,10 +1,10 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.0）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.1）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
 
 > 本文件描述**当前设计与实现状态**。设计正文见
-> `docs/factor_mining_implementation_plan.md`，最新章节为 §14（v6.0 provider 血统治理）。
+> `docs/factor_mining_implementation_plan.md`，最新章节为 §15（v6.1 工具层血统）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
 > 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
 
@@ -12,7 +12,7 @@
 
 - [核心特性](#核心特性)
 - [架构目标与当前状态](#架构目标与当前状态)
-- [v5.4–v6.0 关键演进](#v54v60-关键演进)
+- [v5.4–v6.1 关键演进](#v54v61-关键演进)
 - [概念出处](#概念出处)
 - [版本演进](#版本演进)
 - [快速开始](#快速开始)
@@ -70,7 +70,7 @@
 | **C7 ML 合成** | LightGBM 非线性合成（可选依赖，未安装时测试跳过） | 待验证 |
 | **L7 Agent 自进化** | 夜间评分 + 季度反思 + 确定性门控 + 双层 Skill 治理 | 已接线，真实 LLM 待验证 |
 
-### v5.5–v6.0 新增能力
+### v5.5–v6.1 新增能力
 
 - **可重算上下文（v5.5）**：`ContextAssembler` 按 role + mode 组装；System/契约层不可裁剪；任何删减写 `context_compacted` 事件并带前后 hash；真实 tiktoken 计数；post_hoc 信息在决策模式下物理隔离。
 - **事件投影与位点校验（v5.5）**：FactorMemory / SessionManager / SkillStateTracker 均从事件流重建；位点落后或领先时抽样全量重放，不一致写 `projection_checksum_mismatch`。
@@ -79,6 +79,7 @@
 - **架构目标闭环（v5.8）**：Session 跨轮延续 + 记忆读回进 prompt；EventLog 检查点 + 增量投影；"蜂群协同"正名为"受治理多智能体协作"。
 - **协作可审计性（v5.9）**：Saga 节点三态 + 边通行记录（`skip_reason`）；事件流写序列化点与跨进程链尾修复；补偿不冲销 N 硬断言；裁判三票串行短路接线；agent-hop span 只挂 `event_ref`。
 - **Provider 血统治理（v6.0）**：角色→provider 冻结路由表（带哈希、异构有上限）；服务端实际版本 `raw["model"]` 进 effective 指纹并写 `model_config_changed`；评分序列按模型配置段切分；禁止静默 fallback，降级产物隔离且不计 N、不得 promotion；裁判/确定性角色无 provider。
+- **工具层血统（v6.1）**：Tool 按 pure / effectful 二分，effectful 钉死幂等键/已执行记录/不可重放三选一；调用事件化；聚合工具内部试验数经 `trial_counter` 系统派生进 N；实现哈希+依赖+数据快照进指纹；PIT/holdout 参数级 invariant；`TOOL_INFRA` 失败不计 N；MCP 请求响应落事件流、外部禁隐状态。
 
 ## 架构目标与当前状态
 
@@ -93,8 +94,9 @@
 | **持久化因子记忆** | FactorMemory（事件流投影）+ CheckpointStore | 已实现：append-only 事件流为真相源；写序列化点 = 进程内锁 + 跨进程文件锁，支持检查点恢复与增量回放 |
 | **血统可追踪因子进化** | LineageGraph（networkx）+ RequestFingerprint + 快照 + agent-hop trace | 已实现：L2 → L7 贯通；provider 与服务端实际版本均进指纹；每跳一个 span，只携带 event_ref |
 | **Provider 路由血统** | `core/llm/routing.py` + `model_lineage.py` | 已实现：冻结角色表 + 表哈希进快照；版本变更派生新 eval_anchor；失败只挂起不切换；降级产物隔离 |
+| **工具层副作用血统** | `core/tool/contract.py` + `fingerprint.py` + `pit_guard.py` + `executor.py` | 已实现：purity 二分与三选一重放语义；调用事件化；聚合工具计 N；实现哈希进指纹；参数级 PIT；MCP 边界 |
 
-## v5.4–v6.0 关键演进
+## v5.4–v6.1 关键演进
 
 | 版本 | 关键变更 |
 |---|---|
@@ -105,6 +107,7 @@
 | **v5.8** | 架构目标闭环：Session 跨轮延续与记忆读回；EventLog 检查点与增量投影；"蜂群"正名为"受治理多智能体协作" |
 | **v5.9** | 协作可审计性：Saga 三态与边通行记录；写序列化点与跨进程链尾修复；补偿不冲销 N；裁判三票串行短路；agent-hop trace |
 | **v6.0** | Provider 血统治理：冻结角色路由表 + 服务商实际版本进指纹 + 评分分段 + 降级隔离；裁判无 provider |
+| **v6.1** | 工具层血统：purity 二分 + effectful 三选一重放 + 调用事件化 + 聚合工具系统派生 N + 实现哈希进指纹 + 参数级 PIT + MCP 边界 |
 
 ## 概念出处
 
@@ -152,6 +155,7 @@
 | **v5.8** | Session 读回闭环 + EventLog 检查点 + 目标命名正名 | 架构目标评审 |
 | **v5.9** | 协作可审计性五条：Saga 三态 / 写序列化点 / 补偿不冲销 N / 裁判三票 / agent-hop trace | 第三方多智能体评审 |
 | **v6.0** | Provider 血统治理：冻结角色路由 + 服务端版本进指纹 + 评分分段 + 降级隔离 | 第三方 provider 评审（按本项目现状修正） |
+| **v6.1** | 工具层血统：purity 二分 / 重放三选一 / 系统派生 N / 实现哈希 / 参数级 PIT / MCP 边界 | 第三方 tools 评审（按本项目现状修正） |
 
 ## 快速开始
 
@@ -177,7 +181,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**632 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**647 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -209,7 +213,9 @@ quant_swarm/
 │   │   │   └── registry.py / loader.py / validator.py / parser.py / executor.py
 │   │   ├── stats/                 trial_counter（N 口径 + SearchBatchCounter）、DSR、BH-FDR
 │   │   ├── research/              确定性 ResearchPolicy（本项目自研概念）
-│   │   ├── tool/                  ToolContract（含 version）+ ToolRegistry + ToolExecutor
+│   │   ├── tool/                  ToolContract（v6.1 含 version/purity/实现哈希）+ Registry + Executor
+│   │   │   ├── fingerprint.py      实现哈希 + 依赖 + 数据快照进工具指纹
+│   │   │   └── pit_guard.py        参数级 PIT / holdout invariant
 │   │   ├── data/ / features/ / dsl/ / executor/ / cost/ / backtest/
 │   │   ├── intake/                v5.4 叙事入口（NarrativeIntake + BudgetSplit）
 │   │   ├── taxonomy/              v5.4 因子分类与配额（TaxonomyRegistry）
@@ -250,12 +256,12 @@ quant_swarm/
 │   └── validator/            SKILL.md + spec.yaml + golden_cases.yaml（不可进化裁判）
 │
 ├── docs/                          设计与协议文档
-│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 v6.0 §14）
+│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 v6.1 §15）
 │   ├── architecture.md / data_contract.md / dsl_reference.md
 │   ├── glossary.md / storage_protocol.md
 │
 ├── scripts/                       运维脚本
-└── src/quant_swarm/tests/         测试（含 v5.5/v5.6/v5.7/v5.8/v5.9/v6.0 断言测试，含负向对照）
+└── src/quant_swarm/tests/         测试（含 v5.5/v5.6/v5.7/v5.8/v5.9/v6.0/v6.1 断言测试，含负向对照）
 ```
 
 ## 存储层三层职责
@@ -282,6 +288,7 @@ quant_swarm/
 8. 补偿只迁移状态、不冲销 N：被撤回候选的历史计数事件永久保留，FDR 分母不可倒退。
 9. 切换即分布变更：provider 与服务端的实际版本必须进指纹；按角色切只允许走冻结路由表，禁止临场 fallback。
 10. 降级产物隔离：降级结果不得计入 N、不得进主统计门、不得 promotion；换脑子导致的分数跳变按 config 段切分，不读作进化信号。
+11. 工具是外部世界接缝：pure 可重算可复用，effectful 必须钉死幂等键/已执行记录/不可重放；聚合工具内部试验数由系统派生进 N；参数级 PIT 与 MCP 事件流边界不可绕过。
 
 ## 使用方式
 
@@ -292,7 +299,7 @@ quant_swarm/
 
 ## 文档
 
-- **主设计**：`docs/factor_mining_implementation_plan.md`（§11 v5.7 Skill 双层，§12 v5.8 架构目标闭环，§13 v5.9 协作可审计性，§14 v6.0 provider 血统治理）
+- **主设计**：`docs/factor_mining_implementation_plan.md`（§11 v5.7 Skill 双层，§12 v5.8 架构目标闭环，§13 v5.9 协作可审计性，§14 v6.0 provider 血统治理，§15 v6.1 工具层血统）
 - 架构：`docs/architecture.md`
 - 数据契约：`docs/data_contract.md`
 - DSL 参考：`docs/dsl_reference.md`
@@ -311,7 +318,8 @@ quant_swarm/
 | Skill 双层契约与五重治理 | 已实现，十条 P0 断言全部落地 |
 | 受治理多智能体协作 | 已实现，八条 P0 断言 + B/C/D 批次落地；三票串行短路 + 五跳 agent-hop trace |
 | Provider 血统治理 | 已实现：冻结角色路由表 + effective 指纹 + 版本变更事件与评分分段 + 降级隔离；12 项 P0 断言 |
-| 测试基线 | 632 passed / 2 skipped / 0 failed |
+| 工具层副作用血统 | 已实现：purity 二分 + 三选一重放 + 调用事件化 + 系统派生 N + 实现哈希 + 参数级 PIT + MCP 边界；15 项 P0 断言 |
+| 测试基线 | 647 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 
@@ -319,6 +327,7 @@ quant_swarm/
 
 - Bulkhead / CircuitBreaker 的真并发场景未跑过（当前为受治理串行分工）。
 - 真实 LLM 供应商下的 L7 进化闭环未验证（目前用 StubLLM 覆盖）；服务端 `model` 版本字段的真实响应形态也待真机核对（当前用 mock 覆盖）。
+- effectful 工具在测试里多为确定性桩，真实外部行情源 / 写 Parquet / 外部 MCP server 的幂等键与隐状态尚未做端到端验证；purity / 重放语义的断言套件只覆盖本地桩。
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
 - 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
@@ -331,7 +340,7 @@ quant_swarm/
 
 ## 维护约定
 
-**设计文档 `docs/factor_mining_implementation_plan.md` 有任何变更时，必须同步更新本 README.md**，至少覆盖：架构目标与状态、核心特性（v5.4–v6.0 新增能力）、版本演进、目录结构、实现状态、未实现项。每批实施完成后一并更新测试基线数字，并在 `.workbuddy/memory/YYYY-MM-DD.md` 留下续接摘要。
+**设计文档 `docs/factor_mining_implementation_plan.md` 有任何变更时，必须同步更新本 README.md**，至少覆盖：架构目标与状态、核心特性（v5.4–v6.1 新增能力）、版本演进、目录结构、实现状态、未实现项。每批实施完成后一并更新测试基线数字，并在 `.workbuddy/memory/YYYY-MM-DD.md` 留下续接摘要。
 
 ## 许可
 

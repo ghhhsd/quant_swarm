@@ -128,6 +128,17 @@ PROVIDER_FALLBACK_REJECTED = "provider_fallback_rejected"  # 熔断时拒绝静�
 PROVIDER_ROUTING_VIOLATION = "provider_routing_violation"  # 显式 provider 覆盖冻结表
 DEGRADED_PRODUCT_QUARANTINED = "degraded_product_quarantined"
 
+# v6.1：工具层血统（purity 二分 / 重放语义 / 参数级 PIT / MCP 边界）
+TOOL_INVOKED = "tool_invoked"
+TOOL_COMPLETED = "tool_completed"
+TOOL_REPLAY_SKIPPED = "tool_replay_skipped"
+TOOL_REPLAY_REJECTED = "tool_replay_rejected"
+TOOL_PIT_VIOLATION = "tool_pit_violation"
+TOOL_TRIAL_ACCOUNTING = "tool_trial_accounting"
+TOOL_INFRA_FAILURE = "tool_infra_failure"
+MCP_CALL_AUDITED = "mcp_call_audited"
+MCP_HIDDEN_STATE_REJECTED = "mcp_hidden_state_rejected"
+
 FLOW_EVENTS = (
     DIRECTION_SELECTED, NARRATIVE_PROPOSED, PROXY_SCREENED,
     L2_ENCODED, CODEGEN_FAILED, BACKTESTED, STAGE_UPGRADED,
@@ -158,6 +169,9 @@ FLOW_EVENTS = (
     MODEL_CONFIG_CHANGED, PROVIDER_SWITCHED,
     PROVIDER_FALLBACK_REJECTED, PROVIDER_ROUTING_VIOLATION,
     DEGRADED_PRODUCT_QUARANTINED,
+    TOOL_INVOKED, TOOL_COMPLETED, TOOL_REPLAY_SKIPPED, TOOL_REPLAY_REJECTED,
+    TOOL_PIT_VIOLATION, TOOL_TRIAL_ACCOUNTING, TOOL_INFRA_FAILURE,
+    MCP_CALL_AUDITED, MCP_HIDDEN_STATE_REJECTED,
 )
 
 __all__ = [name for name in dir() if name.isupper()]
