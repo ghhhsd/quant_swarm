@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.4 多源特征接入`——数据契约扩展（估值/财报/资金流字段 + `required` 标志）、特征族扩充（valuation/fundamental/capital_flow 三类 8 个特征）、`FactChecker` 机制族映射扩展，`PanelBuilder`/`FeatureBuilder` 宽容化（契约全集、数据子集）。见下方「§17 v5.4 多源特征接入」。
+> **最新章节**：`v5.5 多源数据接入`——新增 `FundamentalDataSource`（财报按 `announce_date` PIT 过滤消除前视）与 `MultiSourceAligner`（以价量为基准、低频表 left join 保持稀疏 NaN）。见下方「§18 v5.5 多源数据接入」。
+>
+> 上一章：`v5.4 多源特征接入`——数据契约扩展（估值/财报/资金流字段 + `required` 标志）、特征族扩充（valuation/fundamental/capital_flow 三类 8 个特征）、`FactChecker` 机制族映射扩展，`PanelBuilder`/`FeatureBuilder` 宽容化（契约全集、数据子集）。见下方「§17 v5.4 多源特征接入」。
 >
 > 上一章：`v5.x 入库侧防冗余门接线`——把孤岛化的防冗余三件套（子集有效秩 / 共拥挤 / 联合选择）接进 `VaGGate` 入库判定路径，修复 BH-FDR 半空转、伪造 IC 序列、`forward_returns` 传参错误、容量与权重脱节。见下方「§16 v5.x 入库侧防冗余门接线」。
 >
@@ -927,6 +929,38 @@ class Narrator:
 
 - **MultiSourceAligner**：多源数据（价量/估值/财报/资金流）按 `(date, asset)` join 成统一长表，内部用 `MultiIndexManager` 标准化基准表，低频表 left join 保持 NaN。
 - **FundamentalDataSource**：财报/估值独立 DataSource，按 `announce_date` 做 PIT 过滤（`announce_date <= as_of`），而非 `date`。
+- **真实数据源接入主链路**：`Orchestrator` 冷启动用 `DataSourceRegistry` 加载真实数据替代合成数据，数据版本哈希进回测指纹。
+- **FeatureBuilder 接入 L1 因子生成**：L1 生成表达式只能引用 `FEATURE_LIBRARY` 已注册特征，不能凭空发明字段。
+
+## 18 v5.5 多源数据接入：FundamentalDataSource + MultiSourceAligner（2026-11-28）
+
+### 18.1 背景
+
+v5.4 已把数据契约扩展为多源字段全集、扩充特征族，但数据层"多源数据真正 join 起来"的组件仍缺。本轮落地两个关键组件，消除财报/估值接入的前视偏差隐患。
+
+### 18.2 FundamentalDataSource（announce_date PIT）
+
+`core/data/fundamental_source.py` 新增，继承 `DataSource`，核心是**覆盖 PIT 过滤语义**：
+
+- 日频数据源（`CSVDataSource`/`APIDataSource`）按 `time_index_field`（`date`，交易日）做 PIT 截断，假设数据本身就是"当时可见"的日频面板。
+- 财报是低频点披露数据：`date` 是"交易日对齐日"（数据进入面板的日期），`announce_date` 是"财报真正披露的日期"。回测在 t 日只能用 `announce_date <= t` 的财报，否则前视。
+- `FundamentalDataSource.load(as_of=...)` 按 `announce_date <= as_of` 过滤（`_filter_by_announce_date`），而非父类的 `date` 过滤。
+
+### 18.3 MultiSourceAligner（多源 join）
+
+`core/data/aligner.py` 新增，落实前几轮澄清的语义：
+
+- `MultiIndexManager.standardize` 是"单表索引标准化"，本模块才是"多表 join"。
+- 以价量基准表为基准，先 `MultiIndexManager.standardize` 补全 `(date, asset)` 网格。
+- 其他低频表（财报/估值/资金流）按 `(date, asset)` **left join**（缺失保持 NaN，**不 ffill**），让下游特征函数自己处理 NaN 语义。
+- 关键反模式（已在代码注释说明）：不能各自 `standardize` 再 join，否则会把季频财报 ffill 成"每天更新"，等于前视。
+
+### 18.4 验收
+
+新增 `tests/core/test_v54_multisource_data.py`（9 项，含负向对照：`as_of` 早于披露日时财报不可见、低频字段保持稀疏 NaN 不被 ffill、多源同时 join）。**全量 pytest：686 passed / 2 skipped / 0 failed**（677 + 9，零回归）。
+
+### 18.5 仍未做（留待后续批次）
+
 - **真实数据源接入主链路**：`Orchestrator` 冷启动用 `DataSourceRegistry` 加载真实数据替代合成数据，数据版本哈希进回测指纹。
 - **FeatureBuilder 接入 L1 因子生成**：L1 生成表达式只能引用 `FEATURE_LIBRARY` 已注册特征，不能凭空发明字段。
 

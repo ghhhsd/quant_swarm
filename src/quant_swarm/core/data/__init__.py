@@ -36,6 +36,13 @@ from core.data.manifest import (
 from core.data.dtype_contract import (
     DTypeValidator, DTypeCheckResult, EXPECTED_DTYPES,
 )
+# v5.4 新增：财报数据源（announce_date PIT）+ 多源对齐器
+from core.data.fundamental_source import (
+    FundamentalDataSource, _filter_by_announce_date,
+)
+from core.data.aligner import (
+    MultiSourceAligner, AlignResult,
+)
 
 __all__ = [
     # 契约
@@ -60,4 +67,6 @@ __all__ = [
     "DataManifest", "ManifestBuilder", "BatchCommitRecord",
     "BatchCommitLog", "compute_version_hash",
     "DTypeValidator", "DTypeCheckResult", "EXPECTED_DTYPES",
+    # v5.4 新增：财报数据源 + 多源对齐器
+    "FundamentalDataSource", "MultiSourceAligner", "AlignResult",
 ]
