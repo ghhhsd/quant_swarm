@@ -45,12 +45,16 @@ DEFAULT_CODES = [
 def main():
     codes = DEFAULT_CODES
     days = 150
+    source_id = "wudao_price_v2"
     if "--codes" in sys.argv:
         i = sys.argv.index("--codes")
         codes = sys.argv[i + 1].split(",")
     if "--days" in sys.argv:
         i = sys.argv.index("--days")
         days = int(sys.argv[i + 1])
+    if "--source-id" in sys.argv:
+        i = sys.argv.index("--source-id")
+        source_id = sys.argv[i + 1]
 
     src = WudaoDataSource(BASE_URL, API_KEY)
     print(f"开始拉取 {len(codes)} 只股票 × {days} 天（单只逐拉）...")
@@ -68,7 +72,7 @@ def main():
     layout = DataLayout().ensure_dirs()
     pipeline = IngestPipeline(layout)
     result = pipeline.ingest_dataframe(
-        df, source_id="wudao_price", batch_id=f"wudao_{days}d",
+        df, source_id=source_id, batch_id=f"wudao_{days}d",
     )
     print("落盘完成：", result.to_dict())
     return 0
