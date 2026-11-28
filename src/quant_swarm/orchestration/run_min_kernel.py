@@ -87,6 +87,9 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
         "gate": gate,
         "data_source": data_source,
         "data_version_hash": data_version_hash,
+        # v5.12 续：把最小内核产出的候选因子向上游传递，
+        # 让 shadow/ablation 消费真实候选而非硬编码占位。
+        "candidates": list(getattr(result, "candidates", [])),
     }
 
 

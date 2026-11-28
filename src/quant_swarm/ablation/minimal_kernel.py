@@ -95,7 +95,10 @@ class MinimalKernel:
                 continue
             positions = self.position_builder.build(fv)
             returns = self.panel.get("returns")
-            gross = (positions[:-1] * returns[1:]).sum(axis=1)
+            # v5.12 续：真实数据稀疏上市，returns 早期行含 NaN；
+            # 持仓 0 × 收益 NaN = NaN，经 .sum() 会污染整条收益。
+            # 用 nansum 把"未上市资产"(returns NaN)当作跳过。
+            gross = np.nansum(positions[:-1] * returns[1:], axis=1)
             turnover = np.abs(np.diff(positions, axis=0)).sum(axis=1)
             sc = get_scenario(CostScenarioName.BASE.value)
             cost_model = CostModel(sc)

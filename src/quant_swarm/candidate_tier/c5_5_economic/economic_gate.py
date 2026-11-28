@@ -83,7 +83,9 @@ class EconomicGate:
             np.abs(positions).sum(axis=1, keepdims=True), 1)
 
         returns = self.panel.get("returns")
-        gross = (positions[:-1] * returns[1:]).sum(axis=1)
+        # v5.12 续：真实数据稀疏上市，returns 早期行含 NaN；
+        # 用 nansum 把"未上市资产"(returns NaN)当作跳过，避免 0*NaN=NaN 污染。
+        gross = np.nansum(positions[:-1] * returns[1:], axis=1)
         turnover = np.abs(np.diff(positions, axis=0)).sum(axis=1)
         return gross, turnover
 
@@ -98,8 +100,8 @@ class EconomicGate:
         cost = np.abs(turnover) * cost_per_unit
         net = gross - cost
 
-        gross_sharpe = float(np.mean(gross) / (np.std(gross) + 1e-9) * np.sqrt(252))
-        net_sharpe = float(np.mean(net) / (np.std(net) + 1e-9) * np.sqrt(252))
+        gross_sharpe = float(np.nanmean(gross) / (np.nanstd(gross) + 1e-9) * np.sqrt(252))
+        net_sharpe = float(np.nanmean(net) / (np.nanstd(net) + 1e-9) * np.sqrt(252))
 
         return ScenarioSharpe(
             scenario_name=scenario_name,
