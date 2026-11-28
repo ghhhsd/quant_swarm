@@ -14,7 +14,7 @@
 - 回测要求 PIT 静态快照 + 可重放；真实数据必须已落盘 L1，本桥接只读 L1。
 """
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import polars as pl
 
@@ -22,6 +22,7 @@ from core.data import (
     DataLayout, IngestPipeline, DataSourceRegistry,
     ParquetDataSource, DEFAULT_DATA_CONTRACT,
 )
+from core.data.aligner import MultiSourceAligner
 from core.backtest import PanelData, PanelBuilder
 from core.data.index_manager import MultiIndexManager
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
@@ -105,6 +106,96 @@ def load_panel_from_parquet(
         data_version_hash=version_hash,
         source_id=source_id,
         n_rows=df.height,
+        n_dates=len(panel.dates),
+        n_assets=len(panel.assets),
+    )
+
+
+def load_panel_multi_source(
+    base_source_id: str,
+    aux_source_ids: Optional[List[str]] = None,
+    layout: Optional[DataLayout] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    contract=None,
+    event_log: Optional[EventLog] = None,
+) -> LoadedPanel:
+    """
+    多源加载：价量基准源 + 若干低频辅助源 left join 成统一面板（v5.12）。
+
+    与 load_panel_from_parquet 的关系：
+    - load_panel_from_parquet 只读单源（价量），是 v5.7 的骨架桥接；
+    - 本函数是它的多源扩展，把六源 join（§25 已在脚本验证）端到端接进
+      Orchestrator 冷启动主链路——估值/财报 PIT/资金流历史真正进回测。
+
+    步骤：
+    1. 读价量基准源（base_source_id）→ MultiIndexManager 标准化为完整网格。
+    2. 逐张读辅助源（aux_source_ids），经 MultiSourceAligner.align 做
+       (date, asset) left join，低频字段保持稀疏 NaN（不 ffill），
+       消除财报/估值的 PIT 前视偏差。
+    3. PanelBuilder 构建 PanelData。
+    4. data_version_hash 对"对齐后的整张 df"计算，覆盖所有参与源——
+       同一价量契约下换/增辅助数据会改变指纹，回测可区分。
+
+    返回 LoadedPanel（含 data_version_hash，供回测指纹）。
+    """
+    layout = layout or DataLayout()
+    contract = contract or DEFAULT_DATA_CONTRACT
+    event_log = event_log or GLOBAL_EVENT_LOG
+
+    pipeline = IngestPipeline(layout, contract=contract, event_log=event_log)
+
+    # 1) 价量基准源
+    base_df = pipeline.load_parquet(base_source_id, start_date, end_date)
+
+    # 2) 多源对齐（低频表 left join，稀疏 NaN 不 ffill）
+    aux_dfs: Dict[str, pl.DataFrame] = {}
+    if aux_source_ids:
+        for sid in aux_source_ids:
+            aux_dfs[sid] = pipeline.load_parquet(sid, start_date, end_date)
+
+    aligner = MultiSourceAligner(
+        time_field=contract.time_index_field,
+        asset_field=contract.asset_id_field,
+        event_log=event_log,
+    )
+    align_result = aligner.align(base_df, aux_dfs)
+    aligned = align_result.df
+
+    # 3) 构建面板
+    manager = MultiIndexManager(
+        time_field=contract.time_index_field,
+        asset_field=contract.asset_id_field,
+        event_log=event_log,
+    )
+    standardized = manager.standardize(aligned).df
+    panel = PanelBuilder(contract).build(standardized)
+
+    # 4) 数据版本哈希（内容级，覆盖所有参与源，进回测指纹）
+    base_source = ParquetDataSource(
+        str(layout.source_parquet_dir(base_source_id)),
+        contract=contract, event_log=event_log,
+    )
+    version_hash = base_source.get_version_hash(aligned)
+
+    source_id = "+".join([base_source_id] + (aux_source_ids or []))
+
+    event_log.append("multi_source_panel_loaded", {
+        "source_id": source_id,
+        "base_source_id": base_source_id,
+        "aux_source_ids": aux_source_ids or [],
+        "data_version_hash": version_hash,
+        "n_rows": aligned.height,
+        "n_dates": len(panel.dates),
+        "n_assets": len(panel.assets),
+        "aux_fields": align_result.aux_fields,
+    })
+
+    return LoadedPanel(
+        panel=panel,
+        data_version_hash=version_hash,
+        source_id=source_id,
+        n_rows=aligned.height,
         n_dates=len(panel.dates),
         n_assets=len(panel.assets),
     )

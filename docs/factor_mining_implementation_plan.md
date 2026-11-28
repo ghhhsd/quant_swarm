@@ -4,9 +4,11 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.10 历史序列接入`——baostock 日线扩展（精确成交额/换手率/估值）+ 财报 `pubDate` PIT 序列（披露日对齐到下一交易日）+ 东财主力净流入，三张 L1 表落盘，四源 left join 后多源特征可用。见下方「§23 v5.10 历史序列接入」。
+> **最新章节**：`v5.12 多源加载进主链路`——新增 `load_panel_multi_source`，把六源 join（价量基准 + 估值/财报 PIT/资金流辅助）端到端接进 Orchestrator 冷启动，替代只读单源的 `load_panel_from_parquet`。见下方「§26 v5.12 多源加载进主链路」。
 >
-> 上一章：`v5.9 腾讯历史日线数据源`——`TencentDataSource` 分段拉取腾讯 K 线（每段 ≤700 自然日、单次 ≤640 根），突破悟道 MCP 的 150 根深度 + 50 次/天额度限制，拉 6 年历史落盘 L1。见下方「§22 v5.9 腾讯历史日线数据源」。
+> 上一章：`v5.11 FTShare 历史序列正式接入 L1`——`ftshare_valuation`（市值/估值 1,673 日）+ `ftshare_capital_flow`（主力净流入 703 日）两张表落盘，六源 join 后 17 特征中 15 可用。见下方「§25 v5.11 FTShare 历史序列正式接入 L1」。
+>
+> 上一章：`v5.10 历史序列接入`——baostock 日线扩展（精确成交额/换手率/估值）+ 财报 `pubDate` PIT 序列（披露日对齐到下一交易日）+ 东财主力净流入，三张 L1 表落盘，四源 left join 后多源特征可用。见下方「§23 v5.10 历史序列接入」。
 >
 > 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
@@ -1310,3 +1312,68 @@ FTShare 无 `turnover`，替换后 `turnover_acceleration` 从 39,094 掉到 0�
 ### 25.5 测试基线
 
 全量 **751 passed / 2 skipped / 0 failed**（v5.11 前 744，新增 7 项 FTShare 数据源测试，零回归）。
+
+---
+
+## §26 v5.12 多源加载进主链路
+
+> §25 完成了六源 join 的脚本级验证，但 `load_panel_from_parquet` 仍只读单源，
+> 多源历史数据尚未进 Orchestrator 冷启动。本章补齐这最后一块拼图。
+
+### 26.1 问题定位
+
+v5.7 的 `load_panel_from_parquet` 是「单源价量」桥接——只读一张 L1 表
+（`tencent_price`），估值/财报 PIT/资金流三张辅助表虽已落盘，但冷启动时
+不进回测面板。§25 的六源 join 只在脚本里验证过，是「证明可行但未接线」状态。
+
+### 26.2 实现
+
+- `orchestration/data_loading.py` 新增 `load_panel_multi_source(base_source_id,
+  aux_source_ids, ...)`：
+  1. 读价量基准源 → 2. 逐张读辅助源，经 `MultiSourceAligner.align` 做
+     `(date, asset)` left join（低频字段稀疏 NaN 不 ffill，消除财报/估值 PIT 前视）
+     → 3. `MultiIndexManager` 标准化 → `PanelBuilder` 构建面板
+     → 4. `data_version_hash` 对**对齐后整张 df** 计算，覆盖所有参与源。
+- `source_id` 用 `+` 连接各源（如 `tencent_price+baostock_valuation+...`），
+  与单源 `source_id` 明确区分，事件 `multi_source_panel_loaded` 记录 aux_fields。
+- `orchestration/__init__.py` 导出新入口。
+
+关键设计：`data_version_hash` 对对齐后的 df 计算（而非只对基准源），保证
+「同一价量契约下换/增辅助数据」会改变回测指纹——否则同契约不同辅助数据
+会误判为同一数据版本。
+
+### 26.3 真实数据端到端验证
+
+```
+load_panel_multi_source('tencent_price',
+    aux_source_ids=['baostock_valuation','ftshare_valuation',
+                    'baostock_fundamental_pit','ftshare_capital_flow'])
+→ 43,620 行 × 1454 天 × 30 标的，18 字段
+```
+
+18 字段 = 价量（close/open/high/low/volume/amount/returns/turnover/pre_close）
++ 估值（market_cap/pe_ratio/pb_ratio/ps_ratio）+ 财报 PIT（announce_date/roe/
+gross_margin/yoy_revenue_growth）+ 资金流（main_net_inflow）。与 §25 脚本验证
+结果一致，证明主链路接线正确。
+
+### 26.4 测试
+
+新增 `tests/core/test_v512_multi_source_load.py`（6 项，含负向对照）：
+- 多源 join 低频字段稀疏 NaN（不 ffill，PIT 前视安全）
+- data_version_hash 覆盖辅助源（加 vs 不加辅助源 hash 必不同）
+- 无辅助源时退化为单源语义（字段集一致）
+- 基准整列全 NaN 字段可被辅助表真实值覆盖（v5.10 语义）
+- 指定不存在辅助源必须报错（不静默跳过）
+- 端到端 `build_orchestrator_panel` 拆出 (panel, hash)
+
+### 26.5 测试基线
+
+全量 **757 passed / 2 skipped / 0 failed**（v5.12 前 751，新增 6 项多源加载测试，零回归）。
+
+### 26.6 仍未做（留待后续）
+
+- 3 个永久缺字段（`dividend_yield`/`ev_ebitda`/`northbound_net_flow`）不再尝试补，保持 NaN 不编造。
+- 悟道 MCP 30 只 × 150 天落盘（额度耗尽，`scripts/fetch_wudao_price.py` 已就绪）。
+- Orchestrator 冷启动默认改用 `load_panel_multi_source`（当前为新增可选入口，尚未把
+  默认冷启动路径从单源切换到多源——切换需确认默认辅助源清单与标的集是否固定）。
+
