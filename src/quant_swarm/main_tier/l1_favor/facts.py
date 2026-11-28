@@ -39,6 +39,16 @@ ECONOMIC_PRIORS = {
         "forbidden": {Direction.LONG},
         "note": "流动性溢价通常表现为换手负向",
     },
+    "fundamental": {
+        "allowed": {Direction.LONG, Direction.NEUTRAL},
+        "forbidden": {Direction.SHORT},
+        "note": "质量/成长族通常正向下期收益，声明负向需额外论证",
+    },
+    "capital_flow": {
+        "allowed": {Direction.LONG, Direction.NEUTRAL},
+        "forbidden": {Direction.SHORT},
+        "note": "资金流入族通常正向下期收益，声明负向需额外论证",
+    },
     "other": {
         "allowed": {Direction.LONG, Direction.SHORT, Direction.NEUTRAL},
         "forbidden": set(),
@@ -102,9 +112,12 @@ class FactChecker:
                                   code: str) -> FactCheckResult:
         family_keywords = {
             "momentum": {"returns", "close"},
-            "value": {"pe_ratio"},
+            "value": {"pe_ratio", "pb_ratio", "ps_ratio", "ev_ebitda",
+                      "dividend_yield"},
             "volatility": {"returns", "close"},
             "liquidity": {"turnover", "volume"},
+            "fundamental": {"roe", "gross_margin", "yoy_revenue_growth"},
+            "capital_flow": {"northbound_net_flow", "main_net_inflow"},
             "other": set(),
         }
         required = family_keywords.get(narrative.mechanism_family, set())

@@ -181,7 +181,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**655 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**677 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -320,7 +320,8 @@ quant_swarm/
 | Provider 血统治理 | 已实现：冻结角色路由表 + effective 指纹 + 版本变更事件与评分分段 + 降级隔离；12 项 P0 断言 |
 | 工具层副作用血统 | 已实现：purity 二分 + 三选一重放 + 调用事件化 + 系统派生 N + 实现哈希 + 参数级 PIT + MCP 边界；15 项 P0 断言 |
 | 入库侧防冗余门 | 已实现（v5.x）：`DiversityGate` 接入 `VaGGate` 统计门后，结构近重复 / 收益共拥挤 / 子集有效秩 / 条件数四项入库侧拒绝；BH-FDR 真正批次校正；容量利用率→连续权重回写生命周期 |
-| 测试基线 | 655 passed / 2 skipped / 0 failed |
+| 多源特征接入 | 已实现（v5.4）：数据契约扩展估值/财报/资金流字段（`FieldSpec.required` 区分必需/扩展）；`FEATURE_LIBRARY` 新增 valuation/fundamental/capital_flow 三类 8 特征；`FactChecker` 机制族映射扩展；`PanelBuilder`/`FeatureBuilder` 宽容化（契约全集、数据子集）。多源对齐器 / 真实数据源 / 特征接 L1 生成仍未接（见未实现项） |
+| 测试基线 | 677 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 
@@ -332,6 +333,8 @@ quant_swarm/
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
 - 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
+- **多源数据对齐与真实数据接入**（v5.4 特征层已就绪，数据层待接）：`MultiSourceAligner`（多源 join 成统一长表）未实现；财报/估值 `FundamentalDataSource`（按 `announce_date` PIT 过滤）未实现；`Orchestrator` 冷启动仍用合成数据，`DataSourceRegistry` 未接主链路。
+- **特征库接入 L1 因子生成**（v5.4 特征已扩充，接线待做）：L1 生成表达式尚未强制约束为只能引用 `FEATURE_LIBRARY` 已注册特征。
 
 **明确不做（评审列为反模式）**
 

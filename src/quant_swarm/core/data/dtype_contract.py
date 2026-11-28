@@ -39,6 +39,19 @@ EXPECTED_DTYPES: Dict[str, pl.DataType] = {
     "is_limit_up": pl.Boolean,
     "is_limit_down": pl.Boolean,
     "industry": pl.Utf8,
+    # 估值扩展（v3.x 多源特征）
+    "pb_ratio": pl.Float64,
+    "ps_ratio": pl.Float64,
+    "ev_ebitda": pl.Float64,
+    "dividend_yield": pl.Float64,
+    # 财报扩展（低频点披露，announce_date 做 PIT）
+    "announce_date": pl.Date,
+    "roe": pl.Float64,
+    "gross_margin": pl.Float64,
+    "yoy_revenue_growth": pl.Float64,
+    # 资金流扩展
+    "northbound_net_flow": pl.Float64,
+    "main_net_inflow": pl.Float64,
 }
 
 

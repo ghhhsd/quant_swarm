@@ -34,7 +34,12 @@ def test_feature_builder_all():
     panel = _make_panel()
     builder = FeatureBuilder(panel)
     fp = builder.build_all()
-    assert len(fp.features) == len(FEATURE_LIBRARY)
+    # build_all 返回"数据支持的子集"——合成数据只有价量+PE 字段，
+    # 依赖估值/财报/资金流新字段的特征会被跳过。
+    assert len(fp.features) <= len(FEATURE_LIBRARY)
+    # 所有旧价量特征都在
+    for name in ("skewness_20", "amihud", "oib_proxy", "ema_20"):
+        assert name in fp.features
 
 
 def test_feature_builder_caching():

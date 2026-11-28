@@ -117,12 +117,17 @@ class DataSource(ABC):
         - 值域校验
         """
         # 1) 字段名校验
+        #    必需字段（required=True，含索引 + 核心价量）缺失 → 硬报错；
+        #    多源扩展字段（required=False，估值/财报/资金流）缺失 → 宽容。
         contract_fields = set(self.contract.get_field_names())
         df_fields = set(df.columns)
-        missing = contract_fields - df_fields
+        required_fields = {
+            f.name for f in self.contract.fields if f.required
+        }
+        missing_required = required_fields - df_fields
         extra = df_fields - contract_fields
-        if missing:
-            raise DataValidationError(f"缺少字段: {missing}")
+        if missing_required:
+            raise DataValidationError(f"缺少必需字段: {missing_required}")
         if extra:
             self.event_log.append("data_extra_fields", {
                 "source_id": self.source_id(),
@@ -147,8 +152,10 @@ class DataSource(ABC):
                 f"每个日期的资产数不一致: {unique_counts[:5]}..."
             )
 
-        # 4) 值域校验
+        # 4) 值域校验（仅校验数据中实际存在的字段）
         for spec in self.contract.get_data_fields():
+            if spec.name not in df.columns:
+                continue  # 扩展字段缺失时跳过值域校验
             if spec.min_value is None and spec.max_value is None:
                 continue
             col = df[spec.name]

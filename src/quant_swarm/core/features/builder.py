@@ -45,13 +45,24 @@ class FeatureBuilder:
         self._external_cache = cache  # v3.6：外部缓存（磁盘）
 
     def build(self, feature_names: List[str]) -> FeaturePanel:
-        """构造指定特征。"""
+        """构造指定特征。
+
+        依赖字段缺失（数据是契约全集的一个子集）时跳过该特征，
+        并在 ``skipped`` 中记录——这样 ``build_all`` 在数据源只提供
+        部分字段（如只有价量、无财报）时不会崩溃。
+        """
         features = {}
+        skipped = []
         for name in feature_names:
             if name not in FEATURE_LIBRARY:
                 raise ValueError(f"未知特征: {name}")
+            spec = FEATURE_LIBRARY[name]
+            missing = [f for f in spec.input_fields
+                       if f not in self.panel.fields]
+            if missing:
+                skipped.append((name, missing))
+                continue
             if name not in self._cache:
-                spec = FEATURE_LIBRARY[name]
                 self._cache[name] = spec.compute_fn(self.panel.fields)
             features[name] = self._cache[name]
 

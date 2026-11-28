@@ -86,6 +86,42 @@ def _turnover_acceleration(turnover: np.ndarray, short_w: int = 5,
     return short / (long_ + 1e-9)
 
 
+def _cross_sectional_rank(x: np.ndarray, w: int = 60) -> np.ndarray:
+    """滚动横截面分位（0~1，跨资产归一化）。"""
+    out = np.full_like(x, np.nan, dtype=float)
+    T, A = x.shape
+    for t in range(w, T):
+        row = x[t]
+        valid = ~np.isnan(row)
+        if valid.sum() < 2:
+            continue
+        ranks = np.empty(A, dtype=float)
+        ranks[~valid] = np.nan
+        ranks[valid] = (
+            np.argsort(np.argsort(row[valid]))
+            / (valid.sum() - 1)
+        )
+        out[t] = ranks
+    return out
+
+
+def _ts_mean(x: np.ndarray, w: int) -> np.ndarray:
+    """滚动时间均值（跨资产无关，逐资产）。"""
+    out = np.full_like(x, np.nan, dtype=float)
+    for t in range(w, len(x)):
+        out[t] = np.nanmean(x[t - w:t], axis=0)
+    return out
+
+
+def _capital_flow_intensity(net_flow: np.ndarray, market_cap: np.ndarray,
+                            w: int = 20) -> np.ndarray:
+    """资金流强度 = 滚动净流入 / 市值。"""
+    if net_flow.size == 0 or market_cap.size == 0:
+        return np.full_like(net_flow, np.nan, dtype=float)
+    flow_ma = _ts_mean(net_flow, w)
+    return flow_ma / (market_cap + 1e-9)
+
+
 # =============================================================================
 # 特征库（白名单，硬编码）
 # =============================================================================
@@ -160,6 +196,70 @@ FEATURE_LIBRARY: Dict[str, FeatureSpec] = {
         input_fields=("close",),
         compute_fn=lambda panel: _ema(panel["close"], 60),
         description="60 日 EMA",
+    ),
+    # --- 估值（valuation） ---
+    "pb_rank_60": FeatureSpec(
+        name="pb_rank_60",
+        feature_type="valuation",
+        input_fields=("pb_ratio",),
+        compute_fn=lambda panel: _cross_sectional_rank(panel["pb_ratio"], 60),
+        description="60 日横截面市净率分位（价值因子）",
+    ),
+    "pe_rank_60": FeatureSpec(
+        name="pe_rank_60",
+        feature_type="valuation",
+        input_fields=("pe_ratio",),
+        compute_fn=lambda panel: _cross_sectional_rank(panel["pe_ratio"], 60),
+        description="60 日横截面市盈率分位（价值因子）",
+    ),
+    "dividend_yield_rank": FeatureSpec(
+        name="dividend_yield_rank",
+        feature_type="valuation",
+        input_fields=("dividend_yield",),
+        compute_fn=lambda panel: _cross_sectional_rank(
+            panel["dividend_yield"], 60),
+        description="60 日横截面股息率分位（红利因子）",
+    ),
+    # --- 财报（fundamental） ---
+    "roe_rank_60": FeatureSpec(
+        name="roe_rank_60",
+        feature_type="fundamental",
+        input_fields=("roe",),
+        compute_fn=lambda panel: _cross_sectional_rank(panel["roe"], 60),
+        description="60 日横截面 ROE 分位（质量因子）",
+    ),
+    "gross_margin_rank_60": FeatureSpec(
+        name="gross_margin_rank_60",
+        feature_type="fundamental",
+        input_fields=("gross_margin",),
+        compute_fn=lambda panel: _cross_sectional_rank(
+            panel["gross_margin"], 60),
+        description="60 日横截面毛利率分位（质量因子）",
+    ),
+    "revenue_growth_rank_60": FeatureSpec(
+        name="revenue_growth_rank_60",
+        feature_type="fundamental",
+        input_fields=("yoy_revenue_growth",),
+        compute_fn=lambda panel: _cross_sectional_rank(
+            panel["yoy_revenue_growth"], 60),
+        description="60 日横截面营收增速分位（成长因子）",
+    ),
+    # --- 资金流（capital_flow） ---
+    "northbound_flow_intensity": FeatureSpec(
+        name="northbound_flow_intensity",
+        feature_type="capital_flow",
+        input_fields=("northbound_net_flow", "market_cap"),
+        compute_fn=lambda panel: _capital_flow_intensity(
+            panel["northbound_net_flow"], panel["market_cap"], 20),
+        description="北向资金净流入强度（20 日均值/市值）",
+    ),
+    "main_flow_intensity": FeatureSpec(
+        name="main_flow_intensity",
+        feature_type="capital_flow",
+        input_fields=("main_net_inflow", "market_cap"),
+        compute_fn=lambda panel: _capital_flow_intensity(
+            panel["main_net_inflow"], panel["market_cap"], 20),
+        description="主力资金净流入强度（20 日均值/市值）",
     ),
 }
 

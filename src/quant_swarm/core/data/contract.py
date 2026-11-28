@@ -35,6 +35,7 @@ class FieldSpec:
     - dtype：类型（"float64" / "int64" / "date" / "string"）
     - missing_policy：缺失值处理策略
     - min_value / max_value：值域（可选，用于校验）
+    - required：是否为必需字段（False 表示多源扩展字段，数据源可缺）
     - description：字段描述
     """
     name: str
@@ -42,6 +43,7 @@ class FieldSpec:
     missing_policy: str = MISSING_POLICY_NAN
     min_value: Optional[float] = None
     max_value: Optional[float] = None
+    required: bool = True
     description: str = ""
 
     def __post_init__(self):
@@ -199,9 +201,75 @@ DEFAULT_DATA_CONTRACT = DataContract(
             min_value=0.0,
             description="市值（元）",
         ),
+        # --- 估值扩展（v3.x 多源特征） ---
+        FieldSpec(
+            name="pb_ratio", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            min_value=0.0,
+            required=False,
+            description="市净率（可为负，负值表示破净）",
+        ),
+        FieldSpec(
+            name="ps_ratio", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            min_value=0.0,
+            required=False,
+            description="市销率",
+        ),
+        FieldSpec(
+            name="ev_ebitda", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="企业价值/EBITDA（可为负）",
+        ),
+        FieldSpec(
+            name="dividend_yield", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            min_value=0.0,
+            required=False,
+            description="股息率（小数）",
+        ),
+        # --- 财报扩展（低频点披露，必须带 announce_date 做 PIT） ---
+        FieldSpec(
+            name="announce_date", dtype="date",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="财报披露日（PIT 对齐用，非报告期）",
+        ),
+        FieldSpec(
+            name="roe", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="净资产收益率（小数，可为负）",
+        ),
+        FieldSpec(
+            name="gross_margin", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="毛利率（小数）",
+        ),
+        FieldSpec(
+            name="yoy_revenue_growth", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="营收同比增速（小数，可为负）",
+        ),
+        # --- 资金流扩展 ---
+        FieldSpec(
+            name="northbound_net_flow", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="北向资金净流入（元，可为负）",
+        ),
+        FieldSpec(
+            name="main_net_inflow", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            required=False,
+            description="主力资金净流入（元，可为负）",
+        ),
     ),
     alignment_rule="time_asset",
-    description="默认股票日频数据契约",
+    description="默认股票日频数据契约（含估值/财报/资金流多源字段）",
 )
 
 

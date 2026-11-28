@@ -78,8 +78,13 @@ class PanelBuilder:
         assets = sorted(df[asset_field].unique().to_list())
 
         fields = {}
+        df_columns = set(df.columns)
         for spec in self.contract.get_data_fields():
             field_name = spec.name
+            # 契约是"允许字段全集"，实际数据可能是子集
+            # （例如某数据源只提供价量、不提供财报）。跳过数据中缺失的字段。
+            if field_name not in df_columns:
+                continue
             pivot = df.pivot(
                 values=field_name, index=time_field, on=asset_field,
             ).sort(time_field)

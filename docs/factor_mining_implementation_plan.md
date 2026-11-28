@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.x 入库侧防冗余门接线`——把孤岛化的防冗余三件套（子集有效秩 / 共拥挤 / 联合选择）接进 `VaGGate` 入库判定路径，修复 BH-FDR 半空转、伪造 IC 序列、`forward_returns` 传参错误、容量与权重脱节。见下方「§16 v5.x 入库侧防冗余门接线」。
+> **最新章节**：`v5.4 多源特征接入`——数据契约扩展（估值/财报/资金流字段 + `required` 标志）、特征族扩充（valuation/fundamental/capital_flow 三类 8 个特征）、`FactChecker` 机制族映射扩展，`PanelBuilder`/`FeatureBuilder` 宽容化（契约全集、数据子集）。见下方「§17 v5.4 多源特征接入」。
+>
+> 上一章：`v5.x 入库侧防冗余门接线`——把孤岛化的防冗余三件套（子集有效秩 / 共拥挤 / 联合选择）接进 `VaGGate` 入库判定路径，修复 BH-FDR 半空转、伪造 IC 序列、`forward_returns` 传参错误、容量与权重脱节。见下方「§16 v5.x 入库侧防冗余门接线」。
 >
 > 上一章：`v5.8 四大架构目标闭环：P0/P1/P2 全部已实施`——P0 Session 跨轮延续 + 记忆读回进 prompt（此前只写不读）；P1 EventLog 检查点 + 增量投影；P2 "蜂群协同"正名为"受治理多智能体协作"（新增 10 项断言）。见下方「§12 v5.8 架构目标闭环」。
 >
@@ -878,4 +880,53 @@ class Narrator:
 ### 16.3 验收
 
 新增 `tests/main_tier/test_v5x_diversity_gate.py`（8 项，含负向对照：结构近重复拒绝、收益共拥挤拒绝、有效秩塌缩拒绝、BH-FDR 真正拒绝、容量权重 clamp）。**全量 pytest：655 passed / 2 skipped / 0 failed**（647 + 8，零回归）。
+
+## 17 v5.4 多源特征接入：契约扩展 + 特征族 + 机制族映射（2026-11-28）
+
+### 17.1 背景与目标
+
+前几轮已确认：`core/features/` 的特征库骨架（确定性、不经 LLM、人工审批注册）完整，但只有 9 个价量特征、空转未接主链路；`DEFAULT_DATA_CONTRACT` 只有价量 + PE + 市值，缺估值/财报/资金流字段。本轮把"多源特征"落地为**契约扩展 + 特征族扩充 + 机制族映射**，为后续真实多源数据接入（MultiSourceAligner、FundamentalDataSource）铺平地基。
+
+### 17.2 关键设计决策
+
+1. **`FieldSpec` 新增 `required` 标志**（默认 `True`）。核心价量字段 `required=True`（缺失硬报错）；估值/财报/资金流扩展字段 `required=False`（数据源可缺）。这从契约层显式表达了"契约是允许字段全集、数据源是子集"的语义，取代了硬编码在 `validate` 里的隐式假设。
+2. **`DEFAULT_DATA_CONTRACT` 扩展为多源字段全集**：估值（`pb_ratio`/`ps_ratio`/`ev_ebitda`/`dividend_yield`）、财报（`announce_date`/`roe`/`gross_margin`/`yoy_revenue_growth`）、资金流（`northbound_net_flow`/`main_net_inflow`）。其中 `announce_date` 是 **PIT 披露日**（非报告期），类型 `date`，为财报点披露对齐预留。
+3. **`validate()` 语义修正**：只对 `required=True` 字段硬报错，扩展字段缺失宽容；值域校验只作用于数据中实际存在的字段。
+4. **`PanelBuilder` / `FeatureBuilder` 宽容化**：契约是字段全集，实际数据是子集。`PanelBuilder.build` 跳过数据中不存在的字段；`FeatureBuilder.build` 跳过依赖字段缺失的特征（`build_all` 不再因缺字段崩溃），但 `build(具体名)` 对未知特征仍严格报错。
+
+### 17.3 特征族扩充
+
+`FEATURE_LIBRARY` 新增 3 类共 8 个特征（纯 NumPy、确定性）：
+
+| 特征 | 类型 | 依赖字段 | 语义 |
+|---|---|---|---|
+| `pb_rank_60` | valuation | pb_ratio | 60 日横截面市净率分位 |
+| `pe_rank_60` | valuation | pe_ratio | 60 日横截面市盈率分位 |
+| `dividend_yield_rank` | valuation | dividend_yield | 60 日横截面股息率分位 |
+| `roe_rank_60` | fundamental | roe | 60 日横截面 ROE 分位 |
+| `gross_margin_rank_60` | fundamental | gross_margin | 60 日横截面毛利率分位 |
+| `revenue_growth_rank_60` | fundamental | yoy_revenue_growth | 60 日横截面营收增速分位 |
+| `northbound_flow_intensity` | capital_flow | northbound_net_flow + market_cap | 北向净流入强度 |
+| `main_flow_intensity` | capital_flow | main_net_inflow + market_cap | 主力净流入强度 |
+
+新增三个底层算子：`_cross_sectional_rank`（滚动横截面分位）、`_ts_mean`（滚动时间均值）、`_capital_flow_intensity`（净流入/市值）。
+
+### 17.4 机制族映射扩展
+
+`FactChecker` 同步扩展：
+
+- `ECONOMIC_PRIORS` 新增 `fundamental`（质量/成长族，禁 SHORT）、`capital_flow`（资金流入族，禁 SHORT）。
+- `check_mechanism_alignment` 的 `family_keywords`：`value` 扩为 `{pe_ratio, pb_ratio, ps_ratio, ev_ebitda, dividend_yield}`；新增 `fundamental`→`{roe, gross_margin, yoy_revenue_growth}`、`capital_flow`→`{northbound_net_flow, main_net_inflow}`。
+- `DATA_CONTRACT`（`get_field_types` 动态派生）自动含新字段，`check_data_observability` 白名单无需改动即覆盖新字段。
+
+### 17.5 验收
+
+新增 `tests/core/test_v53_multisource_features.py`（12 项，含负向对照：fundamental 族用错字段被拒、依赖字段缺失特征跳过）。同步修正 `test_features.py::test_feature_builder_all`（`build_all` 语义从"返回全部"改为"返回数据支持的子集"）。**全量 pytest：677 passed / 2 skipped / 0 failed**（665 + 12，零回归）。
+
+### 17.6 仍未做（留待后续批次）
+
+- **MultiSourceAligner**：多源数据（价量/估值/财报/资金流）按 `(date, asset)` join 成统一长表，内部用 `MultiIndexManager` 标准化基准表，低频表 left join 保持 NaN。
+- **FundamentalDataSource**：财报/估值独立 DataSource，按 `announce_date` 做 PIT 过滤（`announce_date <= as_of`），而非 `date`。
+- **真实数据源接入主链路**：`Orchestrator` 冷启动用 `DataSourceRegistry` 加载真实数据替代合成数据，数据版本哈希进回测指纹。
+- **FeatureBuilder 接入 L1 因子生成**：L1 生成表达式只能引用 `FEATURE_LIBRARY` 已注册特征，不能凭空发明字段。
 
