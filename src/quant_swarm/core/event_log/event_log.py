@@ -64,7 +64,18 @@ class EventLog:
             lines = [ln for ln in text.splitlines() if ln.strip()]
             if not lines:
                 return "GENESIS"
-            return json.loads(lines[-1]).get("content_hash", "GENESIS")
+            # v5.9 修复：seek(start) 可能落在某一行中间，导致 lines[0] 是
+            # 半截 JSON。当读取窗口内只有一行超长事件时，lines[-1] 也可能是
+            # 被截断的半行。从尾部向前找第一条能完整解析且带 content_hash
+            # 的行，跳过任何被截断的片段。
+            for line in reversed(lines):
+                try:
+                    obj = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(obj, dict) and "content_hash" in obj:
+                    return obj["content_hash"]
+            return "GENESIS"
         except (OSError, ValueError) as e:
             raise RuntimeError(f"无法读取事件流权威链尾: {e}") from e
 

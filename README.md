@@ -181,7 +181,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**720 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**732 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -325,7 +325,8 @@ quant_swarm/
 | 特征接入 L1 因子生成 | 已实现（v5.6）：`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`）；`DSLChecker` 白名单与 `FactChecker.check_data_observability` 对齐特征库；L1 生成表达式只能引用已注册特征、不能凭空发明字段。真实数据接主链路仍未接（见未实现项） |
 | 真实数据接入骨架 | 已实现（v5.7）：落盘布局 `DataLayout`（`D:\quant_data`）+ 离线导入管线 `IngestPipeline`/`ColumnMapping` + 主链路桥接 `load_panel_from_parquet`；数据版本哈希进回测指纹。真实数据源 API 增量、财报/资金流多源仍未接（见未实现项） |
 | 悟道 A 股 MCP 数据源 | 已实现（v5.8）：`WudaoDataSource` 封装 `kline` 日 K 线拉取（单股逐拉保证 150 根完整、单位 ÷100 转小数、额度耗尽优雅降级）；契约扩展 OHLC 字段（`open/high/low/pre_close/amount`）；`scripts/fetch_wudao_price.py` 一键拉取+落盘。真实 30 只 × 150 天落盘因当日额度耗尽待明日执行 |
-| 测试基线 | 720 passed / 2 skipped / 0 failed |
+| 腾讯历史日线数据源 | 已实现（v5.9）：`TencentDataSource` 分段拉取腾讯 K 线（单次 ≤640 根、每段 ≤700 自然日、6 年分 4 段），突破 MCP 的 150 根深度 + 50 次/天额度限制；三入口轮换防 WAF、O-C-H-L 顺序解析、成交量单位统一、qfq 负价断言；`scripts/fetch_tencent_history.py` 两阶段落盘（raw 缓存断点续拉 + 合并落 L1）。**真实数据已落盘**：30 只 × 1454 交易日（6 年）× 40,638 行，12 个 OOS 批次 |
+| 测试基线 | 732 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 
@@ -337,7 +338,7 @@ quant_swarm/
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
 - 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
-- **多源数据对齐与真实数据接入**（v5.4 特征层、v5.5 数据层、v5.6 特征接 L1、v5.7 导入骨架、v5.8 悟道 MCP 数据源已就绪，主链路待接）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`、`WudaoDataSource` 已实现；`Orchestrator` 冷启动已支持从 L1 加载真实数据（`load_panel_from_parquet`），但真实 30 只 × 150 天落盘（悟道 MCP 免费额度 50 次/天，当日已耗尽，脚本 `scripts/fetch_wudao_price.py` 就绪待明日执行）、估值/财报/资金流多源端到端仍未接。
+- **多源数据对齐与真实数据接入**（v5.4 特征层、v5.5 数据层、v5.6 特征接 L1、v5.7 导入骨架、v5.8 悟道 MCP、v5.9 腾讯历史日线已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`、`WudaoDataSource`、`TencentDataSource` 已实现；**6 年真实日线已落盘**（30 只 × 1454 交易日，12 个 OOS 批次）。仍未接：估值/财报/资金流的**历史序列**（腾讯只有当日快照，需接 baostock 估值历史 / 新浪财报三表 / 东财资金流），以及悟道 MCP 的 30 只 × 150 天落盘（额度耗尽，脚本已就绪）。
 
 **明确不做（评审列为反模式）**
 

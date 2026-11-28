@@ -54,6 +54,11 @@ from core.data.wudao_source import (
     WudaoDataSource, WudaoKlineResult,
     fetch_kline_to_long, _normalize_asset,
 )
+# v5.9 新增：腾讯历史日线数据源（分段拉取 6 年历史）
+from core.data.tencent_source import (
+    TencentDataSource, FetchStats,
+    fetch_history_to_long, _make_segments,
+)
 
 __all__ = [
     # 契约
@@ -87,4 +92,7 @@ __all__ = [
     # v5.8 新增：悟道 A 股 MCP 数据源
     "WudaoDataSource", "WudaoKlineResult",
     "fetch_kline_to_long", "_normalize_asset",
+    # v5.9 新增：腾讯历史日线数据源
+    "TencentDataSource", "FetchStats",
+    "fetch_history_to_long", "_make_segments",
 ]

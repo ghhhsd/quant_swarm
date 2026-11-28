@@ -4,7 +4,7 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.8 悟道 A 股 MCP 数据源接入`——`WudaoDataSource` 封装 `kline` 日 K 线拉取（单股逐拉保证 150 根完整、单位 ÷100、优雅降级），契约扩展 OHLC 字段。见下方「§21 v5.8 悟道 A 股 MCP 数据源接入」。
+> **最新章节**：`v5.9 腾讯历史日线数据源`——`TencentDataSource` 分段拉取腾讯 K 线（每段 ≤700 自然日、单次 ≤640 根），突破悟道 MCP 的 150 根深度 + 50 次/天额度限制，拉 6 年历史落盘 L1。见下方「§22 v5.9 腾讯历史日线数据源」。
 >
 > 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
@@ -1083,4 +1083,58 @@ v5.4 已把数据契约扩展为多源字段全集、扩充特征族，但数据
 - **真实数据落盘**：本批代码 + 全链路（mock）验证已完成，但**真实 30 只 × 150 天落盘因当日额度耗尽（50 次/天）未完成**——脚本 `scripts/fetch_wudao_price.py` 已就绪，明日额度恢复后执行即可。
 - **估值/财报/资金流接入**：`valuation_snapshot`（PE/PB/市值）补 `pe_ratio/market_cap`，`capital_flow`（主力/北向）补资金流字段，`financial_summary` 补财报字段——这些 MCP 工具已确认存在，后续可对接。
 - **增量追加优化**：同 §20.7。
+
+---
+
+## 22 v5.9 腾讯历史日线数据源（6 年历史，突破 MCP 额度/深度限制）（2026-11-28）
+
+### 22.1 背景：为什么必须换源
+
+§21 实测确认悟道 MCP 有两个硬伤，撑不起生产级回测：
+1. **历史深度**：单股 `kline` 上限 150 根（0.6 年）。项目 OOS 切分（`core/backtest/oos_slice.py`）要求 `train_window=500 + oos_window=252`，**<3 年数据时 OOS 批次为 0**，4 年才有 5 个批次、6 年 13 个批次（项目合成数据默认 `n_days=1500`≈6 年）。
+2. **日额度**：免费 key 50 次/天，批量还会触发响应预算截断。
+
+结论：**历史日线必须另找源**。选定参考 `a-stock-data`（V3.10.4, Apache-2.0）的腾讯 K 线端点——零鉴权、不封 IP、完整历史。
+
+### 22.2 腾讯接口实测结论（决定实现形态）
+
+联网实测（`web.ifzq.gtimg.cn/appstock/app/fqkline/get`，需 `Referer: https://gu.qq.com/`）：
+
+1. **单次上限 640 根**：请求 1600 根只返回 640 根（≈2.6 年）。**必须分段拉取**：指定 `start/end`，每段跨度 ≤700 自然日（SKILL.md `_TENCENT_SPAN_DAYS["day"]=700`）。
+2. **字段顺序是 `[date, open, close, high, low, volume]`**——注意是 O, C, H, L 顺序，不是 OHLC！这是最容易出错的坑。
+3. **qfq 基准全局固定**：实测同一历史区间（2022-06-20~30）无论 `end=2022-06-30` 还是 `end=2026-11-28`，前复权收盘价完全相同（1719.079）。**分段拼接无复权跳变**。
+4. **分段拉取已验证**：2020-01-01~2022-06-30 得 603 根，2022-07-01~2024-12-31 得 609 根，三段可覆盖 6 年。
+5. **qfq 负价风险**：腾讯前复权是等差口径（逐次减分红），高分红老股早年可能被减成负数（SKILL.md 记录茅台 2015 年约 -117.6）。**实测 2019 年起 6 年区间茅台/招行均无负价**（最小 316.202 / 11.929），6 年窗口安全；代码仍保留负价断言。
+6. **成交量单位**：科创板（688/689）是**股**，其余是**手**（×100 才是股）。契约 `volume` 语义是股 → 非科创板统一 ×100。
+7. **无成交额字段**：腾讯 K 线不返回 amount，契约 `amount` 用 `volume × 均价` 近似（价量因子主要用 OHLCV，amount 为辅助）。
+
+### 22.3 新增模块：`core/data/tencent_source.py` → `TencentDataSource`
+
+继承 `DataSource` 抽象，接入项目主链路（区别于直接用 SKILL.md 的旁路调用，保持可审计性）：
+
+- `load_history(codes, years=6, adjust="qfq")`：按 `years` 反推 `start`，分段拉取（每段 ≤700 自然日），拼接去重，返回契约长表。
+- `_fetch_segment(code, start, end, adjust)`：拼 `param={symbol},{period},{start},{end},640,{adjust}`，`symbol = sh/sz + 6位代码`（前缀推断：6/9/5→sh，0/1/2/3→sz；科创板 688/689→sh）。
+- `_normalize_kline(rows, code)`：按 **O,C,H,L** 顺序解析 → 契约字段；`returns` 由 qfq close 日环比算（小数）；`turnover` 腾讯日线无此字段 → NaN（后续可接 baostock 估值历史补）；成交量单位统一到股。
+- 三入口轮换（主 `web.ifzq.gtimg.cn` + 2 备胎），失败冷却 120s。
+- 负价/异常断言：qfq 出现 ≤0 价格抛 `DataSourceError`（提示改用不复权+比例因子）。
+- `get_version_hash` / `source_id` / `load`（同 WudaoDataSource 模式）。
+
+### 22.4 与主链路集成
+
+- 走 `IngestPipeline.ingest_dataframe` 落盘 `D:\quant_data\parquet\tencent_price`。
+- `load_panel_from_parquet` 桥接 → OOS 批次生成验证（6 年应有 13 个批次）。
+- 脚本 `scripts/fetch_tencent_history.py` 一键拉取 6 年 × 30 只。
+
+### 22.5 验收
+
+新增 `tests/core/test_v59_tencent_source.py`（12 项，含负向对照：O-C-H-L 顺序解析、分段拼接去重、qfq 负价断言、成交量单位换算、段数计算、空数据跳过）。**全量 pytest：732 passed / 2 skipped / 0 failed**（720 + 12，零回归）。
+
+**真实数据落盘已完成**：30 只股票 × 1454 交易日（2020-11-30 ~ 2026-11-27，6 年）× 40,638 行，落盘 `D:\quant_data\parquet\tencent_price`；`load_panel_from_parquet` 桥接验证 panel shape (1454, 30)、returns 非 NaN 比例 92.9%、**12 个 OOS 批次**（对比悟道 MCP 150 根时 0 批次）。
+
+### 22.6 落地过程发现并修复的既有 bug
+
+1. **`core/event_log/event_log.py::_authoritative_tail_hash` 读取截断 bug**：从文件尾 16KB 处 seek 起点可能落在行中间；当窗口内只有一条超长事件（如落盘时 partition 列表）时，`lines[-1]` 是半截 JSON → `json.loads` 崩。修复为从尾部向前找第一条能完整解析且带 `content_hash` 的行。该 bug 被"真实数据落盘写超长事件"触发，属真实场景暴露。
+2. **腾讯 WAF 501 封禁**：`web.ifzq.gtimg.cn` 密集请求（约 30 次/分钟）触发 WAF 501（>1 分钟）。修复：三入口重排（两个备胎优先）、请求间隔 0.35→0.8s、退避重试。
+3. **分区级不可变与逐只落盘冲突**：`write_partitioned` 分区不可变（v5.3 设计），多股共享日期时逐只落盘会冲突。修复：脚本改两阶段——逐只拉→存 `raw/tencent/<code>.parquet`（断点续拉）→全部拉完合并一次性落 L1。
+4. **空数据误判为风控**：次新股（688825）腾讯无日线覆盖（HTTP 200 但 `day` 空），原逻辑误判"三入口不可用"并停止。修复：任一入口返回 HTTP 200 空响应即判定"该股票无覆盖"返回空，上层跳过。
 
