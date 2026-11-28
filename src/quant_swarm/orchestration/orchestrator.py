@@ -950,6 +950,8 @@ class Orchestrator:
                 "regime_metrics": regime_metrics,
                 "panel_contract_hash": (getattr(panel, "contract_hash", "")
                                         if panel is not None else ""),
+                # v5.7：数据版本哈希进回测指纹（内容级，区分同契约下不同批次数据）。
+                "data_version_hash": ctx.get("data_version_hash", ""),
             })
         ctx["backtested"] = backtested
         if not backtested:

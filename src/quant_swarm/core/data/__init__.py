@@ -43,6 +43,12 @@ from core.data.fundamental_source import (
 from core.data.aligner import (
     MultiSourceAligner, AlignResult,
 )
+# v5.7 新增：数据落盘布局 + 离线导入管线（真实数据接入）
+from core.data.layout import DataLayout, DEFAULT_DATA_ROOT
+from core.data.ingest import (
+    IngestPipeline, IngestResult, ColumnMapping,
+    TUSHARE_PRICE_MAPPING, FUNDAMENTAL_MAPPING,
+)
 
 __all__ = [
     # 契约
@@ -69,4 +75,8 @@ __all__ = [
     "DTypeValidator", "DTypeCheckResult", "EXPECTED_DTYPES",
     # v5.4 新增：财报数据源 + 多源对齐器
     "FundamentalDataSource", "MultiSourceAligner", "AlignResult",
+    # v5.7 新增：落盘布局 + 离线导入管线
+    "DataLayout", "DEFAULT_DATA_ROOT",
+    "IngestPipeline", "IngestResult", "ColumnMapping",
+    "TUSHARE_PRICE_MAPPING", "FUNDAMENTAL_MAPPING",
 ]

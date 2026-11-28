@@ -1,0 +1,122 @@
+"""
+真实数据加载桥接（v5.7 真实数据接入主链路）。
+
+关键设计：
+1. 单一入口：从 L1 物化层（Parquet）加载真实数据 → PanelBuilder → PanelData，
+   替代合成数据，作为 Orchestrator 冷启动的数据来源。
+2. 数据版本哈希进回测指纹：PanelData.contract_hash 是"契约哈希"（schema 级），
+   不足以区分"同一契约下的不同批次数据"。本桥接返回 data_version_hash
+   （数据内容级哈希），由调用方注入 ctx，回测事件写进指纹。
+3. 不碰 Orchestrator 内部——它已通过 panel 参数解耦数据来源，这里只做
+   "数据从哪来"的桥接。
+
+为什么不是随用随查：
+- 回测要求 PIT 静态快照 + 可重放；真实数据必须已落盘 L1，本桥接只读 L1。
+"""
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+import polars as pl
+
+from core.data import (
+    DataLayout, IngestPipeline, DataSourceRegistry,
+    ParquetDataSource, DEFAULT_DATA_CONTRACT,
+)
+from core.backtest import PanelData, PanelBuilder
+from core.data.index_manager import MultiIndexManager
+from core.event_log import EventLog, GLOBAL_EVENT_LOG
+
+
+@dataclass
+class LoadedPanel:
+    """从 L1 加载的面板 + 数据版本指纹。"""
+    panel: PanelData
+    data_version_hash: str
+    source_id: str
+    n_rows: int
+    n_dates: int
+    n_assets: int
+
+    def to_dict(self):
+        return {
+            "source_id": self.source_id,
+            "data_version_hash": self.data_version_hash,
+            "n_rows": self.n_rows,
+            "n_dates": self.n_dates,
+            "n_assets": self.n_assets,
+            "contract_hash": self.panel.contract_hash,
+        }
+
+
+def load_panel_from_parquet(
+    source_id: str,
+    layout: Optional[DataLayout] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    contract=None,
+    event_log: Optional[EventLog] = None,
+) -> LoadedPanel:
+    """
+    从 L1 物化层加载真实数据并构建面板。
+
+    步骤：
+    1. IngestPipeline.load_parquet 读回 L1 分区（惰性扫描，可日期过滤）。
+    2. MultiIndexManager 标准化（补全 (date, asset) 网格）。
+    3. PanelBuilder 构建 PanelData。
+    4. 计算数据版本哈希（ParquetDataSource.get_version_hash）。
+
+    返回 LoadedPanel（含 data_version_hash，供回测指纹使用）。
+    """
+    layout = layout or DataLayout()
+    contract = contract or DEFAULT_DATA_CONTRACT
+    event_log = event_log or GLOBAL_EVENT_LOG
+
+    pipeline = IngestPipeline(layout, contract=contract, event_log=event_log)
+    df = pipeline.load_parquet(source_id, start_date, end_date)
+
+    # 索引标准化（IPO/退市 → 补 NaN，而非隐式缺失）
+    manager = MultiIndexManager(
+        time_field=contract.time_index_field,
+        asset_field=contract.asset_id_field,
+        event_log=event_log,
+    )
+    standardized = manager.standardize(df).df
+
+    # 构建面板
+    panel = PanelBuilder(contract).build(standardized)
+
+    # 数据版本哈希（内容级，进回测指纹）
+    parquet_dir = layout.source_parquet_dir(source_id)
+    source = ParquetDataSource(
+        str(parquet_dir), contract=contract, event_log=event_log,
+    )
+    version_hash = source.get_version_hash(df)
+
+    event_log.append("real_panel_loaded", {
+        "source_id": source_id,
+        "data_version_hash": version_hash,
+        "n_rows": df.height,
+        "n_dates": len(panel.dates),
+        "n_assets": len(panel.assets),
+    })
+
+    return LoadedPanel(
+        panel=panel,
+        data_version_hash=version_hash,
+        source_id=source_id,
+        n_rows=df.height,
+        n_dates=len(panel.dates),
+        n_assets=len(panel.assets),
+    )
+
+
+def build_orchestrator_panel(
+    loaded: LoadedPanel,
+) -> Tuple[PanelData, str]:
+    """
+    把 LoadedPanel 拆成 Orchestrator 需要的 (panel, data_version_hash)。
+
+    panel 直接注入 Orchestrator(panel=...) 或 run(panel=...)；
+    data_version_hash 注入 ctx（回测指纹）。
+    """
+    return loaded.panel, loaded.data_version_hash

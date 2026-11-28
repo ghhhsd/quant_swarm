@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
+> **最新章节**：`v5.7 真实数据接入`——落盘布局 `DataLayout`（`D:\quant_data`）+ 离线导入管线 `IngestPipeline`/`ColumnMapping` + 主链路桥接 `load_panel_from_parquet`，数据版本哈希进回测指纹。见下方「§20 v5.7 真实数据接入」。
+>
+> 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
 > 上一章：`v5.5 多源数据接入`——新增 `FundamentalDataSource`（财报按 `announce_date` PIT 过滤消除前视）与 `MultiSourceAligner`（以价量为基准、低频表 left join 保持稀疏 NaN）。见下方「§18 v5.5 多源数据接入」。
 >
@@ -1000,4 +1002,45 @@ v5.4 已把数据契约扩展为多源字段全集、扩充特征族，但数据
 ### 19.5 仍未做（留待后续批次）
 
 - **真实数据源接入主链路**：`Orchestrator` 冷启动用 `DataSourceRegistry` 加载真实数据替代合成数据，数据版本哈希进回测指纹。
+
+## 20 v5.7 真实数据接入：落盘布局 + 离线导入 + 主链路桥接（2026-11-28）
+
+### 20.1 背景与目标
+
+前几轮已把特征（v5.4）、多源数据组件（v5.5）、特征接 L1（v5.6）逐一落地，但"数据从哪来"仍停在合成数据。本轮把真实数据接入的**骨架**搭起来：落盘布局约定、离线导入管线、主链路桥接。**不接具体数据源 API（tushare/akshare）**——增量源待用户给凭证后再补，先把"线下导入 → L1 落盘 → 全链路回测"的最小闭环跑通。
+
+### 20.2 关键设计决策（承接用户两个问题的答复）
+
+用户确认三件事，直接决定架构：
+
+1. **部分数据可线下导入** → 线下主体 + 增量补增。财报/估值等低频点披露数据优先线下全量导入（PIT 语义清晰），实时增量只用 API 补"今天新增"。
+2. **导入数据存本地，不随用随查** → 落盘为 L1 不可变 Parquet 分区（存储协议 §1）。回测要求 PIT 静态快照 + 可重放，实时数据无法保证历史某天与当时一致。
+3. **落盘路径 `D:\quant_data`**（用户指定，注意区别于此前"数据落 E 盘"的长期约定，以本次明确指定为准）。
+
+### 20.3 新增模块
+
+1. **`core/data/layout.py` → `DataLayout`**：落盘布局约定——`root/raw`（离线原始）、`root/parquet/<source_id>/`（L1 物化）、`root/events`（L0 事件流）。默认根 `D:\quant_data`。
+2. **`core/data/ingest.py` → `IngestPipeline` + `ColumnMapping`**：离线导入管线。`ColumnMapping` 把外部列名（tushare 风格 `trade_date/ts_code/vol/pe_ttm/total_mv`）映射到契约字段（`date/asset/volume/pe_ratio/market_cap`），映射表可配置；`IngestPipeline.ingest_csv`/`ingest_dataframe` 走 `ParquetDataSource.write_partitioned`（提交器原子 + 留事件）落盘 L1；无 `returns` 列时用 `close` 日环比自动生成。
+3. **`orchestration/data_loading.py` → `load_panel_from_parquet`**：主链路桥接。从 L1 读回 → `MultiIndexManager` 标准化 → `PanelBuilder` 建面板，返回 `LoadedPanel`（含 `data_version_hash` 内容级指纹）。
+
+### 20.4 数据版本哈希进回测指纹
+
+- `ResearchContext.EXTERNAL_CONTEXT_KEYS` 新增 `data_version_hash`（强类型契约白名单）。
+- `_l4_sandbox_and_backtest` 的 `BACKTESTED` 事件新增 `data_version_hash` 字段——区分"同一契约下的不同批次数据"（contract_hash 只是 schema 级，不足以区分数据内容）。
+
+### 20.5 默认假设（用户未指定，可覆盖）
+
+- 线下文件默认按 CSV + tushare 风格列名处理（映射表可改）。
+- 复权口径：文件含 `adj_factor` 则保留，`returns` 优先用文件的 `pct_chg`，否则 `close` 日环比。
+- 增量源（tushare/akshare）**未接**，待用户提供 token/平台后补 `TushareDataSource`。
+
+### 20.6 验收
+
+新增 `tests/core/test_v57_data_ingest.py`（10 项，含负向对照：列名无匹配抛错、`returns` 由 close 自动补、契约接受 `data_version_hash`）。**全量 pytest：711 passed / 2 skipped / 0 failed**（701 + 10，零回归）。
+
+### 20.7 仍未做（留待后续批次）
+
+- **真实数据源 API 接入**：`TushareDataSource`/`AKShareDataSource` 增量拉取（需 token/凭证）。
+- **财报/资金流多源接入**：`FundamentalDataSource` 的线下全量导入 + `MultiSourceAligner` 端到端（需真实财报/资金流文件）。
+- **增量追加优化**：当前 `ingest_dataframe` 对已落盘 L1 是"整批重写"，真实规模下应改为按分区追加。
 

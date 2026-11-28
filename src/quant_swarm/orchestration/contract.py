@@ -30,7 +30,7 @@ EXTERNAL_CONTEXT_KEYS: Set[str] = {
     "l7_write_cycle_fn", "nightly_grader", "quarterly_reflector",
     "prompt_gate", "performance_facts", "thresholds", "drift_sentinel",
     "learnings_provider", "debate_summary", "gate", "degradation_policy",
-    "user_narratives",
+    "user_narratives", "data_version_hash",
 }
 
 # 少数键有明确类型约束。
