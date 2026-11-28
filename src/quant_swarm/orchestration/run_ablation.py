@@ -14,10 +14,18 @@ from ablation.regime_split import classify_market_regimes
 from core.event_log import GLOBAL_EVENT_LOG
 
 
-def run_ablation(n_days: int = 1200, n_assets: int = 50) -> dict:
-    """消融（含功效预算）。"""
+def run_ablation(n_days: int = 1200, n_assets: int = 50,
+                 data_source: str = "synthetic",
+                 layout=None) -> dict:
+    """消融（含功效预算）。
+
+    data_source / layout：透传给 run_min_kernel（见其 docstring，v5.12）。
+    """
     print("=== 1. 准备环境 ===")
-    kernel_result = run_min_kernel(n_days, n_assets, verbose=False)
+    kernel_result = run_min_kernel(
+        n_days, n_assets, verbose=False,
+        data_source=data_source, layout=layout,
+    )
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
 

@@ -1,9 +1,11 @@
 """
 最小内核 + 组合层 PnL。
 """
+from typing import Optional
+
 from core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
 from core.data import (
-    SyntheticDataGenerator, SyntheticDataConfig, SignalConfig,
+    SyntheticDataGenerator, SyntheticDataConfig, SignalConfig, DataLayout,
 )
 from core.backtest import PanelBuilder
 from core.threshold_commit import ThresholdCommitter, ThresholdDerivation
@@ -15,12 +17,39 @@ from main_tier.l5_vag import VaGGate
 
 
 def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
-                   verbose: bool = True) -> dict:
-    """最小内核 + 组合层 PnL。"""
-    # 数据
-    config = SyntheticDataConfig(n_days=n_days, n_assets=n_assets)
-    df = SyntheticDataGenerator(config).generate()
-    panel = PanelBuilder().build(df)
+                   verbose: bool = True,
+                   data_source: str = "synthetic",
+                   layout: Optional[DataLayout] = None,
+                   data_version_hash: Optional[str] = None) -> dict:
+    """
+    最小内核 + 组合层 PnL。
+
+    data_source（v5.12）：
+      - "synthetic"（默认）：合成数据，保持确定性、可重复（测试/离线）。
+      - "l1_multi"：从 L1 六源真实数据加载（load_panel_multi_source），
+        需先增量拉取数据落盘。无 L1 数据时抛错（不静默回退，避免环境相关行为）。
+    layout：L1 数据布局（data_source="l1_multi" 时生效，默认 D:\\quant_data）。
+    data_version_hash：回传 L1 数据版本哈希（供回测指纹/审计）。
+    """
+    if data_source == "l1_multi":
+        from orchestration.data_loading import load_panel_multi_source, DEFAULT_MULTI_SOURCE
+        layout = layout or DataLayout()
+        loaded = load_panel_multi_source(
+            base_source_id=DEFAULT_MULTI_SOURCE["base"],
+            aux_source_ids=list(DEFAULT_MULTI_SOURCE["aux"]),
+            layout=layout,
+        )
+        panel = loaded.panel
+        if data_version_hash is None:
+            data_version_hash = loaded.data_version_hash
+    elif data_source == "synthetic":
+        config = SyntheticDataConfig(n_days=n_days, n_assets=n_assets)
+        df = SyntheticDataGenerator(config).generate()
+        panel = PanelBuilder().build(df)
+    else:
+        raise ValueError(
+            f"未知 data_source: {data_source!r}（可选 'synthetic' / 'l1_multi'）"
+        )
 
     # L0
     gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS)
@@ -56,6 +85,8 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
         "panel": panel,
         "gov": gov,
         "gate": gate,
+        "data_source": data_source,
+        "data_version_hash": data_version_hash,
     }
 
 

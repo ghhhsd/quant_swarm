@@ -28,6 +28,22 @@ from core.data.index_manager import MultiIndexManager
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
+# 默认冷启动六源清单（v5.12 固化）：
+# 价量基准 + 估值(baostock 供 turnover/pe/pb/ps，FTShare 供 market_cap)
+# + 财报 PIT + 资金流。六源缺一不可，才能保住 15/17 特征（含 turnover_acceleration
+# 与 main_flow_intensity）。缩源实验结论：去掉 baostock_valuation 会掉
+# turnover_acceleration，其余辅助源各掉至少一个特征，故固定六源。
+DEFAULT_MULTI_SOURCE = {
+    "base": "tencent_price",
+    "aux": [
+        "baostock_valuation",
+        "ftshare_valuation",
+        "baostock_fundamental_pit",
+        "ftshare_capital_flow",
+    ],
+}
+
+
 @dataclass
 class LoadedPanel:
     """从 L1 加载的面板 + 数据版本指纹。"""
@@ -211,3 +227,5 @@ def build_orchestrator_panel(
     data_version_hash 注入 ctx（回测指纹）。
     """
     return loaded.panel, loaded.data_version_hash
+
+

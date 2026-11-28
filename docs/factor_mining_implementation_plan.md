@@ -4,11 +4,11 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.12 多源加载进主链路`——新增 `load_panel_multi_source`，把六源 join（价量基准 + 估值/财报 PIT/资金流辅助）端到端接进 Orchestrator 冷启动，替代只读单源的 `load_panel_from_parquet`。见下方「§26 v5.12 多源加载进主链路」。
+> **最新章节**：`v5.12 续 冷启动显式切换到 L1 六源`——`run_min_kernel(data_source="l1_multi")` 显式 opt-in 走六源多源加载（不做隐式探测），整条 `run_full` 链路可切真实数据。见下方「§27 v5.12 续：冷启动显式切换到 L1 六源」。
+>
+> 上一章：`v5.12 多源加载进主链路`——新增 `load_panel_multi_source`，把六源 join（价量基准 + 估值/财报 PIT/资金流辅助）端到端接进 Orchestrator 冷启动，替代只读单源的 `load_panel_from_parquet`。见下方「§26 v5.12 多源加载进主链路」。
 >
 > 上一章：`v5.11 FTShare 历史序列正式接入 L1`——`ftshare_valuation`（市值/估值 1,673 日）+ `ftshare_capital_flow`（主力净流入 703 日）两张表落盘，六源 join 后 17 特征中 15 可用。见下方「§25 v5.11 FTShare 历史序列正式接入 L1」。
->
-> 上一章：`v5.10 历史序列接入`——baostock 日线扩展（精确成交额/换手率/估值）+ 财报 `pubDate` PIT 序列（披露日对齐到下一交易日）+ 东财主力净流入，三张 L1 表落盘，四源 left join 后多源特征可用。见下方「§23 v5.10 历史序列接入」。
 >
 > 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
@@ -1376,4 +1376,56 @@ gross_margin/yoy_revenue_growth）+ 资金流（main_net_inflow）。与 §25 �
 - 悟道 MCP 30 只 × 150 天落盘（额度耗尽，`scripts/fetch_wudao_price.py` 已就绪）。
 - Orchestrator 冷启动默认改用 `load_panel_multi_source`（当前为新增可选入口，尚未把
   默认冷启动路径从单源切换到多源——切换需确认默认辅助源清单与标的集是否固定）。
+
+---
+
+## §27 v5.12 续：冷启动显式切换到 L1 六源
+
+> §26 提供了 `load_panel_multi_source` 可选入口，但 `run_min_kernel` 等冷启动
+> 入口仍硬编码合成数据。本章把「用真实数据」做成显式 opt-in，接进冷启动链路。
+
+### 27.1 设计决策：显式 opt-in，不做隐式环境探测
+
+用户确认方案 A：`run_min_kernel` 增加 `data_source` 参数，默认仍 `"synthetic"`
+（保持确定性/可重复，测试与离线不破），显式传 `"l1_multi"` 时走六源多源加载。
+**不做隐式探测 `D:\quant_data`**——否则同一代码在有/无真实数据机器上行为不同，
+破坏"回测可重放、可审计"铁律。
+
+### 27.2 实现
+
+- `orchestration/data_loading.py` 新增模块级常量 `DEFAULT_MULTI_SOURCE`：
+  `{"base": "tencent_price", "aux": ["baostock_valuation", "ftshare_valuation",
+  "baostock_fundamental_pit", "ftshare_capital_flow"]}`。六源缺一不可（缩源实验：
+  去任一辅助源至少掉一个特征）。
+- `orchestration/run_min_kernel.py::run_min_kernel` 新增 `data_source` / `layout` /
+  `data_version_hash` 参数；`data_source="l1_multi"` 时调 `load_panel_multi_source`
+  （无 L1 数据抛错，不静默回退）；返回值新增 `data_source` / `data_version_hash`。
+- `run_shadow` / `run_ablation` / `run_full` 透传 `data_source` / `layout`，
+  使整条冷启动链路可切到真实数据。
+
+### 27.3 真实数据端到端验证
+
+`run_min_kernel(data_source="l1_multi")` → panel shape (1454, 30)、
+data_version_hash 正确回传，冷启动跑通。但暴露一个**真实数据适配问题**（见 27.4）。
+
+### 27.4 已知问题（真实数据适配，留待后续）
+
+真实数据下最小内核组合 Sharpe = NaN。根因：合成数据 30 资产同一天上市（首行仅 1
+个 NaN），而真实 30 只股票上市日不同，`returns` 矩阵前 4 行几乎全 NaN（每资产首个
+交易日 returns 为空，早期仅极少数资产有值），`MinimalKernel` 早期切片组合收益为
+NaN。**这是组合层/最小内核适配真实数据稀疏上市的问题，非本次切换缺陷。**
+
+### 27.5 测试
+
+新增 `tests/core/test_v512_cold_start.py`（5 项，含负向对照）：
+- 默认 `data_source` 仍是合成（n_assets 由参数控制，不隐式探测 L1）
+- 显式 `l1_multi` 但无 L1 数据 → 抛错（不静默回退）
+- 六源落盘后 `l1_multi` 走真实多源加载（shape + data_version_hash 回传）
+- 未知 data_source 抛错
+- `DEFAULT_MULTI_SOURCE` 固定六源不可缩
+
+### 27.6 测试基线
+
+全量 **762 passed / 2 skipped / 0 failed**（v5.12 续前 757，新增 5 项冷启动测试，零回归）。
+
 
