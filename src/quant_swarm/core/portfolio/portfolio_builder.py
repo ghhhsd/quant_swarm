@@ -65,7 +65,10 @@ class PortfolioBuilder:
             if len(pos) < 2:
                 factor_returns_list.append(np.array([0.0]))
             else:
-                fr = (pos[:-1] * returns[1:]).sum(axis=1)
+                # v5.12 续：真实数据稀疏上市，returns 早期行含 NaN；
+                # 持仓为 0 × 收益 NaN 本应贡献 0，但 0*NaN=NaN 会污染整条收益。
+                # 用 nansum 把"无持仓资产"的 NaN 收益当作跳过（空仓不贡献收益）。
+                fr = np.nansum(pos[:-1] * returns[1:], axis=1)
                 factor_returns_list.append(fr)
 
         weights = compute_weights(
@@ -90,7 +93,8 @@ class PortfolioBuilder:
         if len(pos_oos) < 2:
             return self._empty_result(batch_id)
 
-        gross = (pos_oos[:-1] * ret_oos[1:]).sum(axis=1)
+        # v5.12 续：nansum 让"未上市资产"(returns NaN)不污染组合收益
+        gross = np.nansum(pos_oos[:-1] * ret_oos[1:], axis=1)
 
         single_positions_oos = [
             positions_tensor[i][oos_start:oos_end]
@@ -139,6 +143,11 @@ class PortfolioBuilder:
 
 
 def _sharpe(returns: np.ndarray) -> float:
-    if len(returns) < 2 or np.std(returns) < 1e-9:
+    if len(returns) < 2:
         return 0.0
-    return float(np.mean(returns) / np.std(returns) * np.sqrt(252))
+    # v5.12 续：用 nan 变体防御残留 NaN（真实数据稀疏上市）
+    mean = np.nanmean(returns)
+    std = np.nanstd(returns)
+    if not np.isfinite(mean) or not np.isfinite(std) or std < 1e-9:
+        return 0.0
+    return float(mean / std * np.sqrt(252))

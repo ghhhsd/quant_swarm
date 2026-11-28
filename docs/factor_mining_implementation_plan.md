@@ -4,11 +4,11 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.12 续 冷启动显式切换到 L1 六源`——`run_min_kernel(data_source="l1_multi")` 显式 opt-in 走六源多源加载（不做隐式探测），整条 `run_full` 链路可切真实数据。见下方「§27 v5.12 续：冷启动显式切换到 L1 六源」。
+> **最新章节**：`v5.12 续 组合层适配真实数据稀疏上市`——修复真实 30 只股票上市日不同导致的组合 Sharpe=NaN（收益聚合 `.sum` → `np.nansum`），真实数据冷启动端到端跑通。见下方「§28 v5.12 续：组合层适配真实数据稀疏上市」。
+>
+> 上一章：`v5.12 续 冷启动显式切换到 L1 六源`——`run_min_kernel(data_source="l1_multi")` 显式 opt-in 走六源多源加载（不做隐式探测），整条 `run_full` 链路可切真实数据。见下方「§27 v5.12 续：冷启动显式切换到 L1 六源」。
 >
 > 上一章：`v5.12 多源加载进主链路`——新增 `load_panel_multi_source`，把六源 join（价量基准 + 估值/财报 PIT/资金流辅助）端到端接进 Orchestrator 冷启动，替代只读单源的 `load_panel_from_parquet`。见下方「§26 v5.12 多源加载进主链路」。
->
-> 上一章：`v5.11 FTShare 历史序列正式接入 L1`——`ftshare_valuation`（市值/估值 1,673 日）+ `ftshare_capital_flow`（主力净流入 703 日）两张表落盘，六源 join 后 17 特征中 15 可用。见下方「§25 v5.11 FTShare 历史序列正式接入 L1」。
 >
 > 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
@@ -1408,12 +1408,12 @@ gross_margin/yoy_revenue_growth）+ 资金流（main_net_inflow）。与 §25 �
 `run_min_kernel(data_source="l1_multi")` → panel shape (1454, 30)、
 data_version_hash 正确回传，冷启动跑通。但暴露一个**真实数据适配问题**（见 27.4）。
 
-### 27.4 已知问题（真实数据适配，留待后续）
+### 27.4 真实数据适配问题（§28 已修复）
 
-真实数据下最小内核组合 Sharpe = NaN。根因：合成数据 30 资产同一天上市（首行仅 1
+真实数据下最小内核组合 Sharpe 曾为 NaN。根因：合成数据 30 资产同一天上市（首行仅 1
 个 NaN），而真实 30 只股票上市日不同，`returns` 矩阵前 4 行几乎全 NaN（每资产首个
 交易日 returns 为空，早期仅极少数资产有值），`MinimalKernel` 早期切片组合收益为
-NaN。**这是组合层/最小内核适配真实数据稀疏上市的问题，非本次切换缺陷。**
+NaN。**该问题已在 §28 修复（组合层收益聚合改 `np.nansum`）。**
 
 ### 27.5 测试
 
@@ -1427,5 +1427,50 @@ NaN。**这是组合层/最小内核适配真实数据稀疏上市的问题，�
 ### 27.6 测试基线
 
 全量 **762 passed / 2 skipped / 0 failed**（v5.12 续前 757，新增 5 项冷启动测试，零回归）。
+
+---
+
+## §28 v5.12 续：组合层适配真实数据稀疏上市（修 Sharpe NaN）
+
+> §27 冷启动切到真实数据后，暴露组合 Sharpe=NaN。本章定位并修复。
+
+### 28.1 根因
+
+真实 30 只股票**上市日不同**，`returns` 矩阵早期行几乎全 NaN（每资产首个交易日
+returns 为空，早期仅极少数资产有值）。组合层两处收益聚合用 `.sum(axis=1)`：
+
+```
+gross = (pos_oos[:-1] * ret_oos[1:]).sum(axis=1)
+```
+
+早期空仓行 `pos=0`，但 `0 * NaN = NaN`，`.sum()` 把 NaN 传播到整条组合收益 →
+`Sharpe=NaN`。这是合成数据时代隐藏的缺陷（合成数据 30 资产同日上市，首行仅 1 个
+NaN，从不触发）。
+
+### 28.2 修复（最小侵入，语义正确）
+
+- `core/portfolio/portfolio_builder.py` 两处收益聚合 `.sum(axis=1)` → `np.nansum(axis=1)`：
+  未上市资产（returns NaN）视为"不贡献收益"，空仓行收益=0 而非 NaN。
+- `_sharpe` 改用 `np.nanmean`/`np.nanstd` + `np.isfinite` 防御，残留 NaN 时不返回 NaN。
+
+关键语义：`np.nansum` 把「持仓 0 × 收益 NaN」当作跳过该资产，这正是"资产未上市
+不该有持仓也不该贡献收益"的正确量化含义。
+
+### 28.3 验证
+
+- 真实数据：组合 Sharpe NaN → **1.106**（最大回撤 0.221、总收益 1.789），压力测试
+  三档正常。
+- 真实数据 OOS：panel (1454, 30) 切出 **15 个 OOS 批次**，`mean_net_sharpe=-0.536`
+  （真实数据无合成信号，负夏普符合预期，因子需真正挖掘才有正收益）。
+
+### 28.4 测试
+
+新增 `tests/core/test_v512_sparse_listing.py`（2 项）：构造"不同资产不同上市日"的
+稀疏 returns 面板，断言组合 Sharpe/收益序列无 NaN、早期空仓行收益为 0 而非 NaN 污染。
+
+### 28.5 测试基线
+
+全量 **764 passed / 2 skipped / 0 failed**（v5.12 续前 762，新增 2 项稀疏上市测试，零回归）。
+
 
 
