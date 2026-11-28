@@ -68,6 +68,11 @@ from core.data.eastmoney_flow_source import (
     EastmoneyFlowDataSource, FlowFetchStats,
     _to_secid as _eastmoney_secid,
 )
+# v5.11 新增：FTShare MCP 数据源（估值/市值 + 资金流，分页拉取）
+from core.data.ftshare_source import (
+    FTShareDataSource, FTShareFetchStats, TOOL_SPECS,
+    load_api_key as _ftshare_api_key, _to_asset as _ftshare_asset,
+)
 
 __all__ = [
     # 契约
@@ -107,4 +112,6 @@ __all__ = [
     # v5.10 新增：历史序列数据源
     "BaostockDataSource", "BaostockFetchStats",
     "EastmoneyFlowDataSource", "FlowFetchStats",
+    # v5.11 新增：FTShare MCP 数据源
+    "FTShareDataSource", "FTShareFetchStats", "TOOL_SPECS",
 ]

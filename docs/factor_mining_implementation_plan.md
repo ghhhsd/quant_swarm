@@ -1249,3 +1249,64 @@ It was removed in Polars 2.0. Use `str.to_date()` instead.
 ### 24.4 待办
 
 FTShare 两张表**尚未正式接入 L1**（本次只做导入链探测 + 修复）。接入时需定义专用 `ColumnMapping`（`stock_code→asset`、`total_market_cap→market_cap`、`main_net→main_net_inflow` 等），沿用 raw 缓存 + finalize 模式。
+
+---
+
+## §25 v5.11 FTShare 历史序列正式接入 L1
+
+> §24 只做了探测与导入链修复；本章完成两张表的正式落盘与主链路验证。
+
+### 25.1 新增模块与脚本
+
+- `core/data/ftshare_source.py::FTShareDataSource`
+  - MCP 会话：initialize → Mcp-Session-Id → notifications/initialized → tools/call；
+    `notifications/initialized` 返回 202/204 空 body 时容忍为空 dict（实测坑）。
+  - 分页：`TOOL_SPECS = {valuation: (ft_v1_eastmoney_stock_valuation, 200),
+    flow: (ft_v1_eastmoney_stock_flow, 500)}`，按 `metadata.pagination.pages` 自动翻页。
+  - 归一化：估值 `stock_code→asset`（补 .SH/.SZ 后缀）、`total_market_cap→market_cap`、
+    `pe_ttm/pb_mrq/ps_ttm→pe_ratio/pb_ratio/ps_ratio`；资金流 `main_net→main_net_inflow`。
+    单位均为元/比值，不做换算。fetcher 可注入，测试不联网。
+  - API key 从 `~/.workbuddy/mcp.json` 的 `FTSHARE_API_KEY` 读取，不明文落代码。
+- `scripts/fetch_ftshare_series.py`：两阶段拉取（raw 缓存断点续拉 + finalize 一次性落 L1），
+  `--kind valuation|flow|all`、`--fetch-only/--finalize`、`--start/--end/--years`。
+- L1 source_id：`ftshare_valuation`、`ftshare_capital_flow`（与 baostock/东财旧表隔离，不覆盖）。
+
+### 25.2 真实落盘
+
+| 表 | 行数 | 标的 | 覆盖 | 关键字段 |
+|---|---|---|---|---|
+| `ftshare_valuation` | 46,119 | 30 | 1,673 日（2020-01-02~2026-11-27） | market_cap / pe_ratio / pb_ratio / ps_ratio（全字段非空率 100%） |
+| `ftshare_capital_flow` | 20,483 | 30 | 703 日（2024-01-02~2026-11-27） | main_net_inflow（较旧东财表 120 天扩至约 2.8 年） |
+
+新股历史较短属上市时间决定，非拉取失败：688825 估值 84 行/资金流 96 行，
+688347 估值 802 行，688041 估值 1,040 行，688498 估值 953 行。
+
+### 25.3 端到端验证（六源 join）
+
+`MultiSourceAligner.align(base=tencent_price, aux={baostock_val, ft_val, fundamental, ft_flow})`
+→ 43,620 行 × 21 列。各源互补，**不能用 FTShare 替换 baostock 估值**：
+FTShare 无 `turnover`，替换后 `turnover_acceleration` 从 39,094 掉到 0。
+
+| 字段 | 来源 | 非空 | 占比 |
+|---|---|---|---|
+| market_cap | FTShare（baostock 表无此字段） | 40,683 | 93.3% |
+| pe_ratio / pb_ratio / ps_ratio | baostock（先到先得，FTShare 同名字段被跳过） | 40,683 | 93.3% |
+| turnover | baostock（补腾讯全 NaN 列） | 40,638 | 93.2% |
+| roe（财报 PIT） | baostock | 656 | 1.5% |
+| main_net_inflow | FTShare | 20,483 | 47.0% |
+
+样本校验（600519.SH @ 2026-11-27）：`market_cap=1,840,570,146,048.36` 元、
+`pe_ratio=22.402062`、`turnover=0.003184`、`main_net_inflow=-99,238,944` 元。
+
+特征层：17 个特征中 **15 个可用**（原 14 个 + `main_flow_intensity`，后者从 0 有效值
+变为 20,442）；仍跳过 2 个（`dividend_yield_rank`、`northbound_flow_intensity`），
+均为永久缺字段，不再尝试补。
+
+### 25.4 测试
+
+新增 `tests/core/test_v511_ftshare_source.py`（7 项）：asset 规范化、字段映射、
+分页拉取（注入 fetcher）、未知 kind 负向、API key 读取、空 body 响应容忍。
+
+### 25.5 测试基线
+
+全量 **751 passed / 2 skipped / 0 failed**（v5.11 前 744，新增 7 项 FTShare 数据源测试，零回归）。
