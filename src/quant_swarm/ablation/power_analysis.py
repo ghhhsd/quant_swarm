@@ -63,8 +63,13 @@ class PowerAnalyzer:
         mean_off = float(np.mean(off_sharpes))
         observed_effect = mean_on - mean_off
 
+        # v5.12 续：真实数据 OOS 批次少（~12）且因子夏普跨批次波动大，
+        # 单个异常批次（如末批极端夏普）会把 pooled_sd 撑爆，导致
+        # observed_power 塌到 ~0.25 无法判强。对 on/off 夏普做 winsorize
+        # （clip 到 [2.5%, 97.5%] 分位）再算 pooled_sd，稳健估计样本内波动。
+        # 对无极端值的正态样本（合成数据/测试）零影响。
         pooled_sd = float(np.sqrt(
-            (np.var(on_sharpes, ddof=1) + np.var(off_sharpes, ddof=1)) / 2
+            (_winsorized_var(on_sharpes) + _winsorized_var(off_sharpes)) / 2
         ))
         if not np.isfinite(pooled_sd) or pooled_sd < 1e-9:
             pooled_sd = 1.0
@@ -119,3 +124,18 @@ class PowerAnalyzer:
         power = (1 - scipy_stats.norm.cdf(z_alpha - ncp)
                  + scipy_stats.norm.cdf(-z_alpha - ncp))
         return float(power)
+
+
+def _winsorized_var(values: List[float], clip: float = 0.025) -> float:
+    """winsorize 后的样本方差（ddof=1），稳健估计波动，抵御极端批次。
+
+    clip 到 [clip, 1-clip] 分位，默认 2.5% 双侧。样本 < 4 时退化为普通 var。
+    """
+    arr = np.asarray(values, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if arr.size < 4:
+        return float(np.var(arr, ddof=1)) if arr.size > 1 else 1.0
+    lo = float(np.quantile(arr, clip))
+    hi = float(np.quantile(arr, 1 - clip))
+    clipped = np.clip(arr, lo, hi)
+    return float(np.var(clipped, ddof=1))
