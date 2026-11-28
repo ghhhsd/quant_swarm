@@ -156,10 +156,13 @@ def compute_version_hash(manifest: DataManifest,
     = hash(manifest.content_hash() + df 内容的哈希)
 
     这样"换契约列宽都没变"也能检测到——因为 manifest 变了。
+
+    v5.3 P0-1：df 内容哈希改为流式分块，避免 write_json() 全量序列化的
+    内存峰值。复用 core.storage.manifest_v2 的同一实现，保证两套 manifest
+    的内容哈希算法一致。
     """
-    df_hash = hashlib.sha256(
-        df.write_json().encode()
-    ).hexdigest()
+    from core.storage.manifest_v2 import _stream_df_hash
+    df_hash = _stream_df_hash(df)
     combined = manifest.content_hash() + "|" + df_hash
     return hashlib.sha256(combined.encode()).hexdigest()
 

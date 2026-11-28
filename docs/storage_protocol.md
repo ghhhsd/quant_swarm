@@ -1,5 +1,7 @@
 # 存储层协议（v5.2）
 
+> **最新章节**：`§8 设计增量：持久化收敛 + Parquet(L1) + DuckDB(L2)（v5.3 待实现）`——盘点现状后确认：三层骨架与原子提交纪律正确无需重做，但存在 (a) 两套事件流实现并存且哈希算法不一致、(b) DuckDB 只在设计里写了从未实现、(c) 两个 P0 会在真实数据量下咬人（`compute_version_hash` 的 `write_json` OOM、`RetentionManager` 按 mtime 真删除）。见文末 §8。
+
 ## 1. 三层职责
 
 | 层 | 内容 | 可变性 | 唯一写入者 | 重建来源 | 失败语义 |
@@ -67,3 +69,70 @@
 - RPO（最多丢 5 分钟事件）/ RTO（30 分钟内恢复）
 - 段文件提交即触发增量备份
 - 恢复演练覆盖"备份本身损坏"和"链头丢失"两种情况
+
+---
+
+## 8. 设计增量：持久化收敛 + Parquet(L1) + DuckDB(L2)（v5.3 待实现）
+
+> 本节是"现状盘点 → 待办增量"，不改变上文 §1–§7 已生效的协议。目标是把
+> "设计里写了、代码里还没兑现"的 L2 派生层补上，并把两套事实源实现收敛为一套。
+
+### 8.1 现状盘点（代码级证据）
+
+| # | 现象 | 证据 | 性质 |
+|---|---|---|---|
+| A | 两套事件流实现并存，哈希算法不一致 | 主链路用 `EventLog`（单文件 `events.jsonl`，哈希覆盖 `{event_type,payload,timestamp,prev_hash}`）；`SegmentLog`（分段 + 链头，哈希覆盖含 `seq` 的整条 event dict）只在 `backup.py`/`observability.py` 引用 | 架构裂缝 |
+| B | DuckDB 写了设计、零实现 | `tier_contract.py:54` 与本文档 L2 行写 "DuckDB 索引"，但代码 `import duckdb` 零次、`pyproject.toml` 无依赖 | 承诺欠账 |
+| C | L1→L0 脱钩 | `ParquetDataSource` 走提交器写 Parquet，但提交事件不引用原始数据版本/契约/运行时指纹，L0 无法重建 L1 | 与 §1 的"可从 L0 重放"不符 |
+| D | 版本哈希内存炸弹 | `manifest.py:160-164`、`manifest_v2.py:165-168` 用 `df.write_json()` 全量序列化后哈希，真实数据量下 OOM | P0 bug |
+| E | 保留策略按 mtime 真删除 | `retention.py:85-95` 用 `item.stat().st_mtime` 判过期并 `shutil.rmtree`/`unlink`，绕过提交器、不留事件、不区分"历史数据"与"过期数据" | P0 bug |
+| F | 批量提交非原子 | `atomic_replace.py:238-247` 逐分区 `os.rename`，中途失败留下部分提交、`_SUCCESS` 与分区不同步 | P1 bug |
+
+### 8.2 目标态（增量完成后）
+
+1. **一套事实源**：主链路事件流唯一，`EventLog` 与 `SegmentLog` 收敛（见 8.3 决策），哈希算法统一。
+2. **L2 派生层落地**：Parquet(L1) 之上挂 DuckDB(L2) 做索引/投影/即席查询，**只引用、不持有权威语义**。
+3. **L1 可重放**：Parquet 提交事件携带"原始数据版本哈希 + 契约哈希 + 运行时指纹"引用，兑现"可从 L0 重放"。
+
+### 8.3 关键决策
+
+**决策 1：事件流收敛方向。** 二选一，不得长期两套并存：
+- 方案甲（推荐）：`EventLog` 保留为对外唯一接口，内部吸收 `SegmentLog` 的分段 + 链头能力；`SegmentLog` 降级为内部实现或被删除。
+- 方案乙：`SegmentLog` 补上检查点（复用 `checkpoint.py`）+ 文件锁（复用 `concurrency.FileLock`）后完全替代 `EventLog`。
+- 无论哪条，**必须先统一 `content_hash` 计算**：让两套都走 `ChainVerifier.compute_hash`，消除"互相验不了"。
+
+**决策 2：DuckDB 的定位与边界（不可越界）。**
+- 只做 L2 派生层：索引、投影视图、报表、即席 SQL 交叉查询。
+- 遵循 §3 "只引用、不持有"纪律：DuckDB 里**不得**出现任何"结论/权威语义"，权威答案永远在事件流；DuckDB 文件 `rm` 后可从 L0/L1 全量重建，零风险。
+- 作为**可选依赖**进 `[project.optional-dependencies]`（如 `l2 = ["duckdb>=0.9"]`），不塞进运行时必须依赖，避免最小内核膨胀与测试基线回归。
+
+**决策 3：DuckDB 引入的触发条件（避免为用而用）。**
+- 若仅需"读分区 Parquet 算因子"，Polars 的 `scan_parquet` 已足够，**不引入 DuckDB**。
+- 当出现以下任一需求时再引入：跨事件流与面板的即席 SQL join、持久化索引（建一次查多次）、内存外查询（数据 > 内存）、交互式探索 REPL。
+
+### 8.4 待办（按优先级）
+
+> **实现状态（2026-11-28）**：P0-1、P0-2、P1-1、P1-2、P1-3 已完成并提交；
+> P2-1（事件流索引）、P2-2（DuckDB L2 落地）仍待后续批次。已完成项在下方标注 ✅。
+
+| 优先级 | 待办 | 验收断言（可失败） | 状态 |
+|---|---|---|---|
+| P0-1 | `compute_version_hash` / `compute_version_hash_v2` 改为分块/流式哈希，去掉 `df.write_json()` | 大 DataFrame 哈希时峰值内存显著低于全量 JSON 序列化；哈希值对相同内容稳定 | ✅ 已实现 |
+| P0-2 | `RetentionManager.enforce` 改为：默认 `dry_run=True` + 删除走 `data_retired` 事件留痕 | `dry_run` 下不产生实际删除；真实删除写事件可审计 | ✅ 已实现 |
+| P1-1 | `AtomicFileCommitter._commit` 在 rename 前**预检全部目标分区不存在**（一次性校验） | 构造"目标已存在"场景，断言 commit 前即失败、正式目录零污染 | ✅ 已实现 |
+| P1-2 | 补 L1→L0 绑定：Parquet 提交事件携带 `data_version_hash`/`contract_hash`/`runtime_fingerprint` | 从事件流可重建某批 Parquet 的版本指纹 | ✅ 已实现 |
+| P1-3 | 统一事件流哈希算法（`SegmentLog` 复用 `ChainVerifier.compute_hash`） | `SegmentLog` 写的事件能被 `ChainVerifier` 验出正确性 | ✅ 已实现 |
+| P2-1 | 事件流加索引，替换 `EventLog.query` / `SegmentLog.query` 全量线性扫描 | 事件量 10 万级时按类型查询不随总量线性变慢 | ⏳ 待实现 |
+| P2-2 | 引入 DuckDB(L2)（满足决策 3 触发条件时） | 从 L0/L1 重建 DuckDB 投影后与事件流一致 | ⏳ 待实现 |
+
+### 8.6 行为变更记录（v5.3）
+
+- **`RetentionManager` 默认 `dry_run` 由 `False` 反转为 `True`**：调用方须显式 `dry_run=False` 才会真正删除。这是**破坏性行为变更**，影响任何依赖"默认即删除"语义的调用方（当前仅测试）。生产代码如要真删，必须显式传 `dry_run=False`。
+- **`SegmentLog` 的 `content_hash` 计算方式变更**：由"含 `seq` 的整条 event dict 哈希"改为"复用 `ChainVerifier.compute_hash`（只覆盖 event_type/payload/timestamp/prev_hash）"。这意味着**旧段文件的哈希链在 `verify_chain` 下会全部报不匹配**——升级后需重建事件流或接受旧数据仅可读不可验。当前项目无持久化生产数据，无迁移负担；若后续有历史数据，需一次性重哈希迁移。
+- **`compute_version_hash` 的哈希值变化**：由"全量 JSON 哈希"改为"流式分块哈希"，**哈希值本身会与旧实现不同**（但确定性与 schema/内容敏感性不变）。历史已落盘的版本哈希将无法与新算出的哈希对上，属预期（这是修 OOM 的代价）。
+
+### 8.5 实施纪律（延续项目既有约定）
+
+- 每批完成：可失败断言测试（含负向对照）→ 全量 pytest 零回归 → 同步本协议与设计主文档。
+- P0 优先于 P1/P2；DuckDB 放在 P0/P1 收敛**之后**，不在地基裂缝上铺新墙纸。
+- 任何模块不得直接 `write_parquet` / 追加事件 / 删除数据，一律走提交器并留事件（§2、§5 既有红线）。

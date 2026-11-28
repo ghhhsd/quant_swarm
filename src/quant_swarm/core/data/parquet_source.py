@@ -122,7 +122,12 @@ class ParquetDataSource(DataSource):
 
     def write_partitioned(self, df: pl.DataFrame,
                           batch_id: str = "batch_001") -> None:
-        """按分区写入（v4.0：走两阶段提交器）。"""
+        """按分区写入（v4.0：走两阶段提交器）。
+
+        v5.3 P1-2：提交后追加 data_batch_committed 事件，携带数据版本
+        （version_hash / contract_hash / runtime_fingerprint），兑现
+        "L1 物化可从 L0 事件流重建版本锚点"的协议承诺。
+        """
         if self.partition_key not in df.columns:
             raise ValueError(f"DataFrame 缺少分区键 {self.partition_key}")
 
@@ -142,6 +147,20 @@ class ParquetDataSource(DataSource):
                 row_group_size=self.row_group_size,
             )
             staging.set_manifest_hash(manifest.content_hash())
+
+        # v5.3 P1-2：L1→L0 绑定。提交完成后，把数据版本引用写进事件流，
+        # 使 L0 能追溯"这批 Parquet 由哪个数据版本/契约/运行时生成"。
+        version_hash = compute_version_hash_v2(manifest, df)
+        from core.storage.manifest_v2 import capture_runtime_fingerprint
+        self.event_log.append("data_batch_committed", {
+            "batch_id": batch_id,
+            "source_id": self.source_id(),
+            "data_version_hash": version_hash,
+            "contract_hash": contract_hash,
+            "manifest_hash": manifest.content_hash(),
+            "runtime_fingerprint": capture_runtime_fingerprint().to_dict(),
+            "n_partitions": len(partitions),
+        })
 
 
 def migrate_csv_to_parquet(csv_path: str,

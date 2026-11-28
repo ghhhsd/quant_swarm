@@ -89,3 +89,34 @@ def test_no_2pc_label_in_module():
     assert "class TwoPhaseCommitter" not in source
     # 类名应该是 AtomicFileCommitter
     assert hasattr(mod, "AtomicFileCommitter")
+
+
+def test_commit_precheck_no_partial_state(tmp_path):
+    """v5.3 P1-1：批量提交中某分区目标已存在时，正式目录零污染。
+
+    构造两个分区，其中第一个分区已在正式目录存在，第二个是新的。
+    预检应在任何 rename 前发现冲突并抛错，正式目录里不应出现第二个分区。
+    """
+    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"))
+    df = _make_df()
+
+    # 预先在正式目录放置 date=2018-01-01 分区（模拟已提交）
+    pre_existing = tmp_path / "data" / "date=2018-01-01"
+    pre_existing.mkdir(parents=True)
+    (pre_existing / "data.parquet").write_bytes(b"existing")
+
+    with pytest.raises(RuntimeError):
+        with committer.stage("batch_conflict") as staging:
+            staging.write_partition(
+                "date=2018-01-01",
+                df.filter(pl.col("date") == dt.date(2018, 1, 1)))
+            # 第二个分区是新的，本不该被污染
+            staging.write_partition(
+                "date=2018-01-02",
+                df.filter(pl.col("date") == dt.date(2018, 1, 2)))
+            staging.set_manifest_hash("abc123")
+
+    # 关键断言：第二个分区（新的）绝不能出现在正式目录（预检在 move 前拦截）
+    assert not (tmp_path / "data" / "date=2018-01-02").exists()
+    # 预检失败后，staging 已清理（异常路径 __exit__ 清理）
+    assert len(list((tmp_path / "data" / ".staging").iterdir())) == 0

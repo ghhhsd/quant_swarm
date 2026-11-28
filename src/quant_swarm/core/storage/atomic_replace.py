@@ -180,8 +180,17 @@ class StagingContext:
                 "error": str(exc_val),
             })
             return False
-        # 正常：提交
-        self._commit()
+        # 正常：提交（_commit 内部预检失败也会抛错，需在此捕获清理，
+        # 避免 staging 残留，见 v5.3 P1-1）
+        try:
+            self._commit()
+        except Exception as e:
+            self._cleanup()
+            self.event_log.append("two_phase_commit_failed", {
+                "run_id": self.run_id,
+                "error": str(e),
+            })
+            raise
         return False
 
     def write_partition(self, partition: str, df: pl.DataFrame) -> None:
@@ -235,18 +244,25 @@ class StagingContext:
             partition_marker = self.staging_path / f.partition / "_SUCCESS"
             partition_marker.write_text(marker.to_json(), encoding="utf-8")
 
-        # 2) 逐分区原子 move
+        # 2) 预检：一次性确认所有目标分区都不存在，再开始逐分区 move。
+        #    v5.3 P1-1：原实现逐分区 `if dst.exists(): raise`，若第 N 个分区
+        #    已存在，前 N-1 个已被 rename 进正式目录，留下部分提交中间态且
+        #    无法回滚。改为先全量预检，任何冲突都在 move 前抛出，正式目录
+        #    零污染。
         for f in self._files:
-            src = self.staging_path / f.partition
             dst = self.target_dir / f.partition
             if dst.exists():
                 raise RuntimeError(
                     f"分区 {f.partition} 已存在，禁止覆盖（分区级不可变）"
                 )
-            # 原子 rename（同文件系统）
+
+        # 3) 逐分区原子 move（同文件系统）
+        for f in self._files:
+            src = self.staging_path / f.partition
+            dst = self.target_dir / f.partition
             os.rename(src, dst)
 
-        # 3) 记录事件
+        # 4) 记录事件
         ev = self.event_log.append("two_phase_commit_completed", {
             "run_id": self.run_id,
             "n_files": len(self._files),
@@ -254,7 +270,7 @@ class StagingContext:
             "partitions": [f.partition for f in self._files],
         })
 
-        # 4) 清理 staging
+        # 5) 清理 staging
         self._cleanup()
 
     def _cleanup(self) -> None:

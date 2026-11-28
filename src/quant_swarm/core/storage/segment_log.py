@@ -118,9 +118,20 @@ class SegmentLog:
                 "timestamp": time.time(),
                 "prev_hash": self._chain_head.latest_event_hash,
             }
-            event["content_hash"] = hashlib.sha256(
-                json.dumps(event, sort_keys=True, ensure_ascii=False).encode()
-            ).hexdigest()
+            # v5.3 P1-3：content_hash 与 EventLog 的 ChainVerifier.compute_hash
+            # 统一——只覆盖 {event_type, payload, timestamp, prev_hash}，
+            # 不含 seq。这样两套事件流的事实源哈希可互相校验，消除
+            # "SegmentLog 写的事件 EventLog 验不出来"的裂缝。
+            from core.event_log.chain_verifier import ChainVerifier
+            from core.event_log.event import Event
+            _canonical = Event(
+                event_type=event_type,
+                payload=payload,
+                timestamp=event["timestamp"],
+                prev_hash=event["prev_hash"],
+                content_hash="",
+            )
+            event["content_hash"] = ChainVerifier.compute_hash(_canonical)
 
             # 写入段文件
             with open(segment_path, "a", encoding="utf-8") as f:
@@ -206,6 +217,8 @@ class SegmentLog:
 
     def _verify_segment(self, segment_path: Path) -> List[str]:
         """段内部自洽。"""
+        from core.event_log.chain_verifier import ChainVerifier
+        from core.event_log.event import Event
         errors = []
         prev_hash = None
         with open(segment_path, "r", encoding="utf-8") as f:
@@ -214,13 +227,17 @@ class SegmentLog:
                 if not line:
                     continue
                 ev = json.loads(line)
-                # 验证 content_hash
-                expected_hash = hashlib.sha256(
-                    json.dumps(
-                        {k: v for k, v in ev.items() if k != "content_hash"},
-                        sort_keys=True, ensure_ascii=False,
-                    ).encode()
-                ).hexdigest()
+                # v5.3 P1-3：content_hash 校验与 append 统一走
+                # ChainVerifier.compute_hash（只覆盖 event_type/payload/
+                # timestamp/prev_hash，不含 seq）。
+                _canonical = Event(
+                    event_type=ev["event_type"],
+                    payload=ev["payload"],
+                    timestamp=ev["timestamp"],
+                    prev_hash=ev["prev_hash"],
+                    content_hash="",
+                )
+                expected_hash = ChainVerifier.compute_hash(_canonical)
                 if expected_hash != ev["content_hash"]:
                     errors.append(
                         f"{segment_path.name} 第 {i} 行 content_hash 不匹配"

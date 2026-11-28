@@ -15,6 +15,7 @@ from pathlib import Path
 import time
 
 from core.storage.tier_contract import StorageTier
+from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class RetentionPolicy(str, Enum):
@@ -57,17 +58,28 @@ class RetentionManager:
     """
     保留策略管理器。
 
+    v5.3 P0-2 安全化：
+    - 默认 dry_run=True：调用方必须显式 dry_run=False 才真正删除。
+    - 删除走事件流留痕（data_retired），不再静默 shutil.rmtree。
+    - 判定仍以文件 mtime 为"冷段"代理（本模块无 manifest 上下文），
+      但删除动作本身受 dry_run + 事件审计双重保护，杜绝静默误删。
+
     用法：
-        manager = RetentionManager()
+        manager = RetentionManager(dry_run=True)   # 安全默认：只报告不删
         manager.enforce(tier=StorageTier.L1_MATERIALIZED, path="data/")
+
+        manager = RetentionManager(dry_run=False)  # 显式确认后才真删
+        manager.enforce(..., path="data/")
     """
 
-    def __init__(self, dry_run: bool = False):
+    def __init__(self, dry_run: bool = True,
+                 event_log: Optional[EventLog] = None):
         self.dry_run = dry_run
+        self.event_log = event_log or GLOBAL_EVENT_LOG
         self._deleted: List[str] = []
 
     def enforce(self, tier: StorageTier, path: str) -> List[str]:
-        """执行保留策略。"""
+        """执行保留策略。dry_run=True 时只报告，不删除。"""
         rule = TIER_RETENTION.get(tier)
         if rule is None:
             return []
@@ -93,6 +105,13 @@ class RetentionManager:
                     else:
                         item.unlink()
                     deleted.append(str(item))
+                    # v5.3 P0-2：删除留痕，可审计
+                    self.event_log.append("data_retired", {
+                        "tier": tier.value,
+                        "path": str(item),
+                        "reason": f"retention_policy_{rule.policy.value}",
+                        "policy_days": rule.days,
+                    })
 
         self._deleted.extend(deleted)
         return deleted

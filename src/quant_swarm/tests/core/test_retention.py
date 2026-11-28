@@ -14,7 +14,7 @@ def test_keep_forever():
 
 
 def test_enforce_delete(tmp_path):
-    """删除过期文件。"""
+    """删除过期文件（需显式 dry_run=False，v5.3 起默认为 dry_run=True）。"""
     # 创建旧文件（修改时间设为 30 天前）
     old_file = tmp_path / "old.txt"
     old_file.write_text("old")
@@ -26,7 +26,7 @@ def test_enforce_delete(tmp_path):
     new_file = tmp_path / "new.txt"
     new_file.write_text("new")
 
-    manager = RetentionManager()
+    manager = RetentionManager(dry_run=False)
     deleted = manager.enforce(StorageTier.L2_DERIVED, str(tmp_path))
     assert len(deleted) >= 1
     assert not old_file.exists()
