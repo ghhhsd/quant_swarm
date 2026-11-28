@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.9 腾讯历史日线数据源`——`TencentDataSource` 分段拉取腾讯 K 线（每段 ≤700 自然日、单次 ≤640 根），突破悟道 MCP 的 150 根深度 + 50 次/天额度限制，拉 6 年历史落盘 L1。见下方「§22 v5.9 腾讯历史日线数据源」。
+> **最新章节**：`v5.10 历史序列接入`——baostock 日线扩展（精确成交额/换手率/估值）+ 财报 `pubDate` PIT 序列（披露日对齐到下一交易日）+ 东财主力净流入，三张 L1 表落盘，四源 left join 后多源特征可用。见下方「§23 v5.10 历史序列接入」。
+>
+> 上一章：`v5.9 腾讯历史日线数据源`——`TencentDataSource` 分段拉取腾讯 K 线（每段 ≤700 自然日、单次 ≤640 根），突破悟道 MCP 的 150 根深度 + 50 次/天额度限制，拉 6 年历史落盘 L1。见下方「§22 v5.9 腾讯历史日线数据源」。
 >
 > 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
@@ -1138,3 +1140,65 @@ v5.4 已把数据契约扩展为多源字段全集、扩充特征族，但数据
 3. **分区级不可变与逐只落盘冲突**：`write_partitioned` 分区不可变（v5.3 设计），多股共享日期时逐只落盘会冲突。修复：脚本改两阶段——逐只拉→存 `raw/tencent/<code>.parquet`（断点续拉）→全部拉完合并一次性落 L1。
 4. **空数据误判为风控**：次新股（688825）腾讯无日线覆盖（HTTP 200 但 `day` 空），原逻辑误判"三入口不可用"并停止。修复：任一入口返回 HTTP 200 空响应即判定"该股票无覆盖"返回空，上层跳过。
 
+
+---
+
+## §23 v5.10 历史序列接入（估值 / 财报 / 资金流）
+
+> 上一章：`v5.9 腾讯历史日线数据源`——30 只 × 6 年真实日线已落盘，但只有价量；
+> 契约里的估值/财报/资金流字段仍全为 NaN，8 个多源特征空转。本章补齐这三类
+> 历史序列，仍走"线下导入 + L1 不可变分区"，不做随用随查。
+
+### 23.1 选型与实测结论
+
+对三个候选源做了联网实测（2026-11-28）：
+
+| 数据 | 选用接口 | 关键实测结论 |
+|---|---|---|
+| 日线扩展（估值/换手/成交额/前收） | baostock `query_history_k_data_plus` | 字段 `peTTM/pbMRQ/psTTM/turn/amount/preclose` 一次可拉 6 年；`turn` 是**百分比**（0.3415 = 0.34%），契约是小数，必须 ÷100；用 `adjustflag='3'`（不复权），估值口径是当日真实值，PIT 安全 |
+| 财报（质量/成长） | baostock `query_profit_data` | 返回 `pubDate`（**真实披露日**）+ `statDate`（报告期）+ `roeAvg/gpMargin/MBRevenue`（累计口径）。PIT 必须用 `pubDate`，`date = announce_date = pubDate`；`yoy_revenue_growth` 用同期 `MBRevenue` 同比，缺上一年同期置 None 不近似 |
+| 资金流（主力净流入） | 东财 `push2his.eastmoney.com/api/qt/stock/fflow/daykline/get` | 零鉴权；`fields2` 第 2 项 f52 是主力净流入（元，实测 = 大单 + 超大单），f62 是收盘价（勿误当资金流）；`secid = 1.<沪>` / `0.<深>`；个股北向资金该接口不提供 → 保持 NaN，不编造 |
+
+### 23.2 新增模块
+
+- `core/data/baostock_source.py::BaostockDataSource`
+  - `load_history_series(codes, years)`：日线扩展序列，只返回辅助字段（不含 OHLC/returns，避免覆盖腾讯基准表）。
+  - `load_fundamental_series(codes, years, end_year)`：按 `code × year × quarter` 拉财报，`pubDate` 做 PIT；同期营收同比。
+  - 模块级登录状态缓存（baostock 无 `is_login`，重复 login 返回 -1005）。
+  - `daily_fetcher` / `profit_fetcher` 可注入，测试不联网。
+- `core/data/eastmoney_flow_source.py::EastmoneyFlowDataSource`
+  - `load_history(codes, years)`：`f52 → main_net_inflow`，请求节流 + 退避重试。
+  - `fetcher` 可注入，测试不联网。
+
+### 23.3 与主链路集成（沿用两阶段）
+
+- `scripts/fetch_history_series.py`：`--kind daily|fundamental|flow|all`，两阶段与腾讯脚本一致：
+  1. 逐只拉 → `raw/<kind>/<code>.parquet`（断点续拉，失败不丢已缓存）；
+  2. 全部齐全后合并 → `IngestPipeline.ingest_dataframe` 一次性落 L1。
+- L1 目录隔离：`parquet/baostock_valuation` / `parquet/baostock_fundamental` /
+  `parquet/eastmoney_capital_flow`，字段 schema 互不冲突。
+- 下游用 `MultiSourceAligner.align(base_df=tencent_price, aux_dfs={...})` 按
+  `(date, asset)` left join；低频财报按 `announce_date` 稀疏，不 ffill，杜绝前视。
+
+### 23.4 验收
+
+新增 `tests/core/test_v510_history_series.py`（9 项，含负向对照：turn 百分比换算、
+pubDate PIT 过滤、缺上一年同期不近似、f52/f62 不混淆、缺字段硬报错、
+全 NaN 基准列允许覆盖 / 有真实值列不覆盖）。**全量 pytest：741 passed / 2 skipped /
+0 failed**（732 + 9，零回归）。
+
+**真实落盘已完成（2026-11-28）**：
+- `parquet/baostock_valuation`：30 只 × 40,683 行，1454 交易日（pre_close / amount 精确成交额 / turnover 真实换手率 / PE / PB / PS；amount 与 turnover 各 45 行停牌缺失）。
+- `parquet/baostock_fundamental_pit`：30 只 × 657 行，274 个交易日。财报原始 709 行（`pubDate` 作 `announce_date`），其中 30% 披露日落在非交易日 → 用 `bisect` 把 `date` 对齐到 ≥pubDate 的首个交易日，`announce_date` 保持真实披露日供 PIT 审计；同交易日多条取最新披露。旧未对齐版本 `baostock_fundamental` 保留不覆盖（分区级不可变）。
+- `parquet/eastmoney_capital_flow`：30 只 × 3,564 行，120 交易日（**接口硬上限**，非拉取失败；无法覆盖 6 年回测全程）。
+
+**端到端集成验证**（四源 `MultiSourceAligner.align` → `PanelBuilder`）：
+- 对齐后 43,620 行（1454 日 × 30 只），估值字段非空 40,683、换手率 40,638、财报 ROE 656、主力净流入 3,564。
+- 特征可用性：`pb_rank_60` / `pe_rank_60` 各 39,123 个有效值，`turnover_acceleration` 39,094，`roe_rank_60` 502（财报本就稀疏，符合预期）。
+- **已知缺口**：`main_flow_intensity` 依赖契约字段 `market_cap`，三个新增源都不提供市值 → 该特征在当前数据下不可用；北向资金个股历史东财免费接口不提供 → `northbound_net_flow` 保持 NaN（不编造）。
+
+### 23.5 落地过程发现并修复的既有 bug
+
+1. **`ColumnMapping.apply` 对已归一化数据误报错**：原实现「无映射键匹配 → 硬报错」，但 baostock/东财数据源已自行输出契约字段名（date/asset/扩展字段），没有 tushare 风格列名。修复为：若所有列都在契约字段集合（含 report_date/adj_factor）则直接透传；未知列仍硬报错，不吞拼写错误。
+2. **`MultiSourceAligner` 跳过全 NaN 基准列**：腾讯 `turnover` 整列为 NaN，对齐器因「列名已存在」跳过 baostock 真实换手率，导致 `turnover_acceleration` 空转。修复为：基准列整列全 null 时允许辅助表覆盖；基准表已有真实值的列仍不被覆盖。新增正负向对照各一项。
+3. **财报披露日与交易日不对齐**：实测 320 个 `pubDate` 中仅 222 个（69.4%）是交易日，直接按 date join 会丢弃 30% 财报。修复为上述 `bisect` 对齐 + 新 source_id 版本，不动已提交分区。

@@ -97,7 +97,16 @@ class MultiSourceAligner:
                 c for c in aux_df.columns
                 if c not in (self.time_field, self.asset_field)
             ]
-            # 只 join 辅助表里独有的字段（避免覆盖基准表已有字段）
+            # v5.10：基准表里"整列全 NaN"的字段允许被辅助表真实数据覆盖
+            # （如腾讯日线 turnover 全 NaN，baostock 有真实换手率）；
+            # 基准表已有真实值的字段仍不被覆盖（不拿低频表冲掉高频价量）。
+            overwrite_cols = [
+                c for c in aux_cols
+                if c in aligned.columns
+                and aligned[c].null_count() == aligned.height
+            ]
+            if overwrite_cols:
+                aligned = aligned.drop(overwrite_cols)
             aux_cols = [c for c in aux_cols if c not in aligned.columns]
             if not aux_cols:
                 continue

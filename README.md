@@ -78,6 +78,7 @@
 - **Skill 双层契约（v5.7）**：冻结的 `SKILL.md` / `spec.yaml` / `golden_cases.yaml` 与可进化的 `LEARNINGS.md` 物理分离；契约哈希不随经验变化；经验受容量老化、scope 作用域、冲突清算、基线回滚、N 从计数器派生五重治理；评估锚点是开启进化的准入门槛。
 - **架构目标闭环（v5.8）**：Session 跨轮延续 + 记忆读回进 prompt；EventLog 检查点 + 增量投影；"蜂群协同"正名为"受治理多智能体协作"。
 - **协作可审计性（v5.9）**：Saga 节点三态 + 边通行记录（`skip_reason`）；事件流写序列化点与跨进程链尾修复；补偿不冲销 N 硬断言；裁判三票串行短路接线；agent-hop span 只挂 `event_ref`。
+- **历史序列接入（v5.10）**：baostock 日线扩展（精确成交额/换手率/PE/PB/PS）+ 财报序列（真实 `pubDate` 做 PIT）+ 东财主力净流入；全部线下落盘 L1，与腾讯价量按 `(date, asset)` left join，低频财报不 ffill。
 - **Provider 血统治理（v6.0）**：角色→provider 冻结路由表（带哈希、异构有上限）；服务端实际版本 `raw["model"]` 进 effective 指纹并写 `model_config_changed`；评分序列按模型配置段切分；禁止静默 fallback，降级产物隔离且不计 N、不得 promotion；裁判/确定性角色无 provider。
 - **工具层血统（v6.1）**：Tool 按 pure / effectful 二分，effectful 钉死幂等键/已执行记录/不可重放三选一；调用事件化；聚合工具内部试验数经 `trial_counter` 系统派生进 N；实现哈希+依赖+数据快照进指纹；PIT/holdout 参数级 invariant；`TOOL_INFRA` 失败不计 N；MCP 请求响应落事件流、外部禁隐状态。
 
@@ -106,6 +107,7 @@
 | **v5.7** | Skill 双层契约：契约冻结 + Learnings 五重治理 + 评估锚点准入 + N 从 trial_counter 派生；E1/E2/E3/E4 全部实施 |
 | **v5.8** | 架构目标闭环：Session 跨轮延续与记忆读回；EventLog 检查点与增量投影；"蜂群"正名为"受治理多智能体协作" |
 | **v5.9** | 协作可审计性：Saga 三态与边通行记录；写序列化点与跨进程链尾修复；补偿不冲销 N；裁判三票串行短路；agent-hop trace |
+| **v5.10** | 历史序列接入：baostock 估值/换手/成交额 + 财报 `pubDate` PIT；东财主力净流入；两阶段脚本落盘 L1，多源 left join |
 | **v6.0** | Provider 血统治理：冻结角色路由表 + 服务商实际版本进指纹 + 评分分段 + 降级隔离；裁判无 provider |
 | **v6.1** | 工具层血统：purity 二分 + effectful 三选一重放 + 调用事件化 + 聚合工具系统派生 N + 实现哈希进指纹 + 参数级 PIT + MCP 边界 |
 
@@ -181,7 +183,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**732 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**741 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -216,7 +218,12 @@ quant_swarm/
 │   │   ├── tool/                  ToolContract（v6.1 含 version/purity/实现哈希）+ Registry + Executor
 │   │   │   ├── fingerprint.py      实现哈希 + 依赖 + 数据快照进工具指纹
 │   │   │   └── pit_guard.py        参数级 PIT / holdout invariant
-│   │   ├── data/ / features/ / dsl/ / executor/ / cost/ / backtest/
+│   │   ├── data/                  数据契约 + 多源接入
+│   │   │   ├── contract.py / source.py / synthetic.py / parquet_source.py
+│   │   │   ├── layout.py / ingest.py / aligner.py / fundamental_source.py
+│   │   │   ├── wudao_source.py / tencent_source.py（v5.8/v5.9 行情）
+│   │   │   └── baostock_source.py / eastmoney_flow_source.py（v5.10 历史序列）
+│   │   ├── features/ / dsl/ / executor/ / cost/ / backtest/
 │   │   ├── intake/                v5.4 叙事入口（NarrativeIntake + BudgetSplit）
 │   │   ├── taxonomy/              v5.4 因子分类与配额（TaxonomyRegistry）
 │   │   ├── drift/                 v5.4 漂移哨兵（DriftSentinel）
@@ -326,6 +333,7 @@ quant_swarm/
 | 真实数据接入骨架 | 已实现（v5.7）：落盘布局 `DataLayout`（`D:\quant_data`）+ 离线导入管线 `IngestPipeline`/`ColumnMapping` + 主链路桥接 `load_panel_from_parquet`；数据版本哈希进回测指纹。真实数据源 API 增量、财报/资金流多源仍未接（见未实现项） |
 | 悟道 A 股 MCP 数据源 | 已实现（v5.8）：`WudaoDataSource` 封装 `kline` 日 K 线拉取（单股逐拉保证 150 根完整、单位 ÷100 转小数、额度耗尽优雅降级）；契约扩展 OHLC 字段（`open/high/low/pre_close/amount`）；`scripts/fetch_wudao_price.py` 一键拉取+落盘。真实 30 只 × 150 天落盘因当日额度耗尽待明日执行 |
 | 腾讯历史日线数据源 | 已实现（v5.9）：`TencentDataSource` 分段拉取腾讯 K 线（单次 ≤640 根、每段 ≤700 自然日、6 年分 4 段），突破 MCP 的 150 根深度 + 50 次/天额度限制；三入口轮换防 WAF、O-C-H-L 顺序解析、成交量单位统一、qfq 负价断言；`scripts/fetch_tencent_history.py` 两阶段落盘（raw 缓存断点续拉 + 合并落 L1）。**真实数据已落盘**：30 只 × 1454 交易日（6 年）× 40,638 行，12 个 OOS 批次 |
+| 历史序列接入 | 已实现（v5.10）：`BaostockDataSource` 日线扩展（精确成交额/换手率 ÷100/PE/PB/PS，当日可见 PIT 安全）+ 财报序列（`pubDate` 真实披露日做 PIT，披露日对齐到下一交易日，`announce_date` 保留原值；营收同比缺上一年同期不近似）；`EastmoneyFlowDataSource` 主力净流入（f52，免费接口上限 120 天）。`scripts/fetch_history_series.py` 两阶段落盘三张隔离 L1 表。**真实落盘**：估值 30 只 × 40,683 行；财报 PIT 版 30 只 × 657 行；资金流 30 只 × 3,564 行（120 天）。四源 left join 后 `pb/pe_rank_60` 各 39,123 有效值 |
 | 测试基线 | 732 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
@@ -338,7 +346,7 @@ quant_swarm/
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
 - 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
-- **多源数据对齐与真实数据接入**（v5.4 特征层、v5.5 数据层、v5.6 特征接 L1、v5.7 导入骨架、v5.8 悟道 MCP、v5.9 腾讯历史日线已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`、`WudaoDataSource`、`TencentDataSource` 已实现；**6 年真实日线已落盘**（30 只 × 1454 交易日，12 个 OOS 批次）。仍未接：估值/财报/资金流的**历史序列**（腾讯只有当日快照，需接 baostock 估值历史 / 新浪财报三表 / 东财资金流），以及悟道 MCP 的 30 只 × 150 天落盘（额度耗尽，脚本已就绪）。
+- **多源数据对齐与真实数据接入**（v5.4 特征层、v5.5 数据层、v5.6 特征接 L1、v5.7 导入骨架、v5.8 悟道 MCP、v5.9 腾讯历史日线、v5.10 历史序列已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额历史已落盘**，财报历史序列拉取中。仍未接：`market_cap` 日频市值序列（三源都不提供 → `main_flow_intensity` 特征当前不可用）、北向资金个股历史（东财免费接口不提供，字段保持 NaN 不编造）、东财资金流仅 120 天上限（需付费源补 6 年）、悟道 MCP 的 30 只 × 150 天落盘（额度耗尽，脚本已就绪），以及把三张辅助表端到端接进 Orchestrator 冷启动（当前 `load_panel_from_parquet` 只读单源，四源 join 已在脚本验证但尚未进主链路）。
 
 **明确不做（评审列为反模式）**
 

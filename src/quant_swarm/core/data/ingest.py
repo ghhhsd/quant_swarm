@@ -78,6 +78,15 @@ class ColumnMapping:
             if src in df.columns
         }
         if not renames:
+            # v5.10：数据源已自行归一化成契约字段时直接透传（如 baostock /
+            # 东财历史序列只含 date/asset + 扩展字段，没有 tushare 风格列名）。
+            # 未知列仍硬报错，避免拼写错误被静默吞掉。
+            from core.data.contract import DEFAULT_DATA_CONTRACT
+            known = set(DEFAULT_DATA_CONTRACT.get_field_names()) | {
+                "report_date", "adj_factor",
+            }
+            if df.columns and all(c in known for c in df.columns):
+                return df
             raise ValueError(
                 f"未匹配到任何已知列名。文件列: {df.columns}；"
                 f"映射键: {sorted(self.mapping.keys())}"

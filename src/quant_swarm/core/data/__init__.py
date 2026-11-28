@@ -59,6 +59,15 @@ from core.data.tencent_source import (
     TencentDataSource, FetchStats,
     fetch_history_to_long, _make_segments,
 )
+# v5.10 新增：历史序列数据源（估值/换手/成交额、财报 PIT、资金流）
+from core.data.baostock_source import (
+    BaostockDataSource, BaostockFetchStats,
+    _to_bs_code as _baostock_code,
+)
+from core.data.eastmoney_flow_source import (
+    EastmoneyFlowDataSource, FlowFetchStats,
+    _to_secid as _eastmoney_secid,
+)
 
 __all__ = [
     # 契约
@@ -95,4 +104,7 @@ __all__ = [
     # v5.9 新增：腾讯历史日线数据源
     "TencentDataSource", "FetchStats",
     "fetch_history_to_long", "_make_segments",
+    # v5.10 新增：历史序列数据源
+    "BaostockDataSource", "BaostockFetchStats",
+    "EastmoneyFlowDataSource", "FlowFetchStats",
 ]

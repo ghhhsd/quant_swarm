@@ -37,6 +37,8 @@ ml = [
 # 可选功能依赖
 ast-tree-edit = ["zhang-shasha>=1.0"]
 embedding = ["sentence-transformers>=2.0"]
+# v5.10：baostock 历史序列（估值/换手/财报 PIT）；会带入 pandas，仅拉取脚本用
+market-data = ["baostock>=0.9.4"]
 
 # CLI 入口
 [project.scripts]
