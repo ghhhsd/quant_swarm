@@ -4,7 +4,7 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.7 真实数据接入`——落盘布局 `DataLayout`（`D:\quant_data`）+ 离线导入管线 `IngestPipeline`/`ColumnMapping` + 主链路桥接 `load_panel_from_parquet`，数据版本哈希进回测指纹。见下方「§20 v5.7 真实数据接入」。
+> **最新章节**：`v5.8 悟道 A 股 MCP 数据源接入`——`WudaoDataSource` 封装 `kline` 日 K 线拉取（单股逐拉保证 150 根完整、单位 ÷100、优雅降级），契约扩展 OHLC 字段。见下方「§21 v5.8 悟道 A 股 MCP 数据源接入」。
 >
 > 上一章：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
 >
@@ -1043,4 +1043,44 @@ v5.4 已把数据契约扩展为多源字段全集、扩充特征族，但数据
 - **真实数据源 API 接入**：`TushareDataSource`/`AKShareDataSource` 增量拉取（需 token/凭证）。
 - **财报/资金流多源接入**：`FundamentalDataSource` 的线下全量导入 + `MultiSourceAligner` 端到端（需真实财报/资金流文件）。
 - **增量追加优化**：当前 `ingest_dataframe` 对已落盘 L1 是"整批重写"，真实规模下应改为按分区追加。
+
+---
+
+## 21 v5.8 悟道 A 股 MCP 数据源接入（2026-11-28）
+
+### 21.1 背景与目标
+
+§20 搭好了数据接入骨架，但"增量源（tushare/akshare）未接"。用户安装了**悟道 A 股 MCP**（`wudao-stock-data`，streamableHttp 指向 `stock.quicktiny.cn`，JSON-RPC 2.0），并授权"先获取额度范围内的行情数据使用"。本轮实现 `WudaoDataSource`，把 MCP 的 `kline` 日 K 线拉取封装成契约长表，走 `IngestPipeline` 落盘 L1。
+
+### 21.2 关键实测结论（决定实现形态）
+
+1. **免费 key 日额度 50 次/天**。批量 `codes` 虽省调用次数，但会触发服务端**全局响应预算截断**——实测 20 只批量时部分股票 `rows` 只有 30~75 根，无法保证 150 根完整。因此 **`per_stock=True` 单股逐拉（数据完整优先）**，批量模式作为省额度的可选降级。
+2. **数据深度足够**：单股 `days=150` 能拿到完整 150 根（次新股如 `688825` 因上市时间短不足 150 根属正常数据事实）。
+3. **单位口径**：`pct_chg`/`turnover_rate` 是**百分比**（如 `0.2287` 表示 0.2287%），契约 `returns`/`turnover` 是小数 → 统一 ÷100。
+4. **复权**：`adjust=qfq` 前复权（本地昨收参考价因子定基，不引入截止日之后公司行为）。
+5. **北京时间 09:15-10:30 免费 key 暂停**（`FREE_TIER_MARKET_OPEN_RESTRICTED`）。
+
+### 21.3 新增/修改模块
+
+1. **`core/data/wudao_source.py` → `WudaoDataSource`**：
+   - `_rpc`/`_call_tool`：封装 MCP JSON-RPC（`tools/call`），兼容 SSE 与纯 JSON 响应；工具返回 `{tool, success, data}` 解包到 `data` 层。
+   - `load_kline(codes, days, adjust, per_stock)`：`per_stock=True` 单股逐拉（数据完整）、`False` 批量（省额度）；`days>150` 抛错；额度耗尽（`DataSourceError` 含"额度"字样）**优雅降级**——保留已拉到数据、记录 `wudao_partial_fetch` 事件、停止后续拉取。
+   - `_normalize_kline`：单股（`stock`+`rows` 顶层）与批量（`items[]`）两种返回结构统一归一化；字段映射（`vol→volume`、`turnover_rate→turnover`、`pct_chg→returns`）；单位 ÷100；`_coerce_contract_dtypes` 对齐契约。
+   - `_normalize_asset`：`600519→600519.SH`、`000001→000001.SZ`、`688xxx→688xxx.SH`。
+2. **`core/data/contract.py`**：新增 `open/high/low/pre_close/amount` 五个字段（均 `required=False`、`missing_policy=FFILL/NAN`），补齐 OHLC 量价字段（此前契约只有 `close/volume/turnover`）。
+3. **`scripts/fetch_wudao_price.py`**：可复用拉取+落盘脚本（默认成交额榜前 30 只 × 150 天），明日额度恢复后一键执行。
+
+### 21.4 隐私与口径约定
+
+遵守 MCP 服务指令：不向最终用户披露底层供应商/表名/内部 `source` 字段，统一用"站内数据"中性口径；`adjustMethod=local_pre_close_factor` 等内部字段不外泄。
+
+### 21.5 验收
+
+新增 `tests/core/test_v58_wudao_source.py`（9 项，含负向对照：`days` 超上限抛错、非契约字段不进入输出、额度耗尽优雅降级、单位换算正确、资产代码规范化）。**全量 pytest：720 passed / 2 skipped / 0 failed**（711 + 9，零回归）。
+
+### 21.6 仍未做（留待后续批次）
+
+- **真实数据落盘**：本批代码 + 全链路（mock）验证已完成，但**真实 30 只 × 150 天落盘因当日额度耗尽（50 次/天）未完成**——脚本 `scripts/fetch_wudao_price.py` 已就绪，明日额度恢复后执行即可。
+- **估值/财报/资金流接入**：`valuation_snapshot`（PE/PB/市值）补 `pe_ratio/market_cap`，`capital_flow`（主力/北向）补资金流字段，`financial_summary` 补财报字段——这些 MCP 工具已确认存在，后续可对接。
+- **增量追加优化**：同 §20.7。
 

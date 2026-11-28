@@ -49,6 +49,11 @@ from core.data.ingest import (
     IngestPipeline, IngestResult, ColumnMapping,
     TUSHARE_PRICE_MAPPING, FUNDAMENTAL_MAPPING,
 )
+# v5.8 新增：悟道 A 股 MCP 数据源（kline 拉取 → 契约长表）
+from core.data.wudao_source import (
+    WudaoDataSource, WudaoKlineResult,
+    fetch_kline_to_long, _normalize_asset,
+)
 
 __all__ = [
     # 契约
@@ -79,4 +84,7 @@ __all__ = [
     "DataLayout", "DEFAULT_DATA_ROOT",
     "IngestPipeline", "IngestResult", "ColumnMapping",
     "TUSHARE_PRICE_MAPPING", "FUNDAMENTAL_MAPPING",
+    # v5.8 新增：悟道 A 股 MCP 数据源
+    "WudaoDataSource", "WudaoKlineResult",
+    "fetch_kline_to_long", "_normalize_asset",
 ]

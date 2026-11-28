@@ -181,7 +181,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**711 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**720 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -323,8 +323,9 @@ quant_swarm/
 | 多源特征接入 | 已实现（v5.4）：数据契约扩展估值/财报/资金流字段（`FieldSpec.required` 区分必需/扩展）；`FEATURE_LIBRARY` 新增 valuation/fundamental/capital_flow 三类 8 特征；`FactChecker` 机制族映射扩展；`PanelBuilder`/`FeatureBuilder` 宽容化（契约全集、数据子集）。多源对齐器 / 真实数据源 / 特征接 L1 生成仍未接（见未实现项） |
 | 多源数据接入 | 已实现（v5.5）：`FundamentalDataSource`（财报按 `announce_date` PIT 过滤消除前视）+ `MultiSourceAligner`（以价量为基准、低频表 left join 保持稀疏 NaN）。真实数据接主链路仍未接（见未实现项） |
 | 特征接入 L1 因子生成 | 已实现（v5.6）：`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`）；`DSLChecker` 白名单与 `FactChecker.check_data_observability` 对齐特征库；L1 生成表达式只能引用已注册特征、不能凭空发明字段。真实数据接主链路仍未接（见未实现项） |
-| 真实数据接入骨架 | 已实现（v5.7）：落盘布局 `DataLayout`（`D:\quant_data`）+ 离线导入管线 `IngestPipeline`/`ColumnMapping` + 主链路桥接 `load_panel_from_parquet`；数据版本哈希进回测指纹。真实数据源 API（tushare/akshare）增量、财报/资金流多源仍未接（见未实现项） |
-| 测试基线 | 711 passed / 2 skipped / 0 failed |
+| 真实数据接入骨架 | 已实现（v5.7）：落盘布局 `DataLayout`（`D:\quant_data`）+ 离线导入管线 `IngestPipeline`/`ColumnMapping` + 主链路桥接 `load_panel_from_parquet`；数据版本哈希进回测指纹。真实数据源 API 增量、财报/资金流多源仍未接（见未实现项） |
+| 悟道 A 股 MCP 数据源 | 已实现（v5.8）：`WudaoDataSource` 封装 `kline` 日 K 线拉取（单股逐拉保证 150 根完整、单位 ÷100 转小数、额度耗尽优雅降级）；契约扩展 OHLC 字段（`open/high/low/pre_close/amount`）；`scripts/fetch_wudao_price.py` 一键拉取+落盘。真实 30 只 × 150 天落盘因当日额度耗尽待明日执行 |
+| 测试基线 | 720 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 
@@ -336,7 +337,7 @@ quant_swarm/
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
 - 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
-- **多源数据对齐与真实数据接入**（v5.4 特征层、v5.5 数据层、v5.6 特征接 L1、v5.7 导入骨架已就绪，主链路待接）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet` 已实现；`Orchestrator` 冷启动已支持从 L1 加载真实数据（`load_panel_from_parquet`），但真实数据源 API（tushare/akshare）增量拉取、财报/资金流多源端到端仍未接。
+- **多源数据对齐与真实数据接入**（v5.4 特征层、v5.5 数据层、v5.6 特征接 L1、v5.7 导入骨架、v5.8 悟道 MCP 数据源已就绪，主链路待接）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`、`WudaoDataSource` 已实现；`Orchestrator` 冷启动已支持从 L1 加载真实数据（`load_panel_from_parquet`），但真实 30 只 × 150 天落盘（悟道 MCP 免费额度 50 次/天，当日已耗尽，脚本 `scripts/fetch_wudao_price.py` 就绪待明日执行）、估值/财报/资金流多源端到端仍未接。
 
 **明确不做（评审列为反模式）**
 

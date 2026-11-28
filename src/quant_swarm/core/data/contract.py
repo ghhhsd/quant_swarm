@@ -178,6 +178,42 @@ DEFAULT_DATA_CONTRACT = DataContract(
             min_value=0.0,
             description="收盘价",
         ),
+        # --- OHLC 扩展（v5.8 悟道 MCP 数据源接入） ---
+        FieldSpec(
+            name="open", dtype="float64",
+            missing_policy=MISSING_POLICY_FFILL,
+            min_value=0.0,
+            required=False,
+            description="开盘价",
+        ),
+        FieldSpec(
+            name="high", dtype="float64",
+            missing_policy=MISSING_POLICY_FFILL,
+            min_value=0.0,
+            required=False,
+            description="最高价",
+        ),
+        FieldSpec(
+            name="low", dtype="float64",
+            missing_policy=MISSING_POLICY_FFILL,
+            min_value=0.0,
+            required=False,
+            description="最低价",
+        ),
+        FieldSpec(
+            name="pre_close", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            min_value=0.0,
+            required=False,
+            description="前收盘价（复权前）",
+        ),
+        FieldSpec(
+            name="amount", dtype="float64",
+            missing_policy=MISSING_POLICY_NAN,
+            min_value=0.0,
+            required=False,
+            description="成交额（元）",
+        ),
         FieldSpec(
             name="volume", dtype="float64",
             missing_policy=MISSING_POLICY_ZERO,
