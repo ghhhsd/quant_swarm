@@ -79,6 +79,7 @@
 - **架构目标闭环（v5.8）**：Session 跨轮延续 + 记忆读回进 prompt；EventLog 检查点 + 增量投影；"蜂群协同"正名为"受治理多智能体协作"。
 - **协作可审计性（v5.9）**：Saga 节点三态 + 边通行记录（`skip_reason`）；事件流写序列化点与跨进程链尾修复；补偿不冲销 N 硬断言；裁判三票串行短路接线；agent-hop span 只挂 `event_ref`。
 - **历史序列接入（v5.10）**：baostock 日线扩展（精确成交额/换手率/PE/PB/PS）+ 财报序列（真实 `pubDate` 做 PIT）+ 东财主力净流入；全部线下落盘 L1，与腾讯价量按 `(date, asset)` left join，低频财报不 ffill。
+- **字符串日期导入兼容（v5.11）**：`_coerce_contract_dtypes` 支持 API 源返回的 string 日期（ISO `2026-11-27` 与紧凑 `20261127` 双格式，非法值置 null 不抛异常），修复 polars 2.x 移除 `String→Date` cast 后 FTShare 等源导入必崩的问题。
 - **Provider 血统治理（v6.0）**：角色→provider 冻结路由表（带哈希、异构有上限）；服务端实际版本 `raw["model"]` 进 effective 指纹并写 `model_config_changed`；评分序列按模型配置段切分；禁止静默 fallback，降级产物隔离且不计 N、不得 promotion；裁判/确定性角色无 provider。
 - **工具层血统（v6.1）**：Tool 按 pure / effectful 二分，effectful 钉死幂等键/已执行记录/不可重放三选一；调用事件化；聚合工具内部试验数经 `trial_counter` 系统派生进 N；实现哈希+依赖+数据快照进指纹；PIT/holdout 参数级 invariant；`TOOL_INFRA` 失败不计 N；MCP 请求响应落事件流、外部禁隐状态。
 
@@ -108,6 +109,7 @@
 | **v5.8** | 架构目标闭环：Session 跨轮延续与记忆读回；EventLog 检查点与增量投影；"蜂群"正名为"受治理多智能体协作" |
 | **v5.9** | 协作可审计性：Saga 三态与边通行记录；写序列化点与跨进程链尾修复；补偿不冲销 N；裁判三票串行短路；agent-hop trace |
 | **v5.10** | 历史序列接入：baostock 估值/换手/成交额 + 财报 `pubDate` PIT；东财主力净流入；两阶段脚本落盘 L1，多源 left join |
+| **v5.11** | 字符串日期导入兼容：polars 2.x `String→Date` 修复（ISO/紧凑双格式）；FTShare MCP 探测（264 工具，可补 market_cap/资金流，正式接入待办） |
 | **v6.0** | Provider 血统治理：冻结角色路由表 + 服务商实际版本进指纹 + 评分分段 + 降级隔离；裁判无 provider |
 | **v6.1** | 工具层血统：purity 二分 + effectful 三选一重放 + 调用事件化 + 聚合工具系统派生 N + 实现哈希进指纹 + 参数级 PIT + MCP 边界 |
 
@@ -183,7 +185,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**741 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**744 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -334,7 +336,7 @@ quant_swarm/
 | 悟道 A 股 MCP 数据源 | 已实现（v5.8）：`WudaoDataSource` 封装 `kline` 日 K 线拉取（单股逐拉保证 150 根完整、单位 ÷100 转小数、额度耗尽优雅降级）；契约扩展 OHLC 字段（`open/high/low/pre_close/amount`）；`scripts/fetch_wudao_price.py` 一键拉取+落盘。真实 30 只 × 150 天落盘因当日额度耗尽待明日执行 |
 | 腾讯历史日线数据源 | 已实现（v5.9）：`TencentDataSource` 分段拉取腾讯 K 线（单次 ≤640 根、每段 ≤700 自然日、6 年分 4 段），突破 MCP 的 150 根深度 + 50 次/天额度限制；三入口轮换防 WAF、O-C-H-L 顺序解析、成交量单位统一、qfq 负价断言；`scripts/fetch_tencent_history.py` 两阶段落盘（raw 缓存断点续拉 + 合并落 L1）。**真实数据已落盘**：30 只 × 1454 交易日（6 年）× 40,638 行，12 个 OOS 批次 |
 | 历史序列接入 | 已实现（v5.10）：`BaostockDataSource` 日线扩展（精确成交额/换手率 ÷100/PE/PB/PS，当日可见 PIT 安全）+ 财报序列（`pubDate` 真实披露日做 PIT，披露日对齐到下一交易日，`announce_date` 保留原值；营收同比缺上一年同期不近似）；`EastmoneyFlowDataSource` 主力净流入（f52，免费接口上限 120 天）。`scripts/fetch_history_series.py` 两阶段落盘三张隔离 L1 表。**真实落盘**：估值 30 只 × 40,683 行；财报 PIT 版 30 只 × 657 行；资金流 30 只 × 3,564 行（120 天）。四源 left join 后 `pb/pe_rank_60` 各 39,123 有效值 |
-| 测试基线 | 732 passed / 2 skipped / 0 failed |
+| 测试基线 | 744 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 

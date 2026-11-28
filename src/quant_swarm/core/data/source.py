@@ -51,7 +51,18 @@ def _coerce_contract_dtypes(
         if spec.name not in df.columns:
             continue
         if spec.dtype == "date":
-            expr = pl.col(spec.name).cast(pl.Date, strict=False)
+            # polars 2.x 移除了 String→Date 的直接 cast，必须走 str.to_date。
+            # 现有源（腾讯/baostock）自身已转 Date，走原分支；FTShare 等
+            # API 返回字符串日期（YYYY-MM-DD / YYYYMMDD）走新分支。
+            col = pl.col(spec.name)
+            if df.schema[spec.name] == pl.Utf8:
+                # 两种常见格式：ISO（2026-11-27，FTShare）与紧凑（20261127，
+                # 东财/tushare）。先试 ISO，为空再试紧凑，都不匹配则 null。
+                iso = col.str.to_date(format="%Y-%m-%d", strict=False)
+                compact = col.str.to_date(format="%Y%m%d", strict=False)
+                expr = pl.when(iso.is_not_null()).then(iso).otherwise(compact)
+            else:
+                expr = col.cast(pl.Date, strict=False)
         elif spec.dtype == "string":
             expr = pl.col(spec.name).cast(pl.Utf8, strict=False)
         elif spec.dtype in ("float64", "float32", "int64"):

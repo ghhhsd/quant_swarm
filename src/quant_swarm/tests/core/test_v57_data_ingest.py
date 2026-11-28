@@ -132,3 +132,64 @@ def test_contract_accepts_data_version_hash(tmp_path):
     })
     d = rc.to_dict()
     assert d["data_version_hash"] == loaded.data_version_hash
+
+
+# --- v5.11: 字符串日期导入（FTShare 等 API 源返回 string 而非 Date）---
+
+def test_coerce_string_date_iso_and_compact():
+    """polars 2.x 移除了 String→Date 直接 cast；两种常见格式都要能转。"""
+    import polars as pl
+    from core.data.source import _coerce_contract_dtypes
+    from core.data.contract import DEFAULT_DATA_CONTRACT as C
+
+    df = pl.DataFrame({
+        "date": ["2026-11-27", "20261128"],
+        "asset": ["600519", "600519"],
+        "close": ["10.0", "11.0"],
+    })
+    out = _coerce_contract_dtypes(df, C)
+    assert out.schema["date"] == pl.Date
+    assert str(out["date"][0]) == "2026-11-27"
+    assert str(out["date"][1]) == "2026-11-28"
+
+
+def test_coerce_invalid_string_date_becomes_null():
+    """负向对照：非法日期必须安全置 null，不能抛异常污染整批导入。"""
+    import polars as pl
+    from core.data.source import _coerce_contract_dtypes
+    from core.data.contract import DEFAULT_DATA_CONTRACT as C
+
+    df = pl.DataFrame({
+        "date": ["not-a-date", ""], "asset": ["x", "y"], "close": ["1.0", "2.0"],
+    })
+    out = _coerce_contract_dtypes(df, C)
+    assert out["date"].null_count() == 2
+
+
+def test_ingest_api_style_string_dates_end_to_end(tmp_path):
+    """FTShare 风格（string 日期 + 字符串数值 + 专用映射）能完整落盘读回。"""
+    import polars as pl
+    from core.event_log import EventLog
+
+    layout = DataLayout(str(tmp_path)).ensure_dirs()
+    raw = pl.DataFrame({
+        "trade_date": ["2026-11-26", "2026-11-27"],
+        "stock_code": ["600519", "600519"],
+        "total_market_cap": ["1800413933509.8", "1840570146048.36"],
+        "pe_ttm": ["19.99", "22.40"],
+    })
+    mapping = ColumnMapping({
+        "trade_date": "date", "stock_code": "asset",
+        "total_market_cap": "market_cap", "pe_ttm": "pe_ratio",
+    })
+    elog = EventLog(str(tmp_path / "events" / "probe.jsonl"))
+    pipeline = IngestPipeline(layout, event_log=elog)
+    result = pipeline.ingest_dataframe(
+        raw, source_id="ft_val", mapping=mapping, batch_id="ft_val_probe",
+    )
+    assert result.n_rows == 2
+    back = pipeline.load_parquet("ft_val")
+    assert back.schema["date"] == pl.Date
+    assert "asset" in back.columns
+    assert back["market_cap"][0] == 1800413933509.8
+    assert back["pe_ratio"][0] == 19.99

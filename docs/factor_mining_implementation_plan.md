@@ -1202,3 +1202,50 @@ pubDate PIT 过滤、缺上一年同期不近似、f52/f62 不混淆、缺字段
 1. **`ColumnMapping.apply` 对已归一化数据误报错**：原实现「无映射键匹配 → 硬报错」，但 baostock/东财数据源已自行输出契约字段名（date/asset/扩展字段），没有 tushare 风格列名。修复为：若所有列都在契约字段集合（含 report_date/adj_factor）则直接透传；未知列仍硬报错，不吞拼写错误。
 2. **`MultiSourceAligner` 跳过全 NaN 基准列**：腾讯 `turnover` 整列为 NaN，对齐器因「列名已存在」跳过 baostock 真实换手率，导致 `turnover_acceleration` 空转。修复为：基准列整列全 null 时允许辅助表覆盖；基准表已有真实值的列仍不被覆盖。新增正负向对照各一项。
 3. **财报披露日与交易日不对齐**：实测 320 个 `pubDate` 中仅 222 个（69.4%）是交易日，直接按 date join 会丢弃 30% 财报。修复为上述 `bisect` 对齐 + 新 source_id 版本，不动已提交分区。
+
+---
+
+## §24 v5.11 FTShare MCP 探测与字符串日期导入修复
+
+### 24.1 探测结论（264 个工具，实调验证）
+
+FTShare MCP（`market.ft.tech/gateway/mcp`，只读）当前凭证实测：
+
+| 目标字段 | 工具 | 覆盖 | 判定 |
+|---|---|---|---|
+| `market_cap`（required） | `ft_v1_eastmoney_stock_valuation` | `total_market_cap`（元），`total=1454`，2020-11-30~2026-11-27，与腾讯基准完全对齐 | ✅ 可补 |
+| `main_net_inflow` | `ft_v1_eastmoney_stock_flow` | `main_net`，`total=703`，2024-01-02~2026-11-27（免费接口 120 天的 6 倍） | ⚠️ 部分 |
+| `dividend_yield` | `ft_v1_stock_dividends` | 仅分红记录（`ann_date`/`cash_dividend_ratio`），无日频股息率字段 | ⚠️ 需推导 |
+| `ev_ebitda` | 全量工具检索 | 无 | ❌ |
+| `northbound_net_flow` | `ft_v1_northbound` | 实测 20260701 返回 `total_amount=0`（政策停披露），且仅市场级 | ❌ |
+
+`ft_v2_stock_factor`（183 字段）与 `ft_v2_stock_dividends_effective` 当前套餐返回 `UPSTREAM_PERMISSION_DENIED (403)`。FTShare 与 AKTools 同为"随用随查"代理，只能用于一次性导入，不得在 Orchestrator 运行时直连。
+
+### 24.2 探测发现的导入链缺陷（已修复）
+
+用真实 FTShare 小样本跑 `ColumnMapping → 类型对齐 → write_partitioned` 全流程，四个 case 全部报错：
+
+```
+InvalidOperationError: casting from string to date is not supported.
+It was removed in Polars 2.0. Use `str.to_date()` instead.
+```
+
+根因：`core/data/source.py::_coerce_contract_dtypes` 用 `pl.col(date).cast(pl.Date)`。现有腾讯/baostock 源自身已转 `Date`，从未触发；FTShare 等 API 源返回字符串日期，恰好暴露。polars 环境为 2.1.0。
+
+修复：字符串日期改为 `str.to_date` 双格式解析——先试 ISO `%Y-%m-%d`，为空再试紧凑 `%Y%m%d`，都不匹配置 null（不抛异常污染整批）。非字符串列保持原 `cast` 分支。
+
+### 24.3 探测脚本与对照
+
+`scripts/fetch_history_series.py` 可复用；探测脚本位于工作区外 `E:/work Buddy\spaces\2026_11_28_10-48-59\probe_ftshare_ingest.py`（带重试+缓存），落临时目录不碰正式 L1。
+
+四种 case 结果（修复后）：
+- `probe_val_default`（默认映射）：落盘成功但**缺 `asset`/`market_cap`**，数据不可用——负向对照，证明必须专用映射。
+- `probe_val_ft`（专用映射）：`asset`/`market_cap`/`pe_ratio`/`pb_ratio`/`ps_ratio` 全部非空 200/200。
+- `probe_flow_default`：有 `asset` 但无 `main_net_inflow`。
+- `probe_flow_ft`：`main_net_inflow` 非空 200/200（sample=3339035400.0）。
+
+新增测试 `tests/core/test_v57_data_ingest.py` 3 项：ISO/紧凑双格式正向、非法日期置 null 负向、FTShare 风格端到端落盘读回。
+
+### 24.4 待办
+
+FTShare 两张表**尚未正式接入 L1**（本次只做导入链探测 + 修复）。接入时需定义专用 `ColumnMapping`（`stock_code→asset`、`total_market_cap→market_cap`、`main_net→main_net_inflow` 等），沿用 raw 缓存 + finalize 模式。
