@@ -346,7 +346,9 @@ quant_swarm/
 | 多源加载进主链路 | 已实现（v5.12）：`load_panel_multi_source(base_source_id, aux_source_ids)` 把六源 join 端到端接进 Orchestrator 冷启动；`data_version_hash` 对对齐后整张 df 计算覆盖所有源；真实数据验证 43,620 行 × 1454 天 × 30 标的 × 18 字段 |
 | 冷启动显式切换 | 已实现（v5.12 续）：`run_min_kernel(data_source="l1_multi")` 显式 opt-in 走六源多源加载（默认 `"synthetic"` 保可重复，不做隐式环境探测）；`run_full` 全链路透传；`DEFAULT_MULTI_SOURCE` 固定六源 |
 | 组合层适配稀疏上市 | 已实现（v5.12 续）：收益聚合 `.sum` → `np.nansum`，未上市资产（returns NaN）不污染组合收益；真实数据 Sharpe NaN→1.106、15 个 OOS 批次 |
-| 测试基线 | 764 passed / 2 skipped / 0 failed |
+| 门控层全链路适配真实数据 | 已实现（v5.12 续）：`MinimalKernel`/`EconomicGate` 收益聚合同样改 `np.nansum`（v5.12 遗漏点），`run_min_kernel` 上抛 `candidates` 修复 shadow/ablation 回退占位的链路断裂 |
+| 消融功效适配真实数据 | 已实现（v5.12 续）：真实数据 12 个 OOS 批次（6 年）下，mde 下调到 0.15、power 下调到 0.35（非严格显著性）、`_winsorized_var` 稳健 pooled_sd 抵御极端批次；消融三层产出确定性 on/off 决策（C1.5/C5.5 demote、C3+ promote） |
+| 测试基线 | 767 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 
@@ -358,7 +360,7 @@ quant_swarm/
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
 - 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
-- **多源数据对齐与真实数据接入**（v5.4–v5.12 已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`/`load_panel_multi_source`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource`、`FTShareDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额 + 财报 PIT 历史已落盘**，v5.11 补齐 `market_cap`（FTShare 1,673 日）与 703 日长周期资金流，v5.12 把六源 join 端到端接进 Orchestrator 冷启动（`load_panel_multi_source` + `run_min_kernel(data_source="l1_multi")` 显式 opt-in）并修复稀疏上市组合 NaN（收益聚合 `np.nansum`），真实数据冷启动端到端跑通（15 个 OOS 批次）。六源 join 后 17 个特征中 15 个可用（`main_flow_intensity` 已解活）。仍未做：`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 三个永久缺字段（前者百度估值仅 5 指标无股息率、中者无接口、后者 2024-08-19 起官方停披露；均保持 NaN 不编造）、悟道 MCP 剩余 10 只价量落盘（已落 20 只 × 150 天 `wudao_price_v2`，免费额度限制明日补；悟道仅 150 天不进六源主链路）。
+- **多源数据对齐与真实数据接入**（v5.4–v5.12 已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`/`load_panel_multi_source`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource`、`FTShareDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额 + 财报 PIT 历史已落盘**，v5.11 补齐 `market_cap`（FTShare 1,673 日）与 703 日长周期资金流，v5.12 把六源 join 端到端接进 Orchestrator 冷启动（`load_panel_multi_source` + `run_min_kernel(data_source="l1_multi")` 显式 opt-in）并修复稀疏上市组合 NaN（收益聚合 `np.nansum`），全链路（L1 因子生成/统计门/消融/shadow）在真实数据下端到端跑通（12 个 OOS 批次），消融功效目标下调到真实数据可达档位（mde=0.15/power=0.35）。六源 join 后 17 个特征中 15 个可用（`main_flow_intensity` 已解活）。仍未做：`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 三个永久缺字段（前者百度估值仅 5 指标无股息率、中者无接口、后者 2024-08-19 起官方停披露；均保持 NaN 不编造）、悟道 MCP 剩余 10 只价量落盘（已落 20 只 × 150 天 `wudao_price_v2`，免费额度限制明日补；悟道仅 150 天不进六源主链路）。
 
 **明确不做（评审列为反模式）**
 
