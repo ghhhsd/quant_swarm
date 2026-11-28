@@ -38,8 +38,30 @@ class NarrativeConsistencyChecker:
 
     def check_condition(self, narrative: Narrative,
                         regime_sharpes: Optional[dict]) -> bool:
+        # v5.x：实现 regime 条件匹配（此前为恒 True 空桩）。
+        # 叙事声明的 conditions 是 regime 标签（如 "bull"/"bear"/"sideways"）；
+        # 声明了某个 regime 条件，则该 regime 的分段 Sharpe 必须 > 0，
+        # 否则视为"条件不成立"（因子在声称有效的市况下实际失效）。
         if not narrative.conditions or not regime_sharpes:
             return True
+        for cond in narrative.conditions:
+            key = str(cond).lower()
+            value = regime_sharpes.get(key)
+            if value is None:
+                continue
+            # 兼容数值与带 sharpe 字段的对象
+            if isinstance(value, (int, float)):
+                if float(value) <= 0:
+                    return False
+            elif isinstance(value, dict):
+                if float(value.get("sharpe", value.get("net_sharpe", 0.0))) <= 0:
+                    return False
+            elif hasattr(value, "net_sharpe"):
+                if float(value.net_sharpe) <= 0:
+                    return False
+            elif hasattr(value, "sharpe"):
+                if float(value.sharpe) <= 0:
+                    return False
         return True
 
     def check_all(self, narrative: Narrative,

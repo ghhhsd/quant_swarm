@@ -41,6 +41,21 @@ class EconomicGateResult:
     # 主干判据
     marginal_gain_after_cost: float = 0.0
     capacity_headroom_aum: float = 0.0
+    # v5.x：容量利用率 → 连续权重乘数（供生命周期回写，替代硬编码 0.7/0.5）
+    capacity_weight_multiplier: float = 1.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "passed": self.passed,
+            "stress_100_sharpe": self.stress_100_sharpe,
+            "capacity_tier": self.capacity_tier,
+            "capacity_utilization": self.capacity_utilization,
+            "decay_status": self.decay_status,
+            "reasons": self.reasons,
+            "marginal_gain_after_cost": self.marginal_gain_after_cost,
+            "capacity_headroom_aum": self.capacity_headroom_aum,
+            "capacity_weight_multiplier": self.capacity_weight_multiplier,
+        }
 
 
 class EconomicGate:
@@ -134,6 +149,17 @@ class EconomicGate:
         passed = len(reasons) == 0
         capacity_headroom = max(0.0, max_capacity - current_aum)
 
+        # v5.x：容量利用率 → 连续权重乘数（线性衰减：利用率 0→1.0，
+        # 接近上限时降权，与"alpha 还在但容量已满"的降权语义一致）。
+        # 利用率 < 0.5 满权；0.5~0.9 线性衰减到 0.5；>0.9 快速衰减到 0。
+        cap_weight = 1.0
+        if capacity_utilization > 0.5:
+            if capacity_utilization >= 0.9:
+                cap_weight = max(0.0, 1.0 - (capacity_utilization - 0.9) * 10)
+            else:
+                cap_weight = 1.0 - (capacity_utilization - 0.5) * 1.25
+            cap_weight = max(0.0, min(1.0, cap_weight))
+
         result = EconomicGateResult(
             passed=passed,
             stress_100_sharpe=stress_100_sharpe,
@@ -143,6 +169,7 @@ class EconomicGate:
             reasons=reasons,
             marginal_gain_after_cost=stress_100_sharpe - base_sharpe,
             capacity_headroom_aum=capacity_headroom,
+            capacity_weight_multiplier=cap_weight,
         )
 
         self.event_log.append("economic_gate_evaluated", {

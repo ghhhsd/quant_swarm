@@ -54,9 +54,9 @@
 
 ### 多因子筛选
 
-- **边际增益 NW+FDR**：Newey-West + BH-FDR 统计检验。
-- **子集级有效秩**：pairwise 相关性 + 协方差矩阵有效秩。
-- **共拥挤拒绝**：因子级共拥挤升为入库侧拒绝理由。
+- **边际增益 NW+FDR**：Newey-West + BH-FDR 统计检验（v5.x 起真正对批次 p 值序列做 BH 校正，边际增益 p 值用 NW 检验）。
+- **子集级有效秩**：pairwise 相关性 + 协方差矩阵有效秩（v5.x 起接入主干入库门 `DiversityGate`，不再停留于 l3_evolution 孤岛）。
+- **共拥挤拒绝**：因子级共拥挤升为入库侧拒绝理由（v5.x 起在 `VaGGate` 统计门后生效）。
 - **族体系开放化**：族类别与配额可配置扩展。
 
 ### 候选层（shadow mode）
@@ -181,7 +181,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**647 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**655 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -233,7 +233,7 @@ quant_swarm/
 │   │   ├── l2_agents/             多 Agent 协作（base_agent / network / analyst / debate / codegen）
 │   │   ├── l3_evolution/          进化发育树
 │   │   ├── l4_sandbox/            沙箱
-│   │   ├── l5_vag/                预提交门控
+│   │   ├── l5_vag/                预提交门控（gate.py 四道门 + diversity_gate.py 入库侧防冗余门）
 │   │   ├── l6_skillstore/         因子制品生命周期（注意：不是 Agent Skill）
 │   │   └── l7_agent_evolution/    Agent 自进化
 │   │       ├── nightly_grader.py / quarterly_reflector.py
@@ -319,7 +319,8 @@ quant_swarm/
 | 受治理多智能体协作 | 已实现，八条 P0 断言 + B/C/D 批次落地；三票串行短路 + 五跳 agent-hop trace |
 | Provider 血统治理 | 已实现：冻结角色路由表 + effective 指纹 + 版本变更事件与评分分段 + 降级隔离；12 项 P0 断言 |
 | 工具层副作用血统 | 已实现：purity 二分 + 三选一重放 + 调用事件化 + 系统派生 N + 实现哈希 + 参数级 PIT + MCP 边界；15 项 P0 断言 |
-| 测试基线 | 647 passed / 2 skipped / 0 failed |
+| 入库侧防冗余门 | 已实现（v5.x）：`DiversityGate` 接入 `VaGGate` 统计门后，结构近重复 / 收益共拥挤 / 子集有效秩 / 条件数四项入库侧拒绝；BH-FDR 真正批次校正；容量利用率→连续权重回写生命周期 |
+| 测试基线 | 655 passed / 2 skipped / 0 failed |
 
 ## 未实现项与明确不做的事
 

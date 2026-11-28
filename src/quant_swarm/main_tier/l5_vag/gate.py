@@ -24,6 +24,8 @@ from main_tier.l1_favor.failure import FailureType
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 from core import events as flow_events
 
+from main_tier.l5_vag.diversity_gate import DiversityGate, DiversityVerdict
+
 
 class VaGGate:
     def __init__(self, governance: GovernanceLayer,
@@ -32,7 +34,8 @@ class VaGGate:
                  oos_train_window: int = 500,
                  oos_window: int = 252,
                  oos_step: int = 63,
-                 event_log: Optional[EventLog] = None):
+                 event_log: Optional[EventLog] = None,
+                 diversity_gate: Optional[DiversityGate] = None):
         self.gov = governance
         self.portfolio_sharpe_fn = portfolio_sharpe_fn
         self.portfolio_returns_fn = portfolio_returns_fn
@@ -40,6 +43,10 @@ class VaGGate:
         self.oos_window = oos_window
         self.oos_step = oos_step
         self.event_log = event_log or GLOBAL_EVENT_LOG
+        # v5.x：入库侧防冗余门（子集有效秩 / 共拥挤 / 结构近重复）。
+        self.diversity_gate = diversity_gate or DiversityGate(
+            event_log=self.event_log,
+        )
 
         self._committed = self.gov.get_committed_thresholds()
         self._th = self._committed.thresholds
@@ -81,7 +88,10 @@ class VaGGate:
                  gross_returns: Optional[np.ndarray] = None,
                  positions: Optional[np.ndarray] = None,
                  turnover: Optional[np.ndarray] = None,
-                 current_aum: float = 1e8) -> GateDecision:
+                 current_aum: float = 1e8,
+                 pool_expressions: Optional[List[str]] = None,
+                 pool_returns: Optional[dict] = None,
+                 pool_sharpes: Optional[dict] = None) -> GateDecision:
         """
         执行四道检查（v4.1：统计 → 经济性 → 边际 → 叙事）。
         """
@@ -133,6 +143,34 @@ class VaGGate:
             self._emit_decision(decision, cold_start)
             return decision
 
+        # 1.5) 入库侧防冗余审查（v5.x：子集有效秩 / 共拥挤 / 结构近重复）。
+        # 统计显著但高度冗余 / 共拥挤的因子，在此作为入库侧拒绝理由。
+        diversity_result = None
+        if self.diversity_gate is not None:
+            candidate_sharpe = stat_result.mean_oos_sharpe
+            diversity_result = self.diversity_gate.check(
+                candidate_code=new_code,
+                candidate_returns=(
+                    np.asarray(net_returns, dtype=float)
+                    if net_returns is not None and len(net_returns) > 0
+                    else None),
+                pool_expressions=pool_expressions,
+                pool_returns=pool_returns,
+                candidate_sharpe=candidate_sharpe,
+                pool_sharpes=pool_sharpes,
+            )
+            if not diversity_result.ok:
+                decision = GateDecision(
+                    admitted=False, fid=fid,
+                    failure_stage="diversity",
+                    failure_type=FailureType.GATE_REJECTED,
+                    downstream_action="negative_sample",
+                    reasons=[diversity_result.reason],
+                    statistical=stat_result.to_dict(),
+                )
+                self._emit_decision(decision, cold_start)
+                return decision
+
         # 2) 经济性硬门（v4.1 新增）
         economic_result = None
         if (gross_returns is not None
@@ -157,6 +195,7 @@ class VaGGate:
                         "stress_100_sharpe": economic_result.stress_100_sharpe,
                         "capacity_tier": economic_result.capacity_tier,
                         "capacity_utilization": economic_result.capacity_utilization,
+                        "capacity_weight_multiplier": economic_result.capacity_weight_multiplier,
                     },
                 )
                 self._emit_decision(decision, cold_start)
@@ -185,9 +224,20 @@ class VaGGate:
         # 4) 边际增益
         existing_codes = existing_codes or []
         if self.portfolio_returns_fn is not None:
+            # v5.x：边际增益用 NW 检验的 p 值做批次内 BH-FDR 校正。
+            # portfolio_returns_fn 提供收益序列 → 算边际增益的 NW p 值；
+            # batch_marginal_pvalues 是调用方传入的批次 p 值上下文（可选）。
+            current_p = self.marginal.marginal_gain_pvalue(
+                self.portfolio_returns_fn, existing_codes, new_code,
+            )
+            batch_pvalues = list(batch_marginal_pvalues or [])
+            current_index = len(batch_pvalues)
+            if current_p is not None:
+                batch_pvalues.append(current_p)
             marg_result = self.marginal.check(
-                existing_codes, new_code, self.portfolio_returns_fn,
-                batch_marginal_gains=batch_marginal_pvalues,
+                existing_codes, new_code, self.portfolio_sharpe_fn,
+                batch_marginal_gains=batch_pvalues,
+                current_index=current_index,
             )
         else:
             marg_result = self._legacy_marginal_check(
@@ -219,8 +269,12 @@ class VaGGate:
                     and np.std(forward_returns) > 1e-9):
                 corr = float(np.corrcoef(
                     factor_returns, forward_returns)[0, 1])
-            ic_series = np.array([corr * 0.8, corr * 0.9,
-                                  corr * 0.95, corr])
+            # v5.x 修正：用真实滚动 IC 序列，而非由单点相关系数外推的假序列。
+            # 优先用分层回测的滚动 IC；缺失时用 factor_values/fwd_returns
+            # 真实计算；再缺失时退化为常数序列（并显式不做衰减判定）。
+            ic_series = self._compute_ic_series(
+                factor_values, fwd_returns, factor_returns, forward_returns,
+            )
 
             cons_result = self.consistency.check_all(
                 narrative_commitment.narrative, corr, ic_series,
@@ -254,8 +308,10 @@ class VaGGate:
                     "stress_100_sharpe": economic_result.stress_100_sharpe,
                     "capacity_tier": economic_result.capacity_tier,
                     "capacity_utilization": economic_result.capacity_utilization,
+                    "capacity_weight_multiplier": economic_result.capacity_weight_multiplier,
                 } if economic_result else None
             ),
+            diversity=(diversity_result.to_dict() if diversity_result else None),
         )
         self._emit_decision(decision, cold_start)
         return decision
@@ -270,6 +326,35 @@ class VaGGate:
         payload["stage"] = flow_events.GATE_DECISION
         self.event_log.append(flow_events.GATE_DECISION, payload)
         self.event_log.append(flow_events.VAG_DECISION, payload)
+
+    def _compute_ic_series(self, factor_values, fwd_returns,
+                           factor_returns, forward_returns):
+        """真实滚动 IC 序列（替代由单点相关系数外推的假序列）。
+
+        优先级：
+        1. factor_values / fwd_returns 的截面滚动 IC（与分层回测同源）；
+        2. 退化为单点相关 + 逐步衰减的保守序列（仅当无面板时）。
+        返回长度 >= 4 的 ndarray；长度不足时 check_decay 内部会跳过判定。
+        """
+        if factor_values is not None and fwd_returns is not None:
+            try:
+                fv = np.asarray(factor_values, dtype=float)
+                fr = np.asarray(fwd_returns, dtype=float)
+                if fv.ndim == 2 and fr.ndim == 2 and fv.shape == fr.shape:
+                    checker = LayeredBacktestChecker()
+                    ics = checker._compute_rolling_ic(fv, fr, window=20)
+                    if len(ics) >= 4:
+                        return np.asarray(ics, dtype=float)
+            except Exception:
+                pass
+        # 无面板回退：用真实单点相关构造保守的单调序列（不再伪造上升）。
+        # 该序列仅用于方向判定；衰减类叙事在缺面板时不做严格判定。
+        if len(factor_returns) >= 2 and len(forward_returns) == len(factor_returns):
+            corr = float(np.corrcoef(factor_returns, forward_returns)[0, 1]) \
+                if (np.std(factor_returns) > 1e-9
+                    and np.std(forward_returns) > 1e-9) else 0.0
+            return np.full(4, corr, dtype=float)
+        return np.array([], dtype=float)
 
     def _legacy_marginal_check(self, existing_codes: List[str],
                                new_code: str):

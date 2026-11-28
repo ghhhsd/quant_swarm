@@ -323,6 +323,24 @@ class FactorLifecycleManager:
         record = self._states.get(fid)
         return record.current_state if record else None
 
+    def apply_capacity_weight(self, fid: str,
+                              capacity_weight_multiplier: float,
+                              capacity_status: str = "healthy") -> None:
+        """v5.x：容量利用率 → 连续权重回写（替代 update_state 的硬编码档位）。
+
+        由经济性硬门（EconomicGate.capacity_weight_multiplier）驱动，
+        把连续降权写进 factor_weight_updated 事件，投影层可见。
+        """
+        record = self._states.get(fid)
+        if record is None:
+            return
+        multiplier = float(max(0.0, min(1.0, capacity_weight_multiplier)))
+        self._transition(
+            fid, record.current_state, "capacity-driven reweight",
+            weight_multiplier=multiplier,
+            capacity_status=capacity_status,
+        )
+
     def get_weight_multiplier(self, fid: str) -> float:
         record = self._states.get(fid)
         return record.weight_multiplier if record else 1.0

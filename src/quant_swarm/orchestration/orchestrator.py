@@ -1021,6 +1021,8 @@ class Orchestrator:
         referee_passed = ctx.get("referee_passed")
         passed_ids = ({i.get("hid") for i in referee_passed}
                       if referee_passed is not None else None)
+        # v5.x：入库侧防冗余审查的参照池——现有已入库因子（FactorMemory 投影）。
+        pool_expressions, pool_returns, pool_sharpes = self._collect_pool(ctx)
         for item in ctx["backtested"]:
             if passed_ids is not None and item.get("hid") not in passed_ids:
                 continue
@@ -1033,18 +1035,66 @@ class Orchestrator:
                 fid=item["hid"],
                 net_returns=metrics.values,
                 factor_returns=metrics.values,
-                forward_returns=metrics.values,
+                # v5.x 修正：metrics 里没有独立的前向收益，此前把 metrics.values
+                # 既当因子值又当前向收益传，导致 corr 恒为 1（自相关伪值）。
+                # 现在 forward_returns 置 None，让叙事一致性走真实滚动 IC 的
+                # 退化路径；factor_values 传真实的因子值矩阵供分层回测使用。
+                forward_returns=None,
+                factor_values=metrics.values,
+                fwd_returns=None,
                 batch_id=ctx["batch_id"],
                 existing_codes=[d["expression"] for d in ctx.get("admitted", [])],
                 new_code=item["expression"],
                 narrative_commitment=item["commitment"],
                 regime_sharpes=item.get("regime_metrics"),
+                pool_expressions=pool_expressions,
+                pool_returns=pool_returns,
+                pool_sharpes=pool_sharpes,
             )
             item["gate_decision"] = decision
             if decision.admitted:
                 admitted.append(item)
         ctx["admitted"] = admitted
         return ctx
+
+    def _collect_pool(self, ctx):
+        """收集入库侧防冗余审查的参照池（现有已入库因子）。
+
+        返回 (pool_expressions, pool_returns, pool_sharpes)：
+        - pool_expressions：现有 active 因子的表达式（结构距离参照）；
+        - pool_returns：{expr: 收益序列}（收益相关 / 有效秩参照）；
+        - pool_sharpes：{expr: sharpe}（结构距离"显著更优"豁免参照）。
+        无 panel 或池为空时返回空集合，防冗余门自动退化为仅结构距离（空池则跳过）。
+        """
+        import numpy as np
+
+        fm = ctx.get("factor_memory")
+        panel = ctx.get("panel")
+        if fm is None:
+            return [], {}, {}
+
+        expressions = [
+            e for e in fm.get_active_expressions()
+            if e and e != "expression"
+        ]
+        if not expressions:
+            return [], {}, {}
+
+        pool_returns: Dict[str, np.ndarray] = {}
+        pool_sharpes: Dict[str, float] = {}
+        if panel is not None:
+            for expr in expressions:
+                try:
+                    m = self._compute_metrics(expr, panel)
+                    arr = np.asarray(m.values, dtype=float)
+                    if arr.ndim == 2 and arr.shape[1] > 0:
+                        # 取每期截面均值作为该因子收益的标量序列
+                        series = arr.mean(axis=1)
+                        pool_returns[expr] = series
+                        pool_sharpes[expr] = float(m.sharpe)
+                except Exception:
+                    continue
+        return expressions, pool_returns, pool_sharpes
 
     def _build_default_gate(self, ctx):
         from main_tier.l5_vag import VaGGate
@@ -1060,7 +1110,18 @@ class Orchestrator:
             except Exception:
                 return 0.0
 
+        def portfolio_returns_fn(codes):
+            if not codes or panel is None:
+                return None
+            try:
+                from core.portfolio import PortfolioConfig, PortfolioBuilder
+                cfg = PortfolioConfig(weighting="equal", cost_scenario="base")
+                return PortfolioBuilder(panel, cfg).build(codes).net_returns
+            except Exception:
+                return None
+
         self.gate = VaGGate(ctx["gov"], portfolio_sharpe_fn,
+                            portfolio_returns_fn=portfolio_returns_fn,
                             event_log=self.event_log)
         ctx["gate"] = self.gate
         return self.gate
@@ -1229,6 +1290,20 @@ class Orchestrator:
             self._guard_lifecycle_transition(lifecycle, hid, "ACTIVE", ctx)
             self._guard_transition_cycle(hid)
             lifecycle.promote(hid, reason="shadow passed")
+            # v5.x：容量→权重联动——把经济性硬门的连续容量权重回写进生命周期，
+            # 替代 update_state 里的硬编码 0.7/0.5 档位。
+            gate_decision = item.get("gate_decision")
+            economic = (getattr(gate_decision, "economic", None)
+                        if gate_decision else None)
+            if economic and hasattr(lifecycle, "apply_capacity_weight"):
+                cap_weight = float(economic.get("capacity_weight_multiplier", 1.0)
+                                   if isinstance(economic, dict) else 1.0)
+                if cap_weight < 1.0:
+                    try:
+                        lifecycle.apply_capacity_weight(
+                            hid, cap_weight, capacity_status="healthy")
+                    except Exception:
+                        pass
             ev = self.event_log.append(flow_events.PROMOTED, {
                 "fid": hid, "hid": hid,  # fid 供 FactorMemory 投影，hid 兼容旧消费者
                 "expression": item["expression"],

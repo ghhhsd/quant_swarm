@@ -12,6 +12,12 @@ from core.stats import (
 from main_tier.l5_vag.result import StatisticalResult
 
 
+def _record_n_obs(record) -> int:
+    """兼容两种 TrialRecord 形态，取观测数（无则回退 0）。"""
+    n_obs = getattr(record, "n_obs", 0)
+    return int(n_obs) if isinstance(n_obs, (int, float)) else 0
+
+
 class StatisticalChecker:
     """统计检查器（只消费 N，不持有 N）。"""
 
@@ -55,12 +61,41 @@ class StatisticalChecker:
 
         p = sharpe_to_pvalue(mean_sharpe, n_obs)
         fdr_passed = True
+        # v5.x 修正：批次内真正的 BH-FDR，而非 p <= alpha 单点判断。
+        # batch_records 里已有各试验的 net_sharpe/n_obs，把它们与本候选的
+        # p 值合并成同一批次 p 值序列做 BH 校正，本候选的 flag 才是结论。
         if batch_records and len(batch_records) >= 2:
-            fdr_passed = p <= self.th.fdr_alpha
-            if not fdr_passed:
-                reasons.append(
-                    f"未通过 BH-FDR (p={p:.4f}, alpha={self.th.fdr_alpha})"
-                )
+            try:
+                from core.stats.pvalue import sharpe_to_pvalue as _s2p
+                from core.stats.bh_fdr import bh_fdr
+
+                batch_p_values = []
+                for r in batch_records:
+                    rs = getattr(r, "net_sharpe", None)
+                    rn = _record_n_obs(r) or n_obs
+                    if rs is None or rn < 2:
+                        continue
+                    batch_p_values.append(float(_s2p(float(rs), rn)))
+                # 本候选的 p 值并入同批次（去重由 BH 内部处理）
+                batch_p_values.append(p)
+                if len(batch_p_values) >= 2:
+                    fdr_result = bh_fdr(batch_p_values, self.th.fdr_alpha)
+                    # 本候选对应的是末尾追加的那个 p 值
+                    fdr_passed = bool(fdr_result.flags[-1])
+                    if not fdr_passed:
+                        reasons.append(
+                            f"未通过 BH-FDR (p={p:.4f}, "
+                            f"alpha={self.th.fdr_alpha}, "
+                            f"批次内 {len(batch_p_values)} 次检验)"
+                        )
+            except Exception:
+                # BH 失败不得静默放行：退回保守的单点判定
+                fdr_passed = p <= self.th.fdr_alpha
+                if not fdr_passed:
+                    reasons.append(
+                        f"未通过 BH-FDR (p={p:.4f}, "
+                        f"alpha={self.th.fdr_alpha})"
+                    )
 
         return StatisticalResult(
             mean_oos_sharpe=mean_sharpe,

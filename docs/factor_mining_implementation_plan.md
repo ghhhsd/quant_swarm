@@ -4,7 +4,7 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v6.1 工具层血统：purity 二分 + effectful 可重放语义 + 参数级 PIT + 系统派生 N + MCP 边界`——Tool 是系统里唯一伸手改外部世界的组件；先补上代码里根本不存在的 `version`，再把工具拆成 pure / effectful 两类并对 effectful 钉死三选一重放语义，工具调用事件化、聚合工具内部试验数经 trial_counter 派生进 N、实现哈希/依赖/数据快照进指纹、PIT/holdout 下沉为参数级 invariant、基础设施失败不计 N、MCP 请求响应落事件流且外部禁隐状态。见下方「§15 v6.1 工具层血统」。
+> **最新章节**：`v5.x 入库侧防冗余门接线`——把孤岛化的防冗余三件套（子集有效秩 / 共拥挤 / 联合选择）接进 `VaGGate` 入库判定路径，修复 BH-FDR 半空转、伪造 IC 序列、`forward_returns` 传参错误、容量与权重脱节。见下方「§16 v5.x 入库侧防冗余门接线」。
 >
 > 上一章：`v5.8 四大架构目标闭环：P0/P1/P2 全部已实施`——P0 Session 跨轮延续 + 记忆读回进 prompt（此前只写不读）；P1 EventLog 检查点 + 增量投影；P2 "蜂群协同"正名为"受治理多智能体协作"（新增 10 项断言）。见下方「§12 v5.8 架构目标闭环」。
 >
@@ -853,3 +853,29 @@ class Narrator:
 ### 15.3 验收
 
 新增 `tests/core/tool/test_v61_tool_lineage.py`（15 项，含负向对照：无内部试验不得增 N、PIT 未授权不得触达 handler、不可重放工具重放被拒、MCP 隐状态注册被拒、工具事件哈希链完好）。**全量 pytest：647 passed / 2 skipped / 0 failed**（632 + 15，零回归）。
+
+## 16 v5.x 入库侧防冗余门接线（2026-11-28）
+
+### 16.1 问题定位（本轮审查结论）
+
+系统统计底座（DSR / Newey-West / BH-FDR / N 口径）与防过拟合算法（消融三类变体、功效预算、僵尸层淘汰）本身质量过硬；真正的风险在**"算法有没有接进最后一步入库决策"**：
+
+1. **防冗余三件套是孤岛**：`DiversityChecker`（子集有效秩）、`CrowdingGate`（共拥挤）、`SubsetSelector`（联合选择）只被 shadow 脚本与测试实例化，`orchestrator._l3_elite_pool` 是空桩，`VaGGate.evaluate` 从不调用——README 承诺的"子集级有效秩""共拥挤拒绝"在入库判定路径上实际是断的。
+2. **BH-FDR 半空转**：`statistical.py` 只做 `p <= alpha` 单点判断，未对批次 p 值序列跑 BH 排序；`marginal.py` 的 `use_fdr` 传参错配、`bh_fdr` 返回值被当 tuple 解包（`_, rejected`）。
+3. **叙事一致性 IC 序列伪造**：`gate.py` 用 `[corr*0.8, corr*0.9, corr*0.95, corr]` 由单点相关系数外推假序列；`check_condition` 恒 True。
+4. **`forward_returns` 传参错误**：`orchestrator` 把 `metrics.values` 既当因子值又当前向收益，`corr` 恒为 1。
+5. **容量与权重脱节**：`EconomicGate` 算出的容量利用率只进审计 dict，未回写 `factor_lifecycle` 的 `weight_multiplier`（降权靠硬编码 0.7/0.5）。
+
+### 16.2 修正方案
+
+- **新增 `main_tier/l5_vag/diversity_gate.py`**：轻量入库侧防冗余门，复用 `DiversityChecker` 纯静态算法（结构距离 / 收益相关性 / 子集有效秩 / 条件数），在 `VaGGate` 统计门后、经济性门前作为一道入库侧拒绝理由（`failure_stage="diversity"`），拒绝写 `diversity_rejected` 事件。
+- **`statistical.py`**：真正对批次 p 值序列跑 `bh_fdr`，取本候选 flag 作为结论；BH 失败退回保守单点判定，不静默放行。
+- **`marginal.py`**：新增 `marginal_gain_pvalue()`（NW 检验算边际增益 p 值）；修复 FDR 用 `FDRResult.flags` + `current_index` 定位本候选；`gate.py` 在 `portfolio_returns_fn` 路径下就地算 NW p 值并并入批次。
+- **`gate.py`**：`_compute_ic_series()` 优先用分层回测的滚动 IC，缺失时退化常数序列（不再伪造）；`consistency.py` 实现 `check_condition`（叙事声明的 regime 条件必须在分段 Sharpe 中为正）。
+- **`orchestrator.py`**：`forward_returns=None`（不伪造前向收益）；`_collect_pool()` 从 `FactorMemory` 投影收集现有池因子供防冗余参照；`_build_default_gate` 补 `portfolio_returns_fn`；promotion 时用 `apply_capacity_weight` 回写容量权重。
+- **`economic_gate.py` / `factor_lifecycle.py`**：新增 `capacity_weight_multiplier`（利用率连续衰减映射）+ `apply_capacity_weight()`（事件化回写，投影层可见）。
+
+### 16.3 验收
+
+新增 `tests/main_tier/test_v5x_diversity_gate.py`（8 项，含负向对照：结构近重复拒绝、收益共拥挤拒绝、有效秩塌缩拒绝、BH-FDR 真正拒绝、容量权重 clamp）。**全量 pytest：655 passed / 2 skipped / 0 failed**（647 + 8，零回归）。
+
