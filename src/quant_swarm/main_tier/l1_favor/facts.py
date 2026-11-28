@@ -9,6 +9,7 @@ import re
 from main_tier.l1_favor.narrative import Narrative, Direction
 from core.data import DATA_CONTRACT
 from core.dsl.functions import ALLOWED_FUNCS
+from core.features import FEATURE_LIBRARY, FEATURE_NAMES
 
 
 @dataclass
@@ -82,11 +83,29 @@ class FactChecker:
                 if node.value > 10:
                     used_windows.append(node.value)
 
-        if not used_fields:
+        # v5.6：区分「字段」与「特征」。特征名必须 ∈ FEATURE_LIBRARY，
+        # 字段名必须 ∈ DATA_CONTRACT，二者皆不允许凭空发明。
+        used_names = {
+            node.id for node in ast.walk(tree)
+            if isinstance(node, ast.Name)
+            and node.id not in {"True", "False", "None"}
+            and node.id not in ALLOWED_FUNCS
+        }
+        unknown = used_names - set(self.data_contract.keys()) - FEATURE_NAMES
+        if unknown:
             return FactCheckResult(
                 False, "data_observability",
-                "表达式未引用任何数据契约内字段",
+                f"表达式引用了未注册的字段或特征: {sorted(unknown)}",
             )
+
+        if not used_fields:
+            # 允许"只引用特征、不引用原始字段"的表达式（v5.6），
+            # 前提是引用的特征均已注册（上面已校验）。
+            if not (used_names & FEATURE_NAMES):
+                return FactCheckResult(
+                    False, "data_observability",
+                    "表达式未引用任何数据契约字段或已注册特征",
+                )
         if used_windows and max(used_windows) > 500:
             return FactCheckResult(
                 False, "data_observability",

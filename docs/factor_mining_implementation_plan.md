@@ -4,7 +4,9 @@
 >
 > 参照流程：阶段 0 冻结前置 → 1 确定性选方向 → 2 Narrator 叙事 → 3 代理粗筛 → 4 L2 编码 → 5 回测沙箱 → 6 统计门 → 7 消融 → 8 Shadow → 9 Promotion → 10 L7 反馈进化。
 >
-> **最新章节**：`v5.5 多源数据接入`——新增 `FundamentalDataSource`（财报按 `announce_date` PIT 过滤消除前视）与 `MultiSourceAligner`（以价量为基准、低频表 left join 保持稀疏 NaN）。见下方「§18 v5.5 多源数据接入」。
+> **最新章节**：`v5.6 FeatureBuilder 接入 L1 因子生成`——`FeatureResolver` 把 `FEATURE_LIBRARY` 特征真正注入 DSL 执行环境（`RestrictedEnv`），`DSLChecker`/`FactChecker` 白名单与特征库对齐，兑现"L1 生成表达式只能引用已注册特征、不能凭空发明字段"。见下方「§19 v5.6 FeatureBuilder 接入 L1」。
+>
+> 上一章：`v5.5 多源数据接入`——新增 `FundamentalDataSource`（财报按 `announce_date` PIT 过滤消除前视）与 `MultiSourceAligner`（以价量为基准、低频表 left join 保持稀疏 NaN）。见下方「§18 v5.5 多源数据接入」。
 >
 > 上一章：`v5.4 多源特征接入`——数据契约扩展（估值/财报/资金流字段 + `required` 标志）、特征族扩充（valuation/fundamental/capital_flow 三类 8 个特征）、`FactChecker` 机制族映射扩展，`PanelBuilder`/`FeatureBuilder` 宽容化（契约全集、数据子集）。见下方「§17 v5.4 多源特征接入」。
 >
@@ -963,4 +965,39 @@ v5.4 已把数据契约扩展为多源字段全集、扩充特征族，但数据
 
 - **真实数据源接入主链路**：`Orchestrator` 冷启动用 `DataSourceRegistry` 加载真实数据替代合成数据，数据版本哈希进回测指纹。
 - **FeatureBuilder 接入 L1 因子生成**：L1 生成表达式只能引用 `FEATURE_LIBRARY` 已注册特征，不能凭空发明字段。
+
+## 19 v5.6 FeatureBuilder 接入 L1 因子生成（2026-11-28）
+
+### 19.1 背景与缺口
+
+前几轮已确认：`FEATURE_LIBRARY` 的特征库骨架完整、确定性、不经 LLM，且 DSL 白名单 `EXTENDED_ALLOWED_FIELDS = ALLOWED_FIELDS | FEATURE_NAMES` 已允许特征名像字段一样被引用。但存在一个**真空带**：特征名在白名单里"合法"，执行时却"未定义"。
+
+具体缺口（三条）：
+
+1. **执行环境未注入特征**：`RestrictedEnv.build_globals()` 只注入 `self.panel`（原始字段）+ DSL 函数。因子表达式 `skewness_20 - ema_20` 在 `eval` 时会 `NameError`，因为 `skewness_20` 不在 globals 里。`FeatureBuilder` 从未接入 L1 因子求值链路。
+2. **DSLChecker 白名单不含特征名**：`DSLChecker.__init__` 用 `self.allowed_fields = set(self.field_types.keys())`（仅契约字段），并显式传给 `check_ast(code, self.allowed_fields)`，覆盖了 `EXTENDED_ALLOWED_FIELDS` 默认值 → 特征名在 DSL 三层检查里被当作"未声明字段"拦截。
+3. **FactChecker 不校验特征名**：`check_data_observability` 只判断字段是否 ∈ `DATA_CONTRACT`，对特征名既不识别也不校验 → 无法兑现"不能凭空发明特征"的约束。
+
+### 19.2 关键设计决策
+
+1. **新增 `FeatureResolver`（`core/features/resolver.py`）**：单一职责——把"表达式引用的标识符"拆分为「原始字段」与「已注册特征」，对后者用 `FeatureBuilder` 构造出真实特征数组，供执行环境注入。不重复实现特征计算逻辑，只做编排。
+2. **特征类型统一 `float64`**：`FEATURE_LIBRARY` 内所有特征计算函数输出 `(T, A)` 的 `float64` 面板（与 `FeatureSpec.feature_type` 正交，那是"机制族"分类，不是 dtype）。因此 `FEATURE_DTYPES = {name: "float64" for name in FEATURE_NAMES}`，类型推断无需为每个特征单独声明。
+3. **`DSLChecker` 白名单纳入特征名**：`field_types` 与 `allowed_fields` 均并集 `FEATURE_DTYPES`，使特征名与字段名在三层检查（AST/语义/契约）里同等对待，`inferred_type` 正确推导为 `float64`。
+4. **`RestrictedEnv` 注入特征**：`build_globals()` 把 resolver 解析出的特征数组与 panel 字段一起放进 eval globals，特征名可解析、可参与运算。
+5. **`SandboxLayer.execute` 兼容扩展**：新增可选 `panel_data: PanelData` 参数，内部用 `FeatureResolver` 解析；`panel: dict` 路径保持兼容（无特征、只有字段）。
+6. **`FactChecker.check_data_observability` 收紧**：区分字段与特征——特征名必须 ∈ `FEATURE_LIBRARY`（否则报"未注册特征"），字段名必须 ∈ `DATA_CONTRACT`。二者皆不允许凭空发明。
+
+### 19.3 红线（承接设计红线）
+
+- **特征仍不经 LLM**：`FeatureResolver` 只调用 `FeatureBuilder`（确定性），LLM 只能"选择/组合"已注册特征，不能发明特征计算逻辑。
+- **特征库扩展仍走人工审批**：`FeatureRegistry.register` 是唯一新增特征的入口（已有），本批不引入自动注册。
+- **白名单单一真相源**：特征名合法性的唯一判定是 `FEATURE_LIBRARY` 键集；`EXTENDED_ALLOWED_FIELDS`、`FEATURE_DTYPES` 都从它派生，不重复硬编码。
+
+### 19.4 验收
+
+新增 `tests/main_tier/test_v56_feature_resolver.py`（15 项，含负向对照：未注册特征被 FactChecker 拒绝、特征名在 DSLChecker 白名单外被拒、`FeatureResolver` 正确区分字段/特征、`RestrictedEnv` 注入特征后可 eval 求值、只引用特征的表达式通过）。**全量 pytest：701 passed / 2 skipped / 0 failed**（686 + 15，零回归）。
+
+### 19.5 仍未做（留待后续批次）
+
+- **真实数据源接入主链路**：`Orchestrator` 冷启动用 `DataSourceRegistry` 加载真实数据替代合成数据，数据版本哈希进回测指纹。
 

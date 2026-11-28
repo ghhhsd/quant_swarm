@@ -21,15 +21,19 @@ class RestrictedEnv:
     """
 
     def __init__(self, panel: Dict[str, np.ndarray],
-                 contract=None):
+                 contract=None,
+                 features: Optional[Dict[str, np.ndarray]] = None):
         """
         panel：{字段名: 面板数据 (T, A)}
         contract：数据契约
+        features：{特征名: 特征面板 (T, A)}（v5.6 FeatureBuilder 接入 L1）
+                  由 FeatureResolver 产出，与 panel 字段一起注入 eval globals。
         """
         self.panel = panel
         self.contract = contract or DEFAULT_DATA_CONTRACT
+        self.features = features or {}
         self.allowed_funcs = self._build_allowed_funcs()
-        self.allowed_fields = set(panel.keys())
+        self.allowed_fields = set(panel.keys()) | set(self.features.keys())
 
     def _build_allowed_funcs(self) -> Dict[str, Any]:
         """构建白名单函数（与 DSL 签名一致）。"""
@@ -54,18 +58,20 @@ class RestrictedEnv:
         构建 eval 的 globals。
 
         - 空 builtins。
-        - 白名单函数 + 字段。
+        - 白名单函数 + 字段 + 特征（v5.6）。
         """
         g = {"__builtins__": {}}
         g.update(self.allowed_funcs)
         g.update(self.panel)
+        g.update(self.features)
         return g
 
     def fingerprint(self) -> Dict[str, Any]:
-        """环境指纹：记录哪些函数/字段被允许。"""
+        """环境指纹：记录哪些函数/字段/特征被允许。"""
         return {
             "allowed_funcs": sorted(self.allowed_funcs.keys()),
             "allowed_fields": sorted(self.allowed_fields),
+            "feature_names": sorted(self.features.keys()),
             "has_builtins": False,
             "contract_hash": self.contract.content_hash(),
         }

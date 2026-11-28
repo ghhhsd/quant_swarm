@@ -19,6 +19,7 @@ from core.dsl.ast_layer import check_ast
 from core.dsl.semantic_layer import SemanticChecker, SemanticConfig
 from core.dsl.contract_layer import ContractChecker
 from core.dsl.result import DSLCheckResult
+from core.features import FEATURE_DTYPES
 
 
 class DSLChecker:
@@ -30,6 +31,9 @@ class DSLChecker:
         self.field_types = {
             f.name: f.dtype for f in self.contract.get_data_fields()
         }
+        # v5.6：白名单纳入特征名（FeatureBuilder 接入 L1）。特征统一 float64，
+        # 使特征名在三层检查（AST/语义/契约）里与字段名同等对待。
+        self.field_types.update(FEATURE_DTYPES)
         self.allowed_fields = set(self.field_types.keys())
         self.semantic = SemanticChecker(semantic_config)
         self.contract_checker = ContractChecker(self.field_types)

@@ -14,6 +14,7 @@ from core.dsl import DSLChecker, DSLCheckResult
 from core.executor import (
     Executor, ExecutorMode, ExecutorResult, RestrictedEnv,
 )
+from core.features import FeatureResolver
 from main_tier.l1_favor.failure import FailureType
 
 
@@ -99,8 +100,16 @@ class SandboxLayer:
         )
 
     def execute(self, code: str,
-                panel: Dict[str, Any]) -> ExecutorResult:
-        """完整执行：DSL 检查 → 受限环境 → 受限执行。"""
+                panel: Dict[str, Any],
+                panel_data=None) -> ExecutorResult:
+        """
+        完整执行：DSL 检查 → 受限环境 → 受限执行。
+
+        panel：{字段名: 面板矩阵}（原始字段）。
+        panel_data：可选 PanelData（v5.6）。传入时用 FeatureResolver 解析
+                   表达式引用的特征，把特征数组与字段一起注入执行环境，
+                   使表达式里的特征名可求值。
+        """
         chk = self.check(code)
         if not chk.ok:
             return ExecutorResult(
@@ -109,7 +118,14 @@ class SandboxLayer:
                 failure_type=chk.failure_type,
             )
 
-        env = RestrictedEnv(panel, self.dsl_checker.contract)
+        features: Dict[str, Any] = {}
+        if panel_data is not None:
+            resolver = FeatureResolver(panel_data)
+            resolved = resolver.resolve_expr(code)
+            features = resolved.features
+
+        env = RestrictedEnv(panel, self.dsl_checker.contract,
+                            features=features)
         env_globals = env.build_globals()
         try:
             result = self.executor.execute(code, env_globals)
