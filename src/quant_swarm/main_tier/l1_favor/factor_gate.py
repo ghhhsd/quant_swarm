@@ -1,12 +1,14 @@
 """
-因子门（v3.2 拆门 + v3.3 因果隔离 + v3.7 符号方向一致性）。
+因子门（v3.2 拆门 + v3.3 因果隔离 + v3.7 符号方向一致性 + v6.11 语义探针归位）。
 
 关键设计：
-1. 非 LLM 事实校验（数据可观测性 / 经济先验 / 机制对齐）
-2. 异构 LLM 校验（三阶段拆解）
-3. 组合判定（两者都通过才 passed）
-4. v3.3：因果隔离检查（独立 LLM 反向生成测试）
-5. v3.7：符号方向一致性检查（借鉴 QuantaAlpha）
+1. 非 LLM 事实校验（数据可观测性 / 经济先验 / 机制对齐）—— 确定性裁判，最终 gate。
+2. 异构 LLM 校验（三阶段拆解）—— v6.11 起降为「旁路证据」，不驱动 gate。
+3. 组合判定：最终通过与否由确定性事实校验 + 因果隔离 + 符号方向一致性决定，
+   异构 LLM 校验的结论只作旁路证据记录进事件流（对齐微软白皮书：LLM 只产
+   证据，分数在模型外由确定性规则算）。
+4. v3.3：因果隔离检查（独立 LLM 反向生成测试）。
+5. v3.7：符号方向一致性检查（借鉴 QuantaAlpha）。
 
 符号方向一致性：
 - 叙事说 LONG 的因子，表达式实际应做多（因子值与 forward_returns 正相关）。
@@ -137,25 +139,35 @@ class FactorGate:
                     narrative, commitment, code, fact_results,
                 )
 
-        # 2) 异构 LLM 校验
+        # 2) 异构 LLM 校验 —— v6.11 归位为「旁路证据」，不再一票否决。
+        # 语义探针（semantic_probe）只产出结构化观察，最终 gate 由 facts.py
+        # 确定性校验 + 统计门/回测决定（对齐微软白皮书：LLM 只产证据，分数
+        # 在模型外由确定性规则算）。
+        verdict = None
         try:
             verdict = self.validator.run(narrative, code)
         except Exception as e:
-            return self._fail(
-                hid, FailureType.LOGIC, "llm_validate",
-                f"LLM 校验失败: {e}",
-                narrative, commitment, code, fact_results,
-            )
+            # 探针失败不阻断 gate，只留痕（旁路证据缺失本身是信息）。
+            self.event_log.append("semantic_probe_error", {
+                "hid": hid,
+                "narrative_hash": commitment.hash,
+                "error": str(e),
+            })
 
-        if not verdict.llm_pass:
-            ftype = (FailureType.DATA if not verdict.data_observable
-                     else FailureType.LOGIC)
-            return self._fail(
-                hid, ftype, "llm_validate",
-                f"LLM 校验失败: {verdict.reason}; "
-                f"反例: {verdict.counterexamples}",
-                narrative, commitment, code, fact_results, verdict,
-            )
+        # 旁路证据落事件流（无论 pass/fail/error，都只记录、不 gate）。
+        self.event_log.append("semantic_probe_verdict", {
+            "hid": hid,
+            "narrative_hash": commitment.hash,
+            "llm_pass": verdict.llm_pass if verdict else None,
+            "mechanism_valid": (
+                verdict.mechanism_valid if verdict else None),
+            "data_observable": (
+                verdict.data_observable if verdict else None),
+            "counterexamples": (
+                verdict.counterexamples if verdict else []),
+            "reason": verdict.reason if verdict else "",
+            "note": "旁路证据：LLM 校验结论不驱动 gate，仅供后续统计门/回测参考",
+        })
 
         # 3) 因果隔离检查（v3.3）
         isolation = self._check_causal_isolation(narrative, code)

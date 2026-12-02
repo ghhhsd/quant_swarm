@@ -36,6 +36,10 @@ ROLE_CLASSIFICATION: Dict[str, RoleClass] = {
     "planner": RoleClass.LLM_AGENT,
     "quarterly_reflector": RoleClass.LLM_AGENT,
     "nightly_attributor": RoleClass.LLM_AGENT,
+    # v6.11：异构 LLM 校验器归位为「语义探针」（提怀疑的选手，非裁决的裁判）。
+    # 它确实走 LLM，故归类 LLM_AGENT；与 INVARIANT_REFEREE 里的 validator
+    # （确定性裁判，见 core.invariant.referee_panel）彻底解耦。
+    "semantic_probe": RoleClass.LLM_AGENT,
     # 降级为确定性代码（规则可判，用 LLM 反而引入不可重算）
     "policy_input_builder": RoleClass.DETERMINISTIC,
     "budget_guard": RoleClass.DETERMINISTIC,

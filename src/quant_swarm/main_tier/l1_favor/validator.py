@@ -52,17 +52,23 @@ class ValidatorVerdict:
 
 class HeterogeneousValidator(BaseAgent):
     """
-    异构校验器 Agent。
+    异构语义探针 Agent（v6.11 归位：不再是一票否决的裁判，而是提怀疑的选手）。
 
     与 CodegenAgent 的异构性通过以下方式保证：
     1. 注入不同的 AuditedLLMClient 实例（构造时由 network 或外部注入）。
     2. temperature=0.1（显著低于 codegen 的 0.3）。
-    3. role="validator"，与 codegen 的 role 不同。
+    3. role="semantic_probe"，与 codegen 的 role 不同。
+
+    定位（对齐微软《Measuring Quality with LLM Judges》白皮书）：
+    - 只产出「结构化、带证据的观察」（mechanism_valid / data_observable /
+      counterexamples），**不做最终裁决**；
+    - verdict 的 pass/fail 是 LLM 自评，仅作旁路证据记录进事件流，不驱动 gate；
+    - 最终 gate 由 facts.py 的确定性校验 + 统计门/回测决定。
 
     构造时若检测到与 codegen 同实例，发出警告（弱独立性）。
     """
 
-    role = "validator"
+    role = "semantic_probe"
     max_tokens = 768
     default_temperature = 0.1
 
@@ -71,7 +77,7 @@ class HeterogeneousValidator(BaseAgent):
                  model_hint: Optional[str] = None):
         super().__init__(llm, governance, model_hint=model_hint)
         if codegen_llm is not None and llm is codegen_llm:
-            print("[WARN] validator 与 codegen 共用同一 AuditedLLMClient 实例，"
+            print("[WARN] semantic_probe 与 codegen 共用同一 AuditedLLMClient 实例，"
                   "存在同源自证风险（v3.1 修正③：弱独立性，必要不充分）")
 
     def run(self, narrative: Narrative, code: str) -> ValidatorVerdict:

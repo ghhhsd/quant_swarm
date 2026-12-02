@@ -118,7 +118,9 @@ class StubLLMClient(LLMClient):
                 "out_of_scope": ["不使用 PE"],
                 "rationale": "动量延续",
             }, ensure_ascii=False)
-        elif role == "validator":
+        elif role in ("validator", "semantic_probe"):
+            # v6.11：异构 LLM 校验器归位为语义探针（semantic_probe）。
+            # 保留 validator 兼容旧测试桩。
             output = json.dumps({
                 "mechanism_valid": True,
                 "data_observable": True,

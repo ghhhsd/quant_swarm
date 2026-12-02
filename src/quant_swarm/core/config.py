@@ -369,13 +369,13 @@ AGENT_CAPABILITIES = {
     "codegen": {"llm_call", "shared_memory_read", "dsl_generate"},
     "planner": {"llm_call", "shared_memory_read"},
     "causal_isolation": {"llm_call"},
-    "validator": {"llm_call", "fact_check"},
+    "semantic_probe": {"llm_call", "fact_check"},
     "nightly_attributor": {"llm_call", "grade_write"},
     "quarterly_reflector": {"llm_call", "prompt_propose"},
 }
 
 HETEROGENEITY_REQUIRED = {
-    "validator": {"forbidden_same_as": "codegen"},
+    "semantic_probe": {"forbidden_same_as": "codegen"},
     "nightly_attributor": {"forbidden_same_as": "codegen"},
     "quarterly_reflector": {"forbidden_same_as": "codegen"},
 }

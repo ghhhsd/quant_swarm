@@ -1951,4 +1951,56 @@ provider 不可用时不能只是让整批任务反复失败或静默空转。�
   可选 lightgbm 未安装）。
 
 
+## §40 异构 LLM 校验器归位：语义探针（v6.11，2026-12-03）
+
+### 40.1 背景与矛盾诊断
+
+排查确认 `FactorGate` 的 `HeterogeneousValidator`（`role="validator"`）用 LLM
+做校验、且有一票否决权，与「裁判无 provider、不可进化」纪律存在张力。矛盾
+的根源是**同名两义**：
+
+- `role_taxonomy` 里的 `validator = INVARIANT_REFEREE`，指的是
+  `core.invariant.referee_panel` 的**确定性裁判**（查 `__import__`/`eval`/`exec`
+  等禁用执行入口，纯规则，不走 LLM）——这是对的，保留。
+- 但 `HeterogeneousValidator`（LLM 校验器）也用了 `role="validator"`，导致它
+  被错误归类为裁判，而它实际走 LLM。
+
+推论：生产路径（`enforce_role_routing=True`）下，`HeterogeneousValidator` 传
+`role="validator"` 会命中 `NonLLMRoleError` 被拒——一个潜伏未爆发的 bug。
+
+### 40.2 业界范式（决定归位方向）
+
+- 论文《Propose, Don't Judge: An Anytime-Valid Referee for LLM Agents That Mine
+  Investment Factors》：Agent 可提议，但必须由冻结统计裁判裁决；冻结裁判比
+  漏风裁判少准入 5-11 倍低于阈值的因子。
+- 微软《Measuring Quality with LLM Judges》白皮书：LLM 只产出「结构化、带证据
+  的观察」，最终分数在模型外由显式、版本化规则算出；直接让 LLM 给分是脆弱设计。
+- CogniSwitch：当裁判与被告架构相同，就是自己给自己打分，这是架构问题。
+
+三方独立收敛到同一结论：**LLM 可以提议、质疑、产证据，但不能当 final gate**。
+
+### 40.3 归位方案（方案 A + 微软旁路证据做法）
+
+- `HeterogeneousValidator` 改名 `semantic_probe`、归类 `LLM_AGENT`（与裁判
+  `validator` 彻底解耦）；`role_taxonomy` 新增 `semantic_probe` 映射，`validator`
+  的裁判语义保留不动。
+- `FactorGate.validate` 去掉 `if not verdict.llm_pass` 的一票否决：LLM 校验结论
+  只作**旁路证据**，不驱动 gate。
+- 旁路证据落事件流：`semantic_probe_verdict`（无论 pass/fail 都记录）、
+  `semantic_probe_error`（探针异常时）。
+- 最终 gate 由 `facts.py` 确定性校验（数据可观测性/经济先验/机制对齐）+ 因果
+  隔离 + 符号方向一致性决定。
+- `config.py` 的 `AGENT_CAPABILITIES` / `HETEROGENEITY_REQUIRED` 同步把
+  `validator` 改为 `semantic_probe`；`StubLLMClient` 兼容 `semantic_probe` 与
+  `validator` 两种 role。
+
+### 40.4 测试
+
+- `test_semantic_probe_reposition.py`（7 项）：semantic_probe 归类 LLM_AGENT 且
+  有 provider / validator 仍裁判 / role 改 semantic_probe / llm_pass=False 不阻断
+  gate / 旁路证据落事件 / 探针异常不阻断 / facts 仍是最终 gate。
+- 全量 pytest **858 passed / 2 skipped / 0 failed**（新增 7 项；2 skip 为
+  可选 lightgbm 未安装）。
+
+
 
