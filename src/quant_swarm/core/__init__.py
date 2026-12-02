@@ -22,6 +22,12 @@ from core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
     ThresholdViolation,
 )
+from core.judge_lineage import (
+    JudgeLineage, JudgeScorePoint, judge_config_key,
+    judge_segment_scores, assert_same_judge_segment,
+    assert_judge_series_same_segment, audit_judge_change,
+    CrossJudgeSegmentError, UnapprovedJudgeChangeError,
+)
 
 __all__ = [
     # config
@@ -41,4 +47,9 @@ __all__ = [
     # threshold_commit
     "ThresholdCommitter", "ThresholdDerivation", "CommittedThreshold",
     "ThresholdViolation",
+    # judge lineage (v6.9)
+    "JudgeLineage", "JudgeScorePoint", "judge_config_key",
+    "judge_segment_scores", "assert_same_judge_segment",
+    "assert_judge_series_same_segment", "audit_judge_change",
+    "CrossJudgeSegmentError", "UnapprovedJudgeChangeError",
 ]

@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.8）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.9）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -131,6 +131,7 @@
 | **v6.6** | 多 provider 运维三件套：密钥管理补强（.env 入 gitignore、qwen 键名对齐 DASHSCOPE_API_KEY、启动期 key 检查）、成本追踪熔断（CostTracker：token→金额 + 每日预算上限 + 聚合）、同 provider 瞬态重试（复用 RetryPolicy 接入内核，4xx 不重试） |
 | **v6.7** | 模型名 .env 覆盖机制：`ProviderConfig` 新增 `model_env`（`OPENAI_MODEL`/`DEEPSEEK_MODEL`/`QWEN_MODEL`），`effective_model()` 优先取 env 覆盖、缺省回落 `pinned_model`；覆盖后的模型名进入请求指纹与血统 key，自动切新评分段（不改代码切模型且可重算） |
 | **v6.8** | Provider 健康门控：冷启动连通探活（`probe_provider`：1-token 极小请求验证 key+端点+模型真实可用）+ 运行期暂停态（`ProviderHealthGate`：provider 不可用即暂停、显式拒绝并提示用户、resume 后恢复；不 fallback、不自动恢复） |
+| **v6.9** | 裁判血统：裁判阈值（`FrozenThresholds`）获得与 provider 血统同等级的版本/切段/审批治理（`JudgeLineage`：阈值哈希进决策事件、变更即切段、`audit_judge_change` 强制 reason+approval_ref）；`ConfigVersionManager` 从死代码接入 orchestrator 主链路 |
 
 ## 概念出处
 
@@ -204,7 +205,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**832 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**842 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -370,7 +371,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 832 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 842 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

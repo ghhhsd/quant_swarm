@@ -1876,4 +1876,42 @@ provider 不可用时不能只是让整批任务反复失败或静默空转。�
 - 全量 pytest **832 passed / 2 skipped / 0 failed**（新增 8 项；2 skip 为
   可选 lightgbm 未安装）。
 
+## §38 裁判血统：阈值版本 / 切段 / 审批（v6.9，2026-12-03）
+
+背景：排查确认「裁判层有冻结 + 哈希，但缺版本 + 切段 + 审批」。关键发现：
+
+- `ConfigVersionManager` 是**死代码 + 纸面纪律**——`register_initial` /
+  `register_update` 从未被生产链路调用，只有测试手动调用过；`docs/data_contract.md`
+  写了「契约修改必须 register_update」的纪律，但没有对应接线。
+- 真正在跑的是 `ThresholdCommitter`（「一 commit 定终身、禁止二次 commit」），
+  它只有冻结、没有版本演进，更没有切段和审批。
+- 裁判决策事件（`gate_decision`）不带阈值版本，评分判定无法反推「用哪一版判据」。
+
+裁判是系统正确性锚点，不可进化，但「不可进化」≠「永远不变」；人显式改判据
+时必须像 provider 血统一样留痕、切段、审批，否则旧评分与新评分会被误判同段。
+
+### 38.1 设计
+
+- 新增 `core/judge_lineage.py`，对齐 `core/llm/model_lineage.py` 三件套：
+  1. `JudgeLineage`：观测 `FrozenThresholds.content_hash()`，变化即段号 +1、
+     派生新 `judge_anchor`、写 `judge_config_changed` 事件（冷启动记为 seg1）。
+  2. `JudgeScorePoint` / `judge_segment_scores` / `assert_same_judge_segment` /
+     `assert_judge_series_same_segment`：评分序列按 `judge_anchor` 切段，跨段比较硬拒绝。
+  3. `audit_judge_change`：阈值变更必须带 `reason + approval_ref`，否则抛
+     `UnapprovedJudgeChangeError`（对齐 `audit_provider_switch`）。
+- 接入 `VaGGate._emit_decision`：每次决策把 `judge_hash` / `judge_anchor` /
+  `judge_segment` 写进 `gate_decision` / `vag_decision` 事件，评分判定可追溯判据版本。
+- 接入 `orchestrator._l0_freeze_and_invariants`：冷启动时 `ConfigVersionManager.
+  register_initial`（invariant_core / thresholds / kernel 三类），把死代码激活；
+  后续任何配置变更需走 `register_update` 留痕。
+
+### 38.2 测试
+
+- `test_judge_lineage.py`（10 项）：冷启动不变更 / 同阈值不变更 / 变更切段 /
+  切段分组 / 跨段比较拒绝 / 同段比较放行 / 混合序列拒绝 / 无审批拒绝 / 有审批通过 /
+  无实质变化 noop。
+- 全量 pytest **842 passed / 2 skipped / 0 failed**（新增 10 项；2 skip 为
+  可选 lightgbm 未安装）。
+
+
 

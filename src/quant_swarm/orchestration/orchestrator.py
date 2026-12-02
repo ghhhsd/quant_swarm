@@ -657,6 +657,30 @@ class Orchestrator:
             "session_id": ctx["session_id"],
         })
         ctx["events"].append(flow_events.INVARIANTS_VERIFIED)
+
+        # v6.9：把 ConfigVersionManager 从「死代码」接入主链路——冷启动时
+        # 注册 invariant_core / thresholds / kernel 三类的初始版本，此后任何
+        # 变更都需走 register_update 留痕（对齐 provider 血统的版本治理）。
+        try:
+            from core.config import (
+                ConfigVersionManager, INVARIANT_CORE, GLOBAL_THRESHOLDS,
+                GLOBAL_KERNEL,
+            )
+            from core.threshold_commit import ThresholdCommitter
+            mgr = ConfigVersionManager(self.event_log)
+            # 幂等：只注册 initial 一次；阈值若已被 ThresholdCommitter commit，
+            # 用 committed 的阈值对象注册，保证哈希与真实生效阈值一致。
+            committed_th = None
+            if gov.threshold_lifecycle.is_committed():
+                committed_th = gov.threshold_lifecycle.get_committed().thresholds
+            th = committed_th if committed_th is not None else GLOBAL_THRESHOLDS
+            mgr.register_initial(INVARIANT_CORE, th, GLOBAL_KERNEL)
+            ctx["config_version_manager"] = mgr
+        except Exception as e:  # noqa: BLE001 —— 版本注册失败不阻断主流程
+            self.event_log.append("config_version_register_failed", {
+                "reason": str(e), "round_idx": ctx["round_idx"],
+            })
+
         return ctx
 
     # 阶段 1

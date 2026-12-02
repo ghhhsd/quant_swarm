@@ -23,6 +23,7 @@ from main_tier.l1_favor import NarrativeCommitment
 from main_tier.l1_favor.failure import FailureType
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 from core import events as flow_events
+from core.judge_lineage import JudgeLineage
 
 from main_tier.l5_vag.diversity_gate import DiversityGate, DiversityVerdict
 
@@ -68,6 +69,8 @@ class VaGGate:
         )
         self.consistency = NarrativeConsistencyChecker()
         self.layered_backtest = LayeredBacktestChecker()
+        # v6.9：裁判血统——把确定性阈值版本写进决策事件，变更即切段。
+        self.judge_lineage = JudgeLineage()
         self._n_nominal = 0
         self._effective_n = 0.0
 
@@ -317,13 +320,22 @@ class VaGGate:
         return decision
 
     def _emit_decision(self, decision, cold_start: bool) -> None:
-        """统一写决策事件：流程事件名 + 内部审计事件，并加盖冷启动标记。"""
+        """统一写决策事件：流程事件名 + 内部审计事件，并加盖冷启动标记。
+
+        v6.9：把裁判血统（judge_hash / judge_anchor / judge_segment）写进
+        决策事件，使每份评分判定可反推出「用哪一版裁判阈值裁的」。
+        """
         decision.cold_start = cold_start
         decision.needs_manual_review = cold_start and decision.admitted
         payload = decision.to_dict()
         payload["n_nominal"] = self._n_nominal
         payload["n_effective"] = self._effective_n
         payload["stage"] = flow_events.GATE_DECISION
+        # v6.9：裁判血统。阈值对象即 self._th（FrozenThresholds）。
+        self.judge_lineage.observe(self._th, event_log=self.event_log)
+        payload["judge_hash"] = self.judge_lineage.judge_hash()
+        payload["judge_anchor"] = self.judge_lineage.judge_anchor()
+        payload["judge_segment"] = self.judge_lineage.segment()
         self.event_log.append(flow_events.GATE_DECISION, payload)
         self.event_log.append(flow_events.VAG_DECISION, payload)
 
