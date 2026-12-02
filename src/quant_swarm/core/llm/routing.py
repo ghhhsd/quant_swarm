@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Set
 
@@ -46,6 +47,14 @@ PROFILE_PROVIDER: Dict[str, str] = {
     "reasoning": "deepseek",
     "diverse": "openai",
     "cheap": "qwen",
+}
+
+# 画像 → 覆盖它的环境变量名（v6.10：部署期显式切换，非运行时调度）。
+# 只暴露「画像 → provider」这一层；「角色 → 画像」属方法论，仍冻结。
+PROFILE_PROVIDER_ENV: Dict[str, str] = {
+    "reasoning": "REASONING_PROVIDER",
+    "diverse": "DIVERSE_PROVIDER",
+    "cheap": "CHEAP_PROVIDER",
 }
 
 # 异构度上限：路由表实际用到的 distinct provider 数不得超过此值
@@ -105,6 +114,32 @@ def _canonical_json(obj: Any) -> str:
                       separators=(",", ":"))
 
 
+def effective_profile_mapping(
+    mapping: Optional[Mapping[str, str]] = None,
+) -> Dict[str, str]:
+    """解析生效的「画像 → provider」映射（v6.10）。
+
+    优先级：显式传入的 mapping（部署期整体注入，不叠加 .env）> .env 覆盖
+    （REASONING_PROVIDER / DIVERSE_PROVIDER / CHEAP_PROVIDER）> 冻结的
+    PROFILE_PROVIDER。
+
+    语义（折中方案的落地）：
+    - 「画像 → provider」可由用户经 .env 定义，属**部署期显式切换**；
+    - 「角色 → 画像」仍写死（方法论层，不让用户动）；
+    - 覆盖值会进入 routing_table_hash → 进任务快照 → 切换即切新评分段，
+      绝不让旧 provider 评分与新 provider 评分混在同段比较。
+    """
+    if mapping is not None:
+        # 显式注入 = 部署期最终决定，不再叠加运行时 .env（避免二次覆盖）。
+        return dict(mapping)
+    m = dict(PROFILE_PROVIDER)
+    for profile, env_key in PROFILE_PROVIDER_ENV.items():
+        override = os.environ.get(env_key, "").strip()
+        if override:
+            m[profile] = override
+    return m
+
+
 def routing_table_hash(
     profiles: Optional[Mapping[str, str]] = None,
     mapping: Optional[Mapping[str, str]] = None,
@@ -112,7 +147,7 @@ def routing_table_hash(
 ) -> str:
     """冻结路由表的哈希；任何字段变化都必须产生新哈希。"""
     p = dict(ROLE_PROFILE if profiles is None else profiles)
-    m = dict(PROFILE_PROVIDER if mapping is None else mapping)
+    m = effective_profile_mapping(mapping)
     lim = HETEROGENEITY_LIMIT if limit is None else limit
     return hashlib.sha256(_canonical_json({
         "roles": p, "profiles": m, "heterogeneity_limit": lim,
@@ -127,7 +162,7 @@ def validate_routing_table(
 ) -> None:
     """启动期硬断言：裁判不入表 / provider 已声明 / 异构度不超限。"""
     p = dict(ROLE_PROFILE if profiles is None else profiles)
-    m = dict(PROFILE_PROVIDER if mapping is None else mapping)
+    m = effective_profile_mapping(mapping)
     lim = HETEROGENEITY_LIMIT if limit is None else limit
 
     for role in p:
@@ -165,7 +200,7 @@ def resolve_provider(
             f"角色 {role}（{rc.value}）不使用 LLM，禁止 provider 调用")
 
     p = dict(ROLE_PROFILE if profiles is None else profiles)
-    m = dict(PROFILE_PROVIDER if mapping is None else mapping)
+    m = effective_profile_mapping(mapping)
     validate_routing_table(p, m, limit, available_providers)
 
     profile = p.get(role, DEFAULT_PROFILE)
@@ -188,9 +223,11 @@ def assert_route_honored(decision: RoutingDecision, used_provider: str) -> None:
 
 
 __all__ = [
-    "ROLE_PROFILE", "PROFILE_PROVIDER", "HETEROGENEITY_LIMIT",
+    "ROLE_PROFILE", "PROFILE_PROVIDER", "PROFILE_PROVIDER_ENV",
+    "HETEROGENEITY_LIMIT",
     "DEFAULT_PROFILE", "RoutingDecision", "NonLLMRoleError",
     "RoutingViolationError", "HeterogeneityLimitError",
-    "routing_table_hash", "validate_routing_table", "resolve_provider",
+    "routing_table_hash", "effective_profile_mapping",
+    "validate_routing_table", "resolve_provider",
     "assert_route_honored",
 ]

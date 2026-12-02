@@ -1914,4 +1914,41 @@ provider 不可用时不能只是让整批任务反复失败或静默空转。�
   可选 lightgbm 未安装）。
 
 
+## §39 画像级 provider 覆盖（v6.10，2026-12-03）
+
+### 39.1 背景与结论
+
+「Agent 用哪个 provider 是写死还是用户定义更好」的架构判断题。结论是**折中，
+而非二选一**：
+
+- 不做「用户在 .env 里随意改角色映射」——那会破坏可重算性的核心承诺。
+- 做「画像 → provider 可由用户经 .env 定义，但每次变更都是带哈希、带切段
+  的显式部署决策」。
+
+### 39.2 设计
+
+- `.env` 只暴露 `REASONING_PROVIDER` / `DIVERSE_PROVIDER` / `CHEAP_PROVIDER`
+  三个键，覆盖**画像 → provider** 这一层；**角色 → 画像**仍写死
+  （`ROLE_PROFILE`，方法论层，不让用户动）。
+- 新增 `effective_profile_mapping(mapping=None)`：
+  - 显式传入 `mapping`（部署期整体注入）→ 直接用，**不叠加 .env**；
+  - 否则以冻结 `PROFILE_PROVIDER` 为底，叠加 `.env` 覆盖（空白忽略）；
+  - 未设置 → 回落冻结值。
+- `resolve_provider` / `validate_routing_table` / `routing_table_hash` 默认
+  都改走 `effective_profile_mapping`，保证三处语义一致。
+- **可重算性保证（关键）**：覆盖后的 mapping 进 `routing_table_hash` → 进
+  任务快照 → 切换即切新评分段。旧 provider 评分与新 provider 评分不会混在
+  同段比较（与 v6.7 模型名覆盖同一套血统思想，只是作用在路由表层）。
+- **安全边界**：覆盖值必须是已声明的 provider，否则 `validate_routing_table`
+  启动期硬失败（`RoutingViolationError`），不会静默指向未知端点。
+
+### 39.3 测试
+
+- `test_profile_provider_override.py`（9 项）：env 覆盖改 provider 但角色画像
+  不变 / 同画像多角色一起切 / 缺省回落冻结 / 空白忽略 / 覆盖进哈希 / 切换切段 /
+  非法 provider 拒绝 / 显式 mapping 优先于 env / 角色画像不可被 env 改。
+- 全量 pytest **851 passed / 2 skipped / 0 failed**（新增 9 项；2 skip 为
+  可选 lightgbm 未安装）。
+
+
 

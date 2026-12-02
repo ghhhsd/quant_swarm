@@ -35,10 +35,11 @@ from core.llm.provider_health import (
     probe_provider_async, probe_provider, probe_all_async,
 )
 from core.llm.routing import (
-    ROLE_PROFILE, PROFILE_PROVIDER, HETEROGENEITY_LIMIT,
+    ROLE_PROFILE, PROFILE_PROVIDER, PROFILE_PROVIDER_ENV,
+    HETEROGENEITY_LIMIT,
     RoutingDecision, NonLLMRoleError, RoutingViolationError,
-    HeterogeneityLimitError, routing_table_hash, validate_routing_table,
-    resolve_provider, assert_route_honored,
+    HeterogeneityLimitError, routing_table_hash, effective_profile_mapping,
+    validate_routing_table, resolve_provider, assert_route_honored,
 )
 from core.llm.model_lineage import (
     ModelConfigRegistry, ScorePoint, config_key, segment_scores,
@@ -89,9 +90,11 @@ __all__ = [
     # client / factory
     "AuditedLLMClient", "LLMResponse", "create_llm_client",
     # v6.0 provider lineage
-    "ROLE_PROFILE", "PROFILE_PROVIDER", "HETEROGENEITY_LIMIT",
+    "ROLE_PROFILE", "PROFILE_PROVIDER", "PROFILE_PROVIDER_ENV",
+    "HETEROGENEITY_LIMIT",
     "RoutingDecision", "NonLLMRoleError", "RoutingViolationError",
-    "HeterogeneityLimitError", "routing_table_hash", "validate_routing_table",
+    "HeterogeneityLimitError", "routing_table_hash",
+    "effective_profile_mapping", "validate_routing_table",
     "resolve_provider", "assert_route_honored",
     "ModelConfigRegistry", "ScorePoint", "config_key", "segment_scores",
     "assert_same_segment", "assert_series_same_segment",
