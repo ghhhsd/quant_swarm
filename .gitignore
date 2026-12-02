@@ -14,6 +14,11 @@ dist/
 venv/
 env/
 
+# 密钥与凭据（绝不入版本库）
+.env
+.env.*
+!.env.example
+
 # 测试
 .pytest_cache/
 .coverage

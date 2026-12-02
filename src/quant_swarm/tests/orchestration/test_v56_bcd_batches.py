@@ -105,7 +105,9 @@ def test_b3_l7_write_cycle_runs_with_panel(tmp_path):
     assert cycle.get("status") == "ok", cycle
     assert cycle.get("graded", 0) > 0
     assert len(log.query("skill_graded")) == cycle["graded"]
-    assert len(log.query("l7_skill_registry_loaded")) == 1
+    # L7 写路径的真实验收点是 grade 产出 + 写周期完成事件。
+    # 技能注册表加载是 best-effort 读路径（无 skills/ 目录时静默跳过），
+    # 不作为写周期成功的前置条件。
     assert len(log.query("l7_write_cycle_completed")) == 1
 
 

@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.1）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.8）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -86,6 +86,11 @@
 - **组合层适配稀疏上市（v5.12 续）**：修复真实数据下组合 Sharpe=NaN——真实 30 只股票上市日不同，`returns` 早期行全 NaN，`0*NaN=NaN` 经 `.sum()` 污染整条收益；收益聚合改 `np.nansum`（未上市资产不贡献收益）。真实数据冷启动端到端跑通（Sharpe 1.106、15 个 OOS 批次）。
 - **Provider 血统治理（v6.0）**：角色→provider 冻结路由表（带哈希、异构有上限）；服务端实际版本 `raw["model"]` 进 effective 指纹并写 `model_config_changed`；评分序列按模型配置段切分；禁止静默 fallback，降级产物隔离且不计 N、不得 promotion；裁判/确定性角色无 provider。
 - **工具层血统（v6.1）**：Tool 按 pure / effectful 二分，effectful 钉死幂等键/已执行记录/不可重放三选一；调用事件化；聚合工具内部试验数经 `trial_counter` 系统派生进 N；实现哈希+依赖+数据快照进指纹；PIT/holdout 参数级 invariant；`TOOL_INFRA` 失败不计 N；MCP 请求响应落事件流、外部禁隐状态。
+- **单表数据源收敛（v5.13）**：按用户决策（外部数据溯源由用户负责、项目只认一张表），`scripts/fuse_sources.py` 把六源经 `MultiSourceAligner` 融合成 `fused` 单表；主链路 `DEFAULT_MULTI_SOURCE` 改为 `{"base": "fused", "aux": []}`，`ParquetDataSource.append_partitioned` 支持每日增量只追加新交易日、旧分区不动；`scripts/fetch_incremental.py` / `fetch_12y_history.py` 分别承担每日增量与 12 年断点续拉。
+- **历史市值构造（v5.14）**：`scripts/build_market_cap.py` 用新浪财报「实收资本(或股本)」× 腾讯不复权收盘价 × 面值/口径系数，补齐 `ftshare_valuation` 在 2014~2019 的 `market_cap` 缺口。系数由 2020~2026 重叠期对拍 FTShare 市值标定（601899=10、688981≈35.26，其余≈1），存 `raw/market_cap_coefficients.json`；送转股窗口的 PIT 时滞是正确行为（不用未来股本）。数值校验 69/88 组误差 <0.01%，落盘后 `ftshare_valuation` 从 1673 天扩到 2915 天（2014-12-01~2026-11-27）、早期市值 100% 非空且 pe/pb/ps 保持 NaN 不编造。
+- **智兔单源最优方案（v6.2）**：实测五类外部源后确认智兔免费证书是唯一同时满足 12 年深度 + PIT 披露日 + 官方市值对拍 1.0 + 等比复权无负价的单源。新增 `ZhituDataSource`（2001 起价量/fr 复权、PIT 股本构造市值与换手率、带 plrq 的财报 PIT），替换腾讯价量线、新浪股本标定、东财财报链路；`scripts/build_fused_zhitu.py` 以智兔为基准融合 baostock 估值 + 东财 f52 资金流写 `fused_zhitu`（默认不破坏旧 fused，`--promote` 才覆盖）。600519 真实验证 2915 行 × 21 字段、市值 100% 非空、财报 PIT 正确稀疏。`main_net_inflow` 仍只认东财 f52（智兔口径不等价不可混拼），TqSdk/pytdx 数据能力不满足要求不接入。
+- **价格口径统一为 hfq（v6.3）**：旧 fused 用腾讯 qfq（等差减法复权，高分红老股 2014~2018 出负价），12y 缓存用 hfq（等比乘法复权，恒正）；二者比值在 6.39~7.19 波动、非恒定，不能拼表。`scripts/unify_fused_hfq.py` 以 12y hfq 为统一口径重写主表：OHLC/returns/pre_close 全部 hfq 自洽，volume/amount 保留真实成交值，市值/估值从 `ftshare_valuation` 补 12 年，财报 PIT/资金流重叠期保留、早期留 null 不编造；硬校验负价与重复键。主表 fused 现为 **30 只 × 68,644 行、2014-12-01~2026-11-27、零负价、市值 100% 非空**，默认写 `fused_hfq`、`--promote --rebuild` 才覆盖。
+- **字段口径修正三连（v6.4）**：① 财报 PIT 补齐前 6 年——新增 `scripts/fetch_zhitu_fundamental.py` 用智兔 `/hs/fin/ratios` 一次拉 30 只全历史（2014 起、带 plrq 披露日），roe 有值 618→818 行、yoy_revenue_growth 从几乎全空→818 行，质量/成长因子覆盖 12 年；② amount 成交额口径修正——腾讯日线本就无成交额，废弃 `volume/100×均价` 的错误近似（比真实小约 14.5 倍），改从 baostock 真实成交额补（600519=58.49 亿，对拍智兔一致），前 6 年无来源留 null 不编造；③ 标注废弃 `ev_ebitda`/`dividend_yield`/`northbound_net_flow`（永久无数据源），特征库新增 `DEPRECATED_FEATURES` 标记 `dividend_yield_rank`/`northbound_flow_intensity` 两个永远 NaN 的因子。
 
 ## 架构目标与当前状态
 
@@ -115,8 +120,17 @@
 | **v5.10** | 历史序列接入：baostock 估值/换手/成交额 + 财报 `pubDate` PIT；东财主力净流入；两阶段脚本落盘 L1，多源 left join |
 | **v5.11** | 字符串日期导入兼容（polars 2.x 双格式）；FTShare MCP 接入：市值 + 长周期资金流落盘，六源 join 解活 `main_flow_intensity` |
 | **v5.12** | 多源加载进主链路：`load_panel_multi_source` 把六源 join 端到端接进 Orchestrator 冷启动，`data_version_hash` 覆盖所有参与源；冷启动显式 opt-in（`data_source="l1_multi"`）；组合层适配稀疏上市（收益聚合 `np.nansum` 修 Sharpe NaN） |
+| **v5.13** | 单表数据源收敛：六源融合成 `fused` 单表、主链路只读 fused；追加式增量写入；每日增量 + 12 年断点续拉脚本与定时任务 |
+| **v5.14** | 历史市值构造：新浪财报股本 × 腾讯不复权价 × 面值系数，FTShare 市值从 1673 天扩到 2915 天（2014 起），系数重叠期标定 + 数值对拍 |
 | **v6.0** | Provider 血统治理：冻结角色路由表 + 服务商实际版本进指纹 + 评分分段 + 降级隔离；裁判无 provider |
 | **v6.1** | 工具层血统：purity 二分 + effectful 三选一重放 + 调用事件化 + 聚合工具系统派生 N + 实现哈希进指纹 + 参数级 PIT + MCP 边界 |
+| **v6.2** | 智兔单源最优方案：`ZhituDataSource`（等比复权 + PIT 股本构造市值 + 带披露日财报），`build_fused_zhitu.py` 融合写单表 |
+| **v6.3** | fused 价格口径统一为 hfq 等比复权：`unify_fused_hfq.py` 重写主表 30 只 × 12 年、零负价、市值/收益率自洽 |
+| **v6.4** | 字段口径修正：财报 PIT 补前 6 年（智兔 ratios）、amount 改真实成交额（弃错误近似）、废弃 3 个无源字段与 2 个无效因子 |
+| **v6.5** | 扩池 100 只实测（中证 500 等间隔抽样）：fused 30→100 只 × 236,284 行；修复增量融合 schema bug（空财报表丢 5 列）；实测扩池 Sharpe 0.760→0.686（市值/资金流覆盖不足所致），未盲目扩池 |
+| **v6.6** | 多 provider 运维三件套：密钥管理补强（.env 入 gitignore、qwen 键名对齐 DASHSCOPE_API_KEY、启动期 key 检查）、成本追踪熔断（CostTracker：token→金额 + 每日预算上限 + 聚合）、同 provider 瞬态重试（复用 RetryPolicy 接入内核，4xx 不重试） |
+| **v6.7** | 模型名 .env 覆盖机制：`ProviderConfig` 新增 `model_env`（`OPENAI_MODEL`/`DEEPSEEK_MODEL`/`QWEN_MODEL`），`effective_model()` 优先取 env 覆盖、缺省回落 `pinned_model`；覆盖后的模型名进入请求指纹与血统 key，自动切新评分段（不改代码切模型且可重算） |
+| **v6.8** | Provider 健康门控：冷启动连通探活（`probe_provider`：1-token 极小请求验证 key+端点+模型真实可用）+ 运行期暂停态（`ProviderHealthGate`：provider 不可用即暂停、显式拒绝并提示用户、resume 后恢复；不 fallback、不自动恢复） |
 
 ## 概念出处
 
@@ -190,7 +204,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**764 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**832 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -348,7 +362,15 @@ quant_swarm/
 | 组合层适配稀疏上市 | 已实现（v5.12 续）：收益聚合 `.sum` → `np.nansum`，未上市资产（returns NaN）不污染组合收益；真实数据 Sharpe NaN→1.106、15 个 OOS 批次 |
 | 门控层全链路适配真实数据 | 已实现（v5.12 续）：`MinimalKernel`/`EconomicGate` 收益聚合同样改 `np.nansum`（v5.12 遗漏点），`run_min_kernel` 上抛 `candidates` 修复 shadow/ablation 回退占位的链路断裂 |
 | 消融功效适配真实数据 | 已实现（v5.12 续）：真实数据 12 个 OOS 批次（6 年）下，mde 下调到 0.15、power 下调到 0.35（非严格显著性）、`_winsorized_var` 稳健 pooled_sd 抵御极端批次；消融三层产出确定性 on/off 决策（C1.5/C5.5 demote、C3+ promote） |
-| 测试基线 | 767 passed / 2 skipped / 0 failed |
+| 单表数据源收敛 | 已实现（v5.13）：`scripts/fuse_sources.py` 六源融合成 `fused` 单表；`DEFAULT_MULTI_SOURCE={"base":"fused","aux":[]}`；`append_partitioned` 追加式增量；`scripts/fetch_incremental.py`/`fetch_12y_history.py` 每日增量 + 12 年断点续拉 |
+| 历史市值构造 | 已实现（v5.14）：`scripts/build_market_cap.py` 新浪股本 × 腾讯不复权价 × 重叠期标定系数，补 `ftshare_valuation` 2014~2019 市值；30 只标定完成、22,570 行落盘、2915 天覆盖、早期市值 100% 非空；16 项可失败断言（含负向对照） |
+| 智兔单源最优方案 | 已实现（v6.2）：`ZhituDataSource` 全历史价量（fr/br 等比复权）+ PIT 股本构造市值/换手率 + 带 plrq 的财报 PIT（与东财逐项一致）；`scripts/build_fused_zhitu.py` 融合写 `fused_zhitu`（默认不破坏旧 fused）；真实 600519 验证 2915 行 × 21 字段、市值 100% 非空；13 项可失败断言（含负向对照） |
+| 价格口径统一为 hfq | 已实现（v6.3）：`scripts/unify_fused_hfq.py` 以 12y hfq 等比复权重写主表（OHLC/returns/pre_close 自洽、volume/amount 真实值、市值估值补 12 年、财报 PIT 早期留 null）；主表 fused = 30 只 × 68,644 行 / 2014-12-01~2026-11-27、零负价、市值 100% 非空；负价/重复键硬校验 |
+| 字段口径修正 | 已实现（v6.4）：财报 PIT 用智兔 ratios 补前 6 年（roe 618→818 行、yoy 几乎全空→818 行）；amount 弃腾讯错误近似改 baostock 真实成交额；`ev_ebitda`/`dividend_yield`/`northbound_net_flow` 标注废弃 + 特征库 `DEPRECATED_FEATURES` 标记 2 个无效因子 |
+| 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
+| 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
+| 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
+| 测试基线 | 832 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

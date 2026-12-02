@@ -23,6 +23,8 @@ from typing import Callable, Dict, List, Optional
 import datetime as _dt
 import hashlib
 import json
+import shutil
+import subprocess
 import time
 import urllib.parse
 import urllib.request
@@ -172,6 +174,33 @@ class EastmoneyFlowDataSource(DataSource):
             if isinstance(klines, list):
                 return klines
             last_err = f"空 klines: {str(payload)[:120]}"
+
+        # 传输层回退：部分环境下 urllib 的 TLS/代理特征会被上游直接断开
+        # （RemoteDisconnected），而系统 curl 访问同一 URL 正常。仅在所有
+        # urllib 重试都失败后启用，并显式告警；URL/参数/解析完全一致，
+        # 不改变数据语义，也不影响注入 fetcher 的测试路径。
+        curl = shutil.which("curl")
+        if curl:
+            try:
+                proc = subprocess.run(
+                    [curl, "-sS", "--max-time", "30", url,
+                     "-H", "Referer: https://quote.eastmoney.com/",
+                     "-H", "User-Agent: Mozilla/5.0"],
+                    capture_output=True, text=True, timeout=40,
+                )
+                if proc.returncode == 0:
+                    payload = json.loads(proc.stdout)
+                    klines = (payload.get("data") or {}).get("klines")
+                    if isinstance(klines, list):
+                        print(f"[warn] 东财资金流 {code}: urllib 连接失败，"
+                              f"已用 curl 回退获取 {len(klines)} 根")
+                        return klines
+                    last_err = f"curl 空 klines: {str(payload)[:120]}"
+                else:
+                    last_err = f"curl 失败: {(proc.stderr or '')[:120]}"
+            except Exception as exc:
+                last_err = f"curl 回退失败: {type(exc).__name__}: {exc}"
+
         raise DataSourceError(
             f"东财资金流拉取失败 {code}: {last_err}"
         )

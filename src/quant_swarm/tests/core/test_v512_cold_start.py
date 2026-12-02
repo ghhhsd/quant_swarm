@@ -15,56 +15,31 @@ from orchestration import DEFAULT_MULTI_SOURCE
 
 
 def _ingest_six_source(tmp_path):
-    """用合成数据模拟六源落盘（tencent_price 基准 + 4 辅助源）。"""
+    """用合成数据模拟 fused 单表落盘（v5.13 起主链路只读 fused）。"""
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     base = generate_synthetic_data(120, 10, seed=7)
-    IngestPipeline(layout).ingest_dataframe(base, source_id="tencent_price")
-
+    # 合成数据已含 18 个契约字段；直接作为融合表落盘。
+    # 留出估值/财报/资金流的真实值，模拟六源 join 后的宽表。
     dates = base["date"].unique().sort()
     assets = base["asset"].unique().sort()
     n = len(dates) * len(assets)
-
-    # 估值源（baostock）：turnover + pe/pb/ps
-    bs_val = pl.DataFrame({
-        "date": dates.to_list() * len(assets),
-        "asset": [a for a in assets.to_list() for _ in range(len(dates))],
-        "turnover": [0.02] * n,
-        "pe_ratio": [20.0] * n,
-        "pb_ratio": [2.0] * n,
-        "ps_ratio": [3.0] * n,
-    }).sort(["date", "asset"])
-    IngestPipeline(layout).ingest_dataframe(bs_val, source_id="baostock_valuation")
-
-    # 估值源（ftshare）：market_cap
-    ft_val = pl.DataFrame({
-        "date": dates.to_list() * len(assets),
-        "asset": [a for a in assets.to_list() for _ in range(len(dates))],
-        "market_cap": [1e11] * n,
-    }).sort(["date", "asset"])
-    IngestPipeline(layout).ingest_dataframe(ft_val, source_id="ftshare_valuation")
-
-    # 财报 PIT：稀疏（后半段）
-    frames = []
-    for a in assets.to_list():
-        sub = dates[dates.len() // 2:]
-        frames.append(pl.DataFrame({
-            "date": sub, "asset": [a] * sub.len(),
-            "roe": [0.1] * sub.len(),
-            "gross_margin": [0.3] * sub.len(),
-            "yoy_revenue_growth": [0.15] * sub.len(),
-        }))
-    fund = pl.concat(frames).sort(["date", "asset"])
-    IngestPipeline(layout).ingest_dataframe(fund, source_id="baostock_fundamental_pit")
-
-    # 资金流：稀疏（后半段）
-    ft_flow = pl.DataFrame({
-        "date": dates[dates.len() // 2:].to_list() * len(assets),
-        "asset": [a for a in assets.to_list()
-                  for _ in range(dates.len() // 2)],
-        "main_net_inflow": [1e8] * (dates.len() // 2 * len(assets)),
-    }).sort(["date", "asset"])
-    IngestPipeline(layout).ingest_dataframe(ft_flow, source_id="ftshare_capital_flow")
-
+    fused = base.join(
+        pl.DataFrame({
+            "date": dates.to_list() * len(assets),
+            "asset": [a for a in assets.to_list() for _ in range(len(dates))],
+            "market_cap": [1e11] * n,
+            "pe_ratio": [20.0] * n,
+            "pb_ratio": [2.0] * n,
+            "ps_ratio": [3.0] * n,
+            "turnover": [0.02] * n,
+            "main_net_inflow": [1e8] * n,
+            "roe": [0.1] * n,
+            "gross_margin": [0.3] * n,
+            "yoy_revenue_growth": [0.15] * n,
+        }),
+        on=["date", "asset"], how="left",
+    )
+    IngestPipeline(layout).ingest_dataframe(fused, source_id="fused")
     return layout
 
 
@@ -82,14 +57,14 @@ def test_l1_multi_without_data_raises(tmp_path):
         run_min_kernel(data_source="l1_multi", layout=layout, verbose=False)
 
 
-def test_l1_multi_loads_real_six_source(tmp_path):
-    """六源落盘后，data_source="l1_multi" 走真实多源加载。"""
+def test_l1_multi_loads_real_fused_source(tmp_path):
+    """fused 单表落盘后，data_source="l1_multi" 走真实单表加载。"""
     layout = _ingest_six_source(tmp_path)
     result = run_min_kernel(
         data_source="l1_multi", layout=layout, verbose=False,
     )
     assert result["data_source"] == "l1_multi"
-    # 六源基准 tencent_price 有 10 资产 × 120 天
+    # fused 基准有 10 资产 × 120 天
     assert result["panel"].shape() == (120, 10)
     # 数据版本哈希已回传（真实数据指纹）
     assert result["data_version_hash"]
@@ -101,12 +76,7 @@ def test_unknown_data_source_raises(tmp_path):
         run_min_kernel(data_source="bogus", verbose=False)
 
 
-def test_default_multi_source_is_six():
-    """DEFAULT_MULTI_SOURCE 固定为六源（价量基准 + 4 辅助），不可缩。"""
-    assert DEFAULT_MULTI_SOURCE["base"] == "tencent_price"
-    assert DEFAULT_MULTI_SOURCE["aux"] == [
-        "baostock_valuation",
-        "ftshare_valuation",
-        "baostock_fundamental_pit",
-        "ftshare_capital_flow",
-    ]
+def test_default_multi_source_is_fused():
+    """DEFAULT_MULTI_SOURCE 固定为 fused 单源（v5.13 起），保持不可缩。"""
+    assert DEFAULT_MULTI_SOURCE["base"] == "fused"
+    assert DEFAULT_MULTI_SOURCE["aux"] == []

@@ -18,6 +18,7 @@ v5.5 修正（接口对齐）：
 """
 import asyncio
 import os
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -27,10 +28,13 @@ from core.llm.budget_guard import BudgetGuard
 from core.llm.cache import LLMCache
 from core.llm.circuit_breaker import CircuitBreaker
 from core.llm.config import PROVIDERS, ProviderConfig, get_provider_config
+from core.llm.cost_tracker import CostTracker
 from core.llm.defensive_parser import DefensiveParser
 from core.llm.fingerprint import RequestFingerprint
 from core.llm.model_lineage import ModelConfigRegistry, reject_fallback
+from core.llm.provider_health import ProviderHealthGate, ProviderPaused
 from core.llm.rate_limiter import RateLimiter, Priority
+from core.llm.retry_policy import RetryPolicy
 from core.llm.routing import (
     NonLLMRoleError, RoutingViolationError, resolve_provider,
     assert_route_honored,
@@ -70,7 +74,10 @@ class AuditedLLMClient:
                  enforce_role_routing: bool = False,
                  routing_profiles: Optional[Dict[str, str]] = None,
                  routing_mapping: Optional[Dict[str, str]] = None,
-                 model_config_registry: Optional[ModelConfigRegistry] = None):
+                 model_config_registry: Optional[ModelConfigRegistry] = None,
+                 cost_tracker: Optional[CostTracker] = None,
+                 retry_policy: Optional[RetryPolicy] = None,
+                 health_gate: Optional[ProviderHealthGate] = None):
         """stub_backend：可选测试后端（旧 LLMClient 接口，见
         main_tier.l2_agents.llm_client.LLMClient）。存在时 complete() 走桩，
         但指纹/快照/事件/缓存等审计环节照常执行。生产环境不传。
@@ -95,6 +102,15 @@ class AuditedLLMClient:
         self.routing_mapping = routing_mapping
         self.model_config_registry = (
             model_config_registry or ModelConfigRegistry())
+        self.cost_tracker = cost_tracker or CostTracker(
+            event_log=self.event_log)
+        # 显式重试策略（v6.6 接入内核）。默认 max_attempts=0 = 不重试，
+        # 保持 v5.2 以来的「内核零隐式重试」默认；生产可显式传入非零。
+        self.retry_policy = retry_policy or RetryPolicy(max_attempts=0)
+        # v6.8：provider 健康门控。provider 暂停后调用显式拒绝，等用户解决
+        # 后 resume；不自动恢复、不 fallback。
+        self.health_gate = health_gate or ProviderHealthGate(
+            event_log=self.event_log)
         self._adapters: Dict[str, OpenAICompatibleAdapter] = {
             name: OpenAICompatibleAdapter(cfg)
             for name, cfg in self.providers.items()
@@ -152,16 +168,35 @@ class AuditedLLMClient:
             return LLMResponse(ok=False, error=f"未知 provider: {provider}")
         cfg = self.providers[provider]
 
+        # v6.8：健康门控守卫——provider 暂停则显式拒绝，不 fallback、不空转，
+        # 提示用户解决后 resume。写事件留痕。
+        if self.health_gate.is_paused(provider):
+            reason = self.health_gate.reason(provider)
+            self.event_log.append("provider_call_blocked_paused", {
+                "provider": provider, "trace_id": trace_id, "role": role,
+                "reason": reason,
+            })
+            return LLMResponse(
+                ok=False, trace_id=trace_id,
+                error=(f"provider {provider} 已暂停，请检查并解决后恢复"
+                       + (f"（原因：{reason}）" if reason else "")),
+            )
+
+        # v6.7：模型名可经 .env 覆盖。调用前解析一次 effective model，
+        # 全链路（指纹/血统 key/缓存/发往 API）统一用它，切换即切新评分段。
+        effective_model = cfg.effective_model()
+
         # 1) 指纹（调用前只有 provider + 配置期 model；served_model 响应后回填）
         params = {"temperature": temperature, "max_tokens": max_tokens}
         fp = RequestFingerprint.compute(
-            provider, cfg.pinned_model, messages, params, schema)
+            provider, effective_model, messages, params, schema)
 
         # 1.5) 桩后端（测试用）：仍走完整审计链路，只是不发 HTTP。
         if self.stub_backend is not None:
             return await self._complete_with_stub(
                 messages, provider, trace_id, fp, schema,
-                temperature, max_tokens, priority, role, decision)
+                temperature, max_tokens, priority, role, decision,
+                served_model=effective_model)
 
         # 2) 缓存检查（仅 temperature=0 且无 tools）
         # v6.0：缓存条目携带 served_model；服务端版本已变化而缓存还是旧版本
@@ -169,7 +204,7 @@ class AuditedLLMClient:
         if self.cache.can_use(temperature, tools):
             cached = self.cache.get(fp.combined_hash)
             known_served = self.model_config_registry.served_model(
-                provider, cfg.pinned_model)
+                provider, effective_model)
             if cached is not None and (
                 not known_served
                 or cached.get("served_model", known_served) == known_served
@@ -221,39 +256,32 @@ class AuditedLLMClient:
             req_ref = self.snapshot_store.put_request(
                 fp.combined_hash, payload)
 
-            # 6) 发请求
+            # 6) 发请求（同 provider 瞬态重试，见 _call_with_retry）
             self.event_log.append("llm_call_initiated", {
                 "fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
                 "provider": provider,
             })
-            try:
-                raw = await self._adapters[provider].chat(
-                    payload, self._get_http())
-            except Exception as e:
-                self.event_log.append("llm_call_failed", {
-                    "fingerprint": fp.combined_hash,
-                    "trace_id": trace_id,
-                    "error": type(e).__name__,
-                    "req_ref": req_ref,
-                    "provider": provider,
-                    "role": role,
-                })
-                self.circuit_breaker.record_failure(provider, e)
+            raw = await self._call_with_retry(
+                provider, payload, trace_id, req_ref, role)
+            if raw is None:
+                # 重试耗尽或语义错误：已留痕，候选挂起，不切换 provider。
+                self.circuit_breaker.record_failure(provider, RuntimeError(
+                    "exhausted retries or non-transient error"))
                 reject_fallback(
                     self.event_log, provider=provider, role=role,
-                    trace_id=trace_id, reason=f"{type(e).__name__}: {e}")
+                    trace_id=trace_id, reason="call failed after retries")
                 return LLMResponse(
                     ok=False, fingerprint=fp.combined_hash,
                     trace_id=trace_id, snapshot_ref=req_ref,
-                    error=f"{type(e).__name__}: {e}",
+                    error="call failed after retries",
                 )
 
             # 7) 服务端实际版本 → effective 指纹 + 模型血统段
-            served = str(raw.get("model") or cfg.pinned_model)
+            served = str(raw.get("model") or effective_model)
             fp_eff = fp.for_served_model(served)
             anchor = self.model_config_registry.observe(
-                provider, cfg.pinned_model, served,
+                provider, effective_model, served,
                 event_log=self.event_log, trace_id=trace_id,
                 fingerprint=fp_eff.combined_hash)
             if decision is not None:
@@ -274,11 +302,15 @@ class AuditedLLMClient:
                 "provider": provider,
                 "served_model": served,
                 "eval_anchor": anchor or self.model_config_registry.eval_anchor(
-                    provider, cfg.pinned_model),
+                    provider, effective_model),
                 "routing": decision.to_dict() if decision else None,
                 **({"model_config_changed": True} if anchor else {}),
             })
             self.circuit_breaker.record_success(provider)
+
+            # 8.5) 成本记录（观测 + 每日预算熔断，不进指纹/N 口径/评分分段）
+            self.cost_tracker.record(
+                provider, usage["input_tokens"], usage["output_tokens"])
 
             # 8) 防御性解析 + 本地校验（parse_structured 内含严格校验）
             text = raw["choices"][0]["message"].get("content") or ""
@@ -300,7 +332,7 @@ class AuditedLLMClient:
                 snapshot_ref=resp_ref, usage=usage,
                 served_model=served,
                 eval_anchor=anchor or self.model_config_registry.eval_anchor(
-                    provider, cfg.pinned_model),
+                    provider, effective_model),
             )
         finally:
             self.rate_limiter.release(provider)
@@ -354,6 +386,46 @@ class AuditedLLMClient:
         if env in self.providers:
             return env
         return next(iter(self.providers))
+
+    async def _call_with_retry(self, provider, payload, trace_id, req_ref,
+                               role):
+        """同 provider 显式重试（v6.6：把既有 RetryPolicy 接入内核）。
+
+        复用 core.llm.retry_policy.RetryPolicy 的语义：仅 429/5xx/超时/连接
+        错误重试，4xx（鉴权/参数/schema）永不重试；指数退避 + 抖动；每次
+        重试写 llm_call_retried 事件留痕。绝不静默切换 provider。
+        """
+        attempt_index = 0
+        while True:
+            try:
+                return await self._adapters[provider].chat(
+                    payload, self._get_http())
+            except Exception as e:
+                decision = self.retry_policy.decide(attempt_index, e)
+                if not decision.should_retry:
+                    self.event_log.append("llm_call_failed", {
+                        "trace_id": trace_id,
+                        "error": type(e).__name__,
+                        "detail": str(e)[:300],
+                        "req_ref": req_ref,
+                        "provider": provider,
+                        "role": role,
+                        "attempt": attempt_index + 1,
+                        "reason": decision.reason,
+                    })
+                    return None
+                self.event_log.append("llm_call_retried", {
+                    "trace_id": trace_id,
+                    "provider": provider,
+                    "role": role,
+                    "error": type(e).__name__,
+                    "attempt_index": decision.attempt_index,
+                    "delay_s": decision.delay_s,
+                    "reason": decision.reason,
+                    "req_ref": req_ref,
+                })
+                attempt_index = decision.attempt_index
+                await asyncio.sleep(decision.delay_s)
 
     async def _complete_with_stub(self, messages, provider, trace_id, fp,
                                   schema, temperature, max_tokens,

@@ -163,6 +163,70 @@ class ParquetDataSource(DataSource):
         })
 
 
+    def append_partitioned(self, df: pl.DataFrame,
+                           batch_id: str = "append") -> None:
+        """
+        追加式写入（v5.13 融合表增量）：只写目标目录里"不存在的日期分区"，
+        已存在的分区跳过（不动旧数据），实现"每天增量追加"语义。
+
+        与 write_partitioned 的区别：
+        - write_partitioned：全量预检，任一目标分区已存在即整体 raise
+          （分区级不可变，用于"同一 source 的所有股票必须一次写全"）。
+        - append_partitioned：逐分区判断，已存在跳过、不存在写入，
+          用于融合表的每日增量（新交易日数据追加，旧交易日不动）。
+
+        跳过统计会写进事件流（n_skipped），保证追加动作可审计。
+        """
+        if self.partition_key not in df.columns:
+            raise ValueError(f"DataFrame 缺少分区键 {self.partition_key}")
+
+        partitions = df.partition_by(self.partition_key, as_dict=True)
+
+        # 只保留目标目录尚不存在的分区
+        to_write: Dict[str, pl.DataFrame] = {}
+        skipped: List[str] = []
+        for key, part_df in partitions.items():
+            date_val = key[0] if isinstance(key, tuple) else key
+            date_str = str(date_val)
+            partition_name = f"{self.partition_key}={date_str}"
+            if self._committer.is_partition_committed(partition_name):
+                skipped.append(date_str)
+            else:
+                to_write[date_str] = part_df
+
+        if not to_write:
+            self.event_log.append("append_noop", {
+                "batch_id": batch_id,
+                "source_id": self.source_id(),
+                "n_skipped": len(skipped),
+            })
+            return
+
+        with self._committer.stage(batch_id) as staging:
+            for date_str, part_df in to_write.items():
+                staging.write_partition(
+                    f"{self.partition_key}={date_str}", part_df,
+                )
+
+        version_hash = compute_version_hash_v2(
+            self._manifest_builder.build(
+                pl.concat(list(to_write.values()), how="vertical"),
+                self.contract.content_hash(),
+                partition_key=self.partition_key,
+                row_group_size=self.row_group_size,
+            ),
+            pl.concat(list(to_write.values()), how="vertical"),
+        )
+        self.event_log.append("data_appended", {
+            "batch_id": batch_id,
+            "source_id": self.source_id(),
+            "data_version_hash": version_hash,
+            "n_written": len(to_write),
+            "n_skipped": len(skipped),
+            "skipped_dates": skipped,
+        })
+
+
 def migrate_csv_to_parquet(csv_path: str,
                            parquet_dir: str,
                            contract: Optional[DataContract] = None,

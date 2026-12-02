@@ -1474,3 +1474,406 @@ NaN，从不触发）。
 
 
 
+
+---
+
+## 29. 单表数据源收敛（v5.13）
+
+### 29.1 设计决策（用户 2026-11-29）
+
+1. 数据源数据来自外部，溯源责任在用户，不在项目；项目只认一张融合表。
+2. 后续可能切换专业数据源，因此把六源交叉融合成单一数据，删掉其它表；
+   此后增量也只往这张 fused 表追加。
+3. 新增两个每日定时任务：拉当日增量、额度内尽量补 12 年历史。
+
+### 29.2 实现
+
+- `scripts/fuse_sources.py`：读六源 L1 → `MultiSourceAligner.align` → 落 `fused`
+  单表。首次全量 `write_partitioned`，之后 `--incremental` 走
+  `append_partitioned`（只写不存在的日期分区，旧分区不动）。
+- `ParquetDataSource.append_partitioned`：逐分区判断是否已存在，跳过统计写
+  进事件流（`n_skipped`），保证追加动作可审计。与 `write_partitioned` 的
+  「分区级不可变、任一已存在即整体 raise」语义区分。
+- `orchestration/data_loading.py`：`DEFAULT_MULTI_SOURCE` 改为
+  `{"base": "fused", "aux": []}`，空 aux 时 `load_panel_multi_source` 等价
+  读单张 fused 表；保留常量名以兼容旧调用。
+- `scripts/fetch_incremental.py`：每日增量拉各源新数据 → 融合追加。
+- `scripts/fetch_12y_history.py`：12 年断点续拉，各源 raw 缓存独立，
+  失败/额度耗尽时已缓存数据不丢。
+
+### 29.3 测试基线调整
+
+修正 3 项过时测试断言：`test_default_multi_source_is_six` → 断言 fused 单源；
+`test_l1_multi_loads_real_six_source` → setup 改落 fused 表；
+`test_b3_l7_write_cycle_runs_with_panel` → 去掉对技能注册表加载事件的依赖
+（读路径 best-effort，不是写周期成功的前置）。
+
+---
+
+## 30. 历史市值构造（v5.14）
+
+### 30.1 问题与实证
+
+FTShare 市值（`total_market_cap`，东财口径，单位元）最早只到 2020-01；
+价量（腾讯）、估值/财报（baostock）已能补到 2014，唯独 `market_cap` 缺
+2014~2019。实测可用的替代路径：
+
+| 源 | 能力 | 深度 |
+|---|---|---|
+| 新浪财报 `CompanyFinanceService.getFinanceReport2022`（fzb） | 「实收资本(或股本)」 | 1998 起，104 期 |
+| 腾讯 K 线 `adjust=''` | 不复权收盘价 | 2010 起 |
+
+数值校验（股本 × 不复权 close vs FTShare market_cap）：50 组中 31 组误差
+<0.01%；偏差来自两类静态口径差——每股面值非 1 元（601899=10）与 A+H 股
+总股本口径（688981≈35.26）。用 2020~2026 重叠期反推系数后，10 只样本误差
+全部归零。送转股窗口（如 2025-06 的 300502/300394）会出现较大偏差，但这是
+PIT 只取「已披露报告期股本」的正确行为，不引入未来函数。
+
+新浪资金流（`MoneyFlow.ssl_qsfx_lscjfb`）虽能拉到 2014-07，但同日对拍
+`r0_net+r1_net` 与东财 f52 符号相反（120 对中 33 对方向相反），跨源口径
+不等价，**不接入** `main_net_inflow`，避免因子序列混入不可比断点。
+
+### 30.2 实现
+
+- `scripts/build_market_cap.py`：
+  - `--calibrate`：重叠期对拍标定每只股票的面值/口径系数，取多采样日中位数，
+    存 `raw/market_cap_coefficients.json`（30/30 只标定成功）。
+  - `--verify`：重叠期数值校验，输出误差分布与 PIT 时滞说明。
+  - 默认：交易日网格从 raw 12y 缓存取（含 2014 起），PIT 股本 × 不复权价 ×
+    系数构造早期市值，`append_partitioned` 追加到 `ftshare_valuation` 的
+    不存在分区（不新建 source_id——对齐器只合并 aligned 中不存在的列）。
+  - 纯函数 `pit_shares` / `calibrate_coefficient` / `build_market_cap_for_asset`
+    接受注入 fetcher，测试无需联网。
+- 接入 `fetch_12y_history.py`：`--kind all` 且非 fetch-only 时自动构造，
+  系数缓存复用，失败不影响其它源。
+
+### 30.3 落盘结果
+
+`ftshare_valuation` 从 1,673 天扩到 **2,915 天（2014-12-01~2026-11-27）**，
+本次追加 22,570 行 / 24 只 / 1,242 天；早期 market_cap 100% 非空，
+pe/pb/ps 保持 NaN 不编造；2020 起原有 FTShare 数据未被破坏。
+600519 早期市值从 2014 年 1,882 亿到 2019 年 1.49 万亿，与历史量级吻合。
+
+### 30.4 测试与基线
+
+新增 `tests/integration/test_build_market_cap.py`（16 项，含负向对照：
+无 PIT 股本/无价格/空日期/非法系数均返回空表或 None）。
+全量 **783 passed / 2 skipped / 0 failed**。
+
+---
+
+## §31 智兔单源最优方案（v6.2，2026-11-29）
+
+### 31.1 背景与选型结论
+
+在依次实测智兔数服、必盈、百度估值、TqSdk、pytdx 五类外部源后（调研报告分别在
+`E:/work Buddy\{zhitu_research,biying_research,tqsdk_research,pytdx_research}\`），
+确认**智兔免费证书是目前唯一同时满足「12 年深度 + PIT 披露日 + 官方市值对拍 1.0 +
+等比复权无负价」的单源**，定为本轮最优方案：
+
+- 替换腾讯价量线（qfq 等差复权在 600519/600036 等高分红老股 2014~2018 出负价；
+  12 年 raw 缓存只补到 25/30）；
+- 替换新浪股本 + 标定系数构造市值（智兔官方股本 × 不复权价 = 总市值，比值 1.000000）；
+- 替换东财财报拉取链路（智兔 ratios 与东财 XSMLL/ROEJQ/TOTALOPERATEREVETZ 逐项一致，
+  且带真实 plrq 披露日）。
+
+不替换的部分：`main_net_inflow` 仍只认东财 f52（智兔口径 corr=0.61、中位比值 1.34、
+有符号相反日，跨源不可比）；估值历史仍靠 baostock/百度 + 自建；
+`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 仍为永久缺字段。
+
+### 31.2 实现
+
+- `src/quant_swarm/core/data/zhitu_source.py`：`ZhituDataSource(DataSource)`，
+  - `load_history(codes, years/start/end, adjust="fr")` → 契约长表：
+    K 线 o/h/l/c + v(手×100→股) + a(成交额) + pc(前收) + sf(停牌)，
+    returns 用复权 close 日环比；市值 = PIT 股本(zgb) × 不复权收盘价；
+    换手率 = volume(股) / PIT 流通股本(ysltag)。
+  - `load_fundamental_series()` → 带 `plrq` 披露日的 PIT 表：
+    `announce_date = plrq`，roe/gross_margin/yoy_revenue_growth 由百分比 /100 转小数；
+    同一披露日多期报告 `unique(keep="last", maintain_order=True)` 避免 join 行膨胀。
+  - PIT 股本：bdrq(变动日) ≤ 交易日 且 plrq(披露日) ≤ 交易日才生效，绝不前视。
+  - 额度错误 401/402/429 显式抛错，不静默降级（与 provider 纪律一致）。
+  - fetcher 注入支持离线测试。
+- `scripts/build_fused_zhitu.py`：智兔 raw 断点续拉 → 与 baostock 估值 / 东财 f52
+  资金流 left join → 写 `fused_zhitu`（默认不破坏旧 `fused`）；
+  `--promote` 才覆盖 fused，`--rebuild` 显式清理旧分区（分区级不可变红线）。
+
+### 31.3 真实数据验证
+
+600519 单只小样本端到端：智兔拉 2915 行（2014-12-01 ~ 2026-11-27，12 年），
+融合后 2915 行 × 21 字段（与旧 fused 字段数一致，无行膨胀），
+`market_cap` 全 2915 天非空，`roe/gross_margin` 在已披露日有值（2880/2915 天非空，
+最新几日为空是财报未披露的正确 PIT 行为）。
+
+### 31.4 测试与基线
+
+新增 `tests/integration/test_zhitu_source.py`（13 项，含负向对照：无 PIT 股本 /
+无不复权价不编造市值、复权价非正硬失败、非法复权口径/日期区间报错、
+同披露日去重、额度错误不静默降级）。
+全量 **796 passed / 2 skipped / 0 failed**。
+
+---
+
+## §32 fused 价格口径统一为 hfq（v6.3，2026-11-30）
+
+### 32.1 决策依据
+
+旧 fused 价格采用腾讯 qfq（**等差复权**，减法平移），在 600519/600036 等高分红老股
+2014~2018 出现负价；12y 缓存采用 hfq（**等比复权**，乘法缩放），数学上永远为正。
+实测二者比值在 6.39~7.19 间波动（非恒定常数），重叠期日收益率方向一致率 99.59%，
+差异恰是 qfq 等差复权在除权除息日的失真点。结论：**hfq 更真实**（保留真实历史价格
+起点、无负价、收益率口径正确），qfq 的"最新价好看"不足以抵消其数学缺陷。
+
+### 32.2 统一规则
+
+`scripts/unify_fused_hfq.py`：
+- `open/high/low/close`：用 12y hfq 缓存；`returns` 从 hfq close 重算、
+  `pre_close` = 前一日 hfq close，保证与价格口径自洽；
+- `volume/amount`：12y 缓存的真实成交数据（未被复权改写，与旧 fused 完全一致）；
+- `market_cap/pe/pb/ps`：从 `ftshare_valuation` 补（30 只 12 年，市值 100% 非空）；
+- `turnover/财报 PIT/main_net_inflow`：旧 fused 重叠期补，早期无数据留 null 不编造；
+- 硬校验：hfq 价格非正或 (date,asset) 重复则中止落盘；
+- `--promote --rebuild` 才覆盖主表 `fused`（默认写 `fused_hfq`）。
+
+### 32.3 结果
+
+- 主表 fused：30 只 × 68,644 行，2014-12-01 ~ 2026-11-27（完整 12 年），
+  零负价、市值 100% 非空、returns 每只首日 null（正确）。
+- 全量 pytest **796 passed / 2 skipped / 0 failed**；
+  主链路 `run_min_kernel`：50 测试全准入，Sharpe -0.677 / stress_50 -0.689 /
+  stress_100 -0.700，组合产出正常。
+
+---
+
+## §33 字段口径修正三连（v6.4，2026-11-30）
+
+按优先级修正字段口径准确性问题（对拍下游用途逐一验证）。
+
+### 33.1 财报 PIT 补齐前 6 年（优先级①）
+
+- 问题：fused 的 roe/gross_margin/yoy_revenue_growth 只来自旧 baostock（2020 起），
+  2014~2021 全空，质量/成长因子 12 年面板只有 6 年有效。
+- 修正：新增 `scripts/fetch_zhitu_fundamental.py`，用智兔 `/hs/fin/ratios/{code}.SH`
+  一次拉全历史（600519 达 2007 起、85 期；30 只合计 1110 期、2014-12 起），
+  带 plrq 真实披露日 + jqjzcsyl(加权ROE)/mlv(毛利率)/zyyrsrzz(营收增速)，
+  口径与东财逐项一致（§31 已对拍）。写 `raw/zhitu_12y/fundamental/`。
+- `unify_fused_hfq.py` 财报改从智兔 raw 读（稀疏点披露、不 ffill，符合 data_loading
+  既定"低频字段不 ffill"纪律）。roe 有值 618→818 行（2015 起），前 6 年补 348 个
+  披露点 / 26 只；yoy_revenue_growth 从几乎全空 → 818 行。
+
+### 33.2 amount 成交额口径修正（优先级②）
+
+- 问题：腾讯源 `_normalize_kline` 用 `volume/100 × 均价` 近似 amount，但 volume 已
+  ×100 成「股」又 ÷100 退回「手」，且乘 hfq 复权价 → 比真实成交额小约 14.5 倍
+  （600519 真实 58.49 亿 vs 错误 4.0 亿）。
+- 修正：腾讯日线本就无成交额 → amount 置 null（不编造近似值，符合"宁缺毋滥"纪律）；
+  `unify_fused_hfq.py` 的 amount 改从 baostock_valuation 真实成交额补（与智兔 `a`
+  对拍一致，600519 = 58.49 亿）。前 6 年 amount 无真实来源留 null。
+- 注：amount 下游零消费（特征库/回测/组合/成本层均不用），属字段准确性修正。
+
+### 33.3 标注废弃无效字段（优先级③）
+
+- 契约 `ev_ebitda`/`dividend_yield`/`northbound_net_flow` 永久无数据源 → description
+  加【废弃】标记；对应因子 `dividend_yield_rank`/`northbound_flow_intensity` 永远 NaN。
+- `features/library.py` 新增 `DEPRECATED_FEATURES = {dividend_yield_rank,
+  northbound_flow_intensity}` 集合留痕，避免新策略误选。
+
+### 33.4 测试
+
+全量 pytest **796 passed / 2 skipped / 0 failed**（腾讯源 12 项、契约、特征库均零回归）。
+
+---
+
+## §34 扩池实测与增量 schema 修复（v6.5，2026-12-01）
+
+背景：用户问"样本是不是太少"，实测确认 30 只横截面宽度是因子挖掘硬瓶颈
+（IC 标准误 ≈ 1/√30 ≈ 0.18），决定先做零预算方案 C：扩池到 100 只验证。
+
+### 34.1 增量融合 schema bug 修复（阻塞点）
+
+- 根因：`scripts/fetch_incremental.py:125` 财报季频增量传 `pl.DataFrame()`（无 schema），
+  `MultiSourceAligner` 按 `aux_df.columns` 决定 join 列 → 5 个财报列整列丢失，
+  追加进 fused 后与主表 21 列契约不一致（`load_parquet` 直接 `ColumnNotFound`）。
+- 修复：新增 `_FUNDAMENTAL_SCHEMA` + `_empty_fundamental()`，传"列在、值为空"的
+  带 schema 空表（稀疏不 ffill，符合 PIT 纪律）。
+- 已落盘修补：2026-11-30 / 2026-12-01 两个 16 列分区补齐 5 个 null 财报列，
+  30 行数据与 dtype 不变（源表这两天无财报分区，补 null 不编造）。
+- 可失败断言：`tests/integration/test_incremental_fused_schema.py`（3 项，含负向对照
+  确认"无 schema 空表确实丢列"、已落盘分区 21 列契约）。
+
+### 34.2 扩池 100 只实测（方案 C）
+
+- 标的来源：保留原 30 只 + 中证 500 成分等间隔抽 70 只（baostock
+  `query_zz500_stocks()`，排除已在池内），57 SH / 43 SZ，清单落盘
+  `D:/quant_data/universe_100.txt`，避免手工拍脑袋。
+- 拉取：`fetch_12y_history.py`（价量/估值/财报/资金流四源）+ `fetch_zhitu_fundamental.py`
+  （智兔财报 PIT）。四源新增 70/70 全成功、智兔 69/70（301301.SZ 503 失败）。
+- 主表重建：`unify_fused_hfq.py --promote --rebuild`，fused = **100 只 × 236,284 行 ×
+  21 列**（原 30 只 × 68,704 行），2014-12-01~2026-12-01，零负价、无重复键。
+- 关键改动：`unify_fused_hfq.py` 估值/成交额改优先读 `raw/*_12y`（覆盖 100 只），
+  L1 分区表（30 只）仅作后备；市值 `market_cap` 仍只从 L1 `ftshare_valuation` 读，
+  新增 70 只无标定系数 → 市值 71% 空。
+
+### 34.3 对照结果（关键：扩池反而降 Sharpe）
+
+同数据口径干净对照（100 只面板内切出原 30 只，排除数据质量差异）：
+
+| 口径 | Sharpe | 最大回撤 | 总收益 | 准入 |
+|---|---|---|---|---|
+| 30 只（100 面板内） | **0.760** | 0.246 | 2.659 | 50/50 |
+| 100 只 | **0.686** | 0.391 | 3.467 | 50/50 |
+
+- 基线复现值修正：v6.4 文档记的 -0.677 是旧数据；字段口径修正后当前 30 只
+  真实数据基线 = **Sharpe 0.707**（stress_50 0.703 / stress_100 0.699）。
+- 结论：**扩池到 100 只 Sharpe 下降 9.7%、回撤上升 59%**。根因不是"截面宽度无效"，
+  是新增 70 只 `market_cap` 0% / `main_net_inflow` 0%（原 30 只分别 100% / 29.6%），
+  价值类因子在 70% 标的失效 → 组合选股质量下降。
+- 下一步（未做）：给新增 70 只补市值标定系数（`build_market_cap.py` 需新浪股本 ×
+  重叠期标定）与资金流源，再重跑对照；否则应保持 30 只主表。
+- 存储：100 只实验表保留在 `D:/quant_data/parquet/fused_100_exp`（2917 分区）；
+  主表 `fused` 已恢复为 30 只（从修好 schema 的备份还原），不盲目扩池。
+
+### 34.4 测试
+
+全量 pytest **799 passed / 2 skipped / 0 failed**（新增 schema 契约 3 项；
+2 skip 为可选 lightgbm 未安装）。
+
+### 34.5 增量新交易日覆盖度修复（v6.5，2026-12-02）
+
+- 根因：`TencentDataSource.load_history` 的多日区间查询在收盘后可能只对少数
+  标的返回最新交易日行情（12-01 实测 3/30，12-02 试运行 11/30），而
+  `append_partitioned` 只写不存在分区 → 残缺分区会把当日永久锁死，必须人工修复。
+- 修复：`fetch_incremental.refetch_new_days()` 对 fused 尚未覆盖的每个交易日
+  用 `start=end` 单日精确区间重拉腾讯价量（12-02 实测 30/30、close/volume 零空），
+  单日结果更差时回退多日结果；落盘前按池大小 90% 做覆盖率断言，不足即拒绝写入。
+- 可失败断言：`tests/integration/test_incremental_coverage.py`（3 项：单日替换 /
+  负向对照拒写 / 单日更差时回退）。
+- 当日落盘：fused 新增 2026-12-02 共 30 行 × 21 列，close / volume /
+  main_net_inflow / market_cap / PE / PB / turnover / amount 全为 0 空；
+  分区 2917→2918，总行 68,704→68,734。
+- 全量 pytest **802 passed / 2 skipped / 0 failed**（新增覆盖度 3 项）。
+
+---
+
+## §35 多 provider 运维三件套（v6.6，2026-12-02）
+
+背景：评估多 provider 架构时确认「正确性/可审计性已领先业界（冻结路由 +
+显式拒绝 fallback + 血统追踪），但运维三件套缺最后一公里」。三件落地：
+
+### 35.1 密钥与凭据管理（轻量补强）
+
+- `.gitignore` 新增 `.env`/`.env.*`（保留 `!.env.example`）——此前 `.env`
+  未被忽略，有泄密风险。
+- 修复 `config.py` qwen 的 `api_key_env` 不一致：`QWEN_API_KEY` →
+  `DASHSCOPE_API_KEY`（对齐 `.env` 实际键名；原键名会导致 qwen 路由拿不到 key）。
+- 新增 `.env.example` 模板（无真实密钥，含三 provider 键名与用法注释）。
+- 新增 `check_api_keys()` / `missing_api_keys()`：启动期显式检查，缺哪个
+  key 一目了然，避免跑到一半才抛 ValueError。
+
+### 35.2 成本追踪熔断（`core/llm/cost_tracker.py`）
+
+- 新增 `CostTracker`：按 provider 定价表 `PRICING`（公开口径、可配置）把
+  usage token 折成金额（元，汇率 7.0 可覆盖），累计每日成本，超预算抛
+  `CostBudgetExceeded` 并写 `cost_budget_exceeded` 事件（显式拒绝，不静默）。
+- 跨自然日自动清零；`summary()` 提供 {provider: {calls, cost_cny}} 聚合视图。
+- 接入 `AuditedLLMClient`：成功调用后 `record()` 累计；金额只作运维观测，
+  **不进指纹、不进 N 口径、不参与评分分段**（避免把价格波动误读成信号）。
+- 纪律：未知 provider 视为零价（观测降级，不阻塞调用）。
+
+### 35.3 同 provider 瞬态重试（复用既有 RetryPolicy）
+
+- 项目 v5.2 已定义 `RetryPolicy`（429/5xx/超时/连接错误重试，4xx 永不重试，
+  指数退避 + 抖动），但**从未接入内核调用路径**。
+- 本次接入：`AuditedLLMClient` 新增 `retry_policy` 参数（默认
+  `max_attempts=0` = 不重试，保持「内核零隐式重试」默认），`_call_with_retry`
+  复用 `RetryPolicy.decide()`，每次重试写 `llm_call_retried` 事件留痕。
+- **不引入静默 fallback**：重试仅限同一 provider；降级切换仍由上层显式决策
+  （带审批号），与 v6.0 血统纪律一致。
+
+### 35.4 测试
+
+- `test_cost_tracker.py`（9 项：金额公式/输入输出区分/累计聚合/预算熔断/
+  跨天清零/未知 provider 零价/密钥键名检查）。
+- `test_transient_retry.py`（5 项：瞬态重试后成功/4xx 不重试/重试耗尽/
+  零重试默认/成本记录接入）。
+- 全量 pytest **816 passed / 2 skipped / 0 failed**（新增 14 项；2 skip 为
+  可选 lightgbm 未安装）。
+
+## §36 模型名 .env 覆盖机制（v6.7，2026-12-03）
+
+背景：v6.6 落地运维三件套后，模型名仍硬编码在 `config.py` 的 `pinned_model`
+里，换模型要改代码。业界范式是「模型名可配置化」（不改代码切模型、灰度
+新旧模型）。但本项目有更强的可重算性约束：模型名一旦可外部改，指纹与血统
+必须同步记录实际生效值，否则「同指纹可复用」会吞掉换脑漂移。
+
+### 36.1 设计
+
+- `ProviderConfig` 新增 `model_env` 字段（每 provider 一个环境变量：
+  `OPENAI_MODEL` / `DEEPSEEK_MODEL` / `QWEN_MODEL`），新增 `effective_model()`：
+  优先取 `model_env` 覆盖值（去空白、空值忽略），缺省回落 `pinned_model`。
+- `pinned_model` 语义从「冻结值」扩展为「默认值」：仍是代码内的安全兜底，
+  但可被 env 显式覆盖。
+- 所有真正发往 API 及进入指纹/血统的位置，统一改用 `effective_model()`：
+  `adapter.py` 的请求体 `model`、`audited_client.py` 的指纹计算、缓存 served
+  查询、血统 `observe`、`eval_anchor` 回退。调用前解析一次 `effective_model`，
+  全链路用同一值，杜绝「指纹用了覆盖值、发 API 用了默认值」的分裂。
+
+### 36.2 可重算性保证（关键）
+
+- 覆盖后的模型名作为 `requested_model` 进入指纹（`RequestFingerprint.compute`
+  的 `model` 参数）与血统 key（`ModelConfigRegistry` 按 `(provider,
+  requested_model)` 追踪）。
+- 因此「换模型」天然切到新的 `eval_anchor`（锚点含 `@requested_model@`），
+  评分序列自动分段，不会与旧模型的评分误判同段。
+- 与「服务端静默升级」区分：换模型名是**显式换脑**，是新的 `(provider,
+  requested_model)` key，冷启动不写 `model_config_changed`；而服务端在同一
+  requested_model 下静默改版本，才触发 `model_config_changed` 切段。两条路径
+  都保证评分序列无解释漂移。
+
+### 36.3 测试
+
+- `test_model_override.py`（8 项）：未覆盖回落 pinned / env 覆盖生效 / 空白
+  覆盖忽略 / 无 model_env 忽略 / 三 provider 均声明 model_env / 覆盖改指纹 /
+  覆盖切 eval_anchor 段 / 覆盖值贯通到桩后端 served_model。
+- 全量 pytest **824 passed / 2 skipped / 0 failed**（新增 8 项；2 skip 为
+  可选 lightgbm 未安装）。
+
+## §37 Provider 健康门控：冷启动探活 + 运行期暂停态（v6.8，2026-12-03）
+
+背景：评审确认「画像→provider 不设备用 / fallback 是对的」（评分序列必须在
+同一 provider+版本上可比，自动降级会污染统计）。但由此产生一个运维缺口：
+provider 不可用时不能只是让整批任务反复失败或静默空转。用户明确要求——
+**冷启动检查 + 运行期检查，provider 不可用就暂停、提示用户、等用户解决**。
+
+### 37.1 设计
+
+- 新增 `core/llm/provider_health.py`，两个正交能力：
+  1. **冷启动连通探活** `probe_provider[_async]`：key 有值 ≠ key 可用，故发
+     `max_tokens=1` 极小请求验证 key + 端点 + 模型三者真实连通。复用
+     `effective_model()`（v6.7），探活模型与真实调用一致。不重试——要的是
+     「现在能不能通」的即时信号，而非重试掩盖。
+  2. **运行期暂停态** `ProviderHealthGate`：`pause(provider, reason)` 后，
+     后续调用被显式拒绝；`resume(provider)` 恢复。**不自动恢复、不 fallback**，
+     必须等用户解决。暂停/恢复写 `provider_paused` / `provider_resumed` 事件。
+
+- 接入 `AuditedLLMClient`：构造新增 `health_gate` 参数（默认用 event_log 构造）；
+  `complete()` 入口在 provider 校验后、指纹计算前加守卫——暂停则写
+  `provider_call_blocked_paused` 事件并返回 `LLMResponse(ok=False, error=提示)`，
+  不发起真实调用、不空转。
+
+### 37.2 与 CircuitBreaker 的分工（不重叠）
+
+- `CircuitBreaker`：短时故障的**自动化快速失败**（连续失败→打开→超时试探
+  恢复），针对瞬时抖动。
+- `ProviderHealthGate`：**人工介入的暂停/恢复**，针对「需要人处理」的持续
+  不可用（key 失效、欠费、服务长时间宕机）。两者可叠加，语义不冲突。
+
+### 37.3 测试
+
+- `test_provider_health.py`（8 项）：门控默认不暂停 / 暂停阻塞+恢复 / resume
+  幂等 / 探活成功（含 body 用 effective_model + 1-token + 鉴权头）/ 探活 401 /
+  探活同步门面归一 not-ok / 客户端拦截暂停 provider（不发起调用）/ 未暂停正常调用。
+- 全量 pytest **832 passed / 2 skipped / 0 failed**（新增 8 项；2 skip 为
+  可选 lightgbm 未安装）。
+
+

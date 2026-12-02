@@ -256,14 +256,14 @@ DEFAULT_DATA_CONTRACT = DataContract(
             name="ev_ebitda", dtype="float64",
             missing_policy=MISSING_POLICY_NAN,
             required=False,
-            description="企业价值/EBITDA（可为负）",
+            description="企业价值/EBITDA（可为负）。【废弃】无数据源，永久为空",
         ),
         FieldSpec(
             name="dividend_yield", dtype="float64",
             missing_policy=MISSING_POLICY_NAN,
             min_value=0.0,
             required=False,
-            description="股息率（小数）",
+            description="股息率（小数）。【废弃】无数据源，永久为空",
         ),
         # --- 财报扩展（低频点披露，必须带 announce_date 做 PIT） ---
         FieldSpec(
@@ -295,7 +295,7 @@ DEFAULT_DATA_CONTRACT = DataContract(
             name="northbound_net_flow", dtype="float64",
             missing_policy=MISSING_POLICY_NAN,
             required=False,
-            description="北向资金净流入（元，可为负）",
+            description="北向资金净流入（元，可为负）。【废弃】无个股级数据源，永久为空",
         ),
         FieldSpec(
             name="main_net_inflow", dtype="float64",

@@ -10,7 +10,7 @@
 3. qfq 基准全局固定（以最新交易日定基），分段拼接无跳变。
 4. 科创板 688/689 成交量是"股"，其余是"手"（×100 才是股）。
 5. 腾讯前复权是等差口径，极端高分红老股早年可能负价 → 负价断言。
-6. 腾讯日线无成交额/换手率 → amount 近似、turnover 置 NaN。
+6. 腾讯日线无成交额/换手率 → amount、turnover 均置 null（真实值由智兔/baostock 提供）。
 
 只支持沪深（腾讯对北交所只返回最新 1 根）。零鉴权，需 Referer 头。
 """
@@ -293,13 +293,11 @@ class TencentDataSource(DataSource):
         df = df.sort("date").with_columns(
             (pl.col("close") / pl.col("close").shift(1) - 1.0).alias("returns")
         )
-        # 无成交额 → 用 volume × 均价近似（辅助字段，非因子主输入）
-        df = df.with_columns(
-            ((pl.col("volume") / 100.0) * (
-                (pl.col("open") + pl.col("close") + pl.col("high")
-                 + pl.col("low")) / 4.0
-            )).alias("amount")
-        )
+        # 腾讯日线无成交额 → 置 null（不编造近似值）。
+        # 之前的 volume/100 × 均价近似有单位错误：volume 已 ×100 成「股」又 ÷100
+        # 退回「手」，且乘的是复权价，结果比真实成交额小约 14.5 倍。
+        # 真实成交额由智兔(a)/baostock(amount) 提供（对拍一致）。
+        df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("amount"))
         # 腾讯日线无换手率 → 置 NaN（后续可接 baostock 估值历史补）
         df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("turnover"))
 

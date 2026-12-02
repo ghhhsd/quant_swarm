@@ -31,7 +31,7 @@ class OpenAICompatibleAdapter:
             "Content-Type": "application/json",
         }
         body = {
-            "model": self.cfg.pinned_model,
+            "model": self.cfg.effective_model(),
             "messages": payload["messages"],
             "temperature": payload.get("temperature", 0.0),
             "top_p": payload.get("top_p", 1.0),

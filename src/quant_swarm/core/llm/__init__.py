@@ -27,8 +27,13 @@ from core.llm.defensive_parser import DefensiveParser, ParseError
 from core.llm.rate_limiter import RateLimiter, Priority
 from core.llm.circuit_breaker import CircuitBreaker, CircuitBreakerOpen
 from core.llm.budget_guard import BudgetGuard, BudgetResult
+from core.llm.cost_tracker import CostTracker, CostBudgetExceeded, PRICING
 from core.llm.retry_policy import RetryPolicy, RetryDecision
 from core.llm.cache import LLMCache
+from core.llm.provider_health import (
+    ProviderPaused, ProviderHealthError, ProbeResult, ProviderHealthGate,
+    probe_provider_async, probe_provider, probe_all_async,
+)
 from core.llm.routing import (
     ROLE_PROFILE, PROFILE_PROVIDER, HETEROGENEITY_LIMIT,
     RoutingDecision, NonLLMRoleError, RoutingViolationError,
@@ -71,10 +76,16 @@ __all__ = [
     "CircuitBreaker", "CircuitBreakerOpen", "ProviderCircuitBreaker",
     # budget
     "BudgetGuard", "BudgetResult",
+    # cost tracking
+    "CostTracker", "CostBudgetExceeded", "PRICING",
     # retry
     "RetryPolicy", "RetryDecision",
     # cache
     "LLMCache",
+    # provider health (v6.8)
+    "ProviderPaused", "ProviderHealthError", "ProbeResult",
+    "ProviderHealthGate", "probe_provider_async", "probe_provider",
+    "probe_all_async",
     # client / factory
     "AuditedLLMClient", "LLMResponse", "create_llm_client",
     # v6.0 provider lineage
