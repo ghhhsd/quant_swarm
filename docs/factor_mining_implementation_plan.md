@@ -1994,7 +1994,21 @@ provider 不可用时不能只是让整批任务反复失败或静默空转。�
   `validator` 改为 `semantic_probe`；`StubLLMClient` 兼容 `semantic_probe` 与
   `validator` 两种 role。
 
-### 40.4 测试
+### 40.4 命名彻底重命名（收尾）
+
+为彻底消除与裁判 `validator` 的撞名歧义，将整个模块做物理重命名：
+
+- 文件 `main_tier/l1_favor/validator.py` → `semantic_probe.py`；
+- 类 `HeterogeneousValidator` → `SemanticProbe`；结果 `ValidatorVerdict` →
+  `SemanticProbeVerdict`；schema `VALIDATOR_SCHEMA` → `SEMANTIC_PROBE_SCHEMA`；
+- `FactorGate.__init__` 参数 `validator_llm` → `semantic_probe_llm`、属性
+  `self.validator` → `self.semantic_probe`；`FavorResult.validator_verdict` →
+  `semantic_probe_verdict`；`FavorLayer` 参数同步；
+- `codegen.py` 注释「与 L1 validator 异构」→「与 L1 semantic_probe 异构」。
+
+裁判 `validator`（`core.invariant.referee_panel` 的确定性裁判）**全程保留不动**。
+
+### 40.5 测试
 
 - `test_semantic_probe_reposition.py`（7 项）：semantic_probe 归类 LLM_AGENT 且
   有 provider / validator 仍裁判 / role 改 semantic_probe / llm_pass=False 不阻断

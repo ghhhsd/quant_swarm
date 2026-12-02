@@ -1,5 +1,5 @@
 """
-异构 LLM 校验器（v3.1 修正③）。
+异构语义探针（v3.1 修正③ + v6.11 归位为语义探针）。
 
 三阶段拆解：
 1. 机制是否成立（经济学上是否有依据）
@@ -7,11 +7,16 @@
 3. 是否存在已知反例（伪逻辑过滤）
 
 异构纪律：
-- 校验器与编码 Agent 必须不同源/不同温度。
-- 校验器 temperature 应显著低于编码 Agent（编码 0.3，校验 0.1）。
+- 探针与编码 Agent 必须不同源/不同温度。
+- 探针 temperature 应显著低于编码 Agent（编码 0.3，探针 0.1）。
 - 同源时构造器发出警告，但不硬失败（弱独立性，必要不充分）。
-- LLM 校验的结论必须与 facts.py 的非 LLM 校验组合使用——
-  单独 LLM 校验通过不足以判定 L1 通过。
+
+定位（v6.11 归位，对齐微软《Measuring Quality with LLM Judges》白皮书）：
+- 语义探针只产出「结构化、带证据的观察」（mechanism_valid /
+  data_observable / counterexamples），**不做最终裁决**；
+- verdict 的 pass/fail 是 LLM 自评，仅作旁路证据记录进事件流，不驱动 gate；
+- 最终 gate 由 facts.py 的非 LLM 确定性校验 + 统计门/回测决定。
+- 单独 LLM 校验通过不足以判定 L1 通过。
 """
 import json
 from dataclasses import dataclass
@@ -24,8 +29,8 @@ from core.llm import AuditedLLMClient
 from main_tier.l2_agents.base_agent import BaseAgent
 
 
-# 校验器输出 schema
-VALIDATOR_SCHEMA = {
+# 语义探针输出 schema
+SEMANTIC_PROBE_SCHEMA = {
     "type": "object",
     "required": ["mechanism_valid", "data_observable",
                  "counterexamples", "verdict"],
@@ -40,8 +45,8 @@ VALIDATOR_SCHEMA = {
 
 
 @dataclass
-class ValidatorVerdict:
-    """异构 LLM 校验结果。"""
+class SemanticProbeVerdict:
+    """异构语义探针的观察结果（旁路证据，不驱动 gate）。"""
     llm_pass: bool
     mechanism_valid: bool
     data_observable: bool
@@ -50,7 +55,7 @@ class ValidatorVerdict:
     llm_call_hash: str
 
 
-class HeterogeneousValidator(BaseAgent):
+class SemanticProbe(BaseAgent):
     """
     异构语义探针 Agent（v6.11 归位：不再是一票否决的裁判，而是提怀疑的选手）。
 
@@ -80,11 +85,11 @@ class HeterogeneousValidator(BaseAgent):
             print("[WARN] semantic_probe 与 codegen 共用同一 AuditedLLMClient 实例，"
                   "存在同源自证风险（v3.1 修正③：弱独立性，必要不充分）")
 
-    def run(self, narrative: Narrative, code: str) -> ValidatorVerdict:
+    def run(self, narrative: Narrative, code: str) -> SemanticProbeVerdict:
         prompt = self._build_prompt(narrative, code)
         record = self._call_llm(prompt, temperature=self.default_temperature)
-        obj = self._parse_json_output(record.output, VALIDATOR_SCHEMA)
-        return ValidatorVerdict(
+        obj = self._parse_json_output(record.output, SEMANTIC_PROBE_SCHEMA)
+        return SemanticProbeVerdict(
             llm_pass=(obj["verdict"] == "pass"),
             mechanism_valid=bool(obj["mechanism_valid"]),
             data_observable=bool(obj["data_observable"]),

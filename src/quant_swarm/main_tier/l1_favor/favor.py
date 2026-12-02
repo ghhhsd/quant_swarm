@@ -34,14 +34,14 @@ class FavorLayer:
     """
 
     def __init__(self,
-                 validator_llm: AuditedLLMClient,
+                 semantic_probe_llm: AuditedLLMClient,
                  governance: GovernanceLayer,
                  codegen_llm: Optional[AuditedLLMClient] = None,
                  event_log: Optional[EventLog] = None):
         log = event_log or GLOBAL_EVENT_LOG
         self.narrative_gate = NarrativeGate(log)
         self.factor_gate = FactorGate(
-            validator_llm, governance,
+            semantic_probe_llm, governance,
             codegen_llm=codegen_llm, event_log=log,
         )
 

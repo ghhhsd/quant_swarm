@@ -133,7 +133,7 @@
 | **v6.8** | Provider 健康门控：冷启动连通探活（`probe_provider`：1-token 极小请求验证 key+端点+模型真实可用）+ 运行期暂停态（`ProviderHealthGate`：provider 不可用即暂停、显式拒绝并提示用户、resume 后恢复；不 fallback、不自动恢复） |
 | **v6.9** | 裁判血统：裁判阈值（`FrozenThresholds`）获得与 provider 血统同等级的版本/切段/审批治理（`JudgeLineage`：阈值哈希进决策事件、变更即切段、`audit_judge_change` 强制 reason+approval_ref）；`ConfigVersionManager` 从死代码接入 orchestrator 主链路 |
 | **v6.10** | 画像级 provider 覆盖（折中方案落地）：`.env` 暴露 `REASONING_PROVIDER`/`DIVERSE_PROVIDER`/`CHEAP_PROVIDER` 只覆盖「画像 → provider」层（「角色 → 画像」仍冻结），`effective_profile_mapping()` 缺省回落冻结值；覆盖进 `routing_table_hash` → 进任务快照 → 切换即切新评分段；覆盖值必须是已声明 provider，否则启动期硬失败 |
-| **v6.11** | 异构 LLM 校验器归位：`HeterogeneousValidator` 改名 `semantic_probe`、归类 `LLM_AGENT`（与裁判 `validator` 彻底解耦），从「一票否决的裁判」降为「提怀疑的选手」；`FactorGate` 去掉 `llm_pass=False` 一票否决，LLM 校验结论只作旁路证据落事件流（`semantic_probe_verdict`/`semantic_probe_error`），最终 gate 由 `facts.py` 确定性校验 + 因果隔离/方向一致性决定（对齐微软白皮书：LLM 只产证据，分数在模型外由确定性规则算） |
+| **v6.11** | 异构 LLM 校验器归位：`HeterogeneousValidator` 彻底重命名为 `SemanticProbe`（文件 `validator.py`→`semantic_probe.py`、类/`SemanticProbeVerdict`/`SEMANTIC_PROBE_SCHEMA` 全对齐）、归类 `LLM_AGENT`（与裁判 `validator` 彻底解耦），从「一票否决的裁判」降为「提怀疑的选手」；`FactorGate` 去掉 `llm_pass=False` 一票否决、字段 `validator_verdict`→`semantic_probe_verdict`，LLM 校验结论只作旁路证据落事件流（`semantic_probe_verdict`/`semantic_probe_error`），最终 gate 由 `facts.py` 确定性校验 + 因果隔离/方向一致性决定（对齐微软白皮书：LLM 只产证据，分数在模型外由确定性规则算） |
 
 ## 概念出处
 

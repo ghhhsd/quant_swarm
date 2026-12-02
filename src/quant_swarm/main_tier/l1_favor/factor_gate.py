@@ -24,8 +24,8 @@ from main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment, Direction,
 )
 from main_tier.l1_favor.facts import FactChecker, FactCheckResult
-from main_tier.l1_favor.validator import (
-    HeterogeneousValidator, ValidatorVerdict,
+from main_tier.l1_favor.semantic_probe import (
+    SemanticProbe, SemanticProbeVerdict,
 )
 from main_tier.l1_favor.failure import FailureType, FailureTrace
 from main_tier.l0_governance import GovernanceLayer
@@ -63,7 +63,7 @@ class FavorResult:
     failure_type: Optional[FailureType] = None
     failure_trace: Optional[FailureTrace] = None
     fact_results: List[FactCheckResult] = field(default_factory=list)
-    validator_verdict: Optional[ValidatorVerdict] = None
+    semantic_probe_verdict: Optional[SemanticProbeVerdict] = None
     causal_isolation: Optional[CausalIsolationResult] = None
     direction_consistency: Optional[DirectionConsistencyResult] = None
 
@@ -77,23 +77,23 @@ class FactorGate:
     """因子门。"""
 
     def __init__(self,
-                 validator_llm: AuditedLLMClient,
+                 semantic_probe_llm: AuditedLLMClient,
                  governance: GovernanceLayer,
                  causal_isolation_llm: Optional[AuditedLLMClient] = None,
                  codegen_llm: Optional[AuditedLLMClient] = None,
                  event_log: Optional[EventLog] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
         # 兼容旧调用方传入 StubLLMClient：统一包装为审计客户端
-        validator_llm = as_audited_client(validator_llm, self.event_log)
+        semantic_probe_llm = as_audited_client(semantic_probe_llm, self.event_log)
         codegen_llm = (as_audited_client(codegen_llm, self.event_log)
                        if codegen_llm is not None else None)
         causal_isolation_llm = (
             as_audited_client(causal_isolation_llm, self.event_log)
-            if causal_isolation_llm is not None else validator_llm
+            if causal_isolation_llm is not None else semantic_probe_llm
         )
         self.fact_checker = FactChecker()
-        self.validator = HeterogeneousValidator(
-            validator_llm, governance, codegen_llm=codegen_llm,
+        self.semantic_probe = SemanticProbe(
+            semantic_probe_llm, governance, codegen_llm=codegen_llm,
         )
         self.causal_isolation_llm = causal_isolation_llm
 
@@ -145,7 +145,7 @@ class FactorGate:
         # 在模型外由确定性规则算）。
         verdict = None
         try:
-            verdict = self.validator.run(narrative, code)
+            verdict = self.semantic_probe.run(narrative, code)
         except Exception as e:
             # 探针失败不阻断 gate，只留痕（旁路证据缺失本身是信息）。
             self.event_log.append("semantic_probe_error", {
@@ -210,7 +210,7 @@ class FactorGate:
             narrative_commitment=commitment,
             code=code,
             fact_results=fact_results,
-            validator_verdict=verdict,
+            semantic_probe_verdict=verdict,
             causal_isolation=isolation,
             direction_consistency=direction_result,
         )
@@ -351,7 +351,7 @@ class FactorGate:
             failure_type=failure_type,
             failure_trace=trace,
             fact_results=fact_results or [],
-            validator_verdict=verdict,
+            semantic_probe_verdict=verdict,
             causal_isolation=causal_isolation,
             direction_consistency=direction_consistency,
         )

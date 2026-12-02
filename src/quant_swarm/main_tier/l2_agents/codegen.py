@@ -4,7 +4,7 @@
 设计要点：
 1. 接收已通过 L1 的叙事预承诺，拒绝未哈希锁定的假设。
 2. LLM 输出必须是受限 DSL 表达式，经 AST 检查后才能进沙箱。
-3. 与 L1 validator 异构：codegen client 与 validator client 应不同源/不同温度。
+3. 与 L1 semantic_probe 异构：codegen client 与 semantic_probe client 应不同源/不同温度。
 4. 输出结构化报告，含 narrative_hash + 所有 LLM 调用哈希，供 L6 内容哈希。
 5. v3.2：接口改为 run(narrative, commitment, debate)，只依赖数据对象。
 """

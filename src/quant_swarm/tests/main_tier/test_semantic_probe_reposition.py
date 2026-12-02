@@ -15,7 +15,7 @@ from main_tier.l1_favor import (
     NarrativeGate, FactorGate, Narrative, Direction, DecayPattern,
 )
 from main_tier.l2_agents.llm_client import StubLLMClient
-from main_tier.l1_favor.validator import HeterogeneousValidator
+from main_tier.l1_favor.semantic_probe import SemanticProbe
 from main_tier.l0_governance import GovernanceLayer
 from core.role_taxonomy import RoleClass, role_class, is_referee
 from core.config import KernelConfig
@@ -57,7 +57,7 @@ def test_validator_remains_invariant_referee():
 
 
 def test_heterogeneous_validator_role_is_semantic_probe():
-    assert HeterogeneousValidator.role == "semantic_probe"
+    assert SemanticProbe.role == "semantic_probe"
 
 
 # ----------------------------------------------------------------------
@@ -100,8 +100,8 @@ def test_llm_fail_does_not_block_gate(tmp_path):
     result = fg.validate(n, commitment, "ts_mean(returns, 20)")
     assert result.passed is True
     # 旁路证据仍在结果里（供分析），但不 gate
-    assert result.validator_verdict is not None
-    assert result.validator_verdict.llm_pass is False
+    assert result.semantic_probe_verdict is not None
+    assert result.semantic_probe_verdict.llm_pass is False
 
 
 def test_semantic_probe_verdict_event_recorded(tmp_path):

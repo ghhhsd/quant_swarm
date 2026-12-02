@@ -155,7 +155,7 @@ def test_factor_gate_fact_fail_short_circuits(tmp_path):
     assert not result.passed
     assert result.failure_type == FailureType.LOGIC
     assert result.failure_trace.stage == "fact_check"
-    assert result.validator_verdict is None
+    assert result.semantic_probe_verdict is None
 
 
 # ============================================================
@@ -188,7 +188,7 @@ def test_favor_layer_compat(tmp_path):
     """旧 FavorLayer 接口仍然可用。"""
     gov, log = _make_gov(tmp_path)
     favor = FavorLayer(
-        validator_llm=StubLLMClient("validator", seed=99),
+        semantic_probe_llm=StubLLMClient("validator", seed=99),
         governance=gov,
         codegen_llm=StubLLMClient("codegen", seed=1),
         event_log=log,
