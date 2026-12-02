@@ -186,7 +186,7 @@ def as_audited_client(llm, event_log=None):
 class OpenAIClient(LLMClient):
     """
     真实 OpenAI 客户端桩（接入时实现）。
-    注意：异构校验要求此 client 与 validator 的 client 不同源/不同温度。
+    注意：异构校验要求此 client 与 semantic_probe 的 client 不同源/不同温度。
     """
 
     def __init__(self, api_key: str, model: str = "gpt-4o"):
