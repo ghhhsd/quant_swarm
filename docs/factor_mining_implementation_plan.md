@@ -2016,5 +2016,62 @@ provider 不可用时不能只是让整批任务反复失败或静默空转。�
 - 全量 pytest **858 passed / 2 skipped / 0 failed**（新增 7 项；2 skip 为
   可选 lightgbm 未安装）。
 
+## §41 画像二元定制：provider + model（v6.12，2026-12-03）
+
+### 41.1 背景与动机
+
+用户提出「画像二元定制更好一点，provider + model」。此前已有两套分开的定制：
+
+- v6.7 模型名覆盖：model 按 **provider** 维度覆盖（`DEEPSEEK_MODEL` 等）。
+- v6.10 画像级 provider 覆盖：provider 按 **画像** 维度覆盖
+  （`REASONING_PROVIDER` 等）。
+
+两者的粒度不一致，导致一个死穴：**model 只能按 provider 覆盖，无法表达「同
+provider 不同画像用不同 model」**。例如 reasoning 画像想用 `deepseek-reasoner`
+（强推理）、cheap 画像想用 `deepseek-chat`（省钱），二者同 provider 却需要不同
+model——v6.7 机制做不到（deepseek 只有一个 model 槽）。
+
+### 41.2 方案取舍（A/B/C 三维对比）
+
+- **A（轻）**：画像层只加 model（`REASONING_MODEL` 等），provider 仍走 v6.10。
+  可重算性与向后兼容都好，但对外仍是「两层六变量」，心智上要横跳。
+- **B（真二元单变量）**：`REASONING=deepseek:deepseek-reasoner` 单字符串。
+  最直观，但三个硬伤：字符串解析脆弱（冒号/空值/拼错）、破坏 v6.7/v6.10 已
+  落地机制（双份真相）、把 provider+model 焊死损失变更归因粒度。
+- **C（结构化二元）**：对外「画像 = provider + model」二元语义，对内两个 env
+  变量（`REASONING_PROVIDER` + `REASONING_MODEL`），代码合成
+  `ProfileBinding(provider, model)`。规避字符串解析，model 合法性由 provider
+  层 `pinned_model` 兜底，非法组合在合成点集中校验。
+
+**选 C**：三个硬维度（可重算切段/非法组合校验/向后兼容）上 A=C>B，而 C 的
+对外心智模型最贴近「二元定制」诉求，且实现成本与 A 相当。
+
+### 41.3 实现
+
+- `routing.py`：
+  - 新增 `PROFILE_MODEL_ENV`（reasoning/diverse/cheap 三个画像的 model env 键）；
+  - 新增 `effective_profile_model(models=None)`：返回「画像 → model」映射，
+    未覆盖的画像不出现（缺省交 provider 层兜底）；
+  - `RoutingDecision` 新增 `model` 字段（空串 = 缺省）；
+  - `resolve_provider` 返回带 model 的决策（`decision.model`）；
+  - `routing_table_hash` 把画像级 model 也纳入哈希（换 model 即切段）。
+- `audited_client.py`：
+  - 构造函数新增 `routing_models` 参数，`complete`/`complete_sync` 传给
+    `resolve_provider`；
+  - `effective_model` 优先取 `decision.model`（画像级），缺省回落
+    `cfg.effective_model()`（provider 层兜底）。全链路（指纹/血统/缓存/发 API）
+    统一。
+- 职责分层：`routing.py` 只做「画像 → (provider, model)」映射解析；model 的
+  合法性由 provider 层 `pinned_model` 天然保证（画像层只覆盖，不新增非法组合
+  校验面）。
+
+### 41.4 测试
+
+- `test_profile_model_override.py`（10 项）：画像级 model 覆盖 / 缺省空串 /
+  同 provider 不同画像不同 model（核心）/ 进哈希切段 / 显式 models 优先 /
+  空白忽略 / 不改角色画像 / env 键定义 / 画像级 model 贯通内核桩后端。
+- 全量 pytest **868 passed / 2 skipped / 0 failed**（新增 10 项；2 skip 为
+  可选 lightgbm 未安装）。
+
 
 

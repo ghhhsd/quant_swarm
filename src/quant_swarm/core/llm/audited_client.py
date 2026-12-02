@@ -74,6 +74,7 @@ class AuditedLLMClient:
                  enforce_role_routing: bool = False,
                  routing_profiles: Optional[Dict[str, str]] = None,
                  routing_mapping: Optional[Dict[str, str]] = None,
+                 routing_models: Optional[Dict[str, str]] = None,
                  model_config_registry: Optional[ModelConfigRegistry] = None,
                  cost_tracker: Optional[CostTracker] = None,
                  retry_policy: Optional[RetryPolicy] = None,
@@ -100,6 +101,7 @@ class AuditedLLMClient:
         self.enforce_role_routing = enforce_role_routing
         self.routing_profiles = routing_profiles
         self.routing_mapping = routing_mapping
+        self.routing_models = routing_models
         self.model_config_registry = (
             model_config_registry or ModelConfigRegistry())
         self.cost_tracker = cost_tracker or CostTracker(
@@ -154,6 +156,7 @@ class AuditedLLMClient:
                     role,
                     profiles=self.routing_profiles,
                     mapping=self.routing_mapping,
+                    models=self.routing_models,
                     available_providers=set(self.providers),
                 )
                 assert_route_honored(decision, provider)
@@ -182,9 +185,15 @@ class AuditedLLMClient:
                        + (f"（原因：{reason}）" if reason else "")),
             )
 
-        # v6.7：模型名可经 .env 覆盖。调用前解析一次 effective model，
-        # 全链路（指纹/血统 key/缓存/发往 API）统一用它，切换即切新评分段。
-        effective_model = cfg.effective_model()
+        # v6.12：模型名优先取画像级覆盖（decision.model），缺省回落 provider
+        # 层 pinned_model（cfg.effective_model）。全链路（指纹/血统 key/缓存/
+        # 发往 API）统一用它，切换即切新评分段。
+        # v6.7 遗留：model 原本只能按 provider 覆盖，画像级覆盖解决了「同
+        # provider 不同画像用不同 model」的死穴。
+        effective_model = (
+            decision.model if decision and decision.model
+            else cfg.effective_model()
+        )
 
         # 1) 指纹（调用前只有 provider + 配置期 model；served_model 响应后回填）
         params = {"temperature": temperature, "max_tokens": max_tokens}
@@ -358,6 +367,7 @@ class AuditedLLMClient:
                 role,
                 profiles=self.routing_profiles,
                 mapping=self.routing_mapping,
+                models=self.routing_models,
                 available_providers=set(self.providers),
             )
             provider = decision.provider

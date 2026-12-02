@@ -12,6 +12,11 @@
 4. **查表只在内核发生**：Agent 不得自行传 provider 覆盖路由结果。
 
 未知角色按 reasoning 画像处理（保守，不静默降级到便宜档）。
+
+v6.12 二元定制：画像 = provider + model。用户可经 .env 分别为每个画像
+定义 provider 与 model 两个字段（如 REASONING_PROVIDER + REASONING_MODEL），
+合起来构成该画像的「脑子」；model 缺省回落该 provider 的 pinned_model。
+两者都进 routing_table_hash，任一变化即切新评分段。
 """
 from __future__ import annotations
 
@@ -57,6 +62,17 @@ PROFILE_PROVIDER_ENV: Dict[str, str] = {
     "cheap": "CHEAP_PROVIDER",
 }
 
+# 画像 → 覆盖它的模型名环境变量（v6.12 二元定制：画像 = provider + model）。
+# 缺省（未设置）时回落该画像所选 provider 的 pinned_model（provider 层兜底）。
+# 这解决 v6.7 的死穴：model 原来只能按 provider 覆盖，无法表达「同 provider
+# 不同画像用不同 model」（如 reasoning 用 deepseek-reasoner、cheap 用
+# deepseek-chat 省钱）。
+PROFILE_MODEL_ENV: Dict[str, str] = {
+    "reasoning": "REASONING_MODEL",
+    "diverse": "DIVERSE_MODEL",
+    "cheap": "CHEAP_MODEL",
+}
+
 # 异构度上限：路由表实际用到的 distinct provider 数不得超过此值
 HETEROGENEITY_LIMIT = 3
 
@@ -84,7 +100,8 @@ class RoutingDecision:
     role_profile: str
     provider: str
     table_hash: str
-    served_model: str = ""      # 响应后回填的服务端实际版本
+    model: str = ""            # 画像级模型覆盖（v6.12）；空串 = 缺省，交 provider 层兜底
+    served_model: str = ""     # 响应后回填的服务端实际版本
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -92,6 +109,7 @@ class RoutingDecision:
             "role_profile": self.role_profile,
             "provider": self.provider,
             "table_hash": self.table_hash,
+            "model": self.model,
             "served_model": self.served_model,
         }
 
@@ -99,7 +117,7 @@ class RoutingDecision:
         return RoutingDecision(
             role=self.role, role_profile=self.role_profile,
             provider=self.provider, table_hash=self.table_hash,
-            served_model=str(served_model or ""),
+            model=self.model, served_model=str(served_model or ""),
         )
 
 
@@ -140,17 +158,46 @@ def effective_profile_mapping(
     return m
 
 
+def effective_profile_model(
+    models: Optional[Mapping[str, str]] = None,
+) -> Dict[str, str]:
+    """解析生效的「画像 → model」映射（v6.12 二元定制）。
+
+    优先级：显式传入的 models（部署期整体注入，不叠加 .env）> .env 覆盖
+    （REASONING_MODEL / DIVERSE_MODEL / CHEAP_MODEL）> 空（缺省，由该画像
+    所选 provider 的 pinned_model 兜底，见 audited_client）。
+
+    返回的字典里，未覆盖的画像**不出现**（而非出现空串），便于调用方用
+    `.get(profile, "")` 表达「缺省」。这与 effective_profile_mapping 的
+    「只叠加覆盖、保留冻结底」语义一致。
+    """
+    if models is not None:
+        return {k: v for k, v in models.items() if v}
+    out: Dict[str, str] = {}
+    for profile, env_key in PROFILE_MODEL_ENV.items():
+        override = os.environ.get(env_key, "").strip()
+        if override:
+            out[profile] = override
+    return out
+
+
 def routing_table_hash(
     profiles: Optional[Mapping[str, str]] = None,
     mapping: Optional[Mapping[str, str]] = None,
+    models: Optional[Mapping[str, str]] = None,
     limit: Optional[int] = None,
 ) -> str:
-    """冻结路由表的哈希；任何字段变化都必须产生新哈希。"""
+    """冻结路由表的哈希；任何字段变化都必须产生新哈希。
+
+    v6.12：画像级 model 也进哈希——换 model 即切段（与换 provider 同权），
+    保证「同 provider 不同画像不同 model」的变更也能被可重算地捕获。
+    """
     p = dict(ROLE_PROFILE if profiles is None else profiles)
     m = effective_profile_mapping(mapping)
+    md = effective_profile_model(models)
     lim = HETEROGENEITY_LIMIT if limit is None else limit
     return hashlib.sha256(_canonical_json({
-        "roles": p, "profiles": m, "heterogeneity_limit": lim,
+        "roles": p, "profiles": m, "models": md, "heterogeneity_limit": lim,
     }).encode()).hexdigest()
 
 
@@ -186,6 +233,7 @@ def resolve_provider(
     *,
     profiles: Optional[Mapping[str, str]] = None,
     mapping: Optional[Mapping[str, str]] = None,
+    models: Optional[Mapping[str, str]] = None,
     limit: Optional[int] = None,
     available_providers: Optional[Set[str]] = None,
 ) -> RoutingDecision:
@@ -193,6 +241,10 @@ def resolve_provider(
 
     裁判 / 确定性 / 骨架角色直接抛错——它们没有 provider，不能 fallback，
     也不能"为了省钱"临时借一个 provider 判定。
+
+    v6.12：决策附带画像级 model（`decision.model`）。缺省（未配置画像级
+    model）时为空串，由调用方（audited_client）回落该 provider 的
+    pinned_model 兜底。
     """
     rc = role_class(role)
     if rc != RoleClass.LLM_AGENT:
@@ -208,9 +260,12 @@ def resolve_provider(
     if provider is None:
         raise RoutingViolationError(
             f"角色 {role} 的画像 {profile} 无对应 provider")
+    md = effective_profile_model(models)
+    model = md.get(profile, "")
     return RoutingDecision(
         role=role, role_profile=profile, provider=provider,
-        table_hash=routing_table_hash(p, m, limit),
+        table_hash=routing_table_hash(p, m, md, limit),
+        model=model,
     )
 
 
@@ -224,10 +279,12 @@ def assert_route_honored(decision: RoutingDecision, used_provider: str) -> None:
 
 __all__ = [
     "ROLE_PROFILE", "PROFILE_PROVIDER", "PROFILE_PROVIDER_ENV",
+    "PROFILE_MODEL_ENV",
     "HETEROGENEITY_LIMIT",
     "DEFAULT_PROFILE", "RoutingDecision", "NonLLMRoleError",
     "RoutingViolationError", "HeterogeneityLimitError",
     "routing_table_hash", "effective_profile_mapping",
+    "effective_profile_model",
     "validate_routing_table", "resolve_provider",
     "assert_route_honored",
 ]

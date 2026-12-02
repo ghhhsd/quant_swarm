@@ -36,9 +36,11 @@ from core.llm.provider_health import (
 )
 from core.llm.routing import (
     ROLE_PROFILE, PROFILE_PROVIDER, PROFILE_PROVIDER_ENV,
+    PROFILE_MODEL_ENV,
     HETEROGENEITY_LIMIT,
     RoutingDecision, NonLLMRoleError, RoutingViolationError,
     HeterogeneityLimitError, routing_table_hash, effective_profile_mapping,
+    effective_profile_model,
     validate_routing_table, resolve_provider, assert_route_honored,
 )
 from core.llm.model_lineage import (
@@ -91,10 +93,12 @@ __all__ = [
     "AuditedLLMClient", "LLMResponse", "create_llm_client",
     # v6.0 provider lineage
     "ROLE_PROFILE", "PROFILE_PROVIDER", "PROFILE_PROVIDER_ENV",
+    "PROFILE_MODEL_ENV",
     "HETEROGENEITY_LIMIT",
     "RoutingDecision", "NonLLMRoleError", "RoutingViolationError",
     "HeterogeneityLimitError", "routing_table_hash",
-    "effective_profile_mapping", "validate_routing_table",
+    "effective_profile_mapping", "effective_profile_model",
+    "validate_routing_table",
     "resolve_provider", "assert_route_honored",
     "ModelConfigRegistry", "ScorePoint", "config_key", "segment_scores",
     "assert_same_segment", "assert_series_same_segment",
