@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.16）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.17）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -139,6 +139,7 @@
 | **v6.14** | Docker 沙箱隔离落地：`DockerExecutor` 从 `NotImplementedError` 桩实现为真实容器执行（`docker run --runtime=runsc --network=none --cap-drop=ALL --security-opt=no-new-privileges --read-only` 强隔离）；新增自包含求值脚本 `sandbox_runner.py`（空 builtins + 白名单函数 + 资源限制，容器/子进程共用，结果与进程内 eval 一致）；`SubprocessExecutor` 复用同一脚本，修复旧 wrapper「eval 后丢弃结果只打印 EXEC_OK、且依赖 host 包不注入数据」两个缺陷；`FactorEvaluator` 支持注入 executor（`evaluate` 走隔离求值）；`SandboxLayer` 通过 `SANDBOX_EXECUTOR_MODE` 环境变量 opt-in docker（默认 subprocess 向后兼容）；主链路 `_compute_metrics` 接入 sandbox executor，隔离失败为「硬失败」不静默降级为零矩阵；新增 `Dockerfile`（python:3.11-slim + numpy + 非 root 用户） |
 | **v6.15** | 引擎层与隔离层正交解耦：新增 `core/executor/engine.py`（`EngineBackend` DOCKER/KIRI/PODMAN + `EngineConfig`）与 `core/executor/runtime.py`（`SandboxRuntime` RUNC/GVISOR/FIRECRACKER + `RuntimeConfig` + `is_linux_only`）；`DockerExecutor` 不再把 runtime 写死为 runsc，改为由 `engine`/`runtime_config` 注入，默认隔离运行时改 runc（Windows 上 runsc 不可用）；删除死代码 `_build_seccomp_profile()`；`Executor` 门面透传引擎/隔离配置；支持「引擎换 Kiri 提速 + 隔离保持 runc」「隔离上 gVisor 强隔离」等任意正交组合，隔离失败=硬失败纪律不变 |
 | **v6.16** | gVisor 真机验证 + DockerExecutor stdin bug 修复：在 WSL2 内独立 Docker Engine（29.10.1）+ runsc（release-20261130.0）完成三连验证——runsc 可用（`--runtime=runsc hello-world` 成功）、Sentry 真实拦截（容器内 `/proc/version` 返回 `4.19.0-gvisor` 而非宿主内核）、沙箱端到端求值（`ts_mean` 正确、`__import__` 逃逸被拦截）；修复 `DockerExecutor` 未传 stdin 导致容器内 `eval("")` 报 SyntaxError 的真机 bug（命令加 `-i` + `subprocess.run` 传 `input=`）；WSL2 关键坑：gVisor 默认 systrap 平台 OOM，需 `--platform=ptrace`；arch 目录是 `x86_64` 而非 `amd64` |
+| **v6.17** | 主链路接入 gVisor 并真机跑通因子回测：`SandboxLayer` 新增 `runtime_config`/`engine` 参数透传给 `Executor`→`DockerExecutor`，docker 模式从 `SANDBOX_RUNTIME` 环境变量 opt-in 隔离运行时（`gvisor`/`runsc`→GVISOR、`firecracker`→FIRECRACKER，缺省 runc，非法值回退）；WSL2 内以 `SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor` 跑通主链路 `SandboxLayer.execute("ts_mean(returns,20)")` 返回正确 (60,8) 因子矩阵、与进程内 eval 逐元素一致、逃逸被 DSL 拦截、容器内 `/proc/version` 返回 `4.19.0-gvisor`（铁证跑在 Sentry 非降级 runc）；真机修复 2 个跨平台 bug——`subprocess.run(input=...)` 需 bytes（Py3.10 报 TypeError）、`tempfile.mkdtemp()` 0700 致容器非 root 无法进入只读挂载（改 0755） |
 
 
 ## 概念出处
@@ -213,7 +214,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**879 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**884 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -379,7 +380,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 881 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项 + 滚动别名治理 9 项 + Docker 沙箱隔离 2 项 + 引擎/隔离解耦 2 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 884 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项 + 滚动别名治理 9 项 + Docker 沙箱隔离 2 项 + 引擎/隔离解耦 2 项 + 主链路 gVisor 接线 3 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

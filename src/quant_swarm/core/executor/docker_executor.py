@@ -186,6 +186,10 @@ class DockerExecutor:
         payload = self._build_input_payload(code, env_globals)
         work_dir = tempfile.mkdtemp(prefix="quant-sandbox-")
         try:
+            # mkdtemp 默认 0700，容器内非 root 用户（Dockerfile 已降权）无法
+            # 进入只读挂载的 /sandbox 目录（Errno 13）。改为 0755 让容器非 root
+            # 用户可读；脚本/输入文件本身 0644 即可（只读执行，无需执行位）。
+            os.chmod(work_dir, 0o755)
             _copy_runner(work_dir)
             input_path = os.path.join(work_dir, "input.json")
             with open(input_path, "w", encoding="utf-8") as f:
@@ -196,7 +200,7 @@ class DockerExecutor:
             try:
                 proc = subprocess.run(
                     cmd,
-                    input=json.dumps(payload),
+                    input=json.dumps(payload).encode("utf-8"),
                     capture_output=True,
                     timeout=self.timeout_s + 10,
                 )

@@ -3,7 +3,7 @@ import pytest
 
 from main_tier.l4_sandbox import SandboxLayer
 from main_tier.l4_sandbox.sandbox import _pit_check
-from core.executor import ExecutorMode
+from core.executor import ExecutorMode, SandboxRuntime, RuntimeConfig
 
 
 def test_sandbox_check_valid():
@@ -55,6 +55,37 @@ def test_sandbox_docker_mode_no_daemon():
     sandbox = SandboxLayer(executor_mode=ExecutorMode.DOCKER)
     result = sandbox.execute("ts_mean(returns, 20)", {"returns": None})
     assert not result.ok
+
+
+def test_sandbox_gvisor_runtime_config_injected():
+    """v6.17：docker 模式可注入 gVisor 隔离运行时（透传 DockerExecutor）。"""
+    sandbox = SandboxLayer(
+        executor_mode=ExecutorMode.DOCKER,
+        runtime_config=RuntimeConfig(runtime=SandboxRuntime.GVISOR),
+    )
+    assert sandbox.executor.mode == ExecutorMode.DOCKER
+    assert sandbox.executor._impl.sandbox_runtime == SandboxRuntime.GVISOR
+    assert sandbox.executor._impl.runtime == "runsc"
+
+
+def test_sandbox_gvisor_env_var(monkeypatch):
+    """v6.17：SANDBOX_RUNTIME 环境变量 opt-in gVisor（缺省 runc）。"""
+    monkeypatch.setenv("SANDBOX_EXECUTOR_MODE", "docker")
+    monkeypatch.setenv("SANDBOX_RUNTIME", "gvisor")
+    sandbox = SandboxLayer()
+    assert sandbox.executor._impl.sandbox_runtime == SandboxRuntime.GVISOR
+
+    monkeypatch.setenv("SANDBOX_RUNTIME", "runc")
+    sandbox2 = SandboxLayer()
+    assert sandbox2.executor._impl.sandbox_runtime == SandboxRuntime.RUNC
+
+
+def test_sandbox_gvisor_env_var_invalid_falls_back(monkeypatch):
+    """v6.17：SANDBOX_RUNTIME 非法值回退 runc（不抛异常）。"""
+    monkeypatch.setenv("SANDBOX_EXECUTOR_MODE", "docker")
+    monkeypatch.setenv("SANDBOX_RUNTIME", "bogus")
+    sandbox = SandboxLayer()
+    assert sandbox.executor._impl.sandbox_runtime == SandboxRuntime.RUNC
 
 
 def test_sandbox_subprocess_returns_values():

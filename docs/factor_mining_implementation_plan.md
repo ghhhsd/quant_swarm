@@ -2312,6 +2312,56 @@ model——v6.7 机制做不到（deepseek 只有一个 model 槽）。
 - `test_executor.py`：`test_docker_executor_stub` 增加 `-i` 标志断言。
 - 全量 pytest **881 passed / 2 skipped / 0 failed**（零回归）。
 
+---
+
+## §46 主链路接入 gVisor 并真机跑通因子回测（v6.17，2026-12-03）
+
+### 46.1 背景与动机
+
+§45 已验证 gVisor(runsc) 在 WSL2 内可用，但主链路仍是 opt-in 且**只到 docker+runc
+这一档**——`SandboxLayer` 读 `SANDBOX_EXECUTOR_MODE=docker` 启用容器隔离，但 `Executor`
+构造 `DockerExecutor` 时未传 `runtime_config`，隔离运行时恒为默认 runc。即「已验证的
+gVisor 强隔离」没有真正接进主链路的因子求值环节。
+
+### 46.2 实现
+
+- **`SandboxLayer`（main_tier/l4_sandbox/sandbox.py）**：
+  - `__init__` 新增 `runtime_config`（`RuntimeConfig`）与 `engine` 参数，透传给
+    `Executor` → `DockerExecutor`；
+  - docker 模式且 `runtime_config` 缺省时，从 `SANDBOX_RUNTIME` 环境变量读取隔离
+    运行时（缺省 runc）；新增 `_RUNTIME_ALIASES` 映射把友好名 `gvisor`/`runsc` →
+    `SandboxRuntime.GVISOR`、`firecracker` → `FIRECRACKER`（枚举值是 OCI runtime 名，
+    与用户习惯的 "gvisor" 不同）；非法值回退 runc（不抛异常）。
+
+### 46.3 真机验证（WSL2 内，主链路端到端）
+
+`scripts/verify_gvisor_mainline.py` 在 WSL2 内以
+`SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor` 跑通：
+1. 隔离运行时正确解析为 `runsc`（`docker --runtime=runsc`）；
+2. 主链路 `SandboxLayer.execute("ts_mean(returns,20)", panel)` 返回正确 (60,8) 因子
+   矩阵，与进程内 eval 结果逐元素一致；
+3. 逃逸 `__import__('os').system(...)` 被 DSL 层拦截；
+4. **铁证**：容器内 `/proc/version` 返回 `Linux version 4.19.0-gvisor`，证明因子求值
+   真实跑在 gVisor Sentry 用户态内核，未降级 runc/宿主内核。
+
+### 46.4 真机暴露并修复的 2 个跨平台 bug
+
+主链路在 Linux 3.10 真机首次跑通，暴露了此前仅 Windows 3.12 单测未覆盖的 bug：
+
+1. **`subprocess.run(input=...)` 类型不兼容**：Python 3.10 要求 `input` 为 bytes，
+   而 `json.dumps(payload)` 是 str，报 `TypeError: memoryview: a bytes-like object
+   is required`（Windows 3.12 兼容 str）。修复：`.encode("utf-8")`。
+2. **work_dir 权限 0700 致容器非 root 用户无法进入**：`tempfile.mkdtemp()` 默认 0700，
+   容器内 Dockerfile 已降权为非 root 用户，只读挂载 `/sandbox` 后报
+   `Permission denied: '/sandbox'`。修复：创建后 `os.chmod(work_dir, 0o755)`。
+
+### 46.5 测试
+
+- `test_l4_sandbox.py` 新增 3 项：gVisor runtime_config 注入、`SANDBOX_RUNTIME` 环境
+  变量 opt-in（gvisor/runc）、非法值回退 runc。
+- 全量 pytest **884 passed / 2 skipped / 0 failed**（881+3，零回归）。
+
+
 
 
 

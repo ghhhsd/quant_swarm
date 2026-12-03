@@ -5,6 +5,9 @@ L4 沙箱门面（委托 DSL + 受限执行）。
 1. DSL 三层检查（AST + 语义 + 契约）
 2. 受限环境（空 builtins + 白名单）
 3. 受限执行（子进程/Docker + 超时 + 资源限制）
+
+v6.17：docker 模式下支持注入隔离运行时（runtime_config / SANDBOX_RUNTIME
+环境变量），使主链路能 opt-in gVisor(runsc) 强隔离，而非仅 docker+runc。
 """
 from dataclasses import dataclass, field
 from typing import Optional, Set, Dict, Any, List
@@ -14,6 +17,7 @@ import re
 from core.dsl import DSLChecker, DSLCheckResult
 from core.executor import (
     Executor, ExecutorMode, ExecutorResult, RestrictedEnv,
+    SandboxRuntime, RuntimeConfig,
 )
 from core.features import FeatureResolver
 from main_tier.l1_favor.failure import FailureType
@@ -42,6 +46,14 @@ _TS_WINDOW_RE = re.compile(
     r"\bts_(?:mean|std|sum|max|min|rank)\s*\(\s*[^,]+,\s*([^)]+)\)"
 )
 
+# SANDBOX_RUNTIME 环境变量的友好别名 → SandboxRuntime（枚举值名是 OCI runtime 名）。
+_RUNTIME_ALIASES: Dict[str, SandboxRuntime] = {
+    "gvisor": SandboxRuntime.GVISOR,
+    "runsc": SandboxRuntime.GVISOR,
+    "runc": SandboxRuntime.RUNC,
+    "firecracker": SandboxRuntime.FIRECRACKER,
+}
+
 
 def _pit_check(code: str, used_fields: Set[str]) -> List[str]:
     """轻量 PIT/未来函数静态检查（不改 DSL 三层黑盒）。"""
@@ -67,7 +79,9 @@ class SandboxLayer:
 
     def __init__(self,
                  executor_mode: Optional[ExecutorMode] = None,
-                 timeout_s: float = 30.0):
+                 timeout_s: float = 30.0,
+                 runtime_config: Optional[RuntimeConfig] = None,
+                 engine=None):
         # v6.14：executor_mode 缺省从环境变量 SANDBOX_EXECUTOR_MODE 读取，
         # 默认 subprocess（向后兼容）。设为 docker 时启用容器强隔离。
         if executor_mode is None:
@@ -76,8 +90,27 @@ class SandboxLayer:
                 ExecutorMode.DOCKER if env_mode.lower() == "docker"
                 else ExecutorMode.SUBPROCESS
             )
+
+        # v6.17：隔离运行时配置口。runtime_config 缺省时，若 docker 模式则从
+        # SANDBOX_RUNTIME（runc/gvisor/firecracker）环境变量读取，缺省 runc；
+        # 使主链路能通过环境变量 opt-in gVisor 强隔离（而非仅 docker+runc）。
+        if runtime_config is None and executor_mode == ExecutorMode.DOCKER:
+            env_runtime = os.environ.get("SANDBOX_RUNTIME", "runc").lower()
+            runtime = _RUNTIME_ALIASES.get(env_runtime)
+            if runtime is None:
+                try:
+                    runtime = SandboxRuntime(env_runtime)
+                except ValueError:
+                    runtime = SandboxRuntime.RUNC
+            runtime_config = RuntimeConfig(runtime=runtime, require=True)
+
         self.dsl_checker = DSLChecker()
-        self.executor = Executor(mode=executor_mode, timeout_s=timeout_s)
+        self.executor = Executor(
+            mode=executor_mode,
+            timeout_s=timeout_s,
+            engine=engine,
+            runtime_config=runtime_config,
+        )
 
     def check(self, code: str) -> CheckResult:
         """DSL 检查 + PIT 静态检查（快，不执行）。"""
