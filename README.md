@@ -148,7 +148,7 @@
 | **v6.21** | 补齐 López de Prado 框架最后两道统计防线：① PBO（`core/stats/pbo.py` `compute_pbo`）——CSCV 组合对称交叉验证度量"样本内冠军在样本外掉队概率"，输出 PBO/logit/ω̄ 分布/绩效退化/一阶随机占优；② 矩阵去噪（`core/stats/denoise.py`）——Marchenko-Pastur RMT 协方差/相关系数去噪（`denoise_covariance`/`denoise_correlation`/`mp_threshold`，噪声特征值收缩保半正定、corr 支持 detoning 剥市场模式）+ 正交化 v1（`orthogonalize` 伪逆投影使非对角净暴露归零）。纯 numpy/scipy 零新增依赖，seed 可注入保可复现 |
 | **v6.22** | import 前缀标准化 + 目录改回 `quant_swarm`：① 项目目录 `quant_swarm2` → `quant_swarm`（与包名 `quant-swarm`、git remote `quant_swarm.git` 对齐，修复 `.pth` 指向不匹配的环境残留）；② 全量 1514 处无前缀顶级包 import（`core.`/`main_tier.`/`candidate_tier.`/`ablation.`/`orchestration.`）迁移为 `quant_swarm.` 标准前缀（`scripts/migrate_imports.py` 自动化，含 7 处动态 import 字符串 + scripts 目录 + sys.path 引导修正）；③ 删除 `.venv/core/` 12 个 0 字节历史空壳，消除解析歧义；④ 现在从项目根直接 `pytest` 即可，无需 `cd src/quant_swarm` |
 | **v6.23** | 因子回测数据/信息缺口补齐（三件，详见 `docs/factor_research_data_gap_plan.md`）：① **M1 可交易性掩码**（`core/backtest/tradable.py`）——用已有字段屏蔽涨跌停/停牌/无数据日，零新增数据源；② **M2 行业中性化**（`core/backtest/neutralize.py` + `IndustryDataSource`）——baostock 申万行业标签 + 行业内 demean，剔除"押行业"假 Alpha；③ **M3 幸存者偏差修正**（`UniverseDataSource` + `filter_universe`）——上市日/退市日/ST 名单过滤，消除回测收益静默虚高；④ **M4 股息率接入**（`DividendDataSource`）——激活 `dividend_yield` 字段与 `dividend_yield_rank` 红利因子，补上"红利"独立风格 |
-| **v6.24** | 截面宽度扩展 30 → 5,583 只（同花顺 Market Dumps 接入，详见 `docs/data_fill_strategy.md`）：① **全市场日线基底** `market_daily`（`scripts/build_market_daily.py`）——2,428 分区 / 1,043.55 万行 / 5,583 标的 × 2,428 天（2016-12-05~2026-12-03），构建 25 秒，与 fused 量额对拍 volume 99.98% / amount 100.00%；② **自研等比复权**（`core/data/adjust.py`）——原始价 + 除权事件推导因子，向量化，摆脱智兔 `fr` 单点依赖；10 年滚动窗口下固定用后复权（前复权需窗口前价格无法自洽），极端收益率行数 0；③ **修复 L1 分区字符串日期过滤失效**（`parquet_source.py`，fused 同样受影响，字符串字面量比 Date 列抛 InvalidOperationError）；④ 新增 `scripts/fetch_ths_dump.py` / `scripts/compare_ths_fused.py` + 19 项测试 |
+| **v6.24** | 截面宽度扩展 30 → 5,583 只（同花顺 Market Dumps 接入，详见 `docs/data_fill_strategy.md`）：① **全市场日线基底** `market_daily`（`scripts/build_market_daily.py`）——2,428 分区 / 1,043.55 万行 / 5,583 标的 × 2,428 天（2016-12-05~2026-12-03），构建 25 秒，与 fused 量额对拍 volume 99.98% / amount 100.00%；② **自研等比复权**（`core/data/adjust.py`）——原始价 + 除权事件推导因子，向量化，摆脱智兔 `fr` 单点依赖；10 年滚动窗口下固定用后复权（前复权需窗口前价格无法自洽），极端收益率行数 0；③ **修复 L1 分区字符串日期过滤失效**（`parquet_source.py`，fused 同样受影响，字符串字面量比 Date 列抛 InvalidOperationError）；④ 新增 `scripts/fetch_ths_dump.py` / `scripts/run_ths_daily.py` / `scripts/compare_ths_fused.py`；⑤ **巨潮 ST/退市风险警示状态机**（`core/data/cninfo_source.py` + `scripts/fetch_st_intervals.py`）——修复 v6.23 `is_st` 取今日快照导致全历史恒 False 的静默失效；三路查询（category + 2 searchkey）合并，处理「撤消」异体字 / 「申请撤销」过程性公告 / 复合「撤销暨继续实施」三类坑，实测 100 只池 10 只曾 ST、13 个区间；⑥ 测试 +48 项（合计 1,010 passed） |
 
 
 ## 概念出处
@@ -391,7 +391,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 981 passed / 2 skipped / 0 failed（v6.24 新增复权推导 14 项 + 分区日期过滤 5 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 1,010 passed / 2 skipped / 0 failed（v6.24 新增复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 
