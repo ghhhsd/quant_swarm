@@ -55,6 +55,26 @@ class SubprocessExecutor:
             )
 
         payload = self._build_input_payload(code, env_globals)
+        return self._run(payload)
+
+    def execute_batch(self, codes: list,
+                      env_globals: Optional[Dict[str, Any]] = None
+                      ) -> ExecutorResult:
+        """批量求值多个表达式（v6.18：一次子进程求值，复用环境与进程）。
+
+        return_value 为 list[ndarray|None]，与 codes 一一对应。
+        """
+        if env_globals is None:
+            return ExecutorResult(
+                ok=False, mode=self.mode,
+                reason="env_globals 不能为空（必须先通过 RestrictedEnv）",
+                failure_type=FailureType.BACKTEST,
+            )
+        env_data = self._serialize_env(env_globals)
+        payload = {"codes": list(codes), "env": env_data}
+        return self._run(payload)
+
+    def _run(self, payload: Dict) -> ExecutorResult:
         start = time.time()
         try:
             proc = subprocess.run(
@@ -87,8 +107,7 @@ class SubprocessExecutor:
 
         return self._parse_result(stdout, duration)
 
-    def _build_input_payload(self, code: str,
-                             env_globals: Dict[str, Any]) -> Dict:
+    def _serialize_env(self, env_globals: Dict[str, Any]) -> Dict:
         """把 env_globals 里的 numpy 数组转成 JSON 可序列化列表。"""
         env_data: Dict[str, Any] = {}
         import numpy as np
@@ -104,7 +123,12 @@ class SubprocessExecutor:
                     env_data[k] = v
             except Exception:  # noqa: BLE001
                 continue
-        return {"code": code, "env": env_data}
+        return env_data
+
+    def _build_input_payload(self, code: str,
+                             env_globals: Dict[str, Any]) -> Dict:
+        """构造单表达式输入 payload。"""
+        return {"code": code, "env": self._serialize_env(env_globals)}
 
     def _parse_result(self, stdout: str, duration: float) -> ExecutorResult:
         try:
@@ -118,6 +142,22 @@ class SubprocessExecutor:
             )
         ok = bool(data.get("ok", False))
         result = data.get("result")
+
+        # v6.18：批量协议（顶层 results 列表）。
+        if ok and "results" in data:
+            import numpy as np
+            values = []
+            for item in data["results"]:
+                if item.get("ok"):
+                    values.append(np.asarray(item.get("result"), dtype=float))
+                else:
+                    values.append(None)
+            return ExecutorResult(
+                ok=True, mode=self.mode,
+                stdout=stdout, duration_s=duration,
+                return_value=values,
+            )
+
         if ok:
             import numpy as np
             value = np.asarray(result, dtype=float) if result is not None \

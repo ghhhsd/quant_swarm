@@ -77,6 +77,30 @@ def _build_funcs():
     }
 
 
+def _build_globals(env_data: dict):
+    """构造受限求值环境（空 builtins + 白名单 + 数据字段）。"""
+    import numpy as np
+
+    g = {"__builtins__": {}}
+    g.update(_build_funcs())
+
+    for k, v in (env_data or {}).items():
+        g[k] = np.asarray(v, dtype=float)
+
+    def _guard(name, *a, **kw):  # pragma: no cover - 仅在逃逸时触发
+        raise RuntimeError(f"blocked builtin: {name}")
+
+    g["__builtins__"] = {
+        "__import__": lambda *a, **kw: _guard("__import__"),
+        "open": lambda *a, **kw: _guard("open"),
+        "eval": lambda *a, **kw: _guard("eval"),
+        "exec": lambda *a, **kw: _guard("exec"),
+        "getattr": lambda *a, **kw: _guard("getattr"),
+        "setattr": lambda *a, **kw: _guard("setattr"),
+    }
+    return g
+
+
 def run(code: str, env_data: dict):
     """在受限环境求值 code，返回 (ok, value_or_error)。"""
     import numpy as np
@@ -90,26 +114,7 @@ def run(code: str, env_data: dict):
     except (ImportError, ValueError):
         pass
 
-    # 空 builtins + 白名单函数 + 数据字段
-    g = {"__builtins__": {}}
-    g.update(_build_funcs())
-
-    # env_data：{字段名: 数值列表}，注入为 numpy 数组
-    for k, v in (env_data or {}).items():
-        g[k] = np.asarray(v, dtype=float)
-
-    # 安全断言：eval 里禁止出现危险内置
-    def _guard(name, *a, **kw):  # pragma: no cover - 仅在逃逸时触发
-        raise RuntimeError(f"blocked builtin: {name}")
-
-    g["__builtins__"] = {
-        "__import__": lambda *a, **kw: _guard("__import__"),
-        "open": lambda *a, **kw: _guard("open"),
-        "eval": lambda *a, **kw: _guard("eval"),
-        "exec": lambda *a, **kw: _guard("exec"),
-        "getattr": lambda *a, **kw: _guard("getattr"),
-        "setattr": lambda *a, **kw: _guard("setattr"),
-    }
+    g = _build_globals(env_data)
 
     try:
         result = eval(code, g, {})
@@ -119,8 +124,27 @@ def run(code: str, env_data: dict):
         return False, f"{type(e).__name__}: {e}"
 
 
+def run_batch(codes: list, env_data: dict):
+    """在同一受限环境里依次求值多个 code，返回 [{ok, result}, ...]。
+
+    用于批量求值：一次容器/子进程内求值多个表达式，复用环境与进程，
+    消除逐因子的容器冷启动开销。
+    """
+    g = _build_globals(env_data)
+    out = []
+    for code in codes:
+        try:
+            result = eval(code, g, {})
+            import numpy as np
+            value = np.asarray(result, dtype=float)
+            out.append({"ok": True, "result": value.tolist()})
+        except Exception as e:  # noqa: BLE001
+            out.append({"ok": False, "result": f"{type(e).__name__}: {e}"})
+    return out
+
+
 def main():
-    # 读取 stdin 的 JSON：{code, env}
+    # 读取 stdin 的 JSON：{code, env} 或 {codes: [...], env}
     try:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
@@ -128,9 +152,17 @@ def main():
         _emit(False, f"input parse error: {e}")
         return
 
-    code = payload.get("code", "")
     env_data = payload.get("env", {})
 
+    # v6.18：批量协议（codes 列表）——一次进程内求值多个表达式
+    codes = payload.get("codes")
+    if isinstance(codes, list):
+        results = run_batch(codes, env_data)
+        sys.stdout.write(json.dumps({"ok": True, "results": results}))
+        sys.stdout.flush()
+        return
+
+    code = payload.get("code", "")
     ok, result = run(code, env_data)
     _emit(ok, result)
 

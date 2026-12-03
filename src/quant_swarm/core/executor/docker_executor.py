@@ -147,9 +147,8 @@ class DockerExecutor:
         ]
         return cmd
 
-    def _build_input_payload(self, code: str,
-                             env_globals: Optional[Dict[str, Any]]) -> Dict:
-        """把 env_globals 里的 numpy 数组转成 JSON 可序列化的列表。"""
+    def _serialize_env(self, env_globals: Optional[Dict[str, Any]]) -> Dict:
+        """把 env_globals 里的 numpy 数组转成 JSON 可序列化列表。"""
         env_data: Dict[str, Any] = {}
         if env_globals:
             import numpy as np
@@ -167,13 +166,39 @@ class DockerExecutor:
                     # 其它（函数/对象）不注入，容器内白名单已重建
                 except Exception:  # noqa: BLE001
                     continue
-        return {"code": code, "env": env_data}
+        return env_data
+
+    def _build_input_payload(self, code: str,
+                             env_globals: Optional[Dict[str, Any]]) -> Dict:
+        """构造单表达式输入 payload。"""
+        return {"code": code, "env": self._serialize_env(env_globals)}
+
+    def _build_batch_payload(self, codes: list,
+                             env_globals: Optional[Dict[str, Any]]) -> Dict:
+        """构造批量表达式输入 payload（v6.18：一次容器求值多个表达式）。"""
+        return {"codes": list(codes), "env": self._serialize_env(env_globals)}
 
     # ------------------------------------------------------------------
     # 执行
     # ------------------------------------------------------------------
     def execute(self, code: str,
                 env_globals: Optional[Dict[str, Any]] = None) -> ExecutorResult:
+        payload = self._build_input_payload(code, env_globals)
+        return self._run_container(payload)
+
+    def execute_batch(self, codes: list,
+                      env_globals: Optional[Dict[str, Any]] = None
+                      ) -> ExecutorResult:
+        """批量求值多个表达式（v6.18：一次容器求值，复用环境与进程）。
+
+        返回单个 ExecutorResult，其 return_value 为 list[ndarray]（与输入
+        codes 一一对应）。任一表达式失败不影响整体容器成功；单表达式失败
+        记录在 return_value 对应位置为 None，由调用方按索引判定。
+        """
+        payload = self._build_batch_payload(codes, env_globals)
+        return self._run_container(payload)
+
+    def _run_container(self, payload: Dict) -> ExecutorResult:
         # 1. 前置检查：docker daemon 可用？
         if not self._docker_available():
             return ExecutorResult(
@@ -183,7 +208,6 @@ class DockerExecutor:
             )
 
         # 2. 准备沙箱工作目录（脚本 + 输入 JSON）
-        payload = self._build_input_payload(code, env_globals)
         work_dir = tempfile.mkdtemp(prefix="quant-sandbox-")
         try:
             # mkdtemp 默认 0700，容器内非 root 用户（Dockerfile 已降权）无法
@@ -243,6 +267,23 @@ class DockerExecutor:
             )
         ok = bool(data.get("ok", False))
         result = data.get("result")
+
+        # v6.18：批量协议（顶层 results 列表）——return_value 为 list[ndarray|None]。
+        if ok and "results" in data:
+            import numpy as np
+            values = []
+            for item in data["results"]:
+                if item.get("ok"):
+                    values.append(
+                        np.asarray(item.get("result"), dtype=float))
+                else:
+                    values.append(None)
+            return ExecutorResult(
+                ok=True, mode=self.mode,
+                stdout=stdout, duration_s=duration,
+                return_value=values,
+            )
+
         if ok:
             import numpy as np
             value = np.asarray(result, dtype=float) if result is not None \

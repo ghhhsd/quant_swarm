@@ -131,6 +131,85 @@ def test_docker_executor_input_payload():
     assert "_ts_mean" not in payload["env"]
 
 
+def test_docker_executor_batch_payload():
+    """v6.18：批量 payload 用 codes 列表。"""
+    from core.executor import DockerExecutor
+    executor = DockerExecutor()
+    payload = executor._build_batch_payload(
+        ["ts_mean(returns, 20)", "zscore(returns)"],
+        {"returns": [[1.0, 2.0], [3.0, 4.0]]},
+    )
+    assert payload["codes"] == ["ts_mean(returns, 20)", "zscore(returns)"]
+    assert "code" not in payload
+    assert payload["env"]["returns"] == [[1.0, 2.0], [3.0, 4.0]]
+
+
+def test_docker_executor_parse_batch_result():
+    """v6.18：批量结果解析为 list[ndarray|None]。"""
+    import numpy as np
+    from core.executor import DockerExecutor
+    executor = DockerExecutor()
+    import json
+    stdout = json.dumps({
+        "ok": True,
+        "results": [
+            {"ok": True, "result": [[1.0, 2.0], [3.0, 4.0]]},
+            {"ok": False, "result": "NameError: x"},
+        ],
+    })
+    result = executor._parse_result(stdout, 0.0)
+    assert result.ok
+    assert isinstance(result.return_value, list)
+    assert len(result.return_value) == 2
+    assert np.asarray(result.return_value[0]).shape == (2, 2)
+    assert result.return_value[1] is None
+
+
+def test_sandbox_runner_batch_protocol():
+    """v6.18：sandbox_runner 的 run_batch 一次环境求值多个表达式。"""
+    from core.executor.sandbox_runner import run_batch
+    env = {"returns": [[1.0, 10.0], [2.0, 20.0], [3.0, 30.0],
+                       [4.0, 40.0], [5.0, 50.0]]}
+    out = run_batch(["ts_mean(returns, 3)", "zscore(returns)"], env)
+    assert len(out) == 2
+    assert out[0]["ok"] is True
+    assert out[1]["ok"] is True
+    # 逃逸表达式在批量里同样被拦截
+    out2 = run_batch(["__import__('os')"], env)
+    assert out2[0]["ok"] is False
+
+
+def test_subprocess_executor_batch():
+    """v6.18：SubprocessExecutor.execute_batch 一次进程求值多个表达式。"""
+    import numpy as np
+    from core.executor import RestrictedEnv, SubprocessExecutor
+    panel = _make_panel()
+    env = RestrictedEnv(panel.fields)
+    executor = SubprocessExecutor(timeout_s=30.0)
+    result = executor.execute_batch(
+        ["ts_mean(returns, 20)", "zscore(returns)"],
+        env.build_globals(),
+    )
+    assert result.ok
+    assert isinstance(result.return_value, list)
+    assert len(result.return_value) == 2
+    assert all(v is not None for v in result.return_value)
+
+
+def test_factor_evaluator_batch_isolated():
+    """v6.18：FactorEvaluator.evaluate_batch 在注入 executor 时走批量。"""
+    import numpy as np
+    from core.executor import RestrictedEnv, SubprocessExecutor
+    from core.backtest import FactorEvaluator
+    panel = _make_panel()
+    executor = SubprocessExecutor(timeout_s=30.0)
+    evaluator = FactorEvaluator(panel, executor=executor)
+    codes = ["ts_mean(returns, 20)", "zscore(returns)", "ts_std(returns, 10)"]
+    tensor = evaluator.evaluate_batch(codes)
+    assert tensor.shape[0] == len(codes)
+    assert tensor.shape[1:] == panel.shape()
+
+
 def test_security_metrics():
     dsl_checker = DSLChecker()
     panel = _make_panel()

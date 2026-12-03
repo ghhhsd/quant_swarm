@@ -2361,6 +2361,71 @@ gVisor 强隔离」没有真正接进主链路的因子求值环节。
   变量 opt-in（gvisor/runc）、非法值回退 runc。
 - 全量 pytest **884 passed / 2 skipped / 0 failed**（881+3，零回归）。
 
+---
+
+## §47 批量求值 + Firecracker/Kiri 决策（v6.18，2026-12-03）
+
+### 47.1 批量求值（第 1 项）
+
+**动机**：v6.14 起 `FactorEvaluator.evaluate` 单因子单容器（每次 `docker run` 有
+冷启动开销），主链路逐因子求值会慢。§44 已把「批量求值」列为后续优化方向。
+
+**实现**（sandbox_runner 协议扩展 + executor 批量入口，向后兼容）：
+
+- **`sandbox_runner.py`**：新增 `run_batch(codes, env_data)`，在同一受限环境（空
+  builtins + 白名单 + 数据字段）依次求值多个表达式，输出
+  `{"ok": true, "results": [{ok, result}, ...]}`。抽取 `_build_globals()` 供
+  `run`/`run_batch` 共用。`main()` 检测顶层 `codes` 列表走批量协议，单 `code`
+  仍走原协议（向后兼容）。
+- **`DockerExecutor`**：抽取 `_run_container(payload)` 供 `execute`/`execute_batch`
+  共用；新增 `_serialize_env()` + `_build_batch_payload()`；`execute_batch(codes,
+  env_globals)` 一次容器求值多个表达式；`_parse_result` 识别顶层 `results` 列表，
+  `return_value` 为 `list[ndarray|None]`（单表达式失败记为 None，不影响整体）。
+- **`SubprocessExecutor`**：同样新增 `execute_batch` + `_run` 抽取 + `_serialize_env`
+  + 批量解析，两条隔离路径协议对齐。
+- **`FactorEvaluator.evaluate_batch`**：注入的 executor 有 `execute_batch` 时走
+  `_evaluate_batch_isolated`（一次隔离环境求值多个表达式），否则逐表达式（向后
+  兼容无 executor 的进程内路径）。
+
+**真机验证（WSL2 内 gVisor）**：`scripts/verify_gvisor_batch.py` 批量求值 8 个表达
+式返回 (8,60,8) 张量、与进程内 eval 逐元素一致；逐因子对照 8 次容器 82s。容器
+启动次数从 N 降为 1。（注：容器内 `time.time()` 在 runsc ptrace 下时钟异常导致
+耗时显示负值，正确性验证不受影响；计时应在 host 侧用 wall-clock。）
+
+### 47.2 Firecracker 决策（第 2 项，暂缓）
+
+用户拍板暂缓。理由（已查证）：
+
+- **落地成本高**：`firecracker-containerd` 需从源码编译（Go 工具链 + 专门打补丁的
+  containerd 二进制 + shim `containerd-shim-aws-firecracker`）+ 构建 Debian rootfs
+  镜像 + vmlinux 内核 + devmapper snapshotter，耗时数小时到一天；非 `runsc install`
+  那种一行注册。
+- **隔离收益有限**：相对 gVisor 仅从「用户态内核 Sentry」升级到「独立 guest 内核 +
+  KVM 硬件虚拟化」，逃逸爆炸半径从「先破 Sentry」缩小到「只进空 guest」。仅当攻击
+  模型包含「可利用宿主内核漏洞的对抗性代码」时才值得；当前因子挖掘场景 LLM 生成
+  的是因子表达式，威胁主要是 import 乱搞/资源耗尽/读文件，gVisor 已 100% 拦截。
+- **KVM 前置已确认满足**：WSL2 内 `/dev/kvm` 存在、`kvm_intel` 模块已加载、
+  `nested=Y`（宿主开了嵌套虚拟化），故 KVM 不是障碍，只是「暂不需要」。
+
+### 47.3 Kiri 决策（第 3 项，暂缓）
+
+用户拍板暂缓。理由：
+
+- **Kiri 无 runsc**：Kiri 自身就是 runtime（`clone3` 直进 namespace/cgroup，无
+  runc/shim/dockerd 中间层），故用 Kiri 引擎会**丢掉已验证的 gVisor 强隔离**、退回
+  runc 级共享内核，违背「必须上强隔离」红线。
+- **提速收益被批量求值摊薄**：Kiri 的核心卖点是容器启动 2.5ms（vs Docker 213ms），
+  但 §47.1 批量求值已把容器启动次数从 N 降到 1，Kiri 的「启动快」优势不再显著。
+- **适用场景**：Kiri 仅适合作为「日常开发跑可信代码」的提速工具，与「生产跑 LLM
+  生成代码的强隔离（gVisor）」是两套环境。`EngineBackend.KIRI` 代码接口（v6.15）
+  已就位，留作以后开发工具。
+
+### 47.4 测试
+
+- `test_executor.py` 新增 5 项：批量 payload、批量结果解析（含 None）、sandbox_runner
+  `run_batch` 协议、SubprocessExecutor 批量、FactorEvaluator 批量隔离。
+- 全量 pytest **889 passed / 2 skipped / 0 failed**（884+5，零回归）。
+
 
 
 

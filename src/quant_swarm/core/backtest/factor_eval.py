@@ -72,9 +72,34 @@ class FactorEvaluator:
         return np.asarray(result.return_value, dtype=float)
 
     def evaluate_batch(self, codes: list) -> np.ndarray:
-        """批量求值，返回 (N, T, A) 因子值张量。"""
+        """批量求值，返回 (N, T, A) 因子值张量。
+
+        v6.18：若注入的 executor 支持 execute_batch（Docker/子进程），则一次
+        隔离环境求值多个表达式（复用容器/进程，消除逐因子的冷启动开销）；
+        否则逐表达式求值。
+        """
+        if self._executor is not None and hasattr(self._executor,
+                                                  "execute_batch"):
+            return self._evaluate_batch_isolated(codes)
         results = [self.evaluate(code) for code in codes]
         return np.stack(results, axis=0)
+
+    def _evaluate_batch_isolated(self, codes: list) -> np.ndarray:
+        """通过 executor 的 execute_batch 一次隔离环境求值多个表达式。"""
+        from core.executor import RestrictedEnv
+        env = RestrictedEnv(self.panel.fields)
+        result = self._executor.execute_batch(codes, env.build_globals())
+        if not result.ok:
+            raise ValueError(f"隔离批量求值失败: {result.reason}")
+        values = result.return_value
+        if not isinstance(values, list) or len(values) != len(codes):
+            raise ValueError("隔离批量求值返回数量与表达式数不匹配")
+        arrays = []
+        for i, v in enumerate(values):
+            if v is None:
+                raise ValueError(f"隔离批量求值第 {i} 个表达式失败: {codes[i]}")
+            arrays.append(np.asarray(v, dtype=float))
+        return np.stack(arrays, axis=0)
 
 
 # =============================================================================
