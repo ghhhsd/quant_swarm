@@ -8,6 +8,7 @@ L4 沙箱门面（委托 DSL + 受限执行）。
 """
 from dataclasses import dataclass, field
 from typing import Optional, Set, Dict, Any, List
+import os
 import re
 
 from core.dsl import DSLChecker, DSLCheckResult
@@ -65,8 +66,16 @@ class SandboxLayer:
     """L4 沙箱门面。"""
 
     def __init__(self,
-                 executor_mode: ExecutorMode = ExecutorMode.SUBPROCESS,
+                 executor_mode: Optional[ExecutorMode] = None,
                  timeout_s: float = 30.0):
+        # v6.14：executor_mode 缺省从环境变量 SANDBOX_EXECUTOR_MODE 读取，
+        # 默认 subprocess（向后兼容）。设为 docker 时启用容器强隔离。
+        if executor_mode is None:
+            env_mode = os.environ.get("SANDBOX_EXECUTOR_MODE", "subprocess")
+            executor_mode = (
+                ExecutorMode.DOCKER if env_mode.lower() == "docker"
+                else ExecutorMode.SUBPROCESS
+            )
         self.dsl_checker = DSLChecker()
         self.executor = Executor(mode=executor_mode, timeout_s=timeout_s)
 

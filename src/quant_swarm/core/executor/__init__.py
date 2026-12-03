@@ -6,7 +6,7 @@ re-export 受限执行的所有公开接口。
 from core.executor.result import ExecutorResult
 from core.executor.env import RestrictedEnv
 from core.executor.subprocess_executor import SubprocessExecutor
-from core.executor.docker_executor import DockerExecutor
+from core.executor.docker_executor import DockerExecutor, SandboxUnavailableError
 from core.executor.executor import Executor, ExecutorMode
 from core.executor.testset import (
     TestCase, AST_ATTACK_CASES, SEMANTIC_DANGER_CASES,
@@ -21,6 +21,7 @@ __all__ = [
     "RestrictedEnv",
     "SubprocessExecutor",
     "DockerExecutor",
+    "SandboxUnavailableError",
     "Executor", "ExecutorMode",
     "TestCase", "AST_ATTACK_CASES", "SEMANTIC_DANGER_CASES",
     "RESOURCE_ABUSE_CASES", "LEGIT_CASES", "all_test_cases",

@@ -2145,6 +2145,76 @@ model——v6.7 机制做不到（deepseek 只有一个 model 槽）。
   （DeepSeek API 400 拒绝），需改为 `deepseek-flash` 或 `deepseek-v4-pro`；config.py
   的 `pinned_model="deepseek-chat"` 已被官方弃用，`/models` 已不返回它。
 
+---
+
+## §43 Docker 沙箱隔离落地：从桩到真实容器执行（v6.14，2026-12-03）
+
+### 43.1 背景与动机（全局回顾第 1 项）
+
+全局回顾发现一个安全隐患：项目宣称「三层防护」（DSL 三层检查 → 受限环境 →
+受限执行），但生产主链路 `orchestrator._compute_metrics` 实际用 `FactorEvaluator.evaluate`
+→ **主进程内 `eval(code, env, {})`**，唯一防护是空 builtins + AST 白名单。而宣称的
+「子进程/Docker 隔离」两层：
+
+1. `DockerExecutor.execute()` 是 `raise NotImplementedError` 纯桩（死代码）；
+2. `SandboxLayer.execute()` 从未被 orchestrator 调用；
+3. `SubprocessExecutor._build_wrapper` 有两个缺陷：eval 后只 `print("EXEC_OK")`
+   **丢弃结果**，且 `from core.executor.env import ...` 依赖 host 包、**不注入
+   env_globals 数据**（panel 字段根本没进子进程）。
+
+即：安全隔离是「纸面三层」，实际只有「AST 静态检查 + 进程内 eval」一层半。
+用户拍板：**必须上 Docker 隔离**。
+
+### 43.2 实现
+
+- **`sandbox_runner.py`（新增，自包含求值脚本）**：容器/子进程共用的白名单求值载荷。
+  不 import host 的 core.* 包（容器内只有 Python + numpy），独立实现 `ts_*`/`rank`/
+  `zscore`/`clip` 白名单函数（与 `factor_eval`/`env` 实现一致）；空 builtins + 显式
+  guard（`__import__`/`open`/`eval`/`exec`/`getattr`/`setattr` 全部拦截）；RLIMIT 资源
+  限制；stdin JSON 协议（`{code, env}` → `{ok, result}`）。实测逃逸（`__import__`/`open`）
+  均被拦截，合法 `ts_mean` 结果与进程内 eval **完全一致**（`np.allclose` 通过）。
+- **`DockerExecutor`（从桩实现为真实）**：`_build_docker_command` 构造 `docker run
+  --rm --runtime=runsc --cpus --memory --memory-swap --network=none --cap-drop=ALL
+  --security-opt=no-new-privileges --pids-limit=128 --read-only --tmpfs /tmp:noexec
+  -v work:/sandbox:ro -w /sandbox <image> python sandbox_runner.py`；`execute` 前置
+  `_docker_available()` 探活，daemon 不可用返回失败 `ExecutorResult`（显式失败，
+  不静默降级、不抛 NotImplementedError）；把 numpy 数组序列化进 `input.json` 只读
+  挂载，捕获 stdout JSON 解析出 `return_value`。
+- **`SubprocessExecutor`（重构复用 sandbox_runner）**：废弃旧 wrapper，改为子进程跑
+  同一个 `sandbox_runner.py`，修复「丢弃结果」「依赖 host 包」「不注入数据」三缺陷，
+  与 Docker 路径求值逻辑完全一致、结果可互相印证。
+- **`FactorEvaluator`（支持 executor 注入）**：`__init__(panel, executor=None)`；
+  `evaluate()` 注入 executor 时走 `_evaluate_isolated`（`RestrictedEnv.build_globals`
+  → `executor.execute` → 取 `return_value`），否则进程内 eval（保留测试/降级路径）。
+- **`SandboxLayer`（env opt-in docker）**：`executor_mode` 缺省从环境变量
+  `SANDBOX_EXECUTOR_MODE` 读取（默认 subprocess 向后兼容；设为 docker 启用容器隔离）。
+- **主链路接入**：`orchestrator._compute_metrics(expr, panel, executor=sandbox.executor)`
+  把因子求值从进程内 eval 切到隔离执行；关键安全语义——**隔离执行失败是「硬失败」**，
+  `except` 分支在 `executor is not None` 时 `raise`（不降级为零矩阵），避免「沙箱不可用
+  却假跑通」。
+- **`Dockerfile`（新增）**：`python:3.11-slim` + numpy + 非 root 用户（uid 10001），
+  最小镜像；构建 `docker build -t quant-sandbox:latest -f Dockerfile .`。
+
+### 43.3 测试
+
+- `test_executor.py`：`test_docker_executor_stub` 改写为验证命令构造（含 runsc/network
+  none/cap-drop/read-only/no-new-privileges）+ daemon 不可用显式失败；新增
+  `test_docker_executor_input_payload`（numpy 数组转列表、跳过函数对象与内建）。
+- `test_l4_sandbox.py`：`test_sandbox_docker_stub` → `test_sandbox_docker_mode_no_daemon`
+  （Docker 已实现，daemon 未运行显式失败）；新增 `test_sandbox_subprocess_returns_values`
+  （subprocess 正确返回 (3,2) 因子值，不再是丢弃结果的桩）。
+- 全量 pytest **879 passed / 2 skipped / 0 failed**（原 877 + 新增 2 项）。
+
+### 43.4 边界与后续
+
+- **未真机验证**：本机 Docker daemon + gVisor（runsc）未运行，容器内端到端求值尚未
+  实跑；需在装有 Docker Desktop + runsc 的机器构建镜像后验证。命令构造、daemon 探测、
+  subprocess 路径均已单测覆盖。
+- **性能**：当前 `evaluate` 单因子单容器（每次 docker run 有 ~1-2s 冷启动），主链路
+  逐因子求值会慢；后续优化方向是批量求值（一次容器内求值多个表达式，复用
+  `evaluate_batch` + sandbox_runner 的多表达式协议）。
+
+
 
 
 

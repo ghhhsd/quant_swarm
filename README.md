@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.13）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.14）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -136,6 +136,7 @@
 | **v6.11** | 异构 LLM 校验器归位：`HeterogeneousValidator` 彻底重命名为 `SemanticProbe`（文件 `validator.py`→`semantic_probe.py`、类/`SemanticProbeVerdict`/`SEMANTIC_PROBE_SCHEMA` 全对齐）、归类 `LLM_AGENT`（与裁判 `validator` 彻底解耦），从「一票否决的裁判」降为「提怀疑的选手」；`FactorGate` 去掉 `llm_pass=False` 一票否决、字段 `validator_verdict`→`semantic_probe_verdict`，LLM 校验结论只作旁路证据落事件流（`semantic_probe_verdict`/`semantic_probe_error`），最终 gate 由 `facts.py` 确定性校验 + 因果隔离/方向一致性决定（对齐微软白皮书：LLM 只产证据，分数在模型外由确定性规则算） |
 | **v6.12** | 画像二元定制（provider + model）：画像 = `(provider, model)` 两个字段，`.env` 暴露 `REASONING_MODEL`/`DIVERSE_MODEL`/`CHEAP_MODEL` 覆盖画像级 model（缺省回落该 provider 的 `pinned_model`）；`RoutingDecision` 新增 `model` 字段、`effective_profile_model()`、`PROFILE_MODEL_ENV`；解决了 v6.7 的死穴——model 原来只能按 provider 覆盖，无法表达「同 provider 不同画像用不同 model」（如 reasoning 用 `deepseek-reasoner`、cheap 用 `deepseek-chat` 省钱）；画像级 model 也进 `routing_table_hash` → 换 model 即切段 |
 | **v6.13** | 滚动别名漂移治理（方案 C）：`deepseek-flash`/`qwen-plus` 等滚动别名请求名不变、底层模型静默升级，且响应 `served_model` 也返回别名，导致既有 `ModelConfigRegistry.observe()` 探测不到换脑；新增「服务端 `/models` 的 `name` 字段对账」——`ProviderConfig` 加 `rolling_alias` 标记、`ModelConfigRegistry.observe_serve_name()` 以 name（大版本号）为信号源、`adapter.list_models()` + `audited_client.probe_serve_names()` 拉 `/models` 对账，大版本漂移即写 `model_config_changed`（`source="serve_name"`）切段记账、不阻断流程；检查点级漂移（如 V4.1→V4.1-1017，name 也不更新）属已知盲区，由裁判层兜底 |
+| **v6.14** | Docker 沙箱隔离落地：`DockerExecutor` 从 `NotImplementedError` 桩实现为真实容器执行（`docker run --runtime=runsc --network=none --cap-drop=ALL --security-opt=no-new-privileges --read-only` 强隔离）；新增自包含求值脚本 `sandbox_runner.py`（空 builtins + 白名单函数 + 资源限制，容器/子进程共用，结果与进程内 eval 一致）；`SubprocessExecutor` 复用同一脚本，修复旧 wrapper「eval 后丢弃结果只打印 EXEC_OK、且依赖 host 包不注入数据」两个缺陷；`FactorEvaluator` 支持注入 executor（`evaluate` 走隔离求值）；`SandboxLayer` 通过 `SANDBOX_EXECUTOR_MODE` 环境变量 opt-in docker（默认 subprocess 向后兼容）；主链路 `_compute_metrics` 接入 sandbox executor，隔离失败为「硬失败」不静默降级为零矩阵；新增 `Dockerfile`（python:3.11-slim + numpy + 非 root 用户） |
 
 
 ## 概念出处
@@ -210,7 +211,7 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**868 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**879 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -376,13 +377,14 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 877 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项 + 滚动别名治理 9 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 879 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项 + 滚动别名治理 9 项 + Docker 沙箱隔离 2 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 
 **尚未完成**
 
 - Bulkhead / CircuitBreaker 的真并发场景未跑过（当前为受治理串行分工）。
+- **Docker 沙箱隔离**（v6.14 已实现代码）：`DockerExecutor` 已从桩实现为真实容器执行，`FactorEvaluator`/主链路已接入隔离求值（`SANDBOX_EXECUTOR_MODE=docker` opt-in）；但**本机 Docker daemon + gVisor（runsc）环境尚未真机验证**——需在装有 Docker Desktop + runsc runtime 的机器上 `docker build -t quant-sandbox:latest -f Dockerfile .` 后，端到端跑通一次容器内求值；daemon 不可用时主链路显式失败（不静默降级）。
 - 真实 LLM 供应商下的 L7 进化闭环未验证（目前用 StubLLM 覆盖）；服务端 `model` 版本字段的真实响应形态也待真机核对（当前用 mock 覆盖）。
 - effectful 工具在测试里多为确定性桩，真实外部行情源 / 写 Parquet / 外部 MCP server 的幂等键与隐状态尚未做端到端验证；purity / 重放语义的断言套件只覆盖本地桩。
 - 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。

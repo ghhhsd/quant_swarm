@@ -2,12 +2,18 @@
 子进程模式（第 2 层：超时 + 资源限制）。
 
 关键设计：
-1. 子进程 + signal.alarm：超时兜底。
-2. 资源限制（Unix）：RLIMIT_CPU / RLIMIT_AS。
-3. 空 builtins + 白名单函数：环境最小化。
+1. 子进程 + 超时：超时兜底。
+2. 资源限制（Unix）：RLIMIT_CPU / RLIMIT_AS（在 sandbox_runner 内设置）。
+3. 空 builtins + 白名单函数：环境最小化（sandbox_runner 内实现）。
 4. 失败归为 BACKTEST（运行时异常）。
 5. 不宣称"绝对安全"——子进程仍可访问文件系统（除非在容器内）。
+
+v6.14：复用 sandbox_runner.py（与 DockerExecutor 同一套自包含求值脚本），
+修复了旧 wrapper 的两个缺陷——(1) eval 后丢弃结果只打印 EXEC_OK；
+(2) 依赖 host 的 core.executor.env import 且不注入 env_globals 数据。
+现在 subprocess 与 docker 两条路径的求值逻辑完全一致，结果可互相印证。
 """
+import json
 import os
 import subprocess
 import sys
@@ -17,6 +23,9 @@ from typing import Optional, Dict, Any
 
 from core.executor.result import ExecutorResult
 from main_tier.l1_favor.failure import FailureType
+
+_SANDBOX_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "sandbox_runner.py")
 
 
 class SubprocessExecutor:
@@ -45,33 +54,15 @@ class SubprocessExecutor:
                 failure_type=FailureType.BACKTEST,
             )
 
-        wrapper = self._build_wrapper(code, env_globals)
-        with tempfile.NamedTemporaryFile("w", suffix=".py",
-                                         delete=False) as f:
-            f.write(wrapper)
-            path = f.name
-
+        payload = self._build_input_payload(code, env_globals)
         start = time.time()
         try:
             proc = subprocess.run(
-                [sys.executable, path],
+                [sys.executable, _SANDBOX_RUNNER],
+                input=json.dumps(payload),
                 capture_output=True,
+                text=True,
                 timeout=self.timeout_s + 2,
-            )
-            duration = time.time() - start
-            if proc.returncode != 0:
-                stderr = proc.stderr.decode()[:500]
-                return ExecutorResult(
-                    ok=False, mode=self.mode,
-                    reason=f"执行失败: {stderr}",
-                    failure_type=FailureType.BACKTEST,
-                    stderr=stderr,
-                    duration_s=duration,
-                )
-            return ExecutorResult(
-                ok=True, mode=self.mode,
-                stdout=proc.stdout.decode()[:500],
-                duration_s=duration,
             )
         except subprocess.TimeoutExpired:
             return ExecutorResult(
@@ -81,57 +72,64 @@ class SubprocessExecutor:
                 duration_s=time.time() - start,
                 timed_out=True,
             )
-        finally:
+        duration = time.time() - start
+
+        stdout = (proc.stdout or "").strip()
+        stderr = (proc.stderr or "")[:500]
+
+        if proc.returncode != 0:
+            return ExecutorResult(
+                ok=False, mode=self.mode,
+                reason=f"执行失败: {stderr}",
+                failure_type=FailureType.BACKTEST,
+                stderr=stderr, duration_s=duration,
+            )
+
+        return self._parse_result(stdout, duration)
+
+    def _build_input_payload(self, code: str,
+                             env_globals: Dict[str, Any]) -> Dict:
+        """把 env_globals 里的 numpy 数组转成 JSON 可序列化列表。"""
+        env_data: Dict[str, Any] = {}
+        import numpy as np
+        for k, v in env_globals.items():
+            if k.startswith("_") or k == "__builtins__":
+                continue
             try:
-                os.unlink(path)
-            except OSError:
-                pass
+                if isinstance(v, np.ndarray):
+                    env_data[k] = v.tolist()
+                elif isinstance(v, (list, tuple)):
+                    env_data[k] = list(v)
+                elif isinstance(v, (int, float)):
+                    env_data[k] = v
+            except Exception:  # noqa: BLE001
+                continue
+        return {"code": code, "env": env_data}
 
-    def _build_wrapper(self, code: str,
-                       env_globals: Dict[str, Any]) -> str:
-        wrapper = f"""
-import signal
-import sys
-
-# 资源限制（Unix）
-try:
-    import resource
-    resource.setrlimit(resource.RLIMIT_CPU,
-                       ({self.max_cpu_seconds}, {self.max_cpu_seconds}))
-    mem_bytes = {self.max_memory_mb} * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
-except (ImportError, ValueError):
-    pass
-
-signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(
-    TimeoutError("execution timeout")))
-signal.alarm({int(self.timeout_s)})
-
-from core.executor.env import _ts_rolling, _rank_last, _cross_rank, _cross_zscore
-import numpy as np
-
-env = {{
-    "__builtins__": {{}},
-    "ts_mean": lambda x, w: _ts_rolling(x, w, np.mean),
-    "ts_std": lambda x, w: _ts_rolling(x, w, np.std),
-    "ts_sum": lambda x, w: _ts_rolling(x, w, np.sum),
-    "ts_max": lambda x, w: _ts_rolling(x, w, np.max),
-    "ts_min": lambda x, w: _ts_rolling(x, w, np.min),
-    "ts_rank": lambda x, w: _ts_rolling(x, w, _rank_last),
-    "abs": np.abs,
-    "log": lambda x: np.log(np.abs(x) + 1e-9),
-    "sqrt": lambda x: np.sqrt(np.abs(x)),
-    "sign": np.sign,
-    "clip": lambda x, lo, hi: np.clip(x, lo, hi),
-    "rank": _cross_rank,
-    "zscore": _cross_zscore,
-}}
-
-try:
-    result = eval({code!r}, env, {{}})
-    print("EXEC_OK")
-except Exception as e:
-    print(f"EXEC_ERR:{{type(e).__name__}}:{{e}}")
-    sys.exit(1)
-"""
-        return wrapper
+    def _parse_result(self, stdout: str, duration: float) -> ExecutorResult:
+        try:
+            data = json.loads(stdout)
+        except json.JSONDecodeError:
+            return ExecutorResult(
+                ok=False, mode=self.mode,
+                reason=f"无法解析沙箱输出: {stdout[:200]}",
+                failure_type=FailureType.BACKTEST,
+                stdout=stdout, duration_s=duration,
+            )
+        ok = bool(data.get("ok", False))
+        result = data.get("result")
+        if ok:
+            import numpy as np
+            value = np.asarray(result, dtype=float) if result is not None \
+                else None
+            return ExecutorResult(
+                ok=True, mode=self.mode,
+                stdout=stdout, duration_s=duration,
+                return_value=value,
+            )
+        return ExecutorResult(
+            ok=False, mode=self.mode,
+            reason=f"沙箱内求值失败: {result}",
+            failure_type=FailureType.BACKTEST,
+            stdout=stdout, duration_s=duration,
+        )

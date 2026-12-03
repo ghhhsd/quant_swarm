@@ -13,10 +13,17 @@ from core.backtest.panel import PanelData
 
 
 class FactorEvaluator:
-    """因子值计算器。"""
+    """因子值计算器。
 
-    def __init__(self, panel: PanelData):
+    v6.14：可注入 executor（DockerExecutor/SubprocessExecutor），使因子代码在
+    容器隔离内求值而非主进程 eval。executor 为 None 时回退进程内 eval（保留
+    现有测试/降级路径）；注入时走受限执行，且「必须上 Docker 隔离」的生产
+    路径应注入 DockerExecutor。
+    """
+
+    def __init__(self, panel: PanelData, executor=None):
         self.panel = panel
+        self._executor = executor
         self._funcs = self._build_funcs()
 
     def _build_funcs(self) -> Dict[str, Any]:
@@ -37,7 +44,13 @@ class FactorEvaluator:
         }
 
     def evaluate(self, code: str) -> np.ndarray:
-        """求值表达式，返回 (T, A) 因子值矩阵。"""
+        """求值表达式，返回 (T, A) 因子值矩阵。
+
+        若注入 executor（Docker/子进程），则走隔离求值；否则进程内 eval。
+        """
+        if self._executor is not None:
+            return self._evaluate_isolated(code)
+
         env = {"__builtins__": {}}
         env.update(self._funcs)
         env.update(self.panel.fields)
@@ -46,6 +59,17 @@ class FactorEvaluator:
         except Exception as e:
             raise ValueError(f"表达式求值失败: {e}")
         return np.asarray(result, dtype=float)
+
+    def _evaluate_isolated(self, code: str) -> np.ndarray:
+        """通过 executor 在隔离环境求值，返回因子值矩阵。"""
+        from core.executor import RestrictedEnv
+        env = RestrictedEnv(self.panel.fields)
+        result = self._executor.execute(code, env.build_globals())
+        if not result.ok:
+            raise ValueError(f"隔离求值失败: {result.reason}")
+        if result.return_value is None:
+            raise ValueError("隔离求值未返回因子值")
+        return np.asarray(result.return_value, dtype=float)
 
     def evaluate_batch(self, codes: list) -> np.ndarray:
         """批量求值，返回 (N, T, A) 因子值张量。"""

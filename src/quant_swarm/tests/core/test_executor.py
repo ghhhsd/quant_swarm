@@ -54,11 +54,43 @@ def test_no_env_globals():
 
 
 def test_docker_executor_stub():
-    executor = Executor(mode=ExecutorMode.DOCKER, timeout_s=10.0)
-    panel = _make_panel()
-    env = RestrictedEnv(panel.fields)
-    with pytest.raises(NotImplementedError):
-        executor.execute("ts_mean(returns, 20)", env.build_globals())
+    """Docker 已从桩实现为真实执行器：命令构造 + daemon 检测。"""
+    from core.executor import DockerExecutor
+    executor = DockerExecutor(timeout_s=10.0)
+
+    # 1. 命令构造包含全部隔离措施
+    cmd = executor._build_docker_command("/tmp/quant-sandbox-x")
+    joined = " ".join(cmd)
+    assert "--runtime" in joined and "runsc" in joined
+    assert "--network" in joined and "none" in joined
+    assert "--cap-drop" in joined and "ALL" in joined
+    assert "--read-only" in joined
+    assert "no-new-privileges" in joined
+    assert "sandbox_runner.py" in joined
+
+    # 2. daemon 不可用时显式失败（不静默降级、不抛 NotImplementedError）
+    result = executor.execute("ts_mean(returns, 20)",
+                              {"returns": [[1, 2], [3, 4]]})
+    assert not result.ok
+    assert result.mode == "docker"
+    assert "daemon" in result.reason.lower() or "docker" in result.reason.lower()
+
+
+def test_docker_executor_input_payload():
+    """Docker 输入 payload：numpy 数组转列表，跳过函数对象。"""
+    import numpy as np
+    from core.executor import DockerExecutor
+    executor = DockerExecutor()
+    payload = executor._build_input_payload(
+        "ts_mean(returns, 20)",
+        {"returns": np.array([[1.0, 2.0], [3.0, 4.0]]),
+         "__builtins__": {}, "_ts_mean": lambda x: x},
+    )
+    assert payload["code"] == "ts_mean(returns, 20)"
+    assert payload["env"]["returns"] == [[1.0, 2.0], [3.0, 4.0]]
+    # 函数对象与内建被跳过
+    assert "__builtins__" not in payload["env"]
+    assert "_ts_mean" not in payload["env"]
 
 
 def test_security_metrics():

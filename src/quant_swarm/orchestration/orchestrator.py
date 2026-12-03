@@ -955,7 +955,7 @@ class Orchestrator:
                 })
                 continue
 
-            metrics = self._compute_metrics(expr, panel)
+            metrics = self._compute_metrics(expr, panel, executor=sandbox.executor)
             item["metrics"] = metrics
             item["regime_metrics"] = regime_metrics
             backtested.append(item)
@@ -983,8 +983,12 @@ class Orchestrator:
         return ctx
 
     @staticmethod
-    def _compute_metrics(expr: str, panel):
-        """计算简化指标；有 panel 时用 FactorEvaluator，否则降级为零。"""
+    def _compute_metrics(expr: str, panel, executor=None):
+        """计算简化指标；有 panel 时用 FactorEvaluator，否则降级为零。
+
+        executor：可选（DockerExecutor/SubprocessExecutor）。注入时因子代码在
+        隔离环境求值；None 时进程内 eval（现有测试/降级路径）。
+        """
         from dataclasses import dataclass
         import numpy as np
 
@@ -999,9 +1003,17 @@ class Orchestrator:
             return _M(0.0, 0.0, 0, np.array([], dtype=float))
         try:
             from core.backtest import FactorEvaluator
-            values = FactorEvaluator(panel).evaluate(expr)
+            evaluator = FactorEvaluator(panel, executor=executor)
+            values = evaluator.evaluate(expr)
             arr = np.asarray(values, dtype=float)
-        except Exception:
+        except Exception as exc:
+            if executor is not None:
+                # 隔离执行失败是「硬失败」，不静默降级——否则会把沙箱不可用
+                # 伪装成零矩阵，让门控链路在安全隔离缺失的情况下「假跑通」。
+                mode = getattr(executor, "mode", "unknown")
+                mode = getattr(mode, "value", str(mode))
+                raise RuntimeError(
+                    f"隔离求值失败（{mode}）: {exc}") from exc
             # 降级：某些窗口函数在现有 FactorEvaluator 下有 broadcasting 问题。
             # 用同形状零矩阵占位，让门控链路仍能跑通（统计门会给出拒绝决策）。
             shape = panel.shape()

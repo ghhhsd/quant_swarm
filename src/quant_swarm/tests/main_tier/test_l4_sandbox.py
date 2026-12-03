@@ -50,8 +50,19 @@ def test_sandbox_pit_future_field_rejected():
     assert _pit_check("ts_mean(returns, 20)", {"returns"}) == []
 
 
-def test_sandbox_docker_stub():
+def test_sandbox_docker_mode_no_daemon():
+    """Docker 模式已实现；daemon 未运行时显式失败（不静默降级）。"""
     sandbox = SandboxLayer(executor_mode=ExecutorMode.DOCKER)
     result = sandbox.execute("ts_mean(returns, 20)", {"returns": None})
-    # Docker 模式是桩，但 DSL 通过后才到 executor
     assert not result.ok
+
+
+def test_sandbox_subprocess_returns_values():
+    """subprocess 模式正确返回因子值（不再是丢弃结果的桩）。"""
+    import numpy as np
+    sandbox = SandboxLayer()  # 默认 subprocess
+    panel = {"returns": np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])}
+    result = sandbox.execute("ts_mean(returns, 3)", panel)
+    assert result.ok
+    assert result.return_value is not None
+    assert np.asarray(result.return_value).shape == (3, 2)
