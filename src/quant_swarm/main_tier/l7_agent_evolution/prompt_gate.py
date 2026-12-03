@@ -319,6 +319,33 @@ class PromptGate:
             return decision
 
         mde = self._mde_provider.get_mde(skill)
+
+        # v6.19：跨 provider 段断点检验。before/after 各自必须落在同一个
+        # eval_anchor 段内——若期间 provider 模型变了（eval_anchor 变化），
+        # 新旧模型的评分混比较会污染结论，应硬拒绝而非静默截距检验。
+        cross_segment = self._assert_same_provider_segment(
+            before, after, skill, proposal_id)
+        if cross_segment is not None:
+            decision = VerificationDecision(
+                proposal_id=proposal_id, target_skill=skill,
+                review_round=review_round, significant=False,
+                shift=0.0, p_value=1.0, effect_size=0.0,
+                sample_before=len(before), sample_after=len(after),
+                reviewed_at=_now_iso(), counted_in_n=counted,
+            )
+            self._event_log.append("prompt_learning_verification_result",
+                                   decision.to_dict())
+            self._event_log.append(
+                "within_skill_cross_segment_rejected", {
+                    "proposal_id": proposal_id, "target_skill": skill,
+                    "reason": cross_segment, "reviewed_at": _now_iso(),
+                })
+            self._emit_shadow_finalized(
+                proposal_id, p.get("shadow_id"), decision)
+            self._mark_verified(proposal_id, skill)
+            self._serialization.release(skill, proposal_id)
+            return decision
+
         result = within_skill_intercept_shift(
             before_scores=[g.payload.get("skill_score", 0.0) for g in before],
             after_scores=[g.payload.get("skill_score", 0.0) for g in after],
@@ -353,6 +380,41 @@ class PromptGate:
         return decision
 
     # ---- v5.7 E3：基线回归 + N 派生 --------------------------------------
+    def _assert_same_provider_segment(
+        self, before, after, skill: str, proposal_id: str,
+    ) -> Optional[str]:
+        """跨 provider 段断点检验（v6.19）。
+
+        从 before/after 的 skill_graded 事件里取 eval_anchor，构造
+        ScorePoint 序列；若某一段内出现多个不同的非空 eval_anchor（期间
+        provider 模型变了），返回失败原因字符串；否则返回 None 放行。
+
+        纪律：eval_anchor 为空的历史事件（v6.19 之前落盘）不参与分段，
+        避免旧数据把新逻辑卡死；只有「明确标注了不同 anchor」的评分才触发
+        硬拒绝——新旧模型的评分不得混在同一段内做截距检验。
+        """
+        from core.llm.model_lineage import ScorePoint, assert_series_same_segment
+
+        def _points(grades):
+            pts = []
+            for i, g in enumerate(grades):
+                anchor = (g.payload.get("eval_anchor") or "").strip()
+                if anchor:  # 空锚点（历史事件）跳过，不参与分段
+                    pts.append(ScorePoint(
+                        seq=i, config_key=anchor, skill_id=skill,
+                        score=g.payload.get("skill_score", 0.0),
+                    ))
+            return pts
+
+        for label, grades in (("before", before), ("after", after)):
+            pts = _points(grades)
+            try:
+                assert_series_same_segment(pts)
+            except Exception as e:
+                return (f"{label} 段跨 provider 模型段（含多个 eval_anchor），"
+                        f"拒绝 within-skill 截距检验: {e}")
+        return None
+
     def _derive_counted_in_n(self, proposal_id: str, skill: str) -> bool:
         """由 SearchBatchCounter 派生 counted_in_n（禁止生产者自报）。
 

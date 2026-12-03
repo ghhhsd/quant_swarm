@@ -2426,6 +2426,96 @@ gVisor 强隔离」没有真正接进主链路的因子求值环节。
   `run_batch` 协议、SubprocessExecutor 批量、FactorEvaluator 批量隔离。
 - 全量 pytest **889 passed / 2 skipped / 0 failed**（884+5，零回归）。
 
+---
+
+## §48 v6.19 按优先级清完六项未实现项（2026-12-03）
+
+承接 README「未实现项」清单，按优先级逐一落地，全量 pytest 914 passed / 2
+skipped / 0 failed（889+25，零回归）。
+
+### 48.1 悟道价量补齐（第 1 项）
+
+- 背景：v5.8 落盘 `wudao_price_v2` 仅 20 只 × 150 天，剩 10 只因免费额度耗尽
+  未补（历史结论已预判「补 10 只需新 source_id」）。
+- 修复 `scripts/fetch_wudao_price.py`：缺独立脚本自包含引导（`_SRC` 插入
+  `sys.path`，避开 `.venv/core` 影子空壳包），导致 `python -m` 运行时
+  `ImportError: cannot import WudaoDataSource`。
+- 重新拉全 30 只（额度已恢复，50 次/天足够）→ 落盘 `wudao_price_v3`：
+  4438 行、30 只 × 150 天、2026-04-24 → 2026-12-03、returns 非空率 100%，
+  取代 v2 的 20 只（v2 保留不删，符合分区不可变 + 删减留痕纪律）。
+- 悟道仅 150 天，不进六源主链路（主链路仍用腾讯 6 年价量）。
+
+### 48.2 事件流自动检查点 + 旧快照回收（第 2 项）
+
+- 背景：checkpoint 模块（v5.8 P1）具备 create/restore/verify/replay，但「自动
+  调度」未接——事件量增长后需人工手动 create_checkpoint。
+- `core/event_log/checkpoint.py`：新增 `StoredCheckpoint`（名字+检查点+路径）、
+  `CheckpointStore.list_checkpoints()`（按 last_seq 排序）、`CheckpointStore.prune(keep)`
+  （只删检查点文件，绝不触碰事件流）、`AutoCheckpoint`（interval 阈值惰性触发 +
+  keep 回收 + prefix 命名）。
+- `EventLog`：新增 `install_auto_checkpoint(projections, interval, keep, prefix)`，
+  append 末尾锁外可选触发（默认关闭，不侵入热路径）；触发失败不阻断事件写入。
+- 修复两处边界：① `AutoCheckpoint.maybe_checkpoint` 先推进 `_last_seq` 再落检查点，
+  避免 `checkpoint_created` 事件再触发造成无限递归；② `create_checkpoint` 空文件
+  时 `open()` FileNotFoundError → 空事件流用 `self._last_hash`（GENESIS）。
+- 测试 `tests/core/test_auto_checkpoint.py` 7 项（含负向对照：未跨阈值不落、
+  keep<=0 全删、keep 非法报错、自动失败不阻断事件）。
+
+### 48.3 Bulkhead/CircuitBreaker 真并发场景（第 3 项）
+
+- 背景：RateLimiter（令牌桶 + 每 provider Bulkhead + 全局并发闸）与
+  CircuitBreaker 已实现并接入 AuditedLLMClient.complete()，但只在「受治理串行
+  分工」下验证，真并发从未跑过。
+- `tests/core/llm/test_concurrency.py` 7 项：asyncio 真并发验证每 provider 并发
+  上限（峰值 ≤ 上限且触及上限）、全局并发闸（总并发 ≤ 64）、acquire/release 无
+  泄漏（并发后 semaphore 完全恢复）、熔断阈值/恢复窗口/成功重置、完整链路
+  AuditedLLMClient 并发 20 调用事件流一致性（initiated==completed==20）。
+
+### 48.4 真实 LLM 供应商 L7 进化闭环（第 4 项）
+
+- 背景：QuarterlyReflector.reflect() 第 7 步（LLM 提案）只用 StubLLM 覆盖，
+  真实后端从未跑通；服务端 `model` 字段真实形态待核对。
+- `smoke_connectivity.py` 实跑：DeepSeek（`model=deepseek-chat`）与 Qwen
+  （`model=qwen-plus`）均连通，usage 均 OpenAI 兼容字段名（仅顺序不同）。
+- `smoke_llm_main.py` 实跑：narrator→reasoning 画像→qwen，请求 `qwen3.6-plus`
+  服务端返回 `model=qwen-plus`，`eval_anchor=qwen@qwen3.6-plus@qwen-plus@seg1`
+  正确建立「请求模型@服务端版本」血统映射（滚动别名治理场景）。
+- `scripts/smoke_l7_real_llm.py`（新增）：真实后端跑通七步 CoT，3 条合法提案全
+  通过 schema+白名单+作用域+数字出处校验（justification 每个数字都有
+  referenced_facts 出处，防编造红线验证）。
+- 修复真实 LLM 暴露的缺陷：`_build_reflection_prompt` 原 prompt 未明确 JSON 字段
+  名（`target_skill`），真实 Qwen 返回缺字段被 schema 拒绝（StubLLM 返回硬编码
+  合法 JSON 掩盖了此缺陷）→ 补全字段名契约。
+
+### 48.5 effectful 工具真实外部源端到端（第 5 项）
+
+- 背景：v6.1 effectful 工具框架（purity 二分 + 三选一重放 + 事件化 + PIT + 系统
+  派生 N）已就绪，但 test_v61 的 handler 全是内存 lambda，真实文件副作用未验证。
+- `tests/core/tool/test_v619_effectful_real.py` 4 项：注册真实写磁盘的 effectful
+  工具，验证 IDEMPOTENT_KEY（重放重复执行但同 key 覆盖写只落 1 文件）、
+  EXECUTED_RECORD（重放读回固化结果，handler 只执行 1 次）、UNREPLAYABLE（重放
+  拒绝不二次写盘）、写盘失败 TOOL_INFRA 不计 N 不固化。
+
+### 48.6 跨 provider 评分分段 eval_anchor 重绑接入 L7 断点检验（第 6 项）
+
+- 背景：v6.0 ModelConfigRegistry 的 eval_anchor 分段原语（ScorePoint /
+  segment_scores / assert_series_same_segment）已实现并通过测试，但从未接入 L7
+  的 within-skill 截距检验——before/after 评分若期间 provider 模型变了，新旧
+  模型评分被静默混比较，污染结论。
+- `NightlyGrader.grade()` 新增 `eval_anchor: str = ""` 参数，写入 skill_graded
+  事件 payload（缺省空串，向后兼容）。
+- `PromptGate._assert_same_provider_segment()`：从 before/after 的 skill_graded
+  事件取 eval_anchor 构造 ScorePoint，用 assert_series_same_segment 断言各自同段；
+  跨段硬拒绝（写 within_skill_cross_segment_rejected 事件 + 返回不显著）；
+  eval_anchor 为空的历史事件跳过不参与分段（避免旧数据卡死新逻辑）。
+- `tests/main_tier/l7_agent_evolution/test_v619_cross_segment.py` 7 项（含负向
+  对照：同段放行、before/after 跨段拒绝、空锚点兼容、空锚+单锚混排不误判）。
+
+### 48.7 测试基线
+
+全量 pytest **914 passed / 2 skipped / 0 failed**（889 + 7 自动检查点 + 7 真并发
++ 4 effectful 真实 + 7 跨段，零回归；2 skip 为可选 lightgbm 未安装）。
+
 
 
 

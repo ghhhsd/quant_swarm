@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.18）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.19）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -141,6 +141,7 @@
 | **v6.16** | gVisor 真机验证 + DockerExecutor stdin bug 修复：在 WSL2 内独立 Docker Engine（29.10.1）+ runsc（release-20261130.0）完成三连验证——runsc 可用（`--runtime=runsc hello-world` 成功）、Sentry 真实拦截（容器内 `/proc/version` 返回 `4.19.0-gvisor` 而非宿主内核）、沙箱端到端求值（`ts_mean` 正确、`__import__` 逃逸被拦截）；修复 `DockerExecutor` 未传 stdin 导致容器内 `eval("")` 报 SyntaxError 的真机 bug（命令加 `-i` + `subprocess.run` 传 `input=`）；WSL2 关键坑：gVisor 默认 systrap 平台 OOM，需 `--platform=ptrace`；arch 目录是 `x86_64` 而非 `amd64` |
 | **v6.17** | 主链路接入 gVisor 并真机跑通因子回测：`SandboxLayer` 新增 `runtime_config`/`engine` 参数透传给 `Executor`→`DockerExecutor`，docker 模式从 `SANDBOX_RUNTIME` 环境变量 opt-in 隔离运行时（`gvisor`/`runsc`→GVISOR、`firecracker`→FIRECRACKER，缺省 runc，非法值回退）；WSL2 内以 `SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor` 跑通主链路 `SandboxLayer.execute("ts_mean(returns,20)")` 返回正确 (60,8) 因子矩阵、与进程内 eval 逐元素一致、逃逸被 DSL 拦截、容器内 `/proc/version` 返回 `4.19.0-gvisor`（铁证跑在 Sentry 非降级 runc）；真机修复 2 个跨平台 bug——`subprocess.run(input=...)` 需 bytes（Py3.10 报 TypeError）、`tempfile.mkdtemp()` 0700 致容器非 root 无法进入只读挂载（改 0755） |
 | **v6.18** | 批量求值消除逐因子容器冷启动：`sandbox_runner.py` 新增 `run_batch`（同一受限环境依次求值多个表达式，输出 `results` 列表，向后兼容单 code 协议）；`DockerExecutor`/`SubprocessExecutor` 新增 `execute_batch`（一次容器/进程求值多个表达式，`return_value` 为 `list[ndarray|None]`，单表达式失败记 None 不影响整体）；`FactorEvaluator.evaluate_batch` 在 executor 支持批量时走 `_evaluate_batch_isolated`；WSL2 内 gVisor 批量求值 8 表达式一次容器、与进程内 eval 一致（容器启动 N→1）。Firecracker 暂缓（需 Go 工具链编译 + rootfs 构建，隔离收益相对 gVisor 有限，KVM 已确认满足）；Kiri 暂缓（无 runsc 会丢 gVisor 强隔离，提速收益被批量求值摊薄） |
+| **v6.19** | 按优先级清完六项未实现项：① 悟道价量补齐 30 只 × 150 天完整落盘 `wudao_price_v3`（修复 `fetch_wudao_price.py` 缺 sys.path 引导 bug）；② 事件流自动检查点 + 旧快照回收（`AutoCheckpoint` + `CheckpointStore.prune` + `EventLog.install_auto_checkpoint` 可选挂载）；③ Bulkhead/CircuitBreaker 真并发场景（asyncio 真并发验证并发上限/无泄漏/熔断恢复）；④ 真实 LLM 供应商 L7 进化闭环（`smoke_l7_real_llm.py` 走真实 DeepSeek/Qwen 跑通七步 CoT，修复 prompt 缺 JSON 字段名契约）；⑤ effectful 工具真实外部源端到端（真实磁盘写盘验证三重放语义 + 失败 TOOL_INFRA）；⑥ 跨 provider 评分分段 eval_anchor 重绑接入 L7 断点检验（`NightlyGrader.grade` 写 eval_anchor + `PromptGate._assert_same_provider_segment` 跨段硬拒绝） |
 
 
 ## 概念出处
@@ -381,20 +382,24 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 889 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项 + 滚动别名治理 9 项 + Docker 沙箱隔离 2 项 + 引擎/隔离解耦 2 项 + 主链路 gVisor 接线 3 项 + 批量求值 5 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 914 passed / 2 skipped / 0 failed（v6.19 新增自动检查点 7 项 + 真并发 7 项 + effectful 真实外部源 4 项 + 跨 provider 段断点 7 项，共 +25；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 
 **尚未完成**
 
-- Bulkhead / CircuitBreaker 的真并发场景未跑过（当前为受治理串行分工）。
-- **Docker 沙箱隔离**（v6.14 已实现代码）：`DockerExecutor` 已从桩实现为真实容器执行，`FactorEvaluator`/主链路已接入隔离求值（`SANDBOX_EXECUTOR_MODE=docker` opt-in）；但**本机 Docker daemon + gVisor（runsc）环境尚未真机验证**——需在装有 Docker Desktop + runsc runtime 的机器上 `docker build -t quant-sandbox:latest -f Dockerfile .` 后，端到端跑通一次容器内求值；daemon 不可用时主链路显式失败（不静默降级）。
-- 真实 LLM 供应商下的 L7 进化闭环未验证（目前用 StubLLM 覆盖）；服务端 `model` 版本字段的真实响应形态也待真机核对（当前用 mock 覆盖）。
-- effectful 工具在测试里多为确定性桩，真实外部行情源 / 写 Parquet / 外部 MCP server 的幂等键与隐状态尚未做端到端验证；purity / 重放语义的断言套件只覆盖本地桩。
-- 跨 provider 评分分段的自动 `eval_anchor` 重绑尚未接入 L7 断点检验（分段原语与守卫已就绪）。
+- **Docker 沙箱隔离**（v6.14 已实现代码）：`DockerExecutor` 已从桩实现为真实容器执行，`FactorEvaluator`/主链路已接入隔离求值（`SANDBOX_EXECUTOR_MODE=docker` opt-in），gVisor（runsc）主链路已真机验证（v6.17，容器内 `/proc/version` 4.19.0-gvisor 铁证）+ 批量求值冷启动 N→1（v6.18）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
-- 事件流达到百万级后的自动检查点触发与旧快照回收尚未实现（检查点能力已具备，自动调度未接）。
-- **多源数据对齐与真实数据接入**（v5.4–v5.12 已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`/`load_panel_multi_source`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource`、`FTShareDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额 + 财报 PIT 历史已落盘**，v5.11 补齐 `market_cap`（FTShare 1,673 日）与 703 日长周期资金流，v5.12 把六源 join 端到端接进 Orchestrator 冷启动（`load_panel_multi_source` + `run_min_kernel(data_source="l1_multi")` 显式 opt-in）并修复稀疏上市组合 NaN（收益聚合 `np.nansum`），全链路（L1 因子生成/统计门/消融/shadow）在真实数据下端到端跑通（12 个 OOS 批次），消融功效目标下调到真实数据可达档位（mde=0.15/power=0.35）。六源 join 后 17 个特征中 15 个可用（`main_flow_intensity` 已解活）。仍未做：`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 三个永久缺字段（前者百度估值仅 5 指标无股息率、中者无接口、后者 2024-08-19 起官方停披露；均保持 NaN 不编造）、悟道 MCP 剩余 10 只价量落盘（已落 20 只 × 150 天 `wudao_price_v2`，免费额度限制明日补；悟道仅 150 天不进六源主链路）。
+- **多源数据对齐与真实数据接入**（v5.4–v5.12 已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`/`load_panel_multi_source`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource`、`FTShareDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额 + 财报 PIT 历史已落盘**，v5.11 补齐 `market_cap`（FTShare 1,673 日）与 703 日长周期资金流，v5.12 把六源 join 端到端接进 Orchestrator 冷启动（`load_panel_multi_source` + `run_min_kernel(data_source="l1_multi")` 显式 opt-in）并修复稀疏上市组合 NaN（收益聚合 `np.nansum`），全链路（L1 因子生成/统计门/消融/shadow）在真实数据下端到端跑通（12 个 OOS 批次），消融功效目标下调到真实数据可达档位（mde=0.15/power=0.35）。六源 join 后 17 个特征中 15 个可用（`main_flow_intensity` 已解活）。仍未做：`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 三个永久缺字段（前者百度估值仅 5 指标无股息率、中者无接口、后者 2024-08-19 起官方停披露；均保持 NaN 不编造）。
+
+**v6.19 已完成的原未实现项**（2026-12-03）
+
+- 悟道 MCP 价量补齐：剩余 10 只已补，全 30 只 × 150 天完整落盘 `wudao_price_v3`（4438 行，returns 100%；取代 v2 的 20 只），修复 `fetch_wudao_price.py` 缺 sys.path 引导 bug。
+- 事件流自动检查点触发 + 旧快照回收：`AutoCheckpoint`（interval 阈值惰性触发 + keep 回收）+ `CheckpointStore.prune()`；`EventLog.install_auto_checkpoint()` 可选挂载（默认关闭，不侵入 append 热路径）；修复 `create_checkpoint` 空文件边界 + 自动触发递归。
+- Bulkhead / CircuitBreaker 真并发场景：`tests/core/llm/test_concurrency.py` 用 asyncio 真并发验证每 provider 并发上限、全局并发闸、acquire/release 无泄漏、熔断阈值/恢复/重置、完整链路并发一致性。
+- 真实 LLM 供应商 L7 进化闭环：`scripts/smoke_l7_real_llm.py` 走真实 DeepSeek/Qwen 跑通 QuarterlyReflector 七步 CoT，3 条合法提案全部通过 schema+白名单+作用域+数字出处校验；修复 `_build_reflection_prompt` 缺 JSON 字段名契约（真实 LLM 暴露，StubLLM 掩盖）；`smoke_connectivity.py` 确认真实 `model` 字段与 usage 形态。
+- effectful 工具真实外部源端到端：`tests/core/tool/test_v619_effectful_real.py` 用真实磁盘写盘验证 IDEMPOTENT_KEY / EXECUTED_RECORD / UNREPLAYABLE 三语义 + 写盘失败 TOOL_INFRA 不计 N。
+- 跨 provider 评分分段 eval_anchor 重绑接入 L7 断点检验：`NightlyGrader.grade()` 写入 `eval_anchor`，`PromptGate._assert_same_provider_segment()` 在 within-skill 复核前断言 before/after 各自同段，跨段硬拒绝（空锚点历史事件兼容跳过）。
 
 **明确不做（评审列为反模式）**
 

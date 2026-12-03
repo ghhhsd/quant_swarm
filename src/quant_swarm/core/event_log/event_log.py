@@ -15,6 +15,7 @@ from core.event_log.concurrency import EventLogLock
 from core.event_log.checkpoint import (
     Checkpoint, CheckpointStore, CheckpointError,
     default_checkpoint_dir, verify_checkpoint, replay_from,
+    AutoCheckpoint,
 )
 
 
@@ -28,6 +29,7 @@ class EventLog:
         self._last_timestamp = 0.0
         self._memory_lock = threading.Lock()
         self._checkpoint_store: Optional[CheckpointStore] = None
+        self._auto_checkpoint: Optional[AutoCheckpoint] = None
 
         if path != ":memory:" and self.path.exists():
             self._load()
@@ -120,6 +122,15 @@ class EventLog:
             except OSError:
                 pass
 
+        # 自动检查点（可选，默认关闭）：事件数跨过阈值才落盘 + 回收旧快照。
+        # 在锁外触发，避免把检查点落盘放进文件锁临界区。
+        if self._auto_checkpoint is not None:
+            try:
+                self._auto_checkpoint.maybe_checkpoint()
+            except CheckpointError:
+                # 检查点失败不阻断事件写入（它是可丢弃的加速结构）。
+                pass
+
         return event
 
     def query(self, event_type: Optional[str] = None,
@@ -167,6 +178,28 @@ class EventLog:
                 default_checkpoint_dir(str(self.path)))
         return self._checkpoint_store
 
+    def install_auto_checkpoint(
+        self,
+        projections: Dict[str, Any],
+        interval: int = 100_000,
+        keep: int = 3,
+        prefix: str = "auto",
+    ) -> AutoCheckpoint:
+        """安装自动检查点调度器（append 时惰性触发 + 旧快照回收）。
+
+        返回 AutoCheckpoint 供调用方手动 maybe_checkpoint()/reset()。
+        重复调用会替换旧的调度器。interval 为相邻两次检查点之间的最小
+        事件增量；keep 为检查点目录最多保留的检查点数量。
+        """
+        self._auto_checkpoint = AutoCheckpoint(
+            event_log=self,
+            projections=projections,
+            interval=interval,
+            keep=keep,
+            prefix=prefix,
+        )
+        return self._auto_checkpoint
+
     def create_checkpoint(self, name: str,
                           projections: Dict[str, Any]) -> Checkpoint:
         """写入检查点：绑定当前事件总数与链尾哈希，并留审计事件。"""
@@ -175,6 +208,9 @@ class EventLog:
             if errors:
                 raise CheckpointError(f"哈希链损坏，拒绝写检查点: {errors[:2]}")
             if str(self.path) == ":memory:":
+                tail_hash = self._last_hash
+            elif not self.path.exists():
+                # 事件文件尚未创建（空事件流）：权威链尾即 GENESIS。
                 tail_hash = self._last_hash
             else:
                 with open(self.path, "r", encoding="utf-8") as f:

@@ -12,6 +12,7 @@ from core.event_log.concurrency import EventLogLock, FileLock
 from core.event_log.checkpoint import (
     Checkpoint, CheckpointStore, CheckpointError, Projection,
     default_checkpoint_dir, verify_checkpoint, replay_from,
+    AutoCheckpoint, StoredCheckpoint,
 )
 
 __all__ = [
@@ -19,4 +20,5 @@ __all__ = [
     "EventQuery", "ChainVerifier", "EventLogLock", "FileLock",
     "Checkpoint", "CheckpointStore", "CheckpointError", "Projection",
     "default_checkpoint_dir", "verify_checkpoint", "replay_from",
+    "AutoCheckpoint", "StoredCheckpoint",
 ]

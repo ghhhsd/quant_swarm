@@ -21,6 +21,13 @@
 """
 import os
 import sys
+from pathlib import Path
+
+# 独立脚本自包含引导：把仓库 src 提到 sys.path 最前，避开 .venv/core 影子包
+_SRC = str(Path(__file__).resolve().parents[1] / "src" / "quant_swarm")
+if _SRC in sys.path:
+    sys.path.remove(_SRC)
+sys.path.insert(0, _SRC)
 
 from core.data import (
     WudaoDataSource, DataLayout, IngestPipeline,

@@ -59,11 +59,15 @@ class NightlyGrader:
             realized_sharpe_raw: float,
             regime: str,
             root_cause: Optional[str] = None,
+            eval_anchor: str = "",
     ) -> NightlyGrade:
         """执行单次评分并写入事件流。
 
         v5.3 P0-3：写入 skill_score 字段（供 within-skill 复核消费）。
         target_skill：该评分归属的 Skill（用于 within-skill 分组）。
+        eval_anchor（v6.19）：本次评分所用 provider 模型段锚点。非空时写入
+        skill_graded 事件，供 within-skill 复核做跨 provider 段断点检验——
+        新旧模型的评分不得混在同一段内比较。缺省空串（向后兼容）。
         """
         debate_quality = compute_debate_quality(debate_divergence)
         codegen_quality = 1.0 if codegen_admitted else 0.0
@@ -82,6 +86,8 @@ class NightlyGrader:
         payload = grade.to_dict()
         payload["target_skill"] = target_skill
         payload["skill_score"] = compute_skill_score(grade)
+        # 【v6.19】评分分段落点：provider 模型段锚点进事件，供跨段断点检验
+        payload["eval_anchor"] = eval_anchor
         event = self._event_log.append("skill_graded", payload)
         return NightlyGrade(
             date=grade.date, fid=grade.fid,

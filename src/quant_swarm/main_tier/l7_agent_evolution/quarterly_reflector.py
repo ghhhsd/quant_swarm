@@ -203,5 +203,18 @@ class QuarterlyReflector:
 3. justification 中的每个数字必须来自上述事实，并在 referenced_facts 中给出 {{"fact_key": value}}。
 4. v5.7：每条可带 scope ∈ {{skill_global,family_scoped,regime_scoped}}；
    非 skill_global 必须给 scope_value（家族名或 regime 名），否则丢弃。
-5. 输出 JSON: {{"proposals": [...], "reasoning": "..."}}
+5. 输出 JSON，字段名必须精确如下（缺字段会被本地 schema 校验拒绝）：
+   {{
+     "proposals": [
+       {{
+         "target_skill": "<evolvable skill 名>",
+         "content": "<20-300 字改进内容>",
+         "justification": "<>=40 字理由，含数字>",
+         "confidence": <0-1 小数>,
+         "referenced_facts": {{"<fact_key>": <value>}}
+       }}
+     ],
+     "reasoning": "<一句话说明取舍>"
+   }}
+   target_skill 只能取上述 evolvable 名单里的值；confidence 是 0~1 小数。
 """
