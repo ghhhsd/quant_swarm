@@ -9,10 +9,10 @@ v5.x 入库侧防冗余 / FDR / 容量权重 断言测试。
 import numpy as np
 import pytest
 
-from main_tier.l5_vag.diversity_gate import DiversityGate
-from main_tier.l5_vag.marginal import MarginalGainChecker
-from main_tier.l6_skillstore.factor_lifecycle import FactorLifecycleManager
-from core.event_log import EventLog
+from quant_swarm.main_tier.l5_vag.diversity_gate import DiversityGate
+from quant_swarm.main_tier.l5_vag.marginal import MarginalGainChecker
+from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import FactorLifecycleManager
+from quant_swarm.core.event_log import EventLog
 
 
 # ---------------------------------------------------------------------------

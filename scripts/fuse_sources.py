@@ -27,8 +27,8 @@ from typing import Dict
 
 import polars as pl
 
-from core.data import DataLayout, IngestPipeline
-from core.data.aligner import MultiSourceAligner
+from quant_swarm.core.data import DataLayout, IngestPipeline
+from quant_swarm.core.data.aligner import MultiSourceAligner
 
 FUSED_SOURCE_ID = "fused"
 
@@ -88,7 +88,7 @@ def main() -> int:
         print("--dry-run：不落盘")
         return 0
 
-    from core.data.parquet_source import ParquetDataSource
+    from quant_swarm.core.data.parquet_source import ParquetDataSource
     parquet_dir = layout.source_parquet_dir(FUSED_SOURCE_ID)
     source = ParquetDataSource(str(parquet_dir))
 

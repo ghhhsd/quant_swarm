@@ -22,26 +22,26 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.llm.adapter import OpenAICompatibleAdapter
-from core.llm.budget_guard import BudgetGuard
-from core.llm.cache import LLMCache
-from core.llm.circuit_breaker import CircuitBreaker
-from core.llm.config import PROVIDERS, ProviderConfig, get_provider_config
-from core.llm.cost_tracker import CostTracker
-from core.llm.defensive_parser import DefensiveParser
-from core.llm.fingerprint import RequestFingerprint
-from core.llm.model_lineage import ModelConfigRegistry, reject_fallback
-from core.llm.provider_health import ProviderHealthGate, ProviderPaused
-from core.llm.rate_limiter import RateLimiter, Priority
-from core.llm.retry_policy import RetryPolicy
-from core.llm.routing import (
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.llm.adapter import OpenAICompatibleAdapter
+from quant_swarm.core.llm.budget_guard import BudgetGuard
+from quant_swarm.core.llm.cache import LLMCache
+from quant_swarm.core.llm.circuit_breaker import CircuitBreaker
+from quant_swarm.core.llm.config import PROVIDERS, ProviderConfig, get_provider_config
+from quant_swarm.core.llm.cost_tracker import CostTracker
+from quant_swarm.core.llm.defensive_parser import DefensiveParser
+from quant_swarm.core.llm.fingerprint import RequestFingerprint
+from quant_swarm.core.llm.model_lineage import ModelConfigRegistry, reject_fallback
+from quant_swarm.core.llm.provider_health import ProviderHealthGate, ProviderPaused
+from quant_swarm.core.llm.rate_limiter import RateLimiter, Priority
+from quant_swarm.core.llm.retry_policy import RetryPolicy
+from quant_swarm.core.llm.routing import (
     NonLLMRoleError, RoutingViolationError, resolve_provider,
     assert_route_honored,
 )
-from core.llm.snapshot_store import SnapshotStore
+from quant_swarm.core.llm.snapshot_store import SnapshotStore
 
-from core.events import CONTEXT_COMPACTED, LLM_CALL_COMPLETED, LLM_CALL_FAILED, LLM_CALL_INITIATED, LLM_CALL_RETRIED, PROVIDER_CALL_BLOCKED_PAUSED, PROVIDER_ROUTING_VIOLATION
+from quant_swarm.core.events import CONTEXT_COMPACTED, LLM_CALL_COMPLETED, LLM_CALL_FAILED, LLM_CALL_INITIATED, LLM_CALL_RETRIED, PROVIDER_CALL_BLOCKED_PAUSED, PROVIDER_ROUTING_VIOLATION
 
 @dataclass
 class LLMResponse:

@@ -4,7 +4,7 @@
 import pytest
 import numpy as np
 
-from ablation import (
+from quant_swarm.ablation import (
     EfficacyBudget, PowerAnalyzer, MarketRegime,
 )
 
@@ -49,7 +49,7 @@ def test_winsorized_power_resists_outlier_batch():
     +11/-3 的极端夏普。winsorize 后 pooled_sd 应显著小于原始 sd，
     observed_power 不被单个异常批次摧毁。
     """
-    from ablation.power_analysis import _winsorized_var
+    from quant_swarm.ablation.power_analysis import _winsorized_var
 
     on = np.array([0.5, 0.4, 0.3, 0.6, 0.45, 1.0, 0.7, 0.7, 1.1, -0.6, -0.7, 11.57])
     off = np.array([0.45, 0.17, 0.03, 0.27, 0.25, 0.76, 0.5, 0.42, 0.6, -1.7, -3.3, 1.9])

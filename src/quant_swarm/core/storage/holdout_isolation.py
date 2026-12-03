@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Dict, Any
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import HOLDOUT_ACCESS
+from quant_swarm.core.events import HOLDOUT_ACCESS
 
 @dataclass
 class HoldoutAccessRecord:

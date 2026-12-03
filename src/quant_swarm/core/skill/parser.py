@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Dict
 import yaml
 
-from core.skill.schema import Skill, SkillMetadata
+from quant_swarm.core.skill.schema import Skill, SkillMetadata
 
 
 class SkillParseError(Exception):

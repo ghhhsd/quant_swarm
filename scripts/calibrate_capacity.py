@@ -89,7 +89,7 @@ def main():
     print(f"  decay_exponent = {result['decay_exponent']:.4f}")
 
     # 用拟合参数估计各档位 Sharpe
-    from core.cost import CapacityEstimator
+    from quant_swarm.core.cost import CapacityEstimator
     est = CapacityEstimator(min_sharpe_threshold=args.min_sharpe)
     report = est.estimate(
         base_sharpe=result["base_sharpe"],

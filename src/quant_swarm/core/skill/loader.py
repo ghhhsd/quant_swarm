@@ -9,9 +9,9 @@ Skill 加载器（v4.3，对齐 Agent Skills 开放标准）。
 from pathlib import Path
 from typing import List, Optional
 
-from core.skill.parser import SkillParser, SkillParseError
-from core.skill.registry import SkillRegistry
-from core.skill.schema import Skill
+from quant_swarm.core.skill.parser import SkillParser, SkillParseError
+from quant_swarm.core.skill.registry import SkillRegistry
+from quant_swarm.core.skill.schema import Skill
 
 
 class SkillLoader:

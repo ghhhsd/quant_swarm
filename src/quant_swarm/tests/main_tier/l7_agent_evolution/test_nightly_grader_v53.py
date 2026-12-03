@@ -1,6 +1,6 @@
 """NightlyGrader v5.3 P0-3：skill_score 写入测试。"""
 import pytest
-from main_tier.l7_agent_evolution.nightly_grader import (
+from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import (
     NightlyGrader, compute_skill_score,
 )
 
@@ -42,7 +42,7 @@ def test_skill_graded_contains_skill_score():
     assert "skill_score" in payload
     assert "target_skill" in payload
     # 验证 skill_score 值正确
-    from main_tier.l7_agent_evolution.schema import NightlyGrade
+    from quant_swarm.main_tier.l7_agent_evolution.schema import NightlyGrade
     g = NightlyGrade(
         date=payload["date"], fid=payload["fid"],
         debate_quality=payload["debate_quality"],

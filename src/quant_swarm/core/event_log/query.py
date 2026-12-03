@@ -3,7 +3,7 @@
 """
 from typing import Any, Dict, List, Optional
 
-from core.event_log.event import Event
+from quant_swarm.core.event_log.event import Event
 
 
 class EventQuery:

@@ -19,17 +19,17 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
-from core import events as flow_events
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.stats.trial_counter import ScreeningLevel, SearchBatchCounter
-from core.tool.contract import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.stats.trial_counter import ScreeningLevel, SearchBatchCounter
+from quant_swarm.core.tool.contract import (
     ToolContract, ToolResult, ToolPurity, ToolReplayPolicy,
 )
-from core.tool.fingerprint import (
+from quant_swarm.core.tool.fingerprint import (
     ToolFingerprint, canonical_json, compute_tool_fingerprint,
 )
-from core.tool.pit_guard import PITGuard
-from core.tool.registry import ToolRegistry
+from quant_swarm.core.tool.pit_guard import PITGuard
+from quant_swarm.core.tool.registry import ToolRegistry
 
 TOOL_INFRA = "tool_infra"   # 与 FailureType.TOOL_INFRA 对应
 

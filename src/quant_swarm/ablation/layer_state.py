@@ -7,9 +7,9 @@ from typing import Dict, List, Optional
 import hashlib
 import time
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import LAYER_REGISTERED, LAYER_STATE_TRANSITION
+from quant_swarm.core.events import LAYER_REGISTERED, LAYER_STATE_TRANSITION
 
 class LayerStatus(str, Enum):
     MAIN = "main"

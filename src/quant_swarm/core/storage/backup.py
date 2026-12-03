@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
-from core.storage.segment_log import SegmentLog, ChainHead
+from quant_swarm.core.storage.segment_log import SegmentLog, ChainHead
 
 
 @dataclass

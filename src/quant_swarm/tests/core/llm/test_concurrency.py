@@ -17,9 +17,9 @@ import time
 
 import pytest
 
-from core.llm.rate_limiter import RateLimiter
-from core.llm.circuit_breaker import CircuitBreaker
-from core.llm.errors import CircuitOpen
+from quant_swarm.core.llm.rate_limiter import RateLimiter
+from quant_swarm.core.llm.circuit_breaker import CircuitBreaker
+from quant_swarm.core.llm.errors import CircuitOpen
 
 
 def _run(coro):
@@ -139,12 +139,12 @@ def test_circuit_breaker_success_resets():
 # 完整链路：AuditedLLMClient 并发调用（桩后端）事件流一致性
 # ----------------------------------------------------------------------
 def test_audited_client_concurrent_consistency(tmp_path):
-    from core.event_log import EventLog
-    from core.llm import AuditedLLMClient, SnapshotStore
+    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.llm import AuditedLLMClient, SnapshotStore
 
     class _Stub:
         def complete(self, prompt, role="stub", **kw):
-            from main_tier.l2_agents.llm_client import LLMCallRecord
+            from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
             return LLMCallRecord(
                 agent_role=role, model="stub", temperature=0.0,
                 prompt=prompt, output="ok", tokens_in=1, tokens_out=1,

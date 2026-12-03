@@ -18,9 +18,9 @@ from enum import Enum
 from typing import Dict, List, Optional, Callable
 import numpy as np
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import PROXY_CLASSIFIER_TRAINED, STAGE_UPGRADED
+from quant_swarm.core.events import PROXY_CLASSIFIER_TRAINED, STAGE_UPGRADED
 
 class CascadeStage(str, Enum):
     """级联阶段。"""
@@ -71,7 +71,7 @@ class ProxyScreener:
 
     def detect_stage(self) -> CascadeStage:
         """检测当前阶段（阈值取自冻结表，不允许 Agent 临场决定）。"""
-        from core.config import FROZEN_CASCADE_TIERS, cascade_tiers_hash
+        from quant_swarm.core.config import FROZEN_CASCADE_TIERS, cascade_tiers_hash
         frozen_min = FROZEN_CASCADE_TIERS["cold_start"][
             "min_samples_for_classifier"]
         if self._classifier is not None:

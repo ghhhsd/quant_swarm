@@ -8,16 +8,16 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.event_log.event import Event
-from core.event_log.chain_verifier import ChainVerifier
-from core.event_log.query import EventQuery
-from core.event_log.concurrency import EventLogLock
-from core.event_log.checkpoint import (
+from quant_swarm.core.event_log.event import Event
+from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+from quant_swarm.core.event_log.query import EventQuery
+from quant_swarm.core.event_log.concurrency import EventLogLock
+from quant_swarm.core.event_log.checkpoint import (
     Checkpoint, CheckpointStore, CheckpointError,
     default_checkpoint_dir, verify_checkpoint, replay_from,
     AutoCheckpoint,
 )
-from core.events import CHECKPOINT_CREATED, CHECKPOINT_REJECTED, CHECKPOINT_RESTORED
+from quant_swarm.core.events import CHECKPOINT_CREATED, CHECKPOINT_REJECTED, CHECKPOINT_RESTORED
 
 
 class EventLog:

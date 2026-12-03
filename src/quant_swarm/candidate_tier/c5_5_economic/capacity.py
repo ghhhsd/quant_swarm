@@ -1,7 +1,7 @@
 """
 容量曲线（委托 core.cost）。
 """
-from core.cost import (
+from quant_swarm.core.cost import (
     CapacityEstimator, CapacityReport, CapacityTier, CapacityCurve,
     TIER_BOUNDARIES, TIER_MONITOR_FREQUENCY_DAYS,
 )

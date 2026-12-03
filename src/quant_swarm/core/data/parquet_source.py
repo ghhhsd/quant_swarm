@@ -13,16 +13,16 @@ from typing import Dict, List, Optional, Tuple
 
 import polars as pl
 
-from core.data.source import DataSource, DataSourceError, DataValidationError
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.dtype_contract import DTypeValidator
-from core.data.version import DataVersion
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.storage.atomic_replace import TwoPhaseCommitter
-from core.storage.manifest_v2 import (
+from quant_swarm.core.data.source import DataSource, DataSourceError, DataValidationError
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.dtype_contract import DTypeValidator
+from quant_swarm.core.data.version import DataVersion
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.storage.atomic_replace import TwoPhaseCommitter
+from quant_swarm.core.storage.manifest_v2 import (
     ManifestBuilderV2, DataManifestV2, compute_version_hash_v2,
 )
-from core.events import APPEND_NOOP, DATA_APPENDED, DATA_BATCH_COMMITTED, DATA_LOADED
+from quant_swarm.core.events import APPEND_NOOP, DATA_APPENDED, DATA_BATCH_COMMITTED, DATA_LOADED
 
 
 class ParquetDataSource(DataSource):
@@ -152,7 +152,7 @@ class ParquetDataSource(DataSource):
         # v5.3 P1-2：L1→L0 绑定。提交完成后，把数据版本引用写进事件流，
         # 使 L0 能追溯"这批 Parquet 由哪个数据版本/契约/运行时生成"。
         version_hash = compute_version_hash_v2(manifest, df)
-        from core.storage.manifest_v2 import capture_runtime_fingerprint
+        from quant_swarm.core.storage.manifest_v2 import capture_runtime_fingerprint
         self.event_log.append(DATA_BATCH_COMMITTED, {
             "batch_id": batch_id,
             "source_id": self.source_id(),

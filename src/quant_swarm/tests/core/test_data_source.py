@@ -1,11 +1,11 @@
 """真实数据源接口桩测试。"""
 import pytest
 
-from core.data import (
+from quant_swarm.core.data import (
     DataSource, DataSourceRegistry, CSVDataSource, APIDataSource,
     DataValidationError, generate_synthetic_data, ParquetDataSource,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 class MockDataSource(DataSource):

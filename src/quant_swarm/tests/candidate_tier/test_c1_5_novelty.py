@@ -13,13 +13,13 @@ C1.5 新颖性门测试。
 """
 import pytest
 
-from candidate_tier.c1_5_novelty import (
+from quant_swarm.candidate_tier.c1_5_novelty import (
     KnownFactorLibrary, KnownFactor, SemanticDistance, ASTDistance,
     MechanismDeclaration, MechanismValidator,
     HeterogeneousGenerator, HeterogeneousHypothesis, HypothesisSource,
     NoveltyGate, NoveltyVerdict, NoveltyThresholdCommitter,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gate(tmp_path, library=None):

@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from typing import List, Optional
 import numpy as np
 
-from main_tier.l1_favor import Narrative, Direction, DecayPattern
-from main_tier.l5_vag.result import ConsistencyResult
+from quant_swarm.main_tier.l1_favor import Narrative, Direction, DecayPattern
+from quant_swarm.main_tier.l5_vag.result import ConsistencyResult
 
 
 class NarrativeConsistencyChecker:

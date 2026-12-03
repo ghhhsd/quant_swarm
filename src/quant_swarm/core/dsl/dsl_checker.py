@@ -12,14 +12,14 @@ DSL 检查门面（三层组合）。
 """
 from typing import Optional
 
-from core.data import DEFAULT_DATA_CONTRACT
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.data import DEFAULT_DATA_CONTRACT
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
-from core.dsl.ast_layer import check_ast
-from core.dsl.semantic_layer import SemanticChecker, SemanticConfig
-from core.dsl.contract_layer import ContractChecker
-from core.dsl.result import DSLCheckResult
-from core.features import FEATURE_DTYPES
+from quant_swarm.core.dsl.ast_layer import check_ast
+from quant_swarm.core.dsl.semantic_layer import SemanticChecker, SemanticConfig
+from quant_swarm.core.dsl.contract_layer import ContractChecker
+from quant_swarm.core.dsl.result import DSLCheckResult
+from quant_swarm.core.features import FEATURE_DTYPES
 
 
 class DSLChecker:

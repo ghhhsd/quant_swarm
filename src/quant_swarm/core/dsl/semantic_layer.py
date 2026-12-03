@@ -12,7 +12,7 @@ import ast
 from dataclasses import dataclass
 from typing import Optional
 
-from core.dsl.result import SemanticCheckResult
+from quant_swarm.core.dsl.result import SemanticCheckResult
 
 
 @dataclass

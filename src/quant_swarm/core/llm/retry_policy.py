@@ -11,7 +11,7 @@ import random
 from dataclasses import dataclass
 from typing import Optional
 
-from core.llm.errors import ProviderError
+from quant_swarm.core.llm.errors import ProviderError
 
 
 @dataclass

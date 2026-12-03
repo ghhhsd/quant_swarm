@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Any
 
-from core.llm import AuditedLLMClient, Priority
-from main_tier.l2_agents.schema import REFLECTION_SCHEMA, validate_schema
+from quant_swarm.core.llm import AuditedLLMClient, Priority
+from quant_swarm.main_tier.l2_agents.schema import REFLECTION_SCHEMA, validate_schema
 
 from .schema import PromptLearning, LearningAction
 from .skill_state_tracker import SkillStateTracker
@@ -168,7 +168,7 @@ class QuarterlyReflector:
             pid = f"{batch}:{target}:{chash[:8]}:{i}"
             # v5.7 E2：scope 由 reflector 提议，PromptGate 校验合法性。
             # 默认 skill_global；窄条件经验须显式给 scope_value。
-            from core.skill.learnings_governance import normalize_scope
+            from quant_swarm.core.skill.learnings_governance import normalize_scope
             raw_scope = str(item.get("scope", "skill_global"))
             scope = normalize_scope(raw_scope) or "skill_global"
             scope_value = str(item.get("scope_value", ""))

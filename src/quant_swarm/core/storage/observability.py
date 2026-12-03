@@ -78,7 +78,7 @@ class StorageObserver:
             metrics.avg_segment_size_bytes = total_size / len(segments)
 
         # 4) 验链耗时
-        from core.storage.segment_log import SegmentLog
+        from quant_swarm.core.storage.segment_log import SegmentLog
         start = time.time()
         log = SegmentLog(str(event_path))
         log.verify_chain(deep=False)

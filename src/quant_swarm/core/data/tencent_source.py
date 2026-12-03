@@ -25,11 +25,11 @@ import urllib.request
 
 import polars as pl
 
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.source import DataSource, DataSourceError
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.source import DataSource, DataSourceError
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import TENCENT_HISTORY_FETCHED
+from quant_swarm.core.events import TENCENT_HISTORY_FETCHED
 
 # 三个入口是同一后端，限流各自独立；某入口失败冷却后换下一个。
 # 实测 web.ifzq.gtimg.cn 密集请求后易触发 WAF 501 封禁（>1 分钟），
@@ -303,7 +303,7 @@ class TencentDataSource(DataSource):
         df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("turnover"))
 
         # 类型对齐契约
-        from core.data.source import _coerce_contract_dtypes
+        from quant_swarm.core.data.source import _coerce_contract_dtypes
         return _coerce_contract_dtypes(df, self.contract)
 
     # ------------------------------------------------------------------

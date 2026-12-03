@@ -2,9 +2,9 @@
 组合边际增益。
 """
 from typing import List, Callable, Optional
-from main_tier.l5_vag.result import MarginalResult
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.stats.newey_west import newey_west_t_test
+from quant_swarm.main_tier.l5_vag.result import MarginalResult
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.stats.newey_west import newey_west_t_test
 
 
 class MarginalGainChecker:
@@ -83,7 +83,7 @@ class MarginalGainChecker:
         # 得到）；current_index 标明本候选在序列中的位置，据此取它的 flag。
         # 只在显式开启且提供 p 值时生效，避免改变既有单因子判定。
         if self.use_fdr and batch_marginal_gains:
-            from core.stats import bh_fdr
+            from quant_swarm.core.stats import bh_fdr
             fdr_result = bh_fdr(list(batch_marginal_gains), self.fdr_alpha)
             idx = current_index if current_index is not None else -1
             if 0 <= idx < len(fdr_result.flags):

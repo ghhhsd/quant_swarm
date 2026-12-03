@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Set
 import networkx as nx
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class NodeType(str, Enum):

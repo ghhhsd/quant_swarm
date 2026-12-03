@@ -19,18 +19,18 @@ import hashlib
 import json
 import uuid
 
-from main_tier.l2_agents.llm_client import LLMCallRecord
-from main_tier.l2_agents.schema import validate_schema
-from main_tier.l1_favor.failure import FailureType
-from core.llm import AuditedLLMClient, Priority
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from quant_swarm.main_tier.l2_agents.schema import validate_schema
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.llm import AuditedLLMClient, Priority
 
-from core.events import AGENT_TRACE
+from quant_swarm.core.events import AGENT_TRACE
 # 预算异常：core.llm.errors.BudgetExceeded 与 L0 governance 的同名异常
 # 都在此兼容（避免模块级导入 l0_governance 造成的循环导入）。
 try:
-    from main_tier.l0_governance.quota import BudgetExceeded
+    from quant_swarm.main_tier.l0_governance.quota import BudgetExceeded
 except ImportError:  # pragma: no cover
-    from core.llm import BudgetExceeded
+    from quant_swarm.core.llm import BudgetExceeded
 
 
 class AgentFailure(Exception):
@@ -151,7 +151,7 @@ class BaseAgent(ABC):
     def _check_capability(self, capability: str) -> None:
         """执行前检查能力矩阵（硬约束）。"""
         try:
-            from core.config import AGENT_CAPABILITIES
+            from quant_swarm.core.config import AGENT_CAPABILITIES
         except ImportError:
             # 配置不可用是基础设施故障，不应静默放行越权调用。
             raise AgentFailure(

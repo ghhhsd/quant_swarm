@@ -14,7 +14,7 @@ from typing import List, Optional, Dict
 import numpy as np
 from scipy import stats as scipy_stats
 
-from core.stats.newey_west import newey_west_t_test
+from quant_swarm.core.stats.newey_west import newey_west_t_test
 
 
 @dataclass

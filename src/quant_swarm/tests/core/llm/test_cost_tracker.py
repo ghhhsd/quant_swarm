@@ -3,10 +3,10 @@ import os
 
 import pytest
 
-from core.llm import (
+from quant_swarm.core.llm import (
     PROVIDERS, CostTracker, CostBudgetExceeded, PRICING,
 )
-from core.llm.config import check_api_keys, missing_api_keys
+from quant_swarm.core.llm.config import check_api_keys, missing_api_keys
 
 
 # --------------------------------------------------------------------------
@@ -68,7 +68,7 @@ def test_tracker_accumulates_and_summarizes():
 
 
 def test_budget_exceeded_raises_and_logs(tmp_path):
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     log = EventLog(str(tmp_path / "events.jsonl"))
     t = CostTracker(daily_budget_cny=1.0, event_log=log)
     # 一次 1M input deepseek = 0.27*7 = 1.89 > 1.0 → 直接超

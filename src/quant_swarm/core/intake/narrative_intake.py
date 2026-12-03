@@ -14,19 +14,19 @@ import re
 import threading
 import time
 
-from core import events as flow_events
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.intake.schema import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.intake.schema import (
     BudgetAllocation,
     NarrativeMode,
     NarrativeRecord,
     NarrativeSource,
     Provenance,
 )
-from main_tier.l1_favor.narrative import (
+from quant_swarm.main_tier.l1_favor.narrative import (
     DecayPattern, Direction, Narrative,
 )
-from main_tier.l1_favor.narrative_gate import NarrativeGate
+from quant_swarm.main_tier.l1_favor.narrative_gate import NarrativeGate
 
 
 def _token_set(text: str) -> set:

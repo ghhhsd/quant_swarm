@@ -1,5 +1,5 @@
 """实盘执行（v5.1）。"""
-from core.execution.broker_adapter import (
+from quant_swarm.core.execution.broker_adapter import (
     BrokerAdapter, ManualFillAdapter, Order, OrderResult,
     Position, Fill, OrderState,
 )

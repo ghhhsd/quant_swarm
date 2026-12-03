@@ -22,9 +22,9 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import DIVERSITY_REJECTED
+from quant_swarm.core.events import DIVERSITY_REJECTED
 
 @dataclass
 class DiversityVerdict:
@@ -80,7 +80,7 @@ class DiversityGate:
         pool_returns：{expr: 收益序列}，缺省则跳过收益相关/有效秩；
         candidate_sharpe / pool_sharpes：用于结构距离的"显著更优"豁免。
         """
-        from main_tier.l3_evolution.diversity import DiversityChecker as DC
+        from quant_swarm.main_tier.l3_evolution.diversity import DiversityChecker as DC
 
         pool_expressions = pool_expressions or []
         pool_sharpes = pool_sharpes or {}

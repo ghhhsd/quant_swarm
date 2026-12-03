@@ -22,9 +22,9 @@ from typing import List, Optional, Dict, Any
 
 import polars as pl
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import TWO_PHASE_COMMIT_COMPLETED, TWO_PHASE_COMMIT_FAILED
+from quant_swarm.core.events import TWO_PHASE_COMMIT_COMPLETED, TWO_PHASE_COMMIT_FAILED
 
 @dataclass
 class FileManifest:

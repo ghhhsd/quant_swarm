@@ -6,12 +6,12 @@ from __future__ import annotations
 
 from typing import Optional
 
-from core.research.research_policy import ResearchPolicy
+from quant_swarm.core.research.research_policy import ResearchPolicy
 
 from .frozen_params import GRADING_PARAMS
 from .schema import NightlyGrade
 
-from core.events import SKILL_GRADED
+from quant_swarm.core.events import SKILL_GRADED
 
 def compute_debate_quality(divergence: float) -> float:
     """辩论质量：分歧度 0.15-0.5 之间为最佳（参数冻结）。"""

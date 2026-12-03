@@ -22,10 +22,10 @@ import time
 
 import polars as pl
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.data.dtype_contract import EXPECTED_DTYPES
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.dtype_contract import EXPECTED_DTYPES
 
-from core.events import DATA_BATCH_COMMITTED
+from quant_swarm.core.events import DATA_BATCH_COMMITTED
 
 @dataclass(frozen=True)
 class DataManifest:
@@ -162,7 +162,7 @@ def compute_version_hash(manifest: DataManifest,
     内存峰值。复用 core.storage.manifest_v2 的同一实现，保证两套 manifest
     的内容哈希算法一致。
     """
-    from core.storage.manifest_v2 import _stream_df_hash
+    from quant_swarm.core.storage.manifest_v2 import _stream_df_hash
     df_hash = _stream_df_hash(df)
     combined = manifest.content_hash() + "|" + df_hash
     return hashlib.sha256(combined.encode()).hexdigest()

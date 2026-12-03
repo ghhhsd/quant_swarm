@@ -16,8 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
-from main_tier.l7_agent_evolution.prompt_gate import PromptGate
+from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
+from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
 
 
 def _grade_event(eval_anchor, score=0.5, ts=1.0):
@@ -33,7 +33,7 @@ def _grade_event(eval_anchor, score=0.5, ts=1.0):
 # 1. skill_graded 事件携带 eval_anchor
 # ----------------------------------------------------------------------
 def test_skill_graded_carries_eval_anchor(log):
-    from core.research.research_policy import ResearchPolicy
+    from quant_swarm.core.research.research_policy import ResearchPolicy
     grader = NightlyGrader(log, ResearchPolicy())
     grader.grade(
         date="2026-01-01", fid="f1", target_skill="codegen",
@@ -48,7 +48,7 @@ def test_skill_graded_carries_eval_anchor(log):
 
 def test_skill_graded_eval_anchor_defaults_empty(log):
     """负向对照：缺省 eval_anchor 为空串（向后兼容）。"""
-    from core.research.research_policy import ResearchPolicy
+    from quant_swarm.core.research.research_policy import ResearchPolicy
     grader = NightlyGrader(log, ResearchPolicy())
     grader.grade(
         date="2026-01-01", fid="f1", target_skill="codegen",

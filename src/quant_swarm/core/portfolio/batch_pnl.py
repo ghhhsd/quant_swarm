@@ -10,12 +10,12 @@
 from typing import List, Optional
 import numpy as np
 
-from core.portfolio.portfolio_builder import PortfolioBuilder
-from core.portfolio.config import PortfolioConfig
-from core.portfolio.result import (
+from quant_swarm.core.portfolio.portfolio_builder import PortfolioBuilder
+from quant_swarm.core.portfolio.config import PortfolioConfig
+from quant_swarm.core.portfolio.result import (
     PortfolioResult, BatchPortfolioSummary,
 )
-from core.backtest import PanelData, generate_oos_batches
+from quant_swarm.core.backtest import PanelData, generate_oos_batches
 
 
 class BatchPortfolioBuilder:

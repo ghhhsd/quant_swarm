@@ -1,5 +1,5 @@
 """v5.4 漂移监测。"""
-from core.drift.sentinel import (
+from quant_swarm.core.drift.sentinel import (
     DEFAULT_DRIFT_THRESHOLDS,
     DriftMetrics,
     DriftSentinel,

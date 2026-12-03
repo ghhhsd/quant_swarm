@@ -1,9 +1,9 @@
 """批次八：生产 N / acceptance N / effective N / post_hoc 记账验收。"""
 from types import SimpleNamespace
 
-from core.event_log import EventLog
-from core.intake import NarrativeMode, NarrativeSource, Provenance
-from core.stats import (
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.intake import NarrativeMode, NarrativeSource, Provenance
+from quant_swarm.core.stats import (
     PostHocDetector,
     ScreeningLevel,
     SearchBatchCounter,

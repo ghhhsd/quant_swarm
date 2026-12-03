@@ -6,8 +6,8 @@ from typing import Dict, List, Optional
 import numpy as np
 import polars as pl
 
-from main_tier.l3_evolution.factor import Factor
-from core.backtest import FactorEvaluator, PanelData
+from quant_swarm.main_tier.l3_evolution.factor import Factor
+from quant_swarm.core.backtest import FactorEvaluator, PanelData
 
 
 @dataclass

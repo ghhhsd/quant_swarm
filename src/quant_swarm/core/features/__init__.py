@@ -1,9 +1,9 @@
 """特征工程层。"""
-from core.features.library import FEATURE_LIBRARY, FEATURE_NAMES, FeatureSpec
-from core.features.builder import FeatureBuilder, FeaturePanel
-from core.features.registry import FeatureRegistry, FeatureRegistration
-from core.features.cache import FeatureCache, CacheResult
-from core.features.resolver import (
+from quant_swarm.core.features.library import FEATURE_LIBRARY, FEATURE_NAMES, FeatureSpec
+from quant_swarm.core.features.builder import FeatureBuilder, FeaturePanel
+from quant_swarm.core.features.registry import FeatureRegistry, FeatureRegistration
+from quant_swarm.core.features.cache import FeatureCache, CacheResult
+from quant_swarm.core.features.resolver import (
     FeatureResolver, ResolveResult, FEATURE_DTYPES,
     is_feature, split_fields_and_features,
 )

@@ -16,11 +16,11 @@ import json
 from dataclasses import dataclass, asdict
 from typing import Dict, Optional
 
-from core.config import FrozenThresholds
-from core.threshold_commit import (
+from quant_swarm.core.config import FrozenThresholds
+from quant_swarm.core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
 )
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 @dataclass(frozen=True)

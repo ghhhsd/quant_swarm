@@ -7,8 +7,8 @@ verify_projection：按抽样周期对同一事件流做全量重放，与增量
 from typing import Any, Callable, Optional
 import hashlib
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
 
 
 def state_checksum(state: Any) -> str:

@@ -1,9 +1,9 @@
 """N 口径测试。"""
 import pytest
-from core.stats.trial_counter import (
+from quant_swarm.core.stats.trial_counter import (
     SearchBatchCounter, ScreeningLevel, TrialRecord,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def test_proposed_not_counted(tmp_path):

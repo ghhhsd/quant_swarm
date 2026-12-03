@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 import hashlib
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 CONTEXT_COMPACTED = "context_compacted"
 SYSTEM_PROMPT_IMMUTABLE = "system_prompt_and_contract"

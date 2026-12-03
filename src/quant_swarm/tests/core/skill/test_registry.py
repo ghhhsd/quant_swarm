@@ -1,6 +1,6 @@
 import pytest
-from core.skill import SkillRegistry, Skill, SkillMetadata
-from core.event_log import EventLog
+from quant_swarm.core.skill import SkillRegistry, Skill, SkillMetadata
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_skill(name="test"):

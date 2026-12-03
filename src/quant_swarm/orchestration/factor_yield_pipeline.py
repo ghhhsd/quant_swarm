@@ -26,20 +26,20 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 import numpy as np
 
-from main_tier.l5_vag.economic_gate import EconomicGate
-from main_tier.l6_skillstore.factor_lifecycle import (
+from quant_swarm.main_tier.l5_vag.economic_gate import EconomicGate
+from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
     FactorLifecycleManager, FactorState,
 )
-from candidate_tier.c5_5_economic.capacity_decay_monitor import (
+from quant_swarm.candidate_tier.c5_5_economic.capacity_decay_monitor import (
     CapacityDecayMonitor,
 )
-from core.portfolio.regime_aware_weighting import (
+from quant_swarm.core.portfolio.regime_aware_weighting import (
     RegimeAwareWeighting, apply_lifecycle_weights,
 )
-from orchestration.paper_trading_stub import PaperTradingStub
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.orchestration.paper_trading_stub import PaperTradingStub
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import YIELD_PIPELINE_COMPLETED, YIELD_PIPELINE_REJECTED
+from quant_swarm.core.events import YIELD_PIPELINE_COMPLETED, YIELD_PIPELINE_REJECTED
 
 @dataclass
 class YieldPipelineResult:

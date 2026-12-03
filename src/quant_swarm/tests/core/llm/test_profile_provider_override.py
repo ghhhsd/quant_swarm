@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from core.llm import (
+from quant_swarm.core.llm import (
     PROFILE_PROVIDER, resolve_provider, routing_table_hash,
     effective_profile_mapping, validate_routing_table,
     RoutingViolationError,

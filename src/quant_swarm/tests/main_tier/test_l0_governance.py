@@ -13,12 +13,12 @@ L0 治理测试（v3.1 九条纪律）。
 """
 import pytest
 
-from main_tier.l0_governance import GovernanceLayer, BudgetExceeded
-from main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
-from main_tier.l0_governance.difficulty_signal import SearchSideAdjustment
-from main_tier.l1_favor.failure import FailureType
-from core.config import KernelConfig
-from core.event_log import EventLog
+from quant_swarm.main_tier.l0_governance import GovernanceLayer, BudgetExceeded
+from quant_swarm.main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
+from quant_swarm.main_tier.l0_governance.difficulty_signal import SearchSideAdjustment
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.config import KernelConfig
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gov(tmp_path):

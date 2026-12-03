@@ -3,11 +3,11 @@
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional
-from main_tier.l3_evolution.factor import Factor
-from main_tier.l3_evolution.tree import EvolutionTree
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l3_evolution.factor import Factor
+from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ELITE_ADMITTED, ELITE_EVICTED
+from quant_swarm.core.events import ELITE_ADMITTED, ELITE_EVICTED
 
 DEFAULT_FAMILY_QUOTA: Dict[str, int] = {
     "momentum": 12, "value": 12, "volatility": 12,

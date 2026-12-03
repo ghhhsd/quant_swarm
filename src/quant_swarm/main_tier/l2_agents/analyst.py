@@ -5,9 +5,9 @@
 from dataclasses import dataclass
 from typing import Dict, Any
 
-from main_tier.l2_agents.base_agent import BaseAgent
-from main_tier.l2_agents.schema import ANALYST_REPORT_SCHEMA, kernel_schema
-from main_tier.l1_favor.narrative import Narrative
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
+from quant_swarm.main_tier.l2_agents.schema import ANALYST_REPORT_SCHEMA, kernel_schema
+from quant_swarm.main_tier.l1_favor.narrative import Narrative
 
 
 @dataclass

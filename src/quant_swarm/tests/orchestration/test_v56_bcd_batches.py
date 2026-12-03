@@ -10,23 +10,23 @@ import hashlib
 import numpy as np
 import pytest
 
-from core.backtest import PanelData
-from core.event_log import EventLog
-from core.llm import create_llm_client
-from core.role_taxonomy import (
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.llm import create_llm_client
+from quant_swarm.core.role_taxonomy import (
     RoleClass, role_class, is_referee, EVOLVABLE_ROLES, INVARIANT_ROLES,
     assert_referee_protected, assert_evolvable,
 )
-from main_tier.l2_agents.debate import (
+from quant_swarm.main_tier.l2_agents.debate import (
     compute_stance_divergence, DebateSession, DebateSummary,
 )
-from main_tier.l2_agents.llm_client import StubLLMClient
-from main_tier.l2_agents.schema import kernel_schema, ANALYST_REPORT_SCHEMA
-from main_tier.l2_agents.base_agent import BaseAgent
-from orchestration.contract import (
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.main_tier.l2_agents.schema import kernel_schema, ANALYST_REPORT_SCHEMA
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
+from quant_swarm.orchestration.contract import (
     ResearchContext, UnknownContextFieldError, ContextTypeError,
 )
-from orchestration.orchestrator import Orchestrator, DegradationPolicy
+from quant_swarm.orchestration.orchestrator import Orchestrator, DegradationPolicy
 
 
 # ---------------------------------------------------------------------------
@@ -64,9 +64,9 @@ def test_b1_peak_divergence_separated_from_convergence():
 # ---------------------------------------------------------------------------
 def test_b2_codegen_prompt_contains_plan():
     """CodingPlan 的字段必须出现在 codegen prompt 中（前馈真实生效）。"""
-    from main_tier.l2_agents.codegen import CodegenAgent
-    from main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
-    from main_tier.l2_agents.plan_gate import CodingPlan
+    from quant_swarm.main_tier.l2_agents.codegen import CodegenAgent
+    from quant_swarm.main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
+    from quant_swarm.main_tier.l2_agents.plan_gate import CodingPlan
 
     agent = CodegenAgent.__new__(CodegenAgent)  # 只测 _build_prompt
     narrative = Narrative(
@@ -118,7 +118,7 @@ def test_b4_compensation_registered_on_failure(tmp_path):
     """生产流水线关键节点已注册补偿：失败时写 saga_step_compensated。"""
     log = EventLog(str(tmp_path / "e.jsonl"))
     # 直接构造 SagaExecutor 验证补偿注册机制（生产节点在 orchestrator 里注册）
-    from orchestration.orchestrator import SagaExecutor
+    from quant_swarm.orchestration.orchestrator import SagaExecutor
     saga = SagaExecutor(log)
     calls = []
 
@@ -141,18 +141,18 @@ def test_b4_compensation_registered_on_failure(tmp_path):
 # ---------------------------------------------------------------------------
 def test_b5_unique_trace_id(tmp_path):
     """同一角色两次调用 trace_id 必须不同。"""
-    from main_tier.l2_agents.base_agent import AgentFailure
+    from quant_swarm.main_tier.l2_agents.base_agent import AgentFailure
     log = EventLog(str(tmp_path / "e.jsonl"))
-    from main_tier.l0_governance import GovernanceLayer
-    from core.config import KernelConfig
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from quant_swarm.core.config import KernelConfig
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=100)
     llm = create_llm_client(event_log=log,
                             stub_backend=StubLLMClient("m", seed=1),
                             snapshot_store=None)
-    from main_tier.l2_agents.analyst import AnalystAgent
+    from quant_swarm.main_tier.l2_agents.analyst import AnalystAgent
     agent = AnalystAgent(llm, gov, "technical")
-    from main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
+    from quant_swarm.main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
     n = Narrative(hid="h", mechanism_family="momentum", direction=Direction.LONG,
                   conditions=[], decay=DecayPattern.PERSISTENT,
                   economic_logic="x", falsifiable_statement="y")
@@ -238,7 +238,7 @@ def test_d2_valid_context_passes():
 
 def test_d3_explicit_degradation_policy():
     """降级策略显式化：SKIP_AND_MARK 跳过失败节点继续执行。"""
-    from orchestration.orchestrator import SagaExecutor
+    from quant_swarm.orchestration.orchestrator import SagaExecutor
     log = EventLog(":memory:")
     saga = SagaExecutor(log, degradation=DegradationPolicy.SKIP_AND_MARK)
     ran = []
@@ -260,7 +260,7 @@ def test_d3_explicit_degradation_policy():
 
 def test_d4_halt_policy_still_raises():
     """严格模式：失败即抛（保持旧语义）。"""
-    from orchestration.orchestrator import SagaExecutor
+    from quant_swarm.orchestration.orchestrator import SagaExecutor
     saga = SagaExecutor(EventLog(":memory:"),
                         degradation=DegradationPolicy.HALT_BATCH)
     saga.add_step("bad", lambda c: (_ for _ in ()).throw(RuntimeError("boom")))

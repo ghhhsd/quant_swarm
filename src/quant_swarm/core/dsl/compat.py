@@ -3,10 +3,10 @@
 
 保留旧的 ALLOWED_NODES / ALLOWED_FUNCS / check_ast / semantic_check 接口。
 """
-from core.dsl.functions import ALLOWED_NODES, ALLOWED_FUNCS
-from core.dsl.ast_layer import check_ast as _check_ast_new
-from core.dsl.semantic_layer import SemanticChecker, SemanticConfig
-from core.data import DATA_CONTRACT
+from quant_swarm.core.dsl.functions import ALLOWED_NODES, ALLOWED_FUNCS
+from quant_swarm.core.dsl.ast_layer import check_ast as _check_ast_new
+from quant_swarm.core.dsl.semantic_layer import SemanticChecker, SemanticConfig
+from quant_swarm.core.data import DATA_CONTRACT
 
 ALLOWED_FIELDS = set(DATA_CONTRACT.keys())
 

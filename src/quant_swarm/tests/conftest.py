@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-# 确保 src 在 sys.path 中（如果未 pip install -e .）
-_SRC = Path(__file__).resolve().parent.parent / "src"
+# 确保 src（quant_swarm 包的父目录）在 sys.path 中（如果未 pip install -e .）。
+# conftest 位于 src/quant_swarm/tests/，故向上三级到 src/。
+_SRC = Path(__file__).resolve().parent.parent.parent
 if _SRC.exists() and str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
@@ -24,14 +25,14 @@ if _SRC.exists() and str(_SRC) not in sys.path:
 @pytest.fixture
 def tmp_event_log(tmp_path):
     """临时事件日志。"""
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     return EventLog(str(tmp_path / "events.jsonl"))
 
 
 @pytest.fixture
 def synthetic_data():
     """合成数据 DataFrame。"""
-    from core.data import (
+    from quant_swarm.core.data import (
         SyntheticDataGenerator, SyntheticDataConfig,
     )
     config = SyntheticDataConfig(n_days=300, n_assets=20, seed=42)
@@ -41,15 +42,15 @@ def synthetic_data():
 @pytest.fixture
 def synthetic_panel(synthetic_data):
     """面板数据。"""
-    from core.backtest import PanelBuilder
+    from quant_swarm.core.backtest import PanelBuilder
     return PanelBuilder().build(synthetic_data)
 
 
 @pytest.fixture
 def gov(tmp_event_log):
     """L0 治理层（已启动一轮）。"""
-    from main_tier.l0_governance import GovernanceLayer
-    from core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
     g = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS,
                         event_log=tmp_event_log)
     g.start_round(budget_n=20, triggered_by="test")
@@ -59,5 +60,5 @@ def gov(tmp_event_log):
 @pytest.fixture
 def committed_gate(gov):
     """已 commit 的 VaG 门控（组合 Sharpe 用桩函数）。"""
-    from main_tier.l5_vag import VaGGate
+    from quant_swarm.main_tier.l5_vag import VaGGate
     return VaGGate(gov, portfolio_sharpe_fn=lambda codes: 0.5)

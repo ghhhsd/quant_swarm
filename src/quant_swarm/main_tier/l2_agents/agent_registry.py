@@ -11,7 +11,7 @@ Agent 能力注册表（v3.3：借鉴 DSH 插件模式）。
    - 实验 Agent：可注册但只能进 Candidate Tier，必须经消融晋升
 """
 from typing import Dict, List, Optional, Type
-from main_tier.l2_agents.base_agent import BaseAgent
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
 
 
 class AgentRegistry:

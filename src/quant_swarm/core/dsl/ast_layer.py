@@ -10,10 +10,10 @@ AST 白名单检查（第 1 层：语法层）。
 import ast
 from typing import Set, Optional
 
-from core.dsl.functions import (
+from quant_swarm.core.dsl.functions import (
     ALLOWED_NODES, ALLOWED_FUNCS, EXTENDED_ALLOWED_FIELDS,
 )
-from core.dsl.result import ASTCheckResult
+from quant_swarm.core.dsl.result import ASTCheckResult
 
 
 def check_ast(code: str,

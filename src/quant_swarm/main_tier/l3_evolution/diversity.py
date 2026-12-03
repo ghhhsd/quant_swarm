@@ -12,7 +12,7 @@ from typing import List, Optional, Dict
 import re
 import numpy as np
 
-from main_tier.l3_evolution.factor import Factor
+from quant_swarm.main_tier.l3_evolution.factor import Factor
 
 
 @dataclass

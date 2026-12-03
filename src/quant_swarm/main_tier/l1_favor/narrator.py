@@ -17,14 +17,14 @@ from dataclasses import dataclass
 from typing import List, Optional, Dict, Any
 import json
 
-from core import events as flow_events
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.llm import AuditedLLMClient, Priority
-from core.research.research_policy import ResearchPolicyResult
-from main_tier.l1_favor.narrative import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.llm import AuditedLLMClient, Priority
+from quant_swarm.core.research.research_policy import ResearchPolicyResult
+from quant_swarm.main_tier.l1_favor.narrative import (
     Narrative, Direction, DecayPattern,
 )
-from main_tier.l1_favor.narrative_gate import (
+from quant_swarm.main_tier.l1_favor.narrative_gate import (
     NarrativeGate, NarrativeGateResult,
 )
 
@@ -169,7 +169,7 @@ class Narrator:
         if self.gov is None:
             return
         try:
-            from core.stats import ScreeningLevel
+            from quant_swarm.core.stats import ScreeningLevel
             self.gov.record_trial(
                 batch_id=policy_result.policy_hash[:12] or "policy",
                 hid=hid,

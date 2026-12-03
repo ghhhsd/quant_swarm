@@ -13,15 +13,15 @@ C5.5 实盘经济性测试。
 import pytest
 import numpy as np
 
-from candidate_tier.c5_5_economic import (
+from quant_swarm.candidate_tier.c5_5_economic import (
     CostScenarioName, get_scenario, all_scenarios,
     CapacityEstimator, CapacityTier, CapacityCurve,
     DecayMonitor, DecayStatus,
     EconomicGate,
 )
-from core.data import generate_synthetic_data
-from core.backtest import PanelBuilder
-from core.event_log import EventLog
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gate(tmp_path):

@@ -5,16 +5,16 @@ from typing import List, Optional, Dict
 import numpy as np
 import polars as pl
 
-from main_tier.l3_evolution.factor import Factor
-from main_tier.l3_evolution.tree import EvolutionTree
-from main_tier.l3_evolution.elite_pool import ElitePool, DEFAULT_FAMILY_QUOTA
-from main_tier.l3_evolution.diversity import DiversityChecker, DiversityVerdict
-from main_tier.l3_evolution.crowding import CrowdingChecker, CrowdingReport
-from main_tier.l3_evolution.evolution import EvolutionOperator
-from core.backtest import PanelData
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l3_evolution.factor import Factor
+from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
+from quant_swarm.main_tier.l3_evolution.elite_pool import ElitePool, DEFAULT_FAMILY_QUOTA
+from quant_swarm.main_tier.l3_evolution.diversity import DiversityChecker, DiversityVerdict
+from quant_swarm.main_tier.l3_evolution.crowding import CrowdingChecker, CrowdingReport
+from quant_swarm.main_tier.l3_evolution.evolution import EvolutionOperator
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ADMIT_REJECTED, EXPLORATION_UPDATED
+from quant_swarm.core.events import ADMIT_REJECTED, EXPLORATION_UPDATED
 
 class EvolutionEngine:
     """L3 门面。"""

@@ -1,31 +1,31 @@
 """横切层：消融与可证伪基准。"""
 # v5.5：测试与部分脚本历史上从 ablation 导入 PortfolioConfig，
 # 其权威定义在 core.portfolio，此处 re-export 保持兼容。
-from core.portfolio import PortfolioConfig
-from ablation.efficacy_budget import (
+from quant_swarm.core.portfolio import PortfolioConfig
+from quant_swarm.ablation.efficacy_budget import (
     EfficacyBudget, CommittedBudget, EfficacyBudgetRegistry,
     BudgetViolation, EffectSize, MarketRegime, classify_effect_size,
 )
-from ablation.power_analysis import PowerAnalyzer, PowerResult
-from ablation.regime_split import (
+from quant_swarm.ablation.power_analysis import PowerAnalyzer, PowerResult
+from quant_swarm.ablation.regime_split import (
     classify_market_regimes, split_by_regime, split_batch_by_regime,
 )
-from ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
-from ablation.layer_state import (
+from quant_swarm.ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
+from quant_swarm.ablation.layer_state import (
     LayerStatus, TransitionAction, StateTransition, LayerStateRegistry,
 )
-from ablation.promotion import PromotionDecision, PromotionProtocol
-from ablation.comparator import (
+from quant_swarm.ablation.promotion import PromotionDecision, PromotionProtocol
+from quant_swarm.ablation.comparator import (
     AblationComparator, AblationResult, BatchPnL,
 )
-from ablation.minimal_kernel import MinimalKernel, KernelResult
-from ablation.runner import (
+from quant_swarm.ablation.minimal_kernel import MinimalKernel, KernelResult
+from quant_swarm.ablation.runner import (
     AblationVariant, AblationRunResult, generate_variants, run_ablation,
 )
-from ablation.falsifiable_baseline import (
+from quant_swarm.ablation.falsifiable_baseline import (
     FalsifiableBaseline, RegimeBaseline, BaselineBuilder,
 )
-from ablation.orchestrator import (
+from quant_swarm.ablation.orchestrator import (
     AblationOrchestrator, CrossCuttingReport, LayerAblationReport,
 )
 

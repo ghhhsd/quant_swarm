@@ -1,6 +1,6 @@
 """SerializationManager 测试。"""
-from main_tier.l7_agent_evolution.serialization import SerializationManager
-from main_tier.l7_agent_evolution.schema import SerializationStatus
+from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
+from quant_swarm.main_tier.l7_agent_evolution.schema import SerializationStatus
 
 
 class FakeEvent:

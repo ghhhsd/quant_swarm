@@ -122,8 +122,8 @@ class SegmentLog:
             # 统一——只覆盖 {event_type, payload, timestamp, prev_hash}，
             # 不含 seq。这样两套事件流的事实源哈希可互相校验，消除
             # "SegmentLog 写的事件 EventLog 验不出来"的裂缝。
-            from core.event_log.chain_verifier import ChainVerifier
-            from core.event_log.event import Event
+            from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+            from quant_swarm.core.event_log.event import Event
             _canonical = Event(
                 event_type=event_type,
                 payload=payload,
@@ -217,8 +217,8 @@ class SegmentLog:
 
     def _verify_segment(self, segment_path: Path) -> List[str]:
         """段内部自洽。"""
-        from core.event_log.chain_verifier import ChainVerifier
-        from core.event_log.event import Event
+        from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+        from quant_swarm.core.event_log.event import Event
         errors = []
         prev_hash = None
         with open(segment_path, "r", encoding="utf-8") as f:

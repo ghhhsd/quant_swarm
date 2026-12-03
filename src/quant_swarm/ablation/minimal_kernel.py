@@ -6,19 +6,19 @@ from typing import Dict, List, Optional
 import numpy as np
 import random
 
-from core.config import GLOBAL_KERNEL, KernelConfig
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.stats import SearchBatchCounter
-from core.backtest import (
+from quant_swarm.core.config import GLOBAL_KERNEL, KernelConfig
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.stats import SearchBatchCounter
+from quant_swarm.core.backtest import (
     PanelData, FactorEvaluator, PositionBuilder, generate_oos_batches,
 )
-from core.cost import CostModel, get_scenario, CostScenarioName
-from core.portfolio import (
+from quant_swarm.core.cost import CostModel, get_scenario, CostScenarioName
+from quant_swarm.core.portfolio import (
     PortfolioConfig, PortfolioBuilder, PortfolioResult,
 )
-from main_tier.l5_vag import VaGGate
+from quant_swarm.main_tier.l5_vag import VaGGate
 
-from core.events import MINIMAL_KERNEL_ROUND
+from quant_swarm.core.events import MINIMAL_KERNEL_ROUND
 
 @dataclass
 class KernelResult:

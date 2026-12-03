@@ -20,13 +20,13 @@ from pathlib import Path
 
 import pytest
 
-from core.event_log import EventLog
-from core.stats.trial_counter import SearchBatchCounter
-from core.tool import (
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.stats.trial_counter import SearchBatchCounter
+from quant_swarm.core.tool import (
     ToolContract, ToolExecutor, ToolPermission, ToolPurity, ToolReplayPolicy,
     ToolRegistry,
 )
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def _setup(tmp_path):

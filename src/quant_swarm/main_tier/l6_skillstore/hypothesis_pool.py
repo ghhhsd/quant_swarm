@@ -17,12 +17,12 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict
 import time
 
-from main_tier.l1_favor.narrative import (
+from quant_swarm.main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment,
 )
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import HYPOTHESIS_POOL_ADDED, HYPOTHESIS_POOL_EVICTED, HYPOTHESIS_POOL_TAKEN
+from quant_swarm.core.events import HYPOTHESIS_POOL_ADDED, HYPOTHESIS_POOL_EVICTED, HYPOTHESIS_POOL_TAKEN
 
 @dataclass
 class HypothesisEntry:
@@ -62,7 +62,7 @@ class HypothesisPool:
         for event in self.event_log.query("hypothesis_pool_added"):
             payload = event.payload
             # 从事件流恢复叙事
-            from main_tier.l1_favor.narrative import Direction, DecayPattern
+            from quant_swarm.main_tier.l1_favor.narrative import Direction, DecayPattern
             narrative = Narrative(
                 hid=payload["hid"],
                 mechanism_family=payload["mechanism_family"],

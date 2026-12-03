@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 import time
 
-from core import events as flow_events
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.skill.schema import Skill
-from core.tool.registry import ToolRegistry
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.skill.schema import Skill
+from quant_swarm.core.tool.registry import ToolRegistry
 
 
 class SkillGraphError(ValueError):

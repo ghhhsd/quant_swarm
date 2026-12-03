@@ -9,10 +9,10 @@
 """
 import pytest
 
-from core.event_log import (
+from quant_swarm.core.event_log import (
     CheckpointError, EventLog, AutoCheckpoint,
 )
-from core.session.manager import SessionManager
+from quant_swarm.core.session.manager import SessionManager
 
 
 def _log(tmp_path, name="events.jsonl"):

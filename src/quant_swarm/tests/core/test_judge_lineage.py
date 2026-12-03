@@ -9,14 +9,14 @@ from dataclasses import replace
 
 import pytest
 
-from core import (
+from quant_swarm.core import (
     JudgeLineage, JudgeScorePoint, judge_segment_scores,
     assert_same_judge_segment, assert_judge_series_same_segment,
     audit_judge_change,
     CrossJudgeSegmentError, UnapprovedJudgeChangeError,
     FrozenThresholds,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def _alt_thresholds(**kw) -> FrozenThresholds:

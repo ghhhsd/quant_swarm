@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Optional
 import numpy as np
 
-from core.cost.scenario import (
+from quant_swarm.core.cost.scenario import (
     CostScenario, get_scenario, CostScenarioName, DEFAULT_SCENARIOS,
 )
 

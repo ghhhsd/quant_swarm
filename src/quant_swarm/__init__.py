@@ -5,8 +5,8 @@ quant_swarm 包入口。
 """
 __version__ = "3.1.0"
 
-from core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-from core.event_log import GLOBAL_EVENT_LOG
+from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
 
 __all__ = [
     "__version__",

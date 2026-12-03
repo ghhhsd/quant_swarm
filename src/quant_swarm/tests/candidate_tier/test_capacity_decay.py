@@ -1,10 +1,10 @@
 """容量衰减监控测试。"""
 import pytest
 import numpy as np
-from candidate_tier.c5_5_economic.capacity_decay_monitor import (
+from quant_swarm.candidate_tier.c5_5_economic.capacity_decay_monitor import (
     CapacityDecayMonitor,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def test_capacity_healthy(tmp_path):

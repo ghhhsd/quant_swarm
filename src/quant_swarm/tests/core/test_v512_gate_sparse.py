@@ -10,12 +10,12 @@
 """
 import numpy as np
 
-from core.backtest import PanelData, PanelBuilder
-from core.event_log import EventLog
+from quant_swarm.core.backtest import PanelData, PanelBuilder
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
-    from core.data import generate_synthetic_data
+    from quant_swarm.core.data import generate_synthetic_data
     df = generate_synthetic_data(n_days, n_assets, seed=seed)
     panel = PanelBuilder().build(df)
 
@@ -34,16 +34,16 @@ def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
 
 def test_minimal_kernel_candidates_sharpe_finite():
     """稀疏上市下 MinimalKernel 候选因子的 net_sharpe 全为有限值。"""
-    from ablation.minimal_kernel import MinimalKernel
-    from core.config import GLOBAL_KERNEL
+    from quant_swarm.ablation.minimal_kernel import MinimalKernel
+    from quant_swarm.core.config import GLOBAL_KERNEL
 
     panel = _make_sparse_listing_panel()
     log = EventLog(":memory:")
 
-    from main_tier.l0_governance import GovernanceLayer
-    from core.config import GLOBAL_THRESHOLDS
-    from main_tier.l5_vag import VaGGate
-    from core.portfolio import PortfolioConfig, PortfolioBuilder
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from quant_swarm.core.config import GLOBAL_THRESHOLDS
+    from quant_swarm.main_tier.l5_vag import VaGGate
+    from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
 
     gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS, event_log=log)
     gov.start_round(budget_n=10, triggered_by="test")
@@ -68,7 +68,7 @@ def test_minimal_kernel_candidates_sharpe_finite():
 
 def test_economic_gate_sparse_scenario_sharpe_finite():
     """稀疏上市下 EconomicGate 三档场景夏普全为有限值。"""
-    from candidate_tier.c5_5_economic import EconomicGate
+    from quant_swarm.candidate_tier.c5_5_economic import EconomicGate
 
     panel = _make_sparse_listing_panel()
     log = EventLog(":memory:")

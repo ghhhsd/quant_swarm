@@ -14,8 +14,8 @@
 """
 from typing import List, Optional
 
-from core.stats import SearchBatchCounter, TrialRecord, ScreeningLevel
-from main_tier.l0_governance.quota import QuotaManager
+from quant_swarm.core.stats import SearchBatchCounter, TrialRecord, ScreeningLevel
+from quant_swarm.main_tier.l0_governance.quota import QuotaManager
 
 
 class TrialCounter:

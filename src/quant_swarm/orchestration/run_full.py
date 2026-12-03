@@ -1,9 +1,9 @@
 """
 完整流程（所有层）。
 """
-from orchestration.run_min_kernel import run_min_kernel
-from orchestration.run_shadow import run_shadow
-from orchestration.run_ablation import run_ablation
+from quant_swarm.orchestration.run_min_kernel import run_min_kernel
+from quant_swarm.orchestration.run_shadow import run_shadow
+from quant_swarm.orchestration.run_ablation import run_ablation
 
 
 def run_full(data_source: str = "synthetic", layout=None):

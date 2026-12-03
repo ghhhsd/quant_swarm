@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-from core.data import generate_synthetic_data
-from core.backtest import (
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import (
     PanelBuilder, PanelData, FactorEvaluator,
     PositionBuilder, BatchBacktester,
     generate_oos_batches,

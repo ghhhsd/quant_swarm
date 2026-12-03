@@ -8,8 +8,8 @@
 """
 import pytest
 
-from core.memory import FactorMemory, FactorState
-from core.event_log import EventLog
+from quant_swarm.core.memory import FactorMemory, FactorState
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_memory(tmp_path):

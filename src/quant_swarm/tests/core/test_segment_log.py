@@ -1,9 +1,9 @@
 """事件流分段测试。"""
 import json
 import pytest
-from core.storage import SegmentLog, ChainHead
-from core.event_log.chain_verifier import ChainVerifier
-from core.event_log.event import Event
+from quant_swarm.core.storage import SegmentLog, ChainHead
+from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+from quant_swarm.core.event_log.event import Event
 
 
 def test_append_creates_segment(tmp_path):
@@ -100,8 +100,8 @@ def test_hash_excludes_seq(tmp_path):
 
     # seq 递增，但 payload/timestamp 可能不同（timestamp 用 time.time），
     # 这里只验证：content_hash 不因 seq 字段本身而变化——通过重算验证。
-    from core.event_log.chain_verifier import ChainVerifier
-    from core.event_log.event import Event
+    from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+    from quant_swarm.core.event_log.event import Event
     for ev in (e1, e2):
         canonical = Event(
             event_type=ev["event_type"],

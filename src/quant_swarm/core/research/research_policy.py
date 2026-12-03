@@ -12,8 +12,8 @@ from typing import Dict, List, Optional
 import hashlib
 import json
 
-from ablation.regime_split import MarketRegime
-from core.config import GLOBAL_FAMILY_REGISTRY
+from quant_swarm.ablation.regime_split import MarketRegime
+from quant_swarm.core.config import GLOBAL_FAMILY_REGISTRY
 
 
 @dataclass

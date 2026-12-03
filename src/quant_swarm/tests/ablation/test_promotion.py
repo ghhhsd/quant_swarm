@@ -3,14 +3,14 @@
 """
 import pytest
 
-from ablation import (
+from quant_swarm.ablation import (
     EfficacyBudget, MarketRegime, PowerResult,
     AblationResult, BatchPnL,
     LayerStatus, TransitionAction, LayerStateRegistry, PromotionProtocol,
     PortfolioConfig,
 )
-from ablation.promotion import compute_zombie_threshold
-from core.event_log import EventLog
+from quant_swarm.ablation.promotion import compute_zombie_threshold
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_registry(tmp_path):

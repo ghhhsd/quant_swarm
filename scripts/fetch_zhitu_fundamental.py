@@ -17,13 +17,13 @@ import argparse
 import sys
 from pathlib import Path
 
-_SRC = str(Path(__file__).resolve().parents[1] / "src" / "quant_swarm")
+_SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC in sys.path:
     sys.path.remove(_SRC)
 sys.path.insert(0, _SRC)
 
-from core.data import DataLayout
-from core.data.zhitu_source import ZhituDataSource
+from quant_swarm.core.data import DataLayout
+from quant_swarm.core.data.zhitu_source import ZhituDataSource
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",

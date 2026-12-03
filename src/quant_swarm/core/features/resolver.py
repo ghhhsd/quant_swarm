@@ -19,9 +19,9 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
-from core.backtest import PanelData
-from core.features.library import FEATURE_LIBRARY, FEATURE_NAMES
-from core.features.builder import FeatureBuilder
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.features.library import FEATURE_LIBRARY, FEATURE_NAMES
+from quant_swarm.core.features.builder import FeatureBuilder
 
 
 # 特征统一为 float64 面板（与 FeatureSpec.feature_type 的"机制族"正交）。

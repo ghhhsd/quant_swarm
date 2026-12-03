@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from core.event_log import EventLog
-from core.memory.factor_memory import FactorMemory, FactorState
-from core.stats import ScreeningLevel, SearchBatchCounter
-from core.llm.retry_policy import RetryPolicy
-from core.llm.errors import ProviderError
-from core.llm.fingerprint import RequestFingerprint
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.memory.factor_memory import FactorMemory, FactorState
+from quant_swarm.core.stats import ScreeningLevel, SearchBatchCounter
+from quant_swarm.core.llm.retry_policy import RetryPolicy
+from quant_swarm.core.llm.errors import ProviderError
+from quant_swarm.core.llm.fingerprint import RequestFingerprint
 
 
 # ---------------------------------------------------------------------------
@@ -117,9 +117,9 @@ def test_no_implicit_inter_agent_messaging_static_scan():
 
 def test_inter_agent_data_uses_typed_contracts():
     """跨角色数据载体是 frozen dataclass（结构化契约），不是裸 dict 传话。"""
-    from main_tier.l2_agents.analyst import AnalystReport
-    from main_tier.l2_agents.debate import DebateSummary
-    from main_tier.l2_agents.codegen import CodegenReport
+    from quant_swarm.main_tier.l2_agents.analyst import AnalystReport
+    from quant_swarm.main_tier.l2_agents.debate import DebateSummary
+    from quant_swarm.main_tier.l2_agents.codegen import CodegenReport
     from dataclasses import is_dataclass
 
     for cls in (AnalystReport, DebateSummary, CodegenReport):
@@ -131,7 +131,7 @@ def test_inter_agent_data_uses_typed_contracts():
 # 跳跃/倒退/复活迁移被拒并写事件；合法链路放行。
 # ---------------------------------------------------------------------------
 def _lifecycle(tmp_path):
-    from main_tier.l6_skillstore.factor_lifecycle import (
+    from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
         FactorLifecycleManager, IllegalTransitionError,
     )
     return FactorLifecycleManager(EventLog(str(tmp_path / "fsm.jsonl"))), \
@@ -183,7 +183,7 @@ def test_agents_have_no_internal_retry():
             # Agent 实现里不得出现 RetryPolicy 或 sleep-backed 重试循环。
             if isinstance(node, ast.Name) and node.id == "RetryPolicy":
                 offenders.append(f"{fname}:{node.lineno} RetryPolicy")
-            if isinstance(node, ast.ImportFrom) and node.module == "core.llm.retry_policy":
+            if isinstance(node, ast.ImportFrom) and node.module == "quant_swarm.core.llm.retry_policy":
                 offenders.append(f"{fname}:{node.lineno} import retry_policy")
     assert not offenders, "Agent 内部零重试，重试权归编排层: " + ", ".join(offenders)
 
@@ -236,7 +236,7 @@ def test_duplicate_event_replay_is_idempotent(tmp_path):
 # Learnings/提案试图修改 invariant 判据 → 代码级拒绝并留痕。
 # ---------------------------------------------------------------------------
 def test_invariant_prompt_hash_guard_rejects_tamper():
-    from core.config import (
+    from quant_swarm.core.config import (
         INVARIANT_AGENT_PROMPTS_HARDCODED,
         assert_invariant_agent_prompts_unchanged,
     )
@@ -249,8 +249,8 @@ def test_invariant_prompt_hash_guard_rejects_tamper():
 
 def test_invariant_layer_skill_rejects_learning_placeholder():
     """invariant 层 Skill 注入 Learnings 占位符 → 校验器拒绝。"""
-    from core.skill.schema import Skill, SkillMetadata
-    from core.skill.validator import SkillValidator
+    from quant_swarm.core.skill.schema import Skill, SkillMetadata
+    from quant_swarm.core.skill.validator import SkillValidator
 
     skill = Skill(
         metadata=SkillMetadata(
@@ -265,14 +265,14 @@ def test_invariant_layer_skill_rejects_learning_placeholder():
 
 
 def test_prompt_gate_rejects_invariant_target_and_logs(tmp_path):
-    from ablation.efficacy_budget import EfficacyBudgetRegistry
-    from core.skill.schema import Skill, SkillMetadata
-    from core.skill.registry import SkillRegistry
-    from main_tier.l7_agent_evolution.mde_provider import MdeProvider
-    from main_tier.l7_agent_evolution.prompt_gate import PromptGate
-    from main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
-    from main_tier.l7_agent_evolution.serialization import SerializationManager
-    from main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+    from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
+    from quant_swarm.core.skill.schema import Skill, SkillMetadata
+    from quant_swarm.core.skill.registry import SkillRegistry
+    from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
+    from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
+    from quant_swarm.main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
+    from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
+    from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
     log = EventLog(str(tmp_path / "referee.jsonl"))
     registry = SkillRegistry(log)
@@ -309,7 +309,7 @@ def test_prompt_gate_rejects_invariant_target_and_logs(tmp_path):
 # 注入持续失败步骤 → 走显式降级/补偿路径，不卡死、不静默吞掉。
 # ---------------------------------------------------------------------------
 def test_saga_skip_step_is_explicit_degradation(tmp_path):
-    from orchestration.orchestrator import SagaExecutor, _SkipStep
+    from quant_swarm.orchestration.orchestrator import SagaExecutor, _SkipStep
 
     log = EventLog(str(tmp_path / "saga.jsonl"))
     calls = []
@@ -336,7 +336,7 @@ def test_saga_skip_step_is_explicit_degradation(tmp_path):
 
 
 def test_saga_failure_triggers_registered_compensation(tmp_path):
-    from orchestration.orchestrator import SagaExecutor
+    from quant_swarm.orchestration.orchestrator import SagaExecutor
 
     log = EventLog(str(tmp_path / "saga_comp.jsonl"))
     compensated = []

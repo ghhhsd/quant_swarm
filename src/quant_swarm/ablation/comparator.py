@@ -10,12 +10,12 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Callable
 import numpy as np
 
-from ablation.efficacy_budget import EfficacyBudget
-from ablation.power_analysis import PowerAnalyzer, PowerResult
-from ablation.layer_switch import LayerSwitch, SwitchState
-from core.stats.newey_west import newey_west_t_test, NeweyWestResult
-from core.portfolio import PortfolioConfig, PortfolioBuilder
-from core.backtest import PanelData, generate_oos_batches
+from quant_swarm.ablation.efficacy_budget import EfficacyBudget
+from quant_swarm.ablation.power_analysis import PowerAnalyzer, PowerResult
+from quant_swarm.ablation.layer_switch import LayerSwitch, SwitchState
+from quant_swarm.core.stats.newey_west import newey_west_t_test, NeweyWestResult
+from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
+from quant_swarm.core.backtest import PanelData, generate_oos_batches
 
 
 @dataclass

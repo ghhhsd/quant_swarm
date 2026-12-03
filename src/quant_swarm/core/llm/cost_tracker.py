@@ -22,9 +22,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
-from core.llm.errors import LLMError
+from quant_swarm.core.llm.errors import LLMError
 
-from core.events import COST_BUDGET_EXCEEDED
+from quant_swarm.core.events import COST_BUDGET_EXCEEDED
 
 class CostBudgetExceeded(LLMError):
     """每日成本预算超限。"""

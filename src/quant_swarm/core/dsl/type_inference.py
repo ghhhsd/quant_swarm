@@ -11,7 +11,7 @@ import ast
 from dataclasses import dataclass
 from typing import Dict, Optional
 
-from core.dsl.functions import (
+from quant_swarm.core.dsl.functions import (
     FUNCTION_SIGNATURES, BINOP_TYPE_RULES, COMPARE_TYPE_RULES,
 )
 

@@ -3,21 +3,21 @@ core.cost 包入口。
 
 re-export 成本模型的所有公开接口。
 """
-from core.cost.scenario import (
+from quant_swarm.core.cost.scenario import (
     CostScenario, CostScenarioName,
     get_scenario, all_scenarios, DEFAULT_SCENARIOS,
 )
-from core.cost.cost_model import (
+from quant_swarm.core.cost.cost_model import (
     CostModel, CostBreakdown, apply_costs,
 )
-from core.cost.sensitivity import (
+from quant_swarm.core.cost.sensitivity import (
     SensitivityAnalyzer, SensitivityReport, ScenarioSharpe,
 )
-from core.cost.capacity import (
+from quant_swarm.core.cost.capacity import (
     CapacityCurve, CapacityEstimator, CapacityReport, CapacityTier,
     TIER_BOUNDARIES, TIER_MONITOR_FREQUENCY_DAYS,
 )
-from core.cost.honesty import (
+from quant_swarm.core.cost.honesty import (
     HonestyAnalyzer, ResidualOptimismReport,
 )
 

@@ -1,14 +1,14 @@
 """L7 测试公共 fixture（真实 EventLog，不再用 FakeLog 掩盖接口差异）。"""
 import pytest
 
-from ablation.efficacy_budget import EfficacyBudgetRegistry
-from core.event_log import EventLog
-from core.skill.schema import Skill, SkillMetadata
-from core.skill.registry import SkillRegistry
-from main_tier.l7_agent_evolution.mde_provider import MdeProvider
-from main_tier.l7_agent_evolution.prompt_gate import PromptGate
-from main_tier.l7_agent_evolution.serialization import SerializationManager
-from main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.skill.schema import Skill, SkillMetadata
+from quant_swarm.core.skill.registry import SkillRegistry
+from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
+from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
+from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
+from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
 
 @pytest.fixture

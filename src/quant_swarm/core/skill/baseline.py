@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from core.skill.spec import SkillSpec
+from quant_swarm.core.skill.spec import SkillSpec
 
 
 @dataclass(frozen=True)

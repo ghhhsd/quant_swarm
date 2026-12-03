@@ -2,7 +2,7 @@
 版本锚定（版本号 + 哈希）。
 """
 from dataclasses import dataclass
-from core.invariant.hash import compute_hash
+from quant_swarm.core.invariant.hash import compute_hash
 
 
 @dataclass(frozen=True)

@@ -8,11 +8,11 @@ L0 阈值生命周期管理（唯一保留的薄包装）。
 """
 from typing import Optional
 
-from core.threshold_commit import (
+from quant_swarm.core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
 )
-from core.config import FrozenThresholds
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.config import FrozenThresholds
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class L0ThresholdLifecycle:

@@ -11,12 +11,12 @@ import time
 import polars as pl
 import pytest
 
-from core.data import ManifestBuilder, compute_version_hash
-from core.storage import (
+from quant_swarm.core.data import ManifestBuilder, compute_version_hash
+from quant_swarm.core.storage import (
     ManifestBuilderV2, compute_version_hash_v2, RetentionManager,
 )
-from core.storage.retention import StorageTier
-from core.event_log import EventLog
+from quant_swarm.core.storage.retention import StorageTier
+from quant_swarm.core.event_log import EventLog
 
 
 # =============================================================================

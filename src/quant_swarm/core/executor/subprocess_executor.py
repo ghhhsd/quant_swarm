@@ -21,8 +21,8 @@ import tempfile
 import time
 from typing import Optional, Dict, Any
 
-from core.executor.result import ExecutorResult
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.executor.result import ExecutorResult
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 _SANDBOX_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "sandbox_runner.py")

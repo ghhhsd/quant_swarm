@@ -11,14 +11,14 @@ InvariantRegistry（只读访问 + 篡改检测）。
 import copy
 from typing import Any, Dict, Optional
 
-from core.config import INVARIANT_CORE
-from core.invariant.hash import compute_hash
-from core.invariant.diff import diff, DiffResult
-from core.invariant.violation import InvariantViolation
-from core.invariant.version import InvariantVersion, create_version
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.config import INVARIANT_CORE
+from quant_swarm.core.invariant.hash import compute_hash
+from quant_swarm.core.invariant.diff import diff, DiffResult
+from quant_swarm.core.invariant.violation import InvariantViolation
+from quant_swarm.core.invariant.version import InvariantVersion, create_version
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import INVARIANT_ACCESSED, INVARIANT_VIOLATION
+from quant_swarm.core.events import INVARIANT_ACCESSED, INVARIANT_VIOLATION
 
 class InvariantRegistry:
     """不变核心注册表。"""
@@ -29,7 +29,7 @@ class InvariantRegistry:
         # 兼容调用方 InvariantRegistry(event_log) 的单参数用法：
         # 若首个参数是 EventLog 实例，视为 event_log（而非 core dict，
         # 后者 deepcopy 会因线程锁失败）。
-        from core.event_log import EventLog as _EventLog
+        from quant_swarm.core.event_log import EventLog as _EventLog
         if isinstance(core, _EventLog) and event_log is None:
             event_log = core
             core = None

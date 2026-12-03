@@ -76,7 +76,7 @@ COMPARE_TYPE_RULES = {
 # 原始字段（来自数据契约）
 # =============================================================================
 
-from core.data import DATA_CONTRACT
+from quant_swarm.core.data import DATA_CONTRACT
 
 ALLOWED_FIELDS = set(DATA_CONTRACT.keys())
 
@@ -85,7 +85,7 @@ ALLOWED_FIELDS = set(DATA_CONTRACT.keys())
 # =============================================================================
 
 try:
-    from core.features import FEATURE_NAMES
+    from quant_swarm.core.features import FEATURE_NAMES
 
     EXTENDED_ALLOWED_FIELDS = ALLOWED_FIELDS | FEATURE_NAMES
 except ImportError:

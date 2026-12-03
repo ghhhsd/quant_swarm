@@ -8,27 +8,27 @@ v5.5 修正：原先在包初始化时急切导入 FavorLayer / FactorGate，而
 """
 from typing import Any
 
-from main_tier.l1_favor.narrative import (
+from quant_swarm.main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment, NarrativeCommitter,
     Direction, DecayPattern,
 )
-from main_tier.l1_favor.narrative_gate import (
+from quant_swarm.main_tier.l1_favor.narrative_gate import (
     NarrativeGate, NarrativeGateResult,
 )
-from main_tier.l1_favor.failure import (
+from quant_swarm.main_tier.l1_favor.failure import (
     FailureType, FailureTrace, HEAL_STRATEGY, RETRYABLE,
 )
-from main_tier.l1_favor.consistency import (
+from quant_swarm.main_tier.l1_favor.consistency import (
     NarrativeConsistencyChecker, ConsistencyResult,
 )
-from main_tier.l1_favor.facts import FactChecker, FactCheckResult
+from quant_swarm.main_tier.l1_favor.facts import FactChecker, FactCheckResult
 
 _LAZY = {
-    "Narrator": ("main_tier.l1_favor.narrator", "Narrator"),
-    "NarrationResult": ("main_tier.l1_favor.narrator", "NarrationResult"),
-    "FavorLayer": ("main_tier.l1_favor.favor", "FavorLayer"),
-    "FactorGate": ("main_tier.l1_favor.factor_gate", "FactorGate"),
-    "FavorResult": ("main_tier.l1_favor.factor_gate", "FavorResult"),
+    "Narrator": ("quant_swarm.main_tier.l1_favor.narrator", "Narrator"),
+    "NarrationResult": ("quant_swarm.main_tier.l1_favor.narrator", "NarrationResult"),
+    "FavorLayer": ("quant_swarm.main_tier.l1_favor.favor", "FavorLayer"),
+    "FactorGate": ("quant_swarm.main_tier.l1_favor.factor_gate", "FactorGate"),
+    "FavorResult": ("quant_swarm.main_tier.l1_favor.factor_gate", "FavorResult"),
 }
 
 

@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from typing import List, Optional
 import numpy as np
 
-from core.backtest.panel import PanelData
-from core.backtest.factor_eval import FactorEvaluator
-from core.backtest.positions import PositionBuilder
-from core.backtest.result import FactorBacktestResult, BatchBacktestResult
-from core.cost import (
+from quant_swarm.core.backtest.panel import PanelData
+from quant_swarm.core.backtest.factor_eval import FactorEvaluator
+from quant_swarm.core.backtest.positions import PositionBuilder
+from quant_swarm.core.backtest.result import FactorBacktestResult, BatchBacktestResult
+from quant_swarm.core.cost import (
     CostModel, get_scenario, CostScenarioName,
 )
 

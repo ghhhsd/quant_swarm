@@ -8,8 +8,8 @@
 """
 import pytest
 
-from core.lineage import LineageGraph, NodeType
-from core.event_log import EventLog
+from quant_swarm.core.lineage import LineageGraph, NodeType
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_graph(tmp_path):

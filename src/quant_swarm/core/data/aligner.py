@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import polars as pl
 
-from core.data.index_manager import MultiIndexManager
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.index_manager import MultiIndexManager
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import MULTI_SOURCE_ALIGNED
+from quant_swarm.core.events import MULTI_SOURCE_ALIGNED
 
 @dataclass
 class AlignResult:

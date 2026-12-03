@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from core.cost import (
+from quant_swarm.core.cost import (
     CostScenario, CostScenarioName, get_scenario, all_scenarios,
     CostModel, apply_costs,
     SensitivityAnalyzer,

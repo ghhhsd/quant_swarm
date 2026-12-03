@@ -1,7 +1,7 @@
 """Newey-West 检验测试。"""
 import pytest
 import numpy as np
-from core.stats.newey_west import newey_west_t_test
+from quant_swarm.core.stats.newey_west import newey_west_t_test
 
 
 def test_newey_west_basic():

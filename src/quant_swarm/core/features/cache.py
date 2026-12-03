@@ -24,10 +24,10 @@ import hashlib
 import json
 import numpy as np
 
-from core.backtest import PanelData
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import FEATURE_CACHE_HIT, FEATURE_CACHE_MISS, FEATURE_CACHE_SAVED
+from quant_swarm.core.events import FEATURE_CACHE_HIT, FEATURE_CACHE_MISS, FEATURE_CACHE_SAVED
 
 @dataclass
 class CacheResult:

@@ -20,9 +20,9 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Set
 import polars as pl
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import INDEX_STANDARDIZED
+from quant_swarm.core.events import INDEX_STANDARDIZED
 
 @dataclass
 class IndexStandardizationResult:

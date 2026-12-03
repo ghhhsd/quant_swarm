@@ -3,15 +3,15 @@
 """
 import numpy as np
 
-from orchestration.run_min_kernel import run_min_kernel
-from ablation import (
+from quant_swarm.orchestration.run_min_kernel import run_min_kernel
+from quant_swarm.ablation import (
     EfficacyBudgetRegistry, EfficacyBudget, MarketRegime,
     LayerStateRegistry, LayerStatus,
     PortfolioConfig, LayerSwitch, identity_filter,
     AblationOrchestrator,
 )
-from ablation.regime_split import classify_market_regimes
-from core.event_log import GLOBAL_EVENT_LOG
+from quant_swarm.ablation.regime_split import classify_market_regimes
+from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
 
 
 def run_ablation(n_days: int = 1200, n_assets: int = 50,

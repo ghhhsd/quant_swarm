@@ -17,18 +17,18 @@ import hashlib
 import json
 import uuid
 
-from core import events as flow_events
-from core.observability.tracer import get_tracer
-from main_tier.l2_agents.llm_client import LLMCallRecord, as_audited_client
-from core.llm import AuditedLLMClient
-from main_tier.l2_agents.analyst import AnalystAgent, AnalystReport
-from main_tier.l2_agents.debate import DebateAgent, DebateSession, DebateSummary
-from main_tier.l2_agents.codegen import CodegenAgent, CodegenReport
-from main_tier.l2_agents.plan_gate import PlanGate, CodingPlan
-from main_tier.l2_agents.base_agent import AgentFailure
-from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
-from main_tier.l1_favor.failure import FailureType
-from main_tier.l0_governance import GovernanceLayer
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.observability.tracer import get_tracer
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord, as_audited_client
+from quant_swarm.core.llm import AuditedLLMClient
+from quant_swarm.main_tier.l2_agents.analyst import AnalystAgent, AnalystReport
+from quant_swarm.main_tier.l2_agents.debate import DebateAgent, DebateSession, DebateSummary
+from quant_swarm.main_tier.l2_agents.codegen import CodegenAgent, CodegenReport
+from quant_swarm.main_tier.l2_agents.plan_gate import PlanGate, CodingPlan
+from quant_swarm.main_tier.l2_agents.base_agent import AgentFailure
+from quant_swarm.main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
 
 
 @dataclass

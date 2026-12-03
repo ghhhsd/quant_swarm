@@ -9,10 +9,10 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from core.features.library import FEATURE_LIBRARY, FeatureSpec
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.features.library import FEATURE_LIBRARY, FeatureSpec
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import FEATURE_REGISTERED
+from quant_swarm.core.events import FEATURE_REGISTERED
 
 @dataclass
 class FeatureRegistration:

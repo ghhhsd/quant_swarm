@@ -1,9 +1,9 @@
 """NightlyGrader 测试：regime-adjusted。"""
 import pytest
-from main_tier.l7_agent_evolution.nightly_grader import (
+from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import (
     compute_debate_quality, adjust_sharpe, compute_skill_score,
 )
-from main_tier.l7_agent_evolution.schema import NightlyGrade
+from quant_swarm.main_tier.l7_agent_evolution.schema import NightlyGrade
 
 
 def test_debate_quality_optimal_range():
@@ -21,7 +21,7 @@ def test_adjust_sharpe_uses_regime_benchmark():
 
 def test_compute_skill_score_weights_sum_to_one():
     """合成权重之和为 1。"""
-    from main_tier.l7_agent_evolution.frozen_params import FROZEN_GRADING_PARAMS
+    from quant_swarm.main_tier.l7_agent_evolution.frozen_params import FROZEN_GRADING_PARAMS
     p = FROZEN_GRADING_PARAMS
     assert abs(p.skill_score_weight_debate + p.skill_score_weight_codegen
                + p.skill_score_weight_sharpe - 1.0) < 1e-9

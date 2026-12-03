@@ -1,7 +1,7 @@
 """数据契约测试。"""
 import pytest
 
-from core.data import (
+from quant_swarm.core.data import (
     DataContract, FieldSpec, DEFAULT_DATA_CONTRACT, DATA_CONTRACT,
     get_field_types, MISSING_POLICY_NAN,
 )

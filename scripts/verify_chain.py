@@ -32,7 +32,7 @@ def main():
         print(f"[ERROR] 事件流文件不存在: {path}")
         return 1
 
-    from core.event_log import ChainVerifier
+    from quant_swarm.core.event_log import ChainVerifier
 
     if args.verbose:
         print(f"校验事件流: {path}")

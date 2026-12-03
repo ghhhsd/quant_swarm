@@ -10,9 +10,9 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import DIFFICULTY_ESCALATION, DIFFICULTY_SIGNAL
+from quant_swarm.core.events import DIFFICULTY_ESCALATION, DIFFICULTY_SIGNAL
 
 @dataclass
 class SearchSideAdjustment:

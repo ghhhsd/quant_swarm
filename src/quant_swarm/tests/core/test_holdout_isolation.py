@@ -1,8 +1,8 @@
 """Holdout 隔离测试。"""
 import pytest
 import polars as pl
-from core.storage import HoldoutVault
-from core.event_log import EventLog
+from quant_swarm.core.storage import HoldoutVault
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_df():

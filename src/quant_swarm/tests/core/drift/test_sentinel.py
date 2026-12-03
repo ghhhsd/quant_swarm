@@ -1,6 +1,6 @@
 """批次十：DriftSentinel 漂移检测验收。"""
-from core.drift import DriftSentinel
-from core.event_log import EventLog
+from quant_swarm.core.drift import DriftSentinel
+from quant_swarm.core.event_log import EventLog
 
 
 def test_high_user_share_triggers_drift_alert():

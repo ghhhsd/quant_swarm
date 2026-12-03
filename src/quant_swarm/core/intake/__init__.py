@@ -1,5 +1,5 @@
 """v5.4 叙事入口层。"""
-from core.intake.schema import (
+from quant_swarm.core.intake.schema import (
     BudgetAllocation,
     NarrativeMode,
     NarrativeRecord,
@@ -7,12 +7,12 @@ from core.intake.schema import (
     PolicyInputsSnapshot,
     Provenance,
 )
-from core.intake.budget import (
+from quant_swarm.core.intake.budget import (
     BudgetSplit,
     DEFAULT_BUDGET_LIMITS,
     PolicyInputBuilder,
 )
-from core.intake.narrative_intake import (
+from quant_swarm.core.intake.narrative_intake import (
     AutonomousExplorer,
     IntakeRateLimiter,
     NarrativeIntake,

@@ -5,20 +5,20 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Callable, Any
 import numpy as np
 
-from core.backtest import PanelData, generate_oos_batches
-from core.portfolio import PortfolioConfig
-from ablation.minimal_kernel import MinimalKernel
-from ablation.falsifiable_baseline import (
+from quant_swarm.core.backtest import PanelData, generate_oos_batches
+from quant_swarm.core.portfolio import PortfolioConfig
+from quant_swarm.ablation.minimal_kernel import MinimalKernel
+from quant_swarm.ablation.falsifiable_baseline import (
     FalsifiableBaseline, BaselineBuilder,
 )
-from ablation.comparator import AblationComparator, AblationResult
-from ablation.efficacy_budget import EfficacyBudgetRegistry
-from ablation.promotion import PromotionProtocol, PromotionDecision
-from ablation.layer_state import LayerStateRegistry, LayerStatus
-from ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.ablation.comparator import AblationComparator, AblationResult
+from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
+from quant_swarm.ablation.promotion import PromotionProtocol, PromotionDecision
+from quant_swarm.ablation.layer_state import LayerStateRegistry, LayerStatus
+from quant_swarm.ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import CROSS_CUTTING_REPORT
+from quant_swarm.core.events import CROSS_CUTTING_REPORT
 
 @dataclass
 class LayerAblationReport:
@@ -97,13 +97,13 @@ class AblationOrchestrator:
             code_extractor: Callable[[Dict], str] = lambda c: c["code"],
             regimes: Optional[np.ndarray] = None,
             baseline_rounds: int = 5) -> CrossCuttingReport:
-        from core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-        from core.threshold_commit import (
+        from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+        from quant_swarm.core.threshold_commit import (
             ThresholdCommitter, ThresholdDerivation,
         )
-        from core.stats import SearchBatchCounter
-        from main_tier.l5_vag import VaGGate
-        from main_tier.l0_governance import GovernanceLayer
+        from quant_swarm.core.stats import SearchBatchCounter
+        from quant_swarm.main_tier.l5_vag import VaGGate
+        from quant_swarm.main_tier.l0_governance import GovernanceLayer
 
         # 1) 构建基准（最小内核）
         gov = GovernanceLayer(event_log=self.event_log)

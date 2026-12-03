@@ -11,12 +11,12 @@
 from dataclasses import dataclass
 from typing import List, Set
 
-from core.executor.testset import (
+from quant_swarm.core.executor.testset import (
     AST_ATTACK_CASES, SEMANTIC_DANGER_CASES,
     RESOURCE_ABUSE_CASES, LEGIT_CASES,
 )
-from core.dsl.functions import ALLOWED_FUNCS
-from core.data import DATA_CONTRACT
+from quant_swarm.core.dsl.functions import ALLOWED_FUNCS
+from quant_swarm.core.data import DATA_CONTRACT
 
 
 @dataclass

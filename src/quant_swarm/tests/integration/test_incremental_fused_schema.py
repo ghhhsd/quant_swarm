@@ -18,7 +18,7 @@ _SCRIPTS = Path(__file__).resolve().parents[4] / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-from core.data.aligner import MultiSourceAligner  # noqa: E402
+from quant_swarm.core.data.aligner import MultiSourceAligner  # noqa: E402
 
 # 21 列契约（与 core/data/contract.py、scripts/unify_fused_hfq.py 一致）
 CONTRACT_21 = {

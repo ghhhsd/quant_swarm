@@ -33,10 +33,10 @@ import tempfile
 import time
 from typing import Optional, Dict, Any
 
-from core.executor.result import ExecutorResult
-from core.executor.engine import EngineBackend, EngineConfig
-from core.executor.runtime import SandboxRuntime, RuntimeConfig
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.executor.result import ExecutorResult
+from quant_swarm.core.executor.engine import EngineBackend, EngineConfig
+from quant_swarm.core.executor.runtime import SandboxRuntime, RuntimeConfig
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 # 容器内沙箱脚本路径（与 sandbox_runner.py 同目录，随包分发）
 _SANDBOX_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)),

@@ -28,11 +28,11 @@ from datetime import date, timedelta
 
 import polars as pl
 
-from core.data import DataLayout, IngestPipeline
-from core.data.tencent_source import TencentDataSource
-from core.data.baostock_source import BaostockDataSource
-from core.data.ftshare_source import FTShareDataSource
-from core.data.eastmoney_flow_source import EastmoneyFlowDataSource
+from quant_swarm.core.data import DataLayout, IngestPipeline
+from quant_swarm.core.data.tencent_source import TencentDataSource
+from quant_swarm.core.data.baostock_source import BaostockDataSource
+from quant_swarm.core.data.ftshare_source import FTShareDataSource
+from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",
@@ -200,7 +200,7 @@ def main() -> int:
             from build_market_cap import (
                 _load_coefficients, build, calibrate,
             )
-            from core.event_log.event_log import EventLog
+            from quant_swarm.core.event_log.event_log import EventLog
             event_log = EventLog(str(layout.events_dir / "market_cap_events.jsonl"))
             coefs = _load_coefficients(layout)
             if not coefs:

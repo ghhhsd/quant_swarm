@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from core.data import (
+from quant_swarm.core.data import (
     SyntheticDataGenerator, SyntheticDataConfig,
     SignalConfig, RegimeConfig, generate_synthetic_data,
 )

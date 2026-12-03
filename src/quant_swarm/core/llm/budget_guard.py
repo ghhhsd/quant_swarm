@@ -7,7 +7,7 @@
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Awaitable
 
-from core.llm.errors import BudgetExceeded
+from quant_swarm.core.llm.errors import BudgetExceeded
 
 
 @dataclass

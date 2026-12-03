@@ -7,9 +7,9 @@ from typing import List, Optional, Dict, Any
 import hashlib
 import json
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import NARRATIVE_COMMITTED
+from quant_swarm.core.events import NARRATIVE_COMMITTED
 
 class Direction(str, Enum):
     LONG = "long"

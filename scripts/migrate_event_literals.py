@@ -8,8 +8,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "src/quant_swarm")
-import core.events as E  # noqa: E402
+sys.path.insert(0, "src")
+import quant_swarm.core.events as E  # noqa: E402
 
 val2const = {
     getattr(E, n): n
@@ -18,7 +18,7 @@ val2const = {
     and n not in ("FLOW_EVENTS", "ALL_EVENTS")
 }
 
-SRC = Path("src/quant_swarm")
+SRC = Path("src/quant_swarm")  # 遍历的生产源码根（相对项目根）
 APPLY = "--apply" in sys.argv
 
 

@@ -13,7 +13,7 @@ C6 慢环测试。
 import pytest
 import numpy as np
 
-from candidate_tier.c6_slow_loop import (
+from quant_swarm.candidate_tier.c6_slow_loop import (
     ForwardTester, DualBlindAuditor, ApprovalProtocol,
     ApprovalRole, ApprovalDecision, SlowLoop,
 )

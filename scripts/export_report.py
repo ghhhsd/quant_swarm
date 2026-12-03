@@ -76,7 +76,7 @@ def main():
         print(f"[ERROR] 事件流文件不存在: {path}")
         return 1
 
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     log = EventLog(str(path))
 
     # 查找最新的 cross_cutting_report

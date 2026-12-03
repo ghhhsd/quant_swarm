@@ -28,8 +28,8 @@ from pathlib import Path
 
 import polars as pl
 
-from core.data import TencentDataSource, DataLayout, IngestPipeline
-from core.backtest.oos_slice import generate_oos_batches
+from quant_swarm.core.data import TencentDataSource, DataLayout, IngestPipeline
+from quant_swarm.core.backtest.oos_slice import generate_oos_batches
 
 
 DEFAULT_CODES = [

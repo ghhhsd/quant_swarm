@@ -1,11 +1,11 @@
 """v5.4 批次 6-10：双入口编排端到端验收。"""
 import numpy as np
 
-from core.backtest import PanelData
-from core.event_log import EventLog
-from core.llm import create_llm_client
-from main_tier.l2_agents.llm_client import StubLLMClient
-from orchestration.orchestrator import Orchestrator
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.llm import create_llm_client
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.orchestration.orchestrator import Orchestrator
 
 
 def _panel(T=200, A=8, seed=7):

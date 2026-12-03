@@ -8,7 +8,7 @@
 """
 import pytest
 
-from core.execution import ManualFillAdapter, Order, OrderState
+from quant_swarm.core.execution import ManualFillAdapter, Order, OrderState
 
 
 def test_submit_order():

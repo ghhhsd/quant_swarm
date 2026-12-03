@@ -20,9 +20,9 @@ import hashlib
 import json
 import time
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import EFFICACY_BUDGET_DECLARED
+from quant_swarm.core.events import EFFICACY_BUDGET_DECLARED
 
 class EffectSize(str, Enum):
     LARGE = "large"

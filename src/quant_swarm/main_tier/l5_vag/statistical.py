@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from typing import List, Optional
 import numpy as np
 
-from core.config import FrozenThresholds, GLOBAL_THRESHOLDS
-from core.stats import (
+from quant_swarm.core.config import FrozenThresholds, GLOBAL_THRESHOLDS
+from quant_swarm.core.stats import (
     deflated_sharpe, bh_fdr_from_records, sharpe_to_pvalue,
 )
-from main_tier.l5_vag.result import StatisticalResult
+from quant_swarm.main_tier.l5_vag.result import StatisticalResult
 
 
 def _record_n_obs(record) -> int:
@@ -66,8 +66,8 @@ class StatisticalChecker:
         # p 值合并成同一批次 p 值序列做 BH 校正，本候选的 flag 才是结论。
         if batch_records and len(batch_records) >= 2:
             try:
-                from core.stats.pvalue import sharpe_to_pvalue as _s2p
-                from core.stats.bh_fdr import bh_fdr
+                from quant_swarm.core.stats.pvalue import sharpe_to_pvalue as _s2p
+                from quant_swarm.core.stats.bh_fdr import bh_fdr
 
                 batch_p_values = []
                 for r in batch_records:

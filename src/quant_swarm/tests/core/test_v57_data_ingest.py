@@ -1,13 +1,13 @@
 """v5.7 真实数据接入：落盘布局 + 离线导入 + 主链路桥接测试。"""
 import pytest
 
-from core.data import (
+from quant_swarm.core.data import (
     DataLayout, IngestPipeline, ColumnMapping,
     TUSHARE_PRICE_MAPPING, DEFAULT_DATA_ROOT,
     generate_synthetic_data,
 )
-from orchestration import load_panel_from_parquet, build_orchestrator_panel
-from orchestration.contract import ResearchContext
+from quant_swarm.orchestration import load_panel_from_parquet, build_orchestrator_panel
+from quant_swarm.orchestration.contract import ResearchContext
 
 
 def _ingest(tmp_path, n_days=150, n_assets=12, seed=7):
@@ -139,8 +139,8 @@ def test_contract_accepts_data_version_hash(tmp_path):
 def test_coerce_string_date_iso_and_compact():
     """polars 2.x 移除了 String→Date 直接 cast；两种常见格式都要能转。"""
     import polars as pl
-    from core.data.source import _coerce_contract_dtypes
-    from core.data.contract import DEFAULT_DATA_CONTRACT as C
+    from quant_swarm.core.data.source import _coerce_contract_dtypes
+    from quant_swarm.core.data.contract import DEFAULT_DATA_CONTRACT as C
 
     df = pl.DataFrame({
         "date": ["2026-11-27", "20261128"],
@@ -156,8 +156,8 @@ def test_coerce_string_date_iso_and_compact():
 def test_coerce_invalid_string_date_becomes_null():
     """负向对照：非法日期必须安全置 null，不能抛异常污染整批导入。"""
     import polars as pl
-    from core.data.source import _coerce_contract_dtypes
-    from core.data.contract import DEFAULT_DATA_CONTRACT as C
+    from quant_swarm.core.data.source import _coerce_contract_dtypes
+    from quant_swarm.core.data.contract import DEFAULT_DATA_CONTRACT as C
 
     df = pl.DataFrame({
         "date": ["not-a-date", ""], "asset": ["x", "y"], "close": ["1.0", "2.0"],
@@ -169,7 +169,7 @@ def test_coerce_invalid_string_date_becomes_null():
 def test_ingest_api_style_string_dates_end_to_end(tmp_path):
     """FTShare 风格（string 日期 + 字符串数值 + 专用映射）能完整落盘读回。"""
     import polars as pl
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
 
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     raw = pl.DataFrame({

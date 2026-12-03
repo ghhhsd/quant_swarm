@@ -12,16 +12,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Dict, List, Tuple, Optional, Set
 
-from core.skill.schema import Skill
-from core.skill.registry import SkillRegistry
-from core.skill.learnings_governance import (
+from quant_swarm.core.skill.schema import Skill
+from quant_swarm.core.skill.registry import SkillRegistry
+from quant_swarm.core.skill.learnings_governance import (
     LearningScope, ScopeContext, ScopedLearning, injectable_text,
     normalize_scope, select_for_archive,
 )
 
 from .frozen_params import VERIFICATION_PARAMS
 
-from core.events import LEARNINGS_ARCHIVED, LEARNINGS_REVIVED
+from quant_swarm.core.events import LEARNINGS_ARCHIVED, LEARNINGS_REVIVED
 
 def _query_with_filter(event_log, event_type: str,
                        filter_dict: Dict) -> List:

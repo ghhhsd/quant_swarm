@@ -7,7 +7,7 @@ import pytest
 # ---------------------------------------------------------------------------
 def test_post_hoc_physically_isolated_in_decision_mode(tmp_event_log):
     """决策类 Agent 的 prompt 不得出现 post_hoc 结论字段。"""
-    from core.context import ContextAssembler, ContextBlock
+    from quant_swarm.core.context import ContextAssembler, ContextBlock
 
     blocks = [
         ContextBlock("system", "你是严格的分析师。契约：仅用 pre_registered 信息。",
@@ -32,7 +32,7 @@ def test_post_hoc_physically_isolated_in_decision_mode(tmp_event_log):
 
 def test_post_hoc_visible_in_report_mode_with_label(tmp_event_log):
     """report 模式保留 post_hoc 但打显式标签（仅复盘）。"""
-    from core.context import ContextAssembler, ContextBlock
+    from quant_swarm.core.context import ContextAssembler, ContextBlock
     blocks = [
         ContextBlock("system", "复盘报告", priority=0, immutable=True),
         ContextBlock("post_hoc_conclusion", "事后结论 SHARPE=9.9",
@@ -48,7 +48,7 @@ def test_post_hoc_visible_in_report_mode_with_label(tmp_event_log):
 # 增量2：显式压缩事件、System Prompt 不可裁
 # ---------------------------------------------------------------------------
 def test_compaction_is_explicit_and_immutable_protected(tmp_event_log):
-    from core.context import ContextAssembler, ContextBlock, CONTEXT_COMPACTED
+    from quant_swarm.core.context import ContextAssembler, ContextBlock, CONTEXT_COMPACTED
 
     blocks = [
         ContextBlock("system", "SYSTEM_PROMPT_DO_NOT_DROP",
@@ -76,7 +76,7 @@ def test_compaction_is_explicit_and_immutable_protected(tmp_event_log):
 
 
 def test_no_silent_compaction_when_within_budget(tmp_event_log):
-    from core.context import ContextAssembler, ContextBlock, CONTEXT_COMPACTED
+    from quant_swarm.core.context import ContextAssembler, ContextBlock, CONTEXT_COMPACTED
     blocks = [ContextBlock("system", "hello", priority=0, immutable=True)]
     out = ContextAssembler(tmp_event_log, max_tokens=8000).assemble(
         blocks, session_id="s1")
@@ -88,7 +88,7 @@ def test_no_silent_compaction_when_within_budget(tmp_event_log):
 # 增量3：记忆骨架复活（事件投影 + 生产写入）
 # ---------------------------------------------------------------------------
 def test_session_memory_is_event_projection(tmp_event_log):
-    from core.session.manager import (
+    from quant_swarm.core.session.manager import (
         SessionManager, LAYER_WORKING, LAYER_SESSION, LAYER_LONG_TERM)
 
     sm = SessionManager(event_log=tmp_event_log)
@@ -115,9 +115,9 @@ def test_session_memory_is_event_projection(tmp_event_log):
 # 增量4：位点校验（可失效缓存必须可证伪）
 # ---------------------------------------------------------------------------
 def test_projection_seq_mismatch_triggers_rebuild(tmp_event_log):
-    from core.session.manager import SessionManager
-    from core.memory.projection_check import verify_projection
-    from core.events import PROJECTION_CHECKSUM_MISMATCH
+    from quant_swarm.core.session.manager import SessionManager
+    from quant_swarm.core.memory.projection_check import verify_projection
+    from quant_swarm.core.events import PROJECTION_CHECKSUM_MISMATCH
 
     sm = SessionManager(event_log=tmp_event_log)
     s = sm.create_session("u", "test")
@@ -148,8 +148,8 @@ def test_projection_seq_mismatch_triggers_rebuild(tmp_event_log):
 # ---------------------------------------------------------------------------
 def test_learning_injection_changes_prompt_hash_and_counts_n(tmp_event_log):
     """Learnings 生效 → prompt_hash 变化 + 该批 N+1（counted_in_n 由 counter 派生）。"""
-    from core.llm import create_llm_client
-    from main_tier.l2_agents.base_agent import BaseAgent
+    from quant_swarm.core.llm import create_llm_client
+    from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
 
     class DummyAgent(BaseAgent):
         role = "analyst_technical"
@@ -173,7 +173,7 @@ def test_learning_injection_changes_prompt_hash_and_counts_n(tmp_event_log):
     assert "p1" in h2
 
     # counted_in_n 由 trial_counter 派生，不由生产者自报
-    from core.stats import SearchBatchCounter, ScreeningLevel
+    from quant_swarm.core.stats import SearchBatchCounter, ScreeningLevel
     counter = SearchBatchCounter(event_log=tmp_event_log)
     n_before = counter.get_n("batch_x")
     counter.record("batch_x", "h1", ScreeningLevel.L2_ENCODED,

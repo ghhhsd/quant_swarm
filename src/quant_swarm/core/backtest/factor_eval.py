@@ -9,7 +9,7 @@
 from typing import Dict, Any
 import numpy as np
 
-from core.backtest.panel import PanelData
+from quant_swarm.core.backtest.panel import PanelData
 
 
 class FactorEvaluator:
@@ -62,7 +62,7 @@ class FactorEvaluator:
 
     def _evaluate_isolated(self, code: str) -> np.ndarray:
         """通过 executor 在隔离环境求值，返回因子值矩阵。"""
-        from core.executor import RestrictedEnv
+        from quant_swarm.core.executor import RestrictedEnv
         env = RestrictedEnv(self.panel.fields)
         result = self._executor.execute(code, env.build_globals())
         if not result.ok:
@@ -86,7 +86,7 @@ class FactorEvaluator:
 
     def _evaluate_batch_isolated(self, codes: list) -> np.ndarray:
         """通过 executor 的 execute_batch 一次隔离环境求值多个表达式。"""
-        from core.executor import RestrictedEnv
+        from quant_swarm.core.executor import RestrictedEnv
         env = RestrictedEnv(self.panel.fields)
         result = self._executor.execute_batch(codes, env.build_globals())
         if not result.ok:

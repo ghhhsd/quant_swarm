@@ -1,12 +1,12 @@
 """ResearchPolicy 测试。"""
 import pytest
-from main_tier.l3_evolution.research_policy import (
+from quant_swarm.main_tier.l3_evolution.research_policy import (
     ResearchPolicy, PolicyWeights, FamilyScore,
 )
-from main_tier.l3_evolution.elite_pool import ElitePool
-from main_tier.l3_evolution.tree import EvolutionTree
-from main_tier.l3_evolution.factor import Factor
-from core.event_log import EventLog
+from quant_swarm.main_tier.l3_evolution.elite_pool import ElitePool
+from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
+from quant_swarm.main_tier.l3_evolution.factor import Factor
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_pool(tmp_path):

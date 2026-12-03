@@ -13,13 +13,13 @@ C3+ 持仓拥挤度测试。
 import pytest
 import numpy as np
 
-from candidate_tier.c3_plus_crowding import (
+from quant_swarm.candidate_tier.c3_plus_crowding import (
     PositionExtractor, InternalOverlapChecker, ExternalProxyExtractor,
     CrowdingGate,
 )
-from core.data import generate_synthetic_data
-from core.backtest import PanelBuilder
-from core.event_log import EventLog
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gate(tmp_path, sample_days=63):

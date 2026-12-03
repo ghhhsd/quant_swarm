@@ -27,11 +27,11 @@ import urllib.request
 import numpy as np
 import polars as pl
 
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.version import DataVersion
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.version import DataVersion
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import DATA_EXTRA_FIELDS, DATA_LOADED
+from quant_swarm.core.events import DATA_EXTRA_FIELDS, DATA_LOADED
 
 class DataSourceError(Exception):
     """数据源异常。"""

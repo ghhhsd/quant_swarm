@@ -15,7 +15,7 @@ import datetime as _dt
 
 import polars as pl
 
-from core.data.contract import (
+from quant_swarm.core.data.contract import (
     DataContract, DEFAULT_DATA_CONTRACT,
     MISSING_POLICY_DROP, MISSING_POLICY_FFILL, MISSING_POLICY_ZERO,
     MISSING_POLICY_NAN, MISSING_POLICY_INTERPOLATE,

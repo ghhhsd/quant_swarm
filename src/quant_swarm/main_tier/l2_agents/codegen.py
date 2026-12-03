@@ -11,11 +11,11 @@
 from dataclasses import dataclass
 from typing import Dict, Any, List
 
-from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
-from main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA, kernel_schema
-from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
-from main_tier.l1_favor.failure import FailureType
-from core.dsl.ast_layer import check_ast  # 默认 allowed_fields 已含 EXTENDED_ALLOWED_FIELDS
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
+from quant_swarm.main_tier.l2_agents.schema import CODEGEN_REPORT_SCHEMA, kernel_schema
+from quant_swarm.main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.dsl.ast_layer import check_ast  # 默认 allowed_fields 已含 EXTENDED_ALLOWED_FIELDS
 
 
 @dataclass

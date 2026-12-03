@@ -6,19 +6,19 @@ import datetime as _dt
 import numpy as np
 import polars as pl
 
-from core.events import SHADOW_STARTED, SHADOW_ENDED
-from candidate_tier.shadow_output import ShadowOutput, ShadowRecord
-from orchestration.run_min_kernel import run_min_kernel
-from candidate_tier.c1_5_novelty import (
+from quant_swarm.core.events import SHADOW_STARTED, SHADOW_ENDED
+from quant_swarm.candidate_tier.shadow_output import ShadowOutput, ShadowRecord
+from quant_swarm.orchestration.run_min_kernel import run_min_kernel
+from quant_swarm.candidate_tier.c1_5_novelty import (
     KnownFactorLibrary, SemanticDistance, ASTDistance,
     HeterogeneousGenerator, NoveltyGate, NoveltyThresholdCommitter,
 )
-from candidate_tier.c3_plus_crowding import CrowdingGate
-from candidate_tier.c5_5_economic import EconomicGate
-from candidate_tier.c6_slow_loop import (
+from quant_swarm.candidate_tier.c3_plus_crowding import CrowdingGate
+from quant_swarm.candidate_tier.c5_5_economic import EconomicGate
+from quant_swarm.candidate_tier.c6_slow_loop import (
     SlowLoop, ForwardTester, DualBlindAuditor, ApprovalProtocol,
 )
-from core.event_log import GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
 
 
 def run_shadow(n_days: int = 1200, n_assets: int = 50,

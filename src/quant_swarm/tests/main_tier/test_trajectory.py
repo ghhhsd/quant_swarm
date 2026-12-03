@@ -1,10 +1,10 @@
 """轨迹记录器测试。"""
 import pytest
 import time
-from main_tier.l3_evolution import (
+from quant_swarm.main_tier.l3_evolution import (
     TrajectoryRecorder, TrajectoryStep,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def test_trajectory_basic(tmp_path):

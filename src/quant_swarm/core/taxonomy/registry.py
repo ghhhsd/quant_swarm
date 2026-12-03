@@ -13,9 +13,9 @@ import hashlib
 import json
 import time
 
-from core.config import FamilyDefinition, FamilyRegistry
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core import events as flow_events
+from quant_swarm.core.config import FamilyDefinition, FamilyRegistry
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
 
 
 @dataclass(frozen=True)

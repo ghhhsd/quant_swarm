@@ -14,15 +14,15 @@ import time
 
 import pytest
 
-from core.event_log import EventLog
-from core.events import (
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.events import (
     DEGRADED_PRODUCT_QUARANTINED,
     MODEL_CONFIG_CHANGED,
     PROVIDER_FALLBACK_REJECTED,
     PROVIDER_ROUTING_VIOLATION,
     PROVIDER_SWITCHED,
 )
-from core.llm import (
+from quant_swarm.core.llm import (
     AuditedLLMClient,
     CrossSegmentComparisonError,
     DegradedProductError,
@@ -49,7 +49,7 @@ from core.llm import (
     segment_scores,
     validate_routing_table,
 )
-from main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
 
 def _log(tmp_path, name="provider.jsonl"):
@@ -221,7 +221,7 @@ def test_route_snapshot_replay_is_bit_identical(tmp_path):
 # P0-5：版本快照（服务端静默升级）
 # ----------------------------------------------------------------------
 def test_served_model_change_updates_fingerprint_and_writes_event(tmp_path):
-    from core.llm.config import PROVIDERS
+    from quant_swarm.core.llm.config import PROVIDERS
 
     log = _log(tmp_path)
     client = AuditedLLMClient(

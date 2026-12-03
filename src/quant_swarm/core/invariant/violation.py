@@ -2,7 +2,7 @@
 InvariantViolation 异常。
 """
 from typing import Optional
-from core.invariant.diff import DiffResult
+from quant_swarm.core.invariant.diff import DiffResult
 
 
 class InvariantViolation(Exception):

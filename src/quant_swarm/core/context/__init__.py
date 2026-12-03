@@ -4,7 +4,7 @@
 裁剪必须落显式 context_compacted 事件（前后 hash 可重算），
 System Prompt / 契约层不可裁，post_hoc 信息物理隔离。
 """
-from core.context.assembler import (
+from quant_swarm.core.context.assembler import (
     ContextAssembler, ContextBlock, AssembledContext,
     CONTEXT_COMPACTED, SYSTEM_PROMPT_IMMUTABLE,
 )

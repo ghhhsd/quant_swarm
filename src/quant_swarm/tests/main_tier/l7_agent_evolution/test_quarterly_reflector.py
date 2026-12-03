@@ -1,6 +1,6 @@
 """QuarterlyReflector 测试：七步 CoT。"""
 import pytest
-from main_tier.l7_agent_evolution.quarterly_reflector import (
+from quant_swarm.main_tier.l7_agent_evolution.quarterly_reflector import (
     QuarterlyReflector, EVOLVABLE_SKILLS, INVARIANT_SKILLS,
 )
 
@@ -12,5 +12,5 @@ def test_invariant_skills_not_in_evolvable():
 
 def test_max_proposals_is_three():
     """提案数上限 3。"""
-    from main_tier.l7_agent_evolution.quarterly_reflector import MAX_PROPOSALS
+    from quant_swarm.main_tier.l7_agent_evolution.quarterly_reflector import MAX_PROPOSALS
     assert MAX_PROPOSALS == 3

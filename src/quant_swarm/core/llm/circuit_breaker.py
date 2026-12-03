@@ -5,7 +5,7 @@
 import time
 from typing import Dict
 
-from core.llm.errors import CircuitOpen
+from quant_swarm.core.llm.errors import CircuitOpen
 
 
 class CircuitBreakerOpen(CircuitOpen):

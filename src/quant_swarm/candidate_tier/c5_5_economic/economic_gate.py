@@ -5,17 +5,17 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 
-from candidate_tier.c5_5_economic.cost_scenarios import (
+from quant_swarm.candidate_tier.c5_5_economic.cost_scenarios import (
     get_scenario, CostScenarioName,
 )
-from candidate_tier.c5_5_economic.capacity import (
+from quant_swarm.candidate_tier.c5_5_economic.capacity import (
     CapacityEstimator, CapacityReport, CapacityTier,
 )
-from core.backtest import FactorEvaluator, PanelData
-from core.cost import CostModel, get_scenario as _get_scenario
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.backtest import FactorEvaluator, PanelData
+from quant_swarm.core.cost import CostModel, get_scenario as _get_scenario
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ECONOMIC_SHADOW_DECISION, ECONOMIC_SHADOW_SUMMARY
+from quant_swarm.core.events import ECONOMIC_SHADOW_DECISION, ECONOMIC_SHADOW_SUMMARY
 
 @dataclass
 class ScenarioSharpe:

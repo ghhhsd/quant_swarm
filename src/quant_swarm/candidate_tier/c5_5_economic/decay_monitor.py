@@ -7,9 +7,9 @@ from typing import List, Dict, Optional
 import numpy as np
 import time
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import DECAY_EVENT
+from quant_swarm.core.events import DECAY_EVENT
 
 class DecayStatus(str, Enum):
     HEALTHY = "healthy"

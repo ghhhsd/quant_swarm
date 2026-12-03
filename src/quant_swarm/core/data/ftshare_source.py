@@ -27,11 +27,11 @@ import urllib.request
 
 import polars as pl
 
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import FTSHARE_FETCHED
+from quant_swarm.core.events import FTSHARE_FETCHED
 
 DEFAULT_FTSHARE_URL = "https://market.ft.tech/gateway/mcp"
 _MCP_VERSION = "2025-06-18"

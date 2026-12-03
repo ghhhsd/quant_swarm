@@ -2,7 +2,7 @@
 import time
 import pytest
 from pathlib import Path
-from core.storage import (
+from quant_swarm.core.storage import (
     RetentionManager, StorageTier, RetentionPolicy, TIER_RETENTION,
 )
 

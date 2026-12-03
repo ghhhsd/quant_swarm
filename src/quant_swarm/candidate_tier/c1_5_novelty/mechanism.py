@@ -4,9 +4,9 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import NOVEL_MECHANISM_DECLARED
+from quant_swarm.core.events import NOVEL_MECHANISM_DECLARED
 
 KNOWN_MECHANISM_FAMILIES = [
     "momentum", "value", "volatility", "liquidity",

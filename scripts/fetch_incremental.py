@@ -23,13 +23,13 @@ from datetime import datetime, timedelta
 
 import polars as pl
 
-from core.data import DataLayout, IngestPipeline
-from core.data.aligner import MultiSourceAligner
-from core.data.tencent_source import TencentDataSource
-from core.data.baostock_source import BaostockDataSource
-from core.data.ftshare_source import FTShareDataSource
-from core.data.eastmoney_flow_source import EastmoneyFlowDataSource
-from core.data.parquet_source import ParquetDataSource
+from quant_swarm.core.data import DataLayout, IngestPipeline
+from quant_swarm.core.data.aligner import MultiSourceAligner
+from quant_swarm.core.data.tencent_source import TencentDataSource
+from quant_swarm.core.data.baostock_source import BaostockDataSource
+from quant_swarm.core.data.ftshare_source import FTShareDataSource
+from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
+from quant_swarm.core.data.parquet_source import ParquetDataSource
 
 FUSED_SOURCE_ID = "fused"
 

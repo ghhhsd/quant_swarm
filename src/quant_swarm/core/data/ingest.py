@@ -24,12 +24,12 @@ from typing import Dict, List, Optional
 
 import polars as pl
 
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.parquet_source import ParquetDataSource
-from core.data.layout import DataLayout
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.parquet_source import ParquetDataSource
+from quant_swarm.core.data.layout import DataLayout
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import INGEST_COMPLETED
+from quant_swarm.core.events import INGEST_COMPLETED
 
 # =============================================================================
 # 列名映射（外部文件 → 契约字段）
@@ -82,7 +82,7 @@ class ColumnMapping:
             # v5.10：数据源已自行归一化成契约字段时直接透传（如 baostock /
             # 东财历史序列只含 date/asset + 扩展字段，没有 tushare 风格列名）。
             # 未知列仍硬报错，避免拼写错误被静默吞掉。
-            from core.data.contract import DEFAULT_DATA_CONTRACT
+            from quant_swarm.core.data.contract import DEFAULT_DATA_CONTRACT
             known = set(DEFAULT_DATA_CONTRACT.get_field_names()) | {
                 "report_date", "adj_factor",
             }
@@ -164,7 +164,7 @@ class IngestPipeline:
         df = mapping.apply(df)
 
         # 2) 类型对齐（date→Date、浮点列→Float64），复用契约 dtype 强制
-        from core.data.source import _coerce_contract_dtypes
+        from quant_swarm.core.data.source import _coerce_contract_dtypes
         df = _coerce_contract_dtypes(df, self.contract)
 
         # 3) 若无 returns 列，用 close 日环比生成（后复权语义依赖源文件）

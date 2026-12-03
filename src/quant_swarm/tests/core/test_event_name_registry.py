@@ -13,7 +13,7 @@ import ast
 import re
 from pathlib import Path
 
-from core import events
+from quant_swarm.core import events
 
 # 项目源码根（core 包所在目录的上一级即 src/quant_swarm）
 _SRC = Path(events.__file__).resolve().parent.parent

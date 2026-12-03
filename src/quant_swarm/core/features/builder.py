@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import numpy as np
 
-from core.backtest import PanelData
-from core.features.library import FEATURE_LIBRARY, FeatureSpec
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.features.library import FEATURE_LIBRARY, FeatureSpec
 
 
 @dataclass

@@ -7,11 +7,11 @@
 import polars as pl
 import pytest
 
-from core.data import (
+from quant_swarm.core.data import (
     DataLayout, IngestPipeline, generate_synthetic_data,
 )
-from orchestration.run_min_kernel import run_min_kernel
-from orchestration import DEFAULT_MULTI_SOURCE
+from quant_swarm.orchestration.run_min_kernel import run_min_kernel
+from quant_swarm.orchestration import DEFAULT_MULTI_SOURCE
 
 
 def _ingest_six_source(tmp_path):

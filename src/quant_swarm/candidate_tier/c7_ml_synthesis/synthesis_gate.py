@@ -11,13 +11,13 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 import numpy as np
 
-from main_tier.l3_evolution import (
+from quant_swarm.main_tier.l3_evolution import (
     MLSynthesizer, MLSynthesisResult, Factor, EvolutionTree,
 )
-from core.backtest import PanelData
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ML_SYNTHESIS_SHADOW_DECISION
+from quant_swarm.core.events import ML_SYNTHESIS_SHADOW_DECISION
 
 @dataclass
 class SynthesisDecision:

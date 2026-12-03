@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from core.event_log import (
+from quant_swarm.core.event_log import (
     Event, EventLog, ChainVerifier, EventQuery,
 )
 

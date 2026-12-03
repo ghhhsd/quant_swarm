@@ -1,9 +1,9 @@
 """L4 沙箱测试。"""
 import pytest
 
-from main_tier.l4_sandbox import SandboxLayer
-from main_tier.l4_sandbox.sandbox import _pit_check
-from core.executor import ExecutorMode, SandboxRuntime, RuntimeConfig
+from quant_swarm.main_tier.l4_sandbox import SandboxLayer
+from quant_swarm.main_tier.l4_sandbox.sandbox import _pit_check
+from quant_swarm.core.executor import ExecutorMode, SandboxRuntime, RuntimeConfig
 
 
 def test_sandbox_check_valid():

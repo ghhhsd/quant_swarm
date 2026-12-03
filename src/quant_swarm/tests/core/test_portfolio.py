@@ -2,9 +2,9 @@
 import numpy as np
 import pytest
 
-from core.data import generate_synthetic_data
-from core.backtest import PanelBuilder
-from core.portfolio import (
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.portfolio import (
     PortfolioConfig, PortfolioBuilder, BatchPortfolioBuilder,
     compute_turnover,
 )

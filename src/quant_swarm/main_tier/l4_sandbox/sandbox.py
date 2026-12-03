@@ -14,13 +14,13 @@ from typing import Optional, Set, Dict, Any, List
 import os
 import re
 
-from core.dsl import DSLChecker, DSLCheckResult
-from core.executor import (
+from quant_swarm.core.dsl import DSLChecker, DSLCheckResult
+from quant_swarm.core.executor import (
     Executor, ExecutorMode, ExecutorResult, RestrictedEnv,
     SandboxRuntime, RuntimeConfig,
 )
-from core.features import FeatureResolver
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.features import FeatureResolver
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 @dataclass
@@ -186,7 +186,7 @@ class SandboxLayer:
         """按市场状态输出分层指标，供 VaGGate 叙事一致性判定使用。"""
         import numpy as np
 
-        from ablation.regime_split import classify_market_regimes
+        from quant_swarm.ablation.regime_split import classify_market_regimes
 
         returns = np.asarray(panel.get("returns", []), dtype=float)
         if returns.size == 0 or returns.ndim == 0:

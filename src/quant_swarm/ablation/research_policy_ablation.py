@@ -10,12 +10,12 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Callable
 import numpy as np
 
-from main_tier.l3_evolution.research_policy import PolicyWeights
-from ablation.efficacy_budget import EfficacyBudget
-from ablation.power_analysis import PowerAnalyzer, PowerResult
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l3_evolution.research_policy import PolicyWeights
+from quant_swarm.ablation.efficacy_budget import EfficacyBudget
+from quant_swarm.ablation.power_analysis import PowerAnalyzer, PowerResult
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import POLICY_ABLATION_RUN
+from quant_swarm.core.events import POLICY_ABLATION_RUN
 
 @dataclass
 class PolicyAblationResult:

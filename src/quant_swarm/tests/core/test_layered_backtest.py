@@ -1,7 +1,7 @@
 """分层回测测试。"""
 import pytest
 import numpy as np
-from main_tier.l5_vag.layered_backtest import (
+from quant_swarm.main_tier.l5_vag.layered_backtest import (
     LayeredBacktestChecker, LayeredBacktestResult,
 )
 

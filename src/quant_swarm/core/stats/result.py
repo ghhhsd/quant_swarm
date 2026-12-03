@@ -72,3 +72,55 @@ class TrialRecord:
             "n_obs": self.n_obs,
             "timestamp": self.timestamp,
         }
+
+
+@dataclass
+class PBOResult:
+    """Probability of Backtest Overfitting（CSCV）结果。"""
+    pbo: float
+    logit: float
+    n_combinations: int
+    n_segments: int
+    omega_bar_dist: List[float]
+    degradation: float
+    is_oos_sd: Optional[float]
+    sampled: bool = False
+    note: str = ""
+
+    def to_dict(self):
+        return {
+            "pbo": self.pbo,
+            "logit": self.logit,
+            "n_combinations": self.n_combinations,
+            "n_segments": self.n_segments,
+            "omega_bar_dist": self.omega_bar_dist,
+            "degradation": self.degradation,
+            "is_oos_sd": self.is_oos_sd,
+            "sampled": self.sampled,
+            "note": self.note,
+        }
+
+
+@dataclass
+class DenoiseResult:
+    """矩阵去噪结果。"""
+    cleaned_matrix: List[List[float]]
+    eigenvalues: List[float]
+    noise_threshold: float
+    n_signal: int
+    n_total: int
+    signal_ratio: float
+    denoised_eigenvalues: List[float]
+    note: str = ""
+
+    def to_dict(self):
+        return {
+            "cleaned_matrix": self.cleaned_matrix,
+            "eigenvalues": self.eigenvalues,
+            "noise_threshold": self.noise_threshold,
+            "n_signal": self.n_signal,
+            "n_total": self.n_total,
+            "signal_ratio": self.signal_ratio,
+            "denoised_eigenvalues": self.denoised_eigenvalues,
+            "note": self.note,
+        }

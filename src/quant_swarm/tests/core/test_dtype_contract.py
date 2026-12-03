@@ -2,7 +2,7 @@
 import datetime as dt
 import pytest
 import polars as pl
-from core.data import (
+from quant_swarm.core.data import (
     DTypeValidator, DTypeCheckResult, EXPECTED_DTYPES,
 )
 

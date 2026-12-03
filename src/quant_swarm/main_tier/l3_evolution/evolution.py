@@ -4,9 +4,9 @@
 import random
 import re
 from typing import List, Optional
-from main_tier.l3_evolution.factor import Factor
-from main_tier.l3_evolution.elite_pool import ElitePool
-from main_tier.l3_evolution.tree import EvolutionTree
+from quant_swarm.main_tier.l3_evolution.factor import Factor
+from quant_swarm.main_tier.l3_evolution.elite_pool import ElitePool
+from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
 
 
 class EvolutionOperator:

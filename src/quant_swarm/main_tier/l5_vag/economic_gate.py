@@ -19,16 +19,16 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 import numpy as np
 
-from main_tier.l1_favor.failure import FailureType
-from main_tier.l1_favor.narrative import Narrative
-from core.cost import (
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l1_favor.narrative import Narrative
+from quant_swarm.core.cost import (
     CostModel, get_scenario, CostScenarioName, SensitivityAnalyzer,
 )
-from core.cost.capacity import CapacityEstimator, CapacityTier
-from core.stats.newey_west import newey_west_t_test
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.cost.capacity import CapacityEstimator, CapacityTier
+from quant_swarm.core.stats.newey_west import newey_west_t_test
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ECONOMIC_GATE_EVALUATED
+from quant_swarm.core.events import ECONOMIC_GATE_EVALUATED
 
 @dataclass
 class EconomicGateResult:

@@ -8,9 +8,9 @@
 """
 import pytest
 
-from core.skill import SkillExecutor, SkillRegistry, Skill, SkillMetadata
-from core.tool import ToolRegistry, ToolContract, ToolPermission
-from core.event_log import EventLog
+from quant_swarm.core.skill import SkillExecutor, SkillRegistry, Skill, SkillMetadata
+from quant_swarm.core.tool import ToolRegistry, ToolContract, ToolPermission
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_env(tmp_path):

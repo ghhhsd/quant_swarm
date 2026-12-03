@@ -3,7 +3,7 @@
 """
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 @dataclass

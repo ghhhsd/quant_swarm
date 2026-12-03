@@ -22,9 +22,9 @@ from typing import List, Optional, Dict, Any
 import numpy as np
 import time
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import PAPER_TRADING_COMPLETED
+from quant_swarm.core.events import PAPER_TRADING_COMPLETED
 
 @dataclass
 class PaperTrade:

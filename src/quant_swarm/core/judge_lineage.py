@@ -25,9 +25,9 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional
 
-from core.config import FrozenThresholds
+from quant_swarm.core.config import FrozenThresholds
 
-from core.events import JUDGE_CONFIG_CHANGED
+from quant_swarm.core.events import JUDGE_CONFIG_CHANGED
 
 class CrossJudgeSegmentError(ValueError):
     """跨裁判版本的评分直接比较被拒绝。"""

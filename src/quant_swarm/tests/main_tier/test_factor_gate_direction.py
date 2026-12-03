@@ -1,14 +1,14 @@
 """符号方向一致性检查测试。"""
 import pytest
 import numpy as np
-from main_tier.l1_favor import (
+from quant_swarm.main_tier.l1_favor import (
     NarrativeGate, FactorGate, Narrative, Direction, DecayPattern,
 )
-from main_tier.l2_agents.llm_client import StubLLMClient
-from main_tier.l0_governance import GovernanceLayer
-from main_tier.l1_favor.failure import FailureType
-from core.config import KernelConfig
-from core.event_log import EventLog
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.config import KernelConfig
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gov(tmp_path):

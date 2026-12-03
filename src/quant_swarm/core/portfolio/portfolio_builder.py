@@ -12,13 +12,13 @@ from dataclasses import dataclass
 from typing import List, Optional
 import numpy as np
 
-from core.portfolio.config import PortfolioConfig, WeightingScheme
-from core.portfolio.weighting import compute_weights
-from core.portfolio.turnover import compute_turnover
-from core.portfolio.result import PortfolioResult
-from core.portfolio.constraints import PortfolioConstrainer
-from core.cost import CostModel, get_scenario
-from core.backtest import PanelData, FactorEvaluator, PositionBuilder
+from quant_swarm.core.portfolio.config import PortfolioConfig, WeightingScheme
+from quant_swarm.core.portfolio.weighting import compute_weights
+from quant_swarm.core.portfolio.turnover import compute_turnover
+from quant_swarm.core.portfolio.result import PortfolioResult
+from quant_swarm.core.portfolio.constraints import PortfolioConstrainer
+from quant_swarm.core.cost import CostModel, get_scenario
+from quant_swarm.core.backtest import PanelData, FactorEvaluator, PositionBuilder
 
 
 class PortfolioBuilder:

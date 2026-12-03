@@ -12,12 +12,12 @@ import asyncio
 
 import pytest
 
-from core.llm import (
+from quant_swarm.core.llm import (
     RequestFingerprint, SnapshotStore, DefensiveParser, ParseError,
     RateLimiter, Priority, AuditedLLMClient, LLMResponse, create_llm_client,
 )
-from core.event_log import EventLog
-from main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
 
 class _StubLLM:
@@ -29,7 +29,7 @@ class _StubLLM:
     def complete(self, prompt, role="stub", temperature=0.7, **kwargs):
         if self.fail:
             raise RuntimeError("stub failure")
-        from main_tier.l2_agents.llm_client import LLMCallRecord
+        from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
         return LLMCallRecord(
             agent_role=role, model="stub", temperature=temperature,
             prompt=prompt, output=self.output,
@@ -81,7 +81,7 @@ def test_defensive_parser_invalid():
 
 
 def test_rate_limiter_priority():
-    from core.llm import Priority as P
+    from quant_swarm.core.llm import Priority as P
     assert P.SUPERVISOR < P.ANALYST < P.EXPLORATION
 
 

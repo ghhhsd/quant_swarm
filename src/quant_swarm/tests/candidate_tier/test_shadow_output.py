@@ -1,6 +1,6 @@
 """Shadow 输出测试（v3.3：只写不读）。"""
 import pytest
-from candidate_tier.shadow_output import ShadowOutput, ShadowRecord
+from quant_swarm.candidate_tier.shadow_output import ShadowOutput, ShadowRecord
 
 
 def test_write_and_aggregate():

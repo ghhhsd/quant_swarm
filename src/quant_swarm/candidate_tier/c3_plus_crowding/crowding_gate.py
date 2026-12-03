@@ -10,20 +10,20 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import numpy as np
 
-from candidate_tier.c3_plus_crowding.positions import (
+from quant_swarm.candidate_tier.c3_plus_crowding.positions import (
     PositionExtractor, PositionMatrix,
 )
-from candidate_tier.c3_plus_crowding.internal_overlap import (
+from quant_swarm.candidate_tier.c3_plus_crowding.internal_overlap import (
     InternalOverlapChecker, InternalOverlapReport, OverlapPair,
 )
-from candidate_tier.c3_plus_crowding.external_proxy import (
+from quant_swarm.candidate_tier.c3_plus_crowding.external_proxy import (
     ExternalProxyExtractor, ExternalProxyReport,
 )
-from core.backtest import PanelData
-from core.config import GLOBAL_THRESHOLDS
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.config import GLOBAL_THRESHOLDS
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import CROWDING_SHADOW_DECISION, CROWDING_SHADOW_SUMMARY
+from quant_swarm.core.events import CROWDING_SHADOW_DECISION, CROWDING_SHADOW_SUMMARY
 
 @dataclass
 class CrowdingDecision:

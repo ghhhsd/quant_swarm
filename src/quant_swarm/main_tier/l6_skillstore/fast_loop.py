@@ -4,10 +4,10 @@
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from main_tier.l6_skillstore.skill_store import SkillStore
-from main_tier.l3_evolution import Factor
-from main_tier.l5_vag import GateDecision
-from main_tier.l2_agents.llm_client import LLMCallRecord
+from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
+from quant_swarm.main_tier.l3_evolution import Factor
+from quant_swarm.main_tier.l5_vag import GateDecision
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
 
 
 @dataclass

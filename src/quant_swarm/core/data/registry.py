@@ -4,11 +4,11 @@
 from typing import Dict, List, Optional
 import polars as pl
 
-from core.data.source import DataSource, DataSourceError
-from core.data.version import DataVersion
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.source import DataSource, DataSourceError
+from quant_swarm.core.data.version import DataVersion
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import DATA_SOURCE_REGISTERED
+from quant_swarm.core.events import DATA_SOURCE_REGISTERED
 
 class DataSourceRegistry:
     """数据源注册表。"""

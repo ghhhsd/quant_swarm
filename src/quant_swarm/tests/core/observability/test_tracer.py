@@ -10,7 +10,7 @@
 """
 import time
 
-from core.observability import Tracer, Span
+from quant_swarm.core.observability import Tracer, Span
 
 
 def test_start_span():
@@ -71,6 +71,6 @@ def test_span_does_not_hold_authority():
     # 权威记录在 event_log，通过 event_log_ref 指向
     assert span.event_log_ref is not None
     # 文档字符串应明确声明"只引用不持有"
-    import core.observability.tracer as mod
+    import quant_swarm.core.observability.tracer as mod
     doc = mod.__doc__ or ""
     assert "只引用不持有" in doc or "不持有" in doc

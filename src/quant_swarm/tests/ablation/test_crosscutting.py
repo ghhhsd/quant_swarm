@@ -4,17 +4,17 @@
 import pytest
 import numpy as np
 
-from ablation import (
+from quant_swarm.ablation import (
     MinimalKernel, BaselineBuilder,
     EfficacyBudgetRegistry, EfficacyBudget,
     LayerStateRegistry, LayerStatus,
     PortfolioConfig, LayerSwitch, identity_filter,
     AblationOrchestrator,
 )
-from ablation.regime_split import classify_market_regimes
-from core.data import generate_synthetic_data
-from core.backtest import PanelBuilder
-from core.event_log import EventLog
+from quant_swarm.ablation.regime_split import classify_market_regimes
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_env(tmp_path):
@@ -26,11 +26,11 @@ def _make_env(tmp_path):
 
 def test_minimal_kernel_runs(tmp_path):
     log, panel = _make_env(tmp_path)
-    from core.config import GLOBAL_KERNEL
-    from core.stats import SearchBatchCounter
-    from main_tier.l5_vag import VaGGate
-    from main_tier.l0_governance import GovernanceLayer
-    from core.config import KernelConfig
+    from quant_swarm.core.config import GLOBAL_KERNEL
+    from quant_swarm.core.stats import SearchBatchCounter
+    from quant_swarm.main_tier.l5_vag import VaGGate
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from quant_swarm.core.config import KernelConfig
 
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=10, triggered_by="test")

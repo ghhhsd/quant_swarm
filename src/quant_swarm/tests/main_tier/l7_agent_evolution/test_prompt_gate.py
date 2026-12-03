@@ -1,7 +1,7 @@
 """PromptGate 测试：覆盖新刀1a（串行化）和新刀6（数字回查）。"""
 import pytest
-from main_tier.l7_agent_evolution.prompt_gate import PromptGate
-from main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
+from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
+from quant_swarm.main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
 
 
 def make_learning(pid, skill, content="x" * 30,
@@ -39,7 +39,7 @@ def test_serialization_queues_second_learning(gate, performance_facts, log):
 
 def test_finalize_marks_applied_verified(gate, performance_facts, log):
     """复核完成必须写 verified 事件，避免 skill 永久 busy。"""
-    from main_tier.l7_agent_evolution.skill_state_tracker import _is_pending
+    from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import _is_pending
 
     decision = gate.apply(make_learning("p1", "codegen"), performance_facts)
     assert decision.applied

@@ -18,12 +18,12 @@ v5.6 批次 B-1 修正（原 P0 语义 bug）：
 from dataclasses import dataclass, field
 from typing import Dict, Any, List
 
-from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
-from main_tier.l2_agents.schema import (
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
+from quant_swarm.main_tier.l2_agents.schema import (
     DEBATE_TURN_SCHEMA, DEBATE_SUMMARY_SCHEMA, kernel_schema,
 )
-from main_tier.l1_favor.narrative import Narrative
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l1_favor.narrative import Narrative
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 @dataclass

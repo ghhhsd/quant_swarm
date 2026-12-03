@@ -10,20 +10,20 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import time
 
-from ablation.layer_state import (
+from quant_swarm.ablation.layer_state import (
     LayerStatus, TransitionAction, StateTransition, LayerStateRegistry,
 )
-from ablation.comparator import AblationResult
-from ablation.efficacy_budget import EfficacyBudget
-from core.config import GLOBAL_PROJECT_CRITERIA
+from quant_swarm.ablation.comparator import AblationResult
+from quant_swarm.ablation.efficacy_budget import EfficacyBudget
+from quant_swarm.core.config import GLOBAL_PROJECT_CRITERIA
 
 # v4.2 起 PROJECT_SUCCESS_CRITERIA 冻结为 FrozenProjectCriteria 对象，
 # 旧的 dict 式 PROJECT_SUCCESS_CRITERIA 已不存在。保留历史名以便兼容
 # 可能注入 dict 的测试。
 PROJECT_SUCCESS_CRITERIA = GLOBAL_PROJECT_CRITERIA
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import PROMOTION_DECISION_NO_CHANGE, SUCCESS_CRITERIA_FAILED, ZOMBIE_LAYER_ARCHIVED
+from quant_swarm.core.events import PROMOTION_DECISION_NO_CHANGE, SUCCESS_CRITERIA_FAILED, ZOMBIE_LAYER_ARCHIVED
 
 # 僵尸层阈值：从功效预算反推
 def compute_zombie_threshold(budget: EfficacyBudget) -> int:

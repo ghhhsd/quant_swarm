@@ -5,8 +5,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
 
 
 DEFAULT_DRIFT_THRESHOLDS = {

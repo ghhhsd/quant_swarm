@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Tuple
 import numpy as np
 
-from ablation.efficacy_budget import MarketRegime
+from quant_swarm.ablation.efficacy_budget import MarketRegime
 
 
 @dataclass

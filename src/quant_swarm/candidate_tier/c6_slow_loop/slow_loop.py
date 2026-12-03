@@ -5,18 +5,18 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import numpy as np
 
-from candidate_tier.c6_slow_loop.forward_test import (
+from quant_swarm.candidate_tier.c6_slow_loop.forward_test import (
     ForwardTester, ForwardTestResult,
 )
-from candidate_tier.c6_slow_loop.dual_blind_audit import (
+from quant_swarm.candidate_tier.c6_slow_loop.dual_blind_audit import (
     DualBlindAuditor, AuditRoundResult,
 )
-from candidate_tier.c6_slow_loop.approval import (
+from quant_swarm.candidate_tier.c6_slow_loop.approval import (
     ApprovalProtocol, ApprovalRecord,
 )
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import SLOW_LOOP_SHADOW_ROUND
+from quant_swarm.core.events import SLOW_LOOP_SHADOW_ROUND
 
 @dataclass
 class SlowLoopRoundResult:

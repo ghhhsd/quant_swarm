@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from core.stats import (
+from quant_swarm.core.stats import (
     SearchBatchCounter, deflated_sharpe, expected_max_sharpe,
     bh_fdr, bh_fdr_from_records, sharpe_to_pvalue, validate_pvalues,
     TrialRecord,

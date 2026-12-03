@@ -14,13 +14,13 @@ L6 技能库测试。
 import numpy as np
 import pytest
 
-from main_tier.l6_skillstore import (
+from quant_swarm.main_tier.l6_skillstore import (
     SkillStore, SkillState, SkillStateMachine,
     compute_skill_hash, llm_calls_hash,
     FastLoop, SlowLoop, BlindAuditor, SlowLoopResult,
 )
-from main_tier.l2_agents.llm_client import LLMCallRecord
-from core.event_log import EventLog
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_llm_calls(n=2):
@@ -81,7 +81,7 @@ def test_event_sourcing_rebuild(tmp_path):
     store.draft("f1", "ts_mean(returns, 20)", {"dsr": 0.95}, calls)
     store.accept("f1", "ok")
 
-    from main_tier.l6_skillstore import SkillProjector
+    from quant_swarm.main_tier.l6_skillstore import SkillProjector
     projector = SkillProjector(log)
     projector.rebuild()
     p = projector.get("f1")
@@ -105,8 +105,8 @@ def test_fast_loop_produces_draft_only(tmp_path):
     store = SkillStore(event_log=log)
     fast = FastLoop(store)
 
-    from main_tier.l5_vag import GateDecision
-    from main_tier.l3_evolution import Factor
+    from quant_swarm.main_tier.l5_vag import GateDecision
+    from quant_swarm.main_tier.l3_evolution import Factor
 
     factors = [
         Factor("f1", "momentum", "ts_mean(returns, 20)", 2,

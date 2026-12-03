@@ -6,8 +6,8 @@ G4 裁判三票串行短路 / G5 agent-hop trace 只挂 event_ref。
 import numpy as np
 import pytest
 
-from core.event_log import EventLog
-from core.events import (
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.events import (
     AGENT_HOP_COMPLETED, AGENT_HOP_STARTED,
     REFEREE_SHORT_CIRCUIT, REFEREE_VOTE_CAST,
     SAGA_EDGE_SKIPPED, SAGA_EDGE_TRAVERSED,
@@ -15,12 +15,12 @@ from core.events import (
     SAGA_STEP_SKIPPED, SAGA_STEP_STARTED,
     SAGA_COMPENSATION_N_PRESERVED,
 )
-from core.invariant.referee_panel import (
+from quant_swarm.core.invariant.referee_panel import (
     InvariantRefereePanel, REFEREE_ORDER,
 )
-from core.llm import create_llm_client
-from main_tier.l2_agents.llm_client import StubLLMClient
-from orchestration.orchestrator import (
+from quant_swarm.core.llm import create_llm_client
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.orchestration.orchestrator import (
     DegradationPolicy, Orchestrator, SagaExecutor, _SkipStep,
 )
 
@@ -30,7 +30,7 @@ def _log(tmp_path, name="events.jsonl"):
 
 
 def _panel(seed=11, T=60, A=4):
-    from core.backtest import PanelData
+    from quant_swarm.core.backtest import PanelData
     rng = np.random.default_rng(seed)
     fields = {k: rng.normal(0, 0.01, (T, A)) for k in (
         "returns", "close", "volume", "turnover", "pe_ratio", "market_cap")}
@@ -100,7 +100,7 @@ def test_saga_writes_completed_and_compensated(tmp_path):
 def test_pipeline_records_edges_and_skip_reasons(tmp_path):
     class _AllowAllGate:
         def evaluate(self, **kwargs):
-            from main_tier.l5_vag.result import GateDecision
+            from quant_swarm.main_tier.l5_vag.result import GateDecision
             return GateDecision(admitted=True, fid=kwargs["fid"])
 
     orch, log = _pipeline(tmp_path)
@@ -223,7 +223,7 @@ def test_referee_node_is_in_pipeline(tmp_path):
 # G5：agent-hop trace
 # ----------------------------------------------------------------------
 def test_agent_hop_spans_only_reference_events(tmp_path):
-    from core.observability.tracer import get_tracer
+    from quant_swarm.core.observability.tracer import get_tracer
 
     orch, log = _pipeline(tmp_path)
     orch.run(1, total_budget=2, batch_id="trace-batch")
@@ -249,7 +249,7 @@ def test_agent_hop_spans_only_reference_events(tmp_path):
 def test_tracer_has_no_duplicated_definitions():
     """负向对照：tracer.py 曾被重复写入两遍，Span/Tracer 只能各定义一次。"""
     from pathlib import Path
-    import core.observability.tracer as tracer_mod
+    import quant_swarm.core.observability.tracer as tracer_mod
     src = Path(tracer_mod.__file__).read_text(encoding="utf-8")
     assert src.count("class Span:") == 1
     assert src.count("class Tracer:") == 1

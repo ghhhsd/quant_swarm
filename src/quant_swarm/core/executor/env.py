@@ -11,8 +11,8 @@
 from typing import Dict, Set, Any, Optional
 import numpy as np
 
-from core.data import DEFAULT_DATA_CONTRACT
-from core.dsl.functions import FUNCTION_SIGNATURES
+from quant_swarm.core.data import DEFAULT_DATA_CONTRACT
+from quant_swarm.core.dsl.functions import FUNCTION_SIGNATURES
 
 
 class RestrictedEnv:

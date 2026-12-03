@@ -1,11 +1,11 @@
 """DSL 三层检查测试。"""
 import pytest
 
-from core.dsl import DSLChecker
-from core.dsl.ast_layer import check_ast as ast_check
-from core.dsl.semantic_layer import SemanticChecker, SemanticConfig
-from core.dsl.type_inference import TypeInference
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.dsl import DSLChecker
+from quant_swarm.core.dsl.ast_layer import check_ast as ast_check
+from quant_swarm.core.dsl.semantic_layer import SemanticChecker, SemanticConfig
+from quant_swarm.core.dsl.type_inference import TypeInference
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def test_ast_blocks_import():

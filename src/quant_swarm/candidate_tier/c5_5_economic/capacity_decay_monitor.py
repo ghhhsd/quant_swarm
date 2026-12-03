@@ -17,12 +17,12 @@ from dataclasses import dataclass
 from typing import Optional, List, Dict
 import numpy as np
 
-from core.cost.capacity import (
+from quant_swarm.core.cost.capacity import (
     CapacityEstimator, CapacityTier, TIER_MONITOR_FREQUENCY_DAYS,
 )
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import CAPACITY_DECAY_EVENT
+from quant_swarm.core.events import CAPACITY_DECAY_EVENT
 
 @dataclass
 class CapacityDecayResult:

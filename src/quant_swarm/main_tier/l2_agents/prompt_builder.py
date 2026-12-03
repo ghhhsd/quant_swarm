@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Tuple
 import hashlib
 
-from core.skill.schema import Skill
+from quant_swarm.core.skill.schema import Skill
 
 
 def build_prompt(skills: List[Skill], include_shadow: bool = False) -> str:

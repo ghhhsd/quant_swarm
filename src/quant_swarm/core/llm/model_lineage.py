@@ -22,10 +22,10 @@ import threading
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from core.role_taxonomy import role_class, RoleClass
-from core.llm.routing import NonLLMRoleError
+from quant_swarm.core.role_taxonomy import role_class, RoleClass
+from quant_swarm.core.llm.routing import NonLLMRoleError
 
-from core.events import DEGRADED_PRODUCT_QUARANTINED, MODEL_CONFIG_CHANGED, PROVIDER_FALLBACK_REJECTED, PROVIDER_SWITCHED
+from quant_swarm.core.events import DEGRADED_PRODUCT_QUARANTINED, MODEL_CONFIG_CHANGED, PROVIDER_FALLBACK_REJECTED, PROVIDER_SWITCHED
 
 class CrossSegmentComparisonError(ValueError):
     """跨 provider/版本段的评分直接比较被拒绝。"""

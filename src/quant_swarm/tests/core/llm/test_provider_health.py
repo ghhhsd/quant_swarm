@@ -8,13 +8,13 @@ from unittest.mock import patch
 
 import pytest
 
-from core.llm import (
+from quant_swarm.core.llm import (
     ProviderConfig, Capabilities, get_api_key,
     ProviderPaused, ProbeResult, ProviderHealthGate,
     probe_provider, probe_provider_async,
     AuditedLLMClient,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def _mk_cfg(**kw) -> ProviderConfig:
@@ -116,7 +116,7 @@ def test_probe_sync_success():
 
 class _Stub:
     def complete(self, prompt, role="stub", temperature=0.7, **kw):
-        from main_tier.l2_agents.llm_client import LLMCallRecord
+        from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
         return LLMCallRecord(
             agent_role=role, model="stub", temperature=temperature,
             prompt=prompt, output="ok", tokens_in=1, tokens_out=1, seed=1)

@@ -1,10 +1,10 @@
-from core.invariant.hash import (
+from quant_swarm.core.invariant.hash import (
     canonicalize, canonical_json, compute_hash, compute_hash_with_prefix,
 )
-from core.invariant.diff import diff, DiffResult
-from core.invariant.violation import InvariantViolation
-from core.invariant.version import InvariantVersion, create_version
-from core.invariant.registry import InvariantRegistry
+from quant_swarm.core.invariant.diff import diff, DiffResult
+from quant_swarm.core.invariant.violation import InvariantViolation
+from quant_swarm.core.invariant.version import InvariantVersion, create_version
+from quant_swarm.core.invariant.registry import InvariantRegistry
 
 __all__ = [
     "canonicalize", "canonical_json",

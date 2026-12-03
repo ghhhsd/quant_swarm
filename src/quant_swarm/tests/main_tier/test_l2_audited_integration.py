@@ -8,12 +8,12 @@
 """
 import pytest
 
-from core.config import KernelConfig, AGENT_CAPABILITIES
-from core.event_log import EventLog
-from core.llm import create_llm_client, SnapshotStore
-from main_tier.l0_governance import GovernanceLayer
-from main_tier.l2_agents.base_agent import BaseAgent
-from main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.core.config import KernelConfig, AGENT_CAPABILITIES
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.llm import create_llm_client, SnapshotStore
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
 
 class _ConcreteAgent(BaseAgent):

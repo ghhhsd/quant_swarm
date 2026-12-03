@@ -6,8 +6,8 @@
 runc 或进程内 eval。
 
 用法（WSL2 内）：
-    cd /mnt/d/softwares/IDE/workSpace/quant_swarm2
-    PYTHONPATH=src/quant_swarm \
+    cd /mnt/d/softwares/IDE/workSpace/quant_swarm
+    PYTHONPATH=src \
         SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor \
         python3 scripts/verify_gvisor_mainline.py
 
@@ -22,7 +22,7 @@ import numpy as np
 
 def _build_panel():
     """构造一个真实形状的 (T, A) 面板（避免依赖数据源，用合成数据）。"""
-    from core.backtest.panel import PanelData
+    from quant_swarm.core.backtest.panel import PanelData
 
     rng = np.random.default_rng(42)
     T, A = 60, 8
@@ -44,8 +44,8 @@ def main() -> int:
     print("=" * 60)
 
     # 1. 构造 SandboxLayer（docker + gvisor 由环境变量驱动）
-    from main_tier.l4_sandbox.sandbox import SandboxLayer
-    from core.executor import SandboxRuntime, ExecutorMode
+    from quant_swarm.main_tier.l4_sandbox.sandbox import SandboxLayer
+    from quant_swarm.core.executor import SandboxRuntime, ExecutorMode
 
     sandbox = SandboxLayer()
     impl = sandbox.executor._impl
@@ -71,7 +71,7 @@ def main() -> int:
     assert val.shape == (60, 8), f"因子值形状错误: {val.shape}"
 
     # 对照：进程内 eval 的结果应一致（证明隔离求值结果正确，非假跑通）
-    from core.backtest import FactorEvaluator
+    from quant_swarm.core.backtest import FactorEvaluator
     plain = FactorEvaluator(panel).evaluate("ts_mean(returns, 20)")
     np.testing.assert_allclose(val, plain, equal_nan=True, rtol=1e-9)
     print("    与进程内 eval 结果一致 ✓")

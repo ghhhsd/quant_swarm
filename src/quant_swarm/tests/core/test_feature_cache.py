@@ -1,10 +1,10 @@
 """特征缓存测试。"""
 import pytest
 import numpy as np
-from core.data import generate_synthetic_data
-from core.backtest import PanelBuilder
-from core.features import FeatureBuilder, FeatureCache
-from core.event_log import EventLog
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.features import FeatureBuilder, FeatureCache
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_panel():

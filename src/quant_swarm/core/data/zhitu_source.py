@@ -34,11 +34,11 @@ import urllib.request
 
 import polars as pl
 
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ZHITU_HISTORY_FETCHED
+from quant_swarm.core.events import ZHITU_HISTORY_FETCHED
 DEFAULT_BASE_URL = "https://api.zhituapi.com"
 # 免费证书默认值；实际部署用构造参数或 ZHITU_TOKEN 环境变量覆盖
 DEFAULT_TOKEN = "A218331D-A41F-423E-B42C-D3382EA511E9"

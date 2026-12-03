@@ -19,11 +19,11 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any, Tuple
 import numpy as np
 
-from main_tier.l3_evolution.factor import Factor
-from core.backtest import PanelData, FactorEvaluator
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l3_evolution.factor import Factor
+from quant_swarm.core.backtest import PanelData, FactorEvaluator
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import ML_SYNTHESIS_COMPLETED
+from quant_swarm.core.events import ML_SYNTHESIS_COMPLETED
 
 @dataclass
 class MLSynthesisResult:

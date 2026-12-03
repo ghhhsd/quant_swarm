@@ -2,17 +2,17 @@
 import pytest
 import numpy as np
 
-from core.data import generate_synthetic_data, DATA_CONTRACT
-from core.backtest import PanelBuilder
-from core.features import (
+from quant_swarm.core.data import generate_synthetic_data, DATA_CONTRACT
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.features import (
     FEATURE_LIBRARY, FEATURE_NAMES, FeatureResolver, FEATURE_DTYPES,
     is_feature, split_fields_and_features,
 )
-from core.dsl import DSLChecker
-from core.executor import RestrictedEnv
-from main_tier.l1_favor.facts import FactChecker
-from main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
-from main_tier.l4_sandbox import SandboxLayer
+from quant_swarm.core.dsl import DSLChecker
+from quant_swarm.core.executor import RestrictedEnv
+from quant_swarm.main_tier.l1_favor.facts import FactChecker
+from quant_swarm.main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
+from quant_swarm.main_tier.l4_sandbox import SandboxLayer
 
 
 def _make_panel():

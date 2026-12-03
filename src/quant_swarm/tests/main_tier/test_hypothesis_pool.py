@@ -1,10 +1,10 @@
 """假设池测试。"""
 import pytest
-from main_tier.l6_skillstore import HypothesisPool
-from main_tier.l1_favor import (
+from quant_swarm.main_tier.l6_skillstore import HypothesisPool
+from quant_swarm.main_tier.l1_favor import (
     NarrativeGate, Narrative, Direction, DecayPattern,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_narrative(hid="h_001"):

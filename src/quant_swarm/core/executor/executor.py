@@ -13,11 +13,11 @@ v6.15：Docker 模式支持注入 engine（引擎后端）与 runtime_config（�
 from typing import Optional, Dict, Any
 from enum import Enum
 
-from core.executor.result import ExecutorResult
-from core.executor.subprocess_executor import SubprocessExecutor
-from core.executor.docker_executor import DockerExecutor
-from core.executor.engine import EngineConfig
-from core.executor.runtime import RuntimeConfig
+from quant_swarm.core.executor.result import ExecutorResult
+from quant_swarm.core.executor.subprocess_executor import SubprocessExecutor
+from quant_swarm.core.executor.docker_executor import DockerExecutor
+from quant_swarm.core.executor.engine import EngineConfig
+from quant_swarm.core.executor.runtime import RuntimeConfig
 
 
 class ExecutorMode(str, Enum):

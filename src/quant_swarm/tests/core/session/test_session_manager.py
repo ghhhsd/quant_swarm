@@ -9,10 +9,10 @@
 """
 import pytest
 
-from core.session import (
+from quant_swarm.core.session import (
     SessionManager, SessionProjection, SessionState,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_manager(tmp_path):

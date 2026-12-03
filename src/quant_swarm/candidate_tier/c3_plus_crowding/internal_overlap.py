@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 import numpy as np
 
-from candidate_tier.c3_plus_crowding.positions import (
+from quant_swarm.candidate_tier.c3_plus_crowding.positions import (
     PositionMatrix, PositionExtractor,
 )
 

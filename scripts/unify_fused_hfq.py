@@ -31,15 +31,15 @@ import argparse
 import sys
 from pathlib import Path
 
-_SRC = str(Path(__file__).resolve().parents[1] / "src" / "quant_swarm")
+_SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC in sys.path:
     sys.path.remove(_SRC)
 sys.path.insert(0, _SRC)
 
 import polars as pl
 
-from core.data import DataLayout
-from core.data.parquet_source import ParquetDataSource
+from quant_swarm.core.data import DataLayout
+from quant_swarm.core.data.parquet_source import ParquetDataSource
 
 # 契约 21 字段（与 fused 一致，date/asset 为索引）
 CONTRACT = [

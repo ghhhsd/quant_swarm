@@ -4,9 +4,9 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 import math
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core import events as flow_events
-from core.intake.schema import BudgetAllocation, PolicyInputsSnapshot
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.intake.schema import BudgetAllocation, PolicyInputsSnapshot
 
 
 DEFAULT_BUDGET_LIMITS = {

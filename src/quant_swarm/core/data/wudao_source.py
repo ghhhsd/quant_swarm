@@ -24,11 +24,11 @@ import urllib.request
 
 import polars as pl
 
-from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from core.data.source import DataSource, DataSourceError
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data.source import DataSource, DataSourceError
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import WUDAO_PARTIAL_FETCH, WUDAO_QUOTA_EXHAUSTED
+from quant_swarm.core.events import WUDAO_PARTIAL_FETCH, WUDAO_QUOTA_EXHAUSTED
 
 # 悟道 MCP 返回的日 K 字段 → 契约字段名。
 # 注意：pct_chg/turnover_rate 是百分比口径，需 ÷100（见 _normalize）。
@@ -297,7 +297,7 @@ class WudaoDataSource(DataSource):
             )
 
         # 类型对齐到契约
-        from core.data.source import _coerce_contract_dtypes
+        from quant_swarm.core.data.source import _coerce_contract_dtypes
         df = _coerce_contract_dtypes(df, self.contract)
 
         # 排序：日期升序、资产升序

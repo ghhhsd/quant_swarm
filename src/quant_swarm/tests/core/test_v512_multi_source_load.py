@@ -10,10 +10,10 @@
 import polars as pl
 import pytest
 
-from core.data import (
+from quant_swarm.core.data import (
     DataLayout, IngestPipeline, DEFAULT_DATA_ROOT, generate_synthetic_data,
 )
-from orchestration import (
+from quant_swarm.orchestration import (
     load_panel_from_parquet, load_panel_multi_source, build_orchestrator_panel,
 )
 

@@ -1,22 +1,31 @@
 """统计工具。"""
-from core.stats.result import DSRResult, FDRResult, TrialRecord
-from core.stats.trial_counter import (
+from quant_swarm.core.stats.result import (
+    DSRResult, FDRResult, TrialRecord, PBOResult, DenoiseResult,
+)
+from quant_swarm.core.stats.trial_counter import (
     SearchBatchCounter, ScreeningLevel, TrialRecord as V2TrialRecord,
 )
-from core.stats.post_hoc import PostHocAssessment, PostHocDetector
-from core.stats.deflated_sharpe import (
+from quant_swarm.core.stats.post_hoc import PostHocAssessment, PostHocDetector
+from quant_swarm.core.stats.deflated_sharpe import (
     deflated_sharpe, expected_max_sharpe, EULER_GAMMA,
 )
-from core.stats.bh_fdr import bh_fdr, bh_fdr_from_records
-from core.stats.pvalue import (
+from quant_swarm.core.stats.bh_fdr import bh_fdr, bh_fdr_from_records
+from quant_swarm.core.stats.pvalue import (
     sharpe_to_pvalue, sharpes_to_pvalues, validate_pvalues,
+)
+from quant_swarm.core.stats.pbo import compute_pbo
+from quant_swarm.core.stats.denoise import (
+    denoise_covariance, denoise_correlation, mp_threshold, orthogonalize,
 )
 
 __all__ = [
-    "DSRResult", "FDRResult", "TrialRecord",
+    "DSRResult", "FDRResult", "TrialRecord", "PBOResult", "DenoiseResult",
     "SearchBatchCounter", "ScreeningLevel", "V2TrialRecord",
     "PostHocAssessment", "PostHocDetector",
     "deflated_sharpe", "expected_max_sharpe", "EULER_GAMMA",
     "bh_fdr", "bh_fdr_from_records",
     "sharpe_to_pvalue", "sharpes_to_pvalues", "validate_pvalues",
+    "compute_pbo",
+    "denoise_covariance", "denoise_correlation", "mp_threshold",
+    "orthogonalize",
 ]

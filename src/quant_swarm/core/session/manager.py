@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 import time
 
-from core.session.schema import Session, MemoryContext, SessionState
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.session.schema import Session, MemoryContext, SessionState
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import MEMORY_RECORDED, SESSION_CLOSED, SESSION_CREATED, SESSION_ID_MISMATCH, SESSION_RESUMED
+from quant_swarm.core.events import MEMORY_RECORDED, SESSION_CLOSED, SESSION_CREATED, SESSION_ID_MISMATCH, SESSION_RESUMED
 # 记忆层标识（写入 memory_recorded 事件的 layer 字段）
 LAYER_WORKING = "working"
 LAYER_SESSION = "session"
@@ -252,7 +252,7 @@ class SessionManager:
         ctx = self.get_memory_for_agent(session_id, agent_role)
         if ctx.estimated_tokens > max_tokens:
             memory_text = "\n".join(str(m) for m in ctx.working_memory[-3:])
-            from core.context import ContextAssembler
+            from quant_swarm.core.context import ContextAssembler
             ContextAssembler.record_compaction(
                 self.event_log, session_id=session_id, agent_role=agent_role,
                 before_items=ctx.working_memory + ctx.session_memory

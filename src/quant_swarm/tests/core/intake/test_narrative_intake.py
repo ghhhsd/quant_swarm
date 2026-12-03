@@ -1,8 +1,8 @@
 """批次七：双入口汇流验收。"""
 from types import SimpleNamespace
 
-from core.event_log import EventLog
-from core.intake import (
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.intake import (
     BudgetSplit,
     NarrativeIntake,
     NarrativeMode,
@@ -13,7 +13,7 @@ from core.intake import (
     UserNarrativeRequest,
     token_jaccard,
 )
-from main_tier.l1_favor.narrative import (
+from quant_swarm.main_tier.l1_favor.narrative import (
     DecayPattern, Direction, Narrative,
 )
 

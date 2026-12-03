@@ -13,17 +13,17 @@ L1 FaVOR 测试（拆门后）。
 import pytest
 import numpy as np
 
-from main_tier.l1_favor import (
+from quant_swarm.main_tier.l1_favor import (
     NarrativeGate, FactorGate, FavorLayer, FavorResult,
     Narrative, Direction, DecayPattern,
     NarrativeCommitter, FailureType,
     NarrativeConsistencyChecker,
 )
-from main_tier.l1_favor.facts import FactChecker
-from main_tier.l2_agents.llm_client import StubLLMClient
-from main_tier.l0_governance import GovernanceLayer
-from core.config import KernelConfig
-from core.event_log import EventLog
+from quant_swarm.main_tier.l1_favor.facts import FactChecker
+from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.core.config import KernelConfig
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gov(tmp_path):
@@ -222,11 +222,11 @@ def test_direction_inconsistency():
 
 def test_causal_isolation_check(tmp_path):
     """因果隔离检查：反向生成相似度高时被拒。"""
-    from main_tier.l1_favor import NarrativeGate, FactorGate
-    from main_tier.l2_agents.llm_client import StubLLMClient
-    from main_tier.l0_governance import GovernanceLayer
-    from core.config import KernelConfig
-    from core.event_log import EventLog
+    from quant_swarm.main_tier.l1_favor import NarrativeGate, FactorGate
+    from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from quant_swarm.core.config import KernelConfig
+    from quant_swarm.core.event_log import EventLog
 
     log = EventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)

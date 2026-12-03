@@ -12,25 +12,25 @@ from pathlib import Path
 
 import pytest
 
-from core import events as flow_events
-from core.event_log import EventLog
-from core.skill import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.skill import (
     ContractGuard, ContractWriteRejected, SkillGraph, SkillGraphError,
     SkillMetadata, SkillParser, SkillRegistry, Skill, SpecError,
     assert_evolution_allowed, assert_no_implicit_skill_calls,
     check_skill_tools, check_staged_contract_paths, load_golden_cases,
     load_spec, verify_contract_hash,
 )
-from core.tool.registry import ToolRegistry
-from main_tier.l2_agents.schema import validate_schema
-from main_tier.l7_agent_evolution.mde_provider import MdeProvider
-from main_tier.l7_agent_evolution.prompt_gate import PromptGate
-from main_tier.l7_agent_evolution.schema import (
+from quant_swarm.core.tool.registry import ToolRegistry
+from quant_swarm.main_tier.l2_agents.schema import validate_schema
+from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
+from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
+from quant_swarm.main_tier.l7_agent_evolution.schema import (
     LearningAction, PromptLearning,
 )
-from main_tier.l7_agent_evolution.serialization import SerializationManager
-from main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
-from ablation.efficacy_budget import EfficacyBudgetRegistry
+from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
+from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
 
 SKILLS_ROOT = Path(__file__).resolve().parents[3] / "skills"
 
@@ -53,7 +53,7 @@ def _learning(*, target_artifact="LEARNINGS.md", target_skill="codegen"):
 
 
 def _gate(log, skill_registry):
-    from main_tier.l7_agent_evolution.frozen_params import VERIFICATION_PARAMS  # noqa: F401
+    from quant_swarm.main_tier.l7_agent_evolution.frozen_params import VERIFICATION_PARAMS  # noqa: F401
     tracker = SkillStateTracker(log, skill_registry)
     serialization = SerializationManager(log)
     mde = MdeProvider(EfficacyBudgetRegistry(event_log=log))
@@ -208,7 +208,7 @@ def test_unregistered_tool_load_fails_structured(tmp_path):
     # 正向对照：注册全部工具后零失败
     full = ToolRegistry(event_log=log)
     for tool in skill.metadata.required_tools:
-        from core.tool.contract import ToolContract, ToolPermission
+        from quant_swarm.core.tool.contract import ToolContract, ToolPermission
         full.register(ToolContract(
             name=tool, description="t", input_schema={}, output_schema={},
             permission=ToolPermission.EXECUTE, handler=lambda: None,

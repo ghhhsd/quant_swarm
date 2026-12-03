@@ -39,9 +39,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import polars as pl
 
-from core.data import DataLayout, IngestPipeline
-from core.data.tencent_source import TencentDataSource
-from core.event_log.event_log import EventLog
+from quant_swarm.core.data import DataLayout, IngestPipeline
+from quant_swarm.core.data.tencent_source import TencentDataSource
+from quant_swarm.core.event_log.event_log import EventLog
 
 SINA_FINANCE_REPORT_URL = (
     "https://quotes.sina.cn/cn/api/openapi.php/"
@@ -344,7 +344,7 @@ def build(layout: DataLayout, codes: List[str], coefs: Dict[str, float],
         print("--dry-run：不落盘")
         return result
 
-    from core.data.parquet_source import ParquetDataSource
+    from quant_swarm.core.data.parquet_source import ParquetDataSource
     target_dir = layout.source_parquet_dir(TARGET_SOURCE_ID)
     target_dir.mkdir(parents=True, exist_ok=True)
     parquet_src = ParquetDataSource(str(target_dir), event_log=event_log)

@@ -14,27 +14,27 @@ ContextCompacted / ExactMatchCache），导致 `import core.llm` 直接失败，
 - ExactMatchCache  →  LLMCache
 - ProviderCircuitBreaker  →  CircuitBreaker
 """
-from core.llm.errors import (
+from quant_swarm.core.llm.errors import (
     LLMError, SchemaViolation, ProviderError, BudgetExceeded, CircuitOpen,
 )
-from core.llm.config import (
+from quant_swarm.core.llm.config import (
     Capabilities, ProviderConfig, PROVIDERS, get_provider_config, get_api_key,
 )
-from core.llm.adapter import OpenAICompatibleAdapter
-from core.llm.fingerprint import RequestFingerprint
-from core.llm.snapshot_store import SnapshotStore
-from core.llm.defensive_parser import DefensiveParser, ParseError
-from core.llm.rate_limiter import RateLimiter, Priority
-from core.llm.circuit_breaker import CircuitBreaker, CircuitBreakerOpen
-from core.llm.budget_guard import BudgetGuard, BudgetResult
-from core.llm.cost_tracker import CostTracker, CostBudgetExceeded, PRICING
-from core.llm.retry_policy import RetryPolicy, RetryDecision
-from core.llm.cache import LLMCache
-from core.llm.provider_health import (
+from quant_swarm.core.llm.adapter import OpenAICompatibleAdapter
+from quant_swarm.core.llm.fingerprint import RequestFingerprint
+from quant_swarm.core.llm.snapshot_store import SnapshotStore
+from quant_swarm.core.llm.defensive_parser import DefensiveParser, ParseError
+from quant_swarm.core.llm.rate_limiter import RateLimiter, Priority
+from quant_swarm.core.llm.circuit_breaker import CircuitBreaker, CircuitBreakerOpen
+from quant_swarm.core.llm.budget_guard import BudgetGuard, BudgetResult
+from quant_swarm.core.llm.cost_tracker import CostTracker, CostBudgetExceeded, PRICING
+from quant_swarm.core.llm.retry_policy import RetryPolicy, RetryDecision
+from quant_swarm.core.llm.cache import LLMCache
+from quant_swarm.core.llm.provider_health import (
     ProviderPaused, ProviderHealthError, ProbeResult, ProviderHealthGate,
     probe_provider_async, probe_provider, probe_all_async,
 )
-from core.llm.routing import (
+from quant_swarm.core.llm.routing import (
     ROLE_PROFILE, PROFILE_PROVIDER, PROFILE_PROVIDER_ENV,
     PROFILE_MODEL_ENV,
     HETEROGENEITY_LIMIT,
@@ -43,7 +43,7 @@ from core.llm.routing import (
     effective_profile_model,
     validate_routing_table, resolve_provider, assert_route_honored,
 )
-from core.llm.model_lineage import (
+from quant_swarm.core.llm.model_lineage import (
     ModelConfigRegistry, ScorePoint, config_key, segment_scores,
     assert_same_segment, assert_series_same_segment,
     mark_degraded, is_degraded, assert_countable_in_n, assert_promotable,
@@ -51,7 +51,7 @@ from core.llm.model_lineage import (
     quarantine, CrossSegmentComparisonError, DegradedProductError,
     ImplicitFallbackError,
 )
-from core.llm.audited_client import (
+from quant_swarm.core.llm.audited_client import (
     AuditedLLMClient, LLMResponse, create_llm_client,
 )
 

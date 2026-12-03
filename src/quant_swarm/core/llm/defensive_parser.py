@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-from core.llm.errors import SchemaViolation
+from quant_swarm.core.llm.errors import SchemaViolation
 
 
 class ParseError(Exception):

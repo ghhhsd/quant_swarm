@@ -11,8 +11,8 @@
 """
 import pytest
 
-from core.stats import SearchBatchCounter, ScreeningLevel
-from core.event_log import EventLog
+from quant_swarm.core.stats import SearchBatchCounter, ScreeningLevel
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_counter(tmp_path):

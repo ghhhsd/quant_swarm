@@ -10,9 +10,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import NEAR_DUPLICATE_NARRATIVE, SAME_FAMILY_ADMITTED_BEFORE_USER_NARRATIVE, SAME_NARRATIVE_HASH
+from quant_swarm.core.events import NEAR_DUPLICATE_NARRATIVE, SAME_FAMILY_ADMITTED_BEFORE_USER_NARRATIVE, SAME_NARRATIVE_HASH
 
 def _tokens(text: str) -> set:
     return set(re.findall(r"[A-Za-z_]+|[\u4e00-\u9fff]+|\d+",

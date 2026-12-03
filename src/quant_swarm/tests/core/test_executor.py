@@ -2,22 +2,22 @@
 import numpy as np
 import pytest
 
-from core.executor import (
+from quant_swarm.core.executor import (
     RestrictedEnv, SubprocessExecutor, Executor, ExecutorMode,
     ExecutorResult, compute_metrics,
 )
-from core.executor.testset import (
+from quant_swarm.core.executor.testset import (
     AST_ATTACK_CASES, SEMANTIC_DANGER_CASES,
     RESOURCE_ABUSE_CASES, LEGIT_CASES, all_test_cases,
 )
-from core.dsl import DSLChecker
-from core.data import generate_synthetic_data
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.dsl import DSLChecker
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def _make_panel(n_days=100, n_assets=10):
-    from core.data import DATA_CONTRACT
-    from core.backtest import PanelBuilder
+    from quant_swarm.core.data import DATA_CONTRACT
+    from quant_swarm.core.backtest import PanelBuilder
     df = generate_synthetic_data(n_days, n_assets, seed=42)
     return PanelBuilder().build(df)
 
@@ -55,7 +55,7 @@ def test_no_env_globals():
 
 def test_docker_executor_stub():
     """Docker 已从桩实现为真实执行器：命令构造 + daemon 检测。"""
-    from core.executor import DockerExecutor
+    from quant_swarm.core.executor import DockerExecutor
     # v6.15：默认隔离运行时为 runc（Windows 上 runsc 不可用会导致硬失败）。
     executor = DockerExecutor(timeout_s=10.0)
 
@@ -80,7 +80,7 @@ def test_docker_executor_stub():
 
 def test_docker_executor_engine_runtime_decoupled():
     """v6.15：引擎层与隔离层正交解耦。"""
-    from core.executor import (
+    from quant_swarm.core.executor import (
         DockerExecutor, EngineConfig, EngineBackend,
         RuntimeConfig, SandboxRuntime,
     )
@@ -108,7 +108,7 @@ def test_docker_executor_engine_runtime_decoupled():
 
 def test_docker_executor_runtime_backcompat():
     """v6.15：直接传 runtime 字符串仍向后兼容（按名构造 RuntimeConfig）。"""
-    from core.executor import DockerExecutor, SandboxRuntime
+    from quant_swarm.core.executor import DockerExecutor, SandboxRuntime
     executor = DockerExecutor(runtime="runsc")
     assert executor.sandbox_runtime == SandboxRuntime.GVISOR
     assert executor.runtime == "runsc"
@@ -117,7 +117,7 @@ def test_docker_executor_runtime_backcompat():
 def test_docker_executor_input_payload():
     """Docker 输入 payload：numpy 数组转列表，跳过函数对象。"""
     import numpy as np
-    from core.executor import DockerExecutor
+    from quant_swarm.core.executor import DockerExecutor
     executor = DockerExecutor()
     payload = executor._build_input_payload(
         "ts_mean(returns, 20)",
@@ -133,7 +133,7 @@ def test_docker_executor_input_payload():
 
 def test_docker_executor_batch_payload():
     """v6.18：批量 payload 用 codes 列表。"""
-    from core.executor import DockerExecutor
+    from quant_swarm.core.executor import DockerExecutor
     executor = DockerExecutor()
     payload = executor._build_batch_payload(
         ["ts_mean(returns, 20)", "zscore(returns)"],
@@ -147,7 +147,7 @@ def test_docker_executor_batch_payload():
 def test_docker_executor_parse_batch_result():
     """v6.18：批量结果解析为 list[ndarray|None]。"""
     import numpy as np
-    from core.executor import DockerExecutor
+    from quant_swarm.core.executor import DockerExecutor
     executor = DockerExecutor()
     import json
     stdout = json.dumps({
@@ -167,7 +167,7 @@ def test_docker_executor_parse_batch_result():
 
 def test_sandbox_runner_batch_protocol():
     """v6.18：sandbox_runner 的 run_batch 一次环境求值多个表达式。"""
-    from core.executor.sandbox_runner import run_batch
+    from quant_swarm.core.executor.sandbox_runner import run_batch
     env = {"returns": [[1.0, 10.0], [2.0, 20.0], [3.0, 30.0],
                        [4.0, 40.0], [5.0, 50.0]]}
     out = run_batch(["ts_mean(returns, 3)", "zscore(returns)"], env)
@@ -182,7 +182,7 @@ def test_sandbox_runner_batch_protocol():
 def test_subprocess_executor_batch():
     """v6.18：SubprocessExecutor.execute_batch 一次进程求值多个表达式。"""
     import numpy as np
-    from core.executor import RestrictedEnv, SubprocessExecutor
+    from quant_swarm.core.executor import RestrictedEnv, SubprocessExecutor
     panel = _make_panel()
     env = RestrictedEnv(panel.fields)
     executor = SubprocessExecutor(timeout_s=30.0)
@@ -199,8 +199,8 @@ def test_subprocess_executor_batch():
 def test_factor_evaluator_batch_isolated():
     """v6.18：FactorEvaluator.evaluate_batch 在注入 executor 时走批量。"""
     import numpy as np
-    from core.executor import RestrictedEnv, SubprocessExecutor
-    from core.backtest import FactorEvaluator
+    from quant_swarm.core.executor import RestrictedEnv, SubprocessExecutor
+    from quant_swarm.core.backtest import FactorEvaluator
     panel = _make_panel()
     executor = SubprocessExecutor(timeout_s=30.0)
     evaluator = FactorEvaluator(panel, executor=executor)
@@ -220,8 +220,8 @@ def test_security_metrics():
 
 
 def test_no_absolute_claim():
-    import core.executor.executor as ex
-    import core.executor.env as env_mod
+    import quant_swarm.core.executor.executor as ex
+    import quant_swarm.core.executor.env as env_mod
     for mod in (ex, env_mod):
         doc = mod.__doc__ or ""
         assert "100%" not in doc

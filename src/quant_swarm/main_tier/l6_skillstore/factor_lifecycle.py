@@ -19,10 +19,10 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import time
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
 # 状态枚举统一到 core.memory，避免投影层与本层的枚举漂移。
-from core.memory.factor_memory import FactorState
+from quant_swarm.core.memory.factor_memory import FactorState
 
 
 # 状态转移判据（样本外收益衰减驱动）

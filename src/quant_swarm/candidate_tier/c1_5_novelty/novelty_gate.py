@@ -5,20 +5,20 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional, Dict, Any
 
-from candidate_tier.c1_5_novelty.known_library import (
+from quant_swarm.candidate_tier.c1_5_novelty.known_library import (
     KnownFactorLibrary, KnownFactor,
 )
-from candidate_tier.c1_5_novelty.semantic_distance import SemanticDistance
-from candidate_tier.c1_5_novelty.ast_distance import ASTDistance
-from candidate_tier.c1_5_novelty.mechanism import (
+from quant_swarm.candidate_tier.c1_5_novelty.semantic_distance import SemanticDistance
+from quant_swarm.candidate_tier.c1_5_novelty.ast_distance import ASTDistance
+from quant_swarm.candidate_tier.c1_5_novelty.mechanism import (
     MechanismDeclaration, MechanismValidator, KNOWN_MECHANISM_FAMILIES,
 )
-from candidate_tier.c1_5_novelty.heterogeneous import (
+from quant_swarm.candidate_tier.c1_5_novelty.heterogeneous import (
     HeterogeneousHypothesis, HypothesisSource,
 )
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import NOVELTY_SHADOW_DECISION, NOVELTY_SHADOW_SUMMARY, NOVELTY_THRESHOLDS_COMMITTED
+from quant_swarm.core.events import NOVELTY_SHADOW_DECISION, NOVELTY_SHADOW_SUMMARY, NOVELTY_THRESHOLDS_COMMITTED
 
 class NoveltyVerdict(str, Enum):
     NOVEL = "novel"

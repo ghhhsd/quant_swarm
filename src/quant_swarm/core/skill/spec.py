@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
-from core.skill.schema import Skill
+from quant_swarm.core.skill.schema import Skill
 
 
 class SpecError(ValueError):

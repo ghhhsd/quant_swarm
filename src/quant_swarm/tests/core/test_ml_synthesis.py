@@ -1,13 +1,13 @@
 """ML 非线性合成测试。"""
 import pytest
 import numpy as np
-from core.data import generate_synthetic_data
-from core.backtest import PanelBuilder
-from main_tier.l3_evolution import (
+from quant_swarm.core.data import generate_synthetic_data
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.main_tier.l3_evolution import (
     Factor, EvolutionTree, MLSynthesizer,
 )
-from candidate_tier.c7_ml_synthesis import MLSynthesisGate
-from core.event_log import EventLog
+from quant_swarm.candidate_tier.c7_ml_synthesis import MLSynthesisGate
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_env():

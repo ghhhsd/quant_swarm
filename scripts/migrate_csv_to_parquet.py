@@ -35,7 +35,7 @@ def main():
                         help="Parquet row_group 大小")
     args = parser.parse_args()
 
-    from core.data import migrate_csv_to_parquet
+    from quant_swarm.core.data import migrate_csv_to_parquet
 
     print(f"迁移 {args.csv} → {args.parquet_dir}/")
     migrate_csv_to_parquet(

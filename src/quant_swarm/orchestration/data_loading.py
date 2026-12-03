@@ -18,16 +18,16 @@ from typing import Dict, List, Optional, Tuple
 
 import polars as pl
 
-from core.data import (
+from quant_swarm.core.data import (
     DataLayout, IngestPipeline, DataSourceRegistry,
     ParquetDataSource, DEFAULT_DATA_CONTRACT,
 )
-from core.data.aligner import MultiSourceAligner
-from core.backtest import PanelData, PanelBuilder
-from core.data.index_manager import MultiIndexManager
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.data.aligner import MultiSourceAligner
+from quant_swarm.core.backtest import PanelData, PanelBuilder
+from quant_swarm.core.data.index_manager import MultiIndexManager
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import MULTI_SOURCE_PANEL_LOADED, REAL_PANEL_LOADED
+from quant_swarm.core.events import MULTI_SOURCE_PANEL_LOADED, REAL_PANEL_LOADED
 
 # 默认冷启动数据源（v5.13 收敛为单张融合表）：
 # 用户决策（2026-11-29）：数据源数据来自外部、归用户负责，项目不再对

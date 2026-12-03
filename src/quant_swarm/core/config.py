@@ -17,8 +17,8 @@ import hashlib
 import json
 import time
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.events import CONFIG_VERSION_REGISTERED, CONFIG_VERSION_UPDATED, FAMILY_REGISTERED
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.events import CONFIG_VERSION_REGISTERED, CONFIG_VERSION_UPDATED, FAMILY_REGISTERED
 # compute_hash 改为函数内延迟导入：模块级导入会经 core.invariant.__init__
 # 触发 registry → core.config 的循环导入，导致 config 尚未定义 INVARIANT_CORE
 # 就被 registry 读取。
@@ -103,7 +103,7 @@ class FrozenThresholds:
         return asdict(self)
 
     def content_hash(self) -> str:
-        from core.invariant.hash import compute_hash
+        from quant_swarm.core.invariant.hash import compute_hash
         return compute_hash(self.to_dict())
 
 
@@ -146,7 +146,7 @@ class KernelConfig:
         return asdict(self)
 
     def content_hash(self) -> str:
-        from core.invariant.hash import compute_hash
+        from quant_swarm.core.invariant.hash import compute_hash
         return compute_hash(self.to_dict())
 
     def with_overrides(self, **overrides) -> "KernelConfig":
@@ -188,7 +188,7 @@ class FamilyRegistry:
 
     def _auto_map_features(self) -> None:
         try:
-            from core.features import FEATURE_LIBRARY
+            from quant_swarm.core.features import FEATURE_LIBRARY
             for name, spec in FEATURE_LIBRARY.items():
                 self._feature_to_family[name] = spec.feature_type
         except ImportError:
@@ -284,7 +284,7 @@ class FrozenProjectCriteria:
         }
 
     def content_hash(self) -> str:
-        from core.invariant.hash import compute_hash
+        from quant_swarm.core.invariant.hash import compute_hash
         return compute_hash(self.to_dict())
 
 
@@ -330,7 +330,7 @@ INVARIANT_AGENT_PROMPTS_HARDCODED = {
 
 def compute_invariant_agent_prompts_hash() -> str:
     """计算不变 Agent prompt 的哈希（v4.2）。"""
-    from core.invariant.hash import compute_hash
+    from quant_swarm.core.invariant.hash import compute_hash
     return compute_hash(INVARIANT_AGENT_PROMPTS_HARDCODED)
 
 
@@ -339,7 +339,7 @@ INVARIANT_AGENT_PROMPTS_HASH = compute_invariant_agent_prompts_hash()
 
 def assert_invariant_agent_prompts_unchanged(candidate: dict) -> None:
     """校验候选产物未篡改不变 Agent prompt。"""
-    from core.invariant.hash import compute_hash
+    from quant_swarm.core.invariant.hash import compute_hash
     candidate_hash = compute_hash(candidate)
     if candidate_hash != INVARIANT_AGENT_PROMPTS_HASH:
         raise ValueError(
@@ -436,7 +436,7 @@ class ConfigVersionManager:
         return asdict(config) if hasattr(config, "__dataclass_fields__") else str(config)
 
     def _register(self, config_type: str, config, reason: str) -> ConfigVersion:
-        from core.invariant.hash import compute_hash
+        from quant_swarm.core.invariant.hash import compute_hash
         d = self._to_dict(config)
         version = ConfigVersion(
             config_type=config_type,
@@ -457,7 +457,7 @@ class ConfigVersionManager:
         self._register("kernel", kernel, "initial")
 
     def register_update(self, config_type: str, config, reason: str) -> ConfigVersion:
-        from core.invariant.hash import compute_hash
+        from quant_swarm.core.invariant.hash import compute_hash
         d = self._to_dict(config)
         version = ConfigVersion(
             config_type=config_type,
@@ -516,5 +516,5 @@ FROZEN_CASCADE_TIERS = {
 
 def cascade_tiers_hash() -> str:
     """级联升档判据的哈希锚点（写进 stage_upgraded 事件）。"""
-    from core.invariant.hash import compute_hash
+    from quant_swarm.core.invariant.hash import compute_hash
     return compute_hash(FROZEN_CASCADE_TIERS)

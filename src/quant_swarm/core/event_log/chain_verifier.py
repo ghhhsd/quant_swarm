@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import List
 
-from core.event_log.event import Event
+from quant_swarm.core.event_log.event import Event
 
 
 class ChainVerifier:

@@ -31,6 +31,11 @@ STAGE_UPGRADED = "stage_upgraded"
 # 阶段 6：统计门
 GATE_DECISION = "gate_decision"
 GATE_NO_TRIALS = "gate_no_trials"
+# v6.21：过拟合防线（PBO / 矩阵去噪）
+PBO_COMPUTED = "pbo_computed"
+PBO_INSUFFICIENT_SAMPLE = "pbo_insufficient_sample"
+DENOISE_APPLIED = "denoise_applied"
+DENOISE_ORTHOGONALIZED = "denoise_orthogonalized"
 
 # 阶段 7：消融与归因
 ABLATION_DONE = "ablation_done"

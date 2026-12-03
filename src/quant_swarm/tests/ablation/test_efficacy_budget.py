@@ -8,11 +8,11 @@
 """
 import pytest
 
-from ablation import (
+from quant_swarm.ablation import (
     EfficacyBudget, EfficacyBudgetRegistry, BudgetViolation,
     EffectSize, classify_effect_size,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def test_effect_size_classification():

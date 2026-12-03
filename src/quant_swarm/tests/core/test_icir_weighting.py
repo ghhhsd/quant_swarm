@@ -1,7 +1,7 @@
 """ICIR 加权测试。"""
 import pytest
 import numpy as np
-from core.portfolio.weighting import compute_weights, WeightingSchemeImpl
+from quant_swarm.core.portfolio.weighting import compute_weights, WeightingSchemeImpl
 
 
 def test_icir_weight_sum_to_one():

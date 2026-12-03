@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from core.llm import (
+from quant_swarm.core.llm import (
     PROFILE_MODEL_ENV, resolve_provider, routing_table_hash,
     effective_profile_model,
 )
@@ -109,9 +109,9 @@ def test_profile_model_reaches_audited_client_stub(tmp_path):
     通过桩后端验证：设置 REASONING_MODEL 后，narrator 调用落盘的 served_model
     应等于画像级 model（而非 deepseek 的 pinned_model=deepseek-chat）。
     """
-    from core.event_log import EventLog
-    from core.llm import create_llm_client
-    from main_tier.l2_agents.llm_client import StubLLMClient
+    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.llm import create_llm_client
+    from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
     log = EventLog(str(tmp_path / "events.jsonl"))
     client = create_llm_client(

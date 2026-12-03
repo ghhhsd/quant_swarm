@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import numpy as np
 
-from ablation.regime_split import MarketRegime
+from quant_swarm.ablation.regime_split import MarketRegime
 
 
 @dataclass
@@ -103,7 +103,7 @@ class RegimeAwareWeighting:
         multiplier = self.config.regime_multipliers.get(regime, 1.0)
 
         # 2) ICIR 基础权重
-        from core.portfolio.weighting import WeightingSchemeImpl
+        from quant_swarm.core.portfolio.weighting import WeightingSchemeImpl
         base_weights = WeightingSchemeImpl.icir_weighted(
             factor_returns_list, oos_start, ic_window,
         )

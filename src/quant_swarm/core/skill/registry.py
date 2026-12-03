@@ -10,11 +10,11 @@ Skill 注册表（v4.3，对齐 Agent Skills 开放标准）。
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from core.skill.schema import Skill
-from core.skill.validator import SkillValidator, ValidationResult
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.skill.schema import Skill
+from quant_swarm.core.skill.validator import SkillValidator, ValidationResult
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import SKILL_REGISTERED
+from quant_swarm.core.events import SKILL_REGISTERED
 
 @dataclass
 class SkillRegistration:
@@ -63,7 +63,7 @@ class SkillRegistry:
         # 直接冒泡——哈希不匹配必须硬失败，不能被吞成"跳过"。
         if skill.skill_dir:
             from pathlib import Path
-            from core.skill.spec import load_spec, verify_contract_hash
+            from quant_swarm.core.skill.spec import load_spec, verify_contract_hash
             skill_dir_path = Path(skill.skill_dir).parent
             if (skill_dir_path / "spec.yaml").exists():
                 spec = load_spec(str(skill_dir_path))

@@ -2568,3 +2568,96 @@ skipped / 0 failed（889+25，零回归）。
 ### 49.5 测试基线
 
 - 全量 pytest **918 passed / 2 skipped / 0 failed**（914 + 4 守护测试，零回归）。
+
+## §50 PBO + 矩阵去噪（v6.21，2026-12-04）
+
+对照 López de Prado《Advances in Financial Machine Learning》框架做架构评估后，定位到
+统计栈最后两道"过拟合防线"缺口：DSR 校正多重检验后 Sharpe 的真实性，但既不能回答
+"样本内冠军在样本外会掉队多少"（PBO），也不能回答"协方差/相关矩阵估计是否被噪声污染"
+（矩阵去噪）。两者互补，本次补齐。
+
+### 50.1 PBO（Probability of Backtest Overfitting，CSCV）
+
+- **算法**：CSCV（Combinatorially Symmetric Cross-Validation，组合对称交叉验证）。
+  收益矩阵 `M`（T×S）切成 S 段，每次取 S/2 段作样本内(IS)、其余作样本外(OOS)，
+  遍历 C(S, S/2) 个对称组合；对每个组合记 IS 冠军在 OOS 的相对排名
+  `ω̄ = rank_oos / (n_oos + 1)`，PBO = 频数(ω̄ < 0.5) / 组合总数。
+- **文件**：`core/stats/pbo.py` `compute_pbo(matrix, s_segments, max_combinations, seed)`。
+  返回 `PBOResult`：pbo / logit / n_combinations / omega_bar_dist / degradation（绩效退化）
+  / is_oos_sd（一阶随机占优 KS 统计量）。
+- **纪律**：seed 可注入保证可复现；组合数超 `max_combinations`（默认 1000）时随机抽样；
+  T<8 或 S<2 优雅降级返回 note，不抛异常；段数非法（奇数/超界）抛 ValueError。
+
+### 50.2 矩阵去噪（Marchenko-Pastur RMT）+ 正交化 v1
+
+- **文件**：`core/stats/denoise.py`。
+  - `mp_threshold(T, N, sigma2)`：MP 噪声特征值谱上界 λ+ = σ²(1 + √(N/T))²，独立可测。
+  - `denoise_covariance(X)`：样本协方差特征分解后，信号特征值（> λ+）保留、噪声特征值
+    收缩到其均值（保迹、保半正定），重构协方差。
+  - `denoise_correlation(X, detone=True)`：相关系数去噪；detone 先剥离市场模式
+    （第一主成分）再按 MP 去噪，对角还原为 1。
+  - `orthogonalize(weights, cov)`：v1 简化版正交化，设非对角暴露矩阵
+    A = cov − diag(diag(cov))，用伪逆投影 w_orth = w − A⁺(A w)，使 A @ w_orth = 0 精确成立
+    （每个资产对其它资产的加权净暴露归零）。
+- **依赖**：纯 numpy（特征分解 `np.linalg.eigh`、伪逆 `np.linalg.pinv`），零新增第三方依赖。
+
+### 50.3 事件登记与导出
+
+- `core/events.py` 补登 4 个过拟合防线事件常量：`PBO_COMPUTED`、`PBO_INSUFFICIENT_SAMPLE`、
+  `DENOISE_APPLIED`、`DENOISE_ORTHOGONALIZED`（`ALL_EVENTS` 自动纳入）。
+- `core/stats/__init__.py` 导出 `compute_pbo`、`denoise_covariance`、`denoise_correlation`、
+  `mp_threshold`、`orthogonalize` 及 `PBOResult`/`DenoiseResult`。
+
+### 50.4 测试（负向对照）
+
+- `test_pbo.py`（6 项）：纯噪声 PBO≈0.5（无信息则冠军不可复现）、强信号 PBO<0.5、
+  小样本/单策略优雅降级、同 seed 可复现、非法段数抛错、ω̄ 落在 (0,1)。
+- `test_denoise.py`（9 项）：MP 阈值解析值、低秩信号特征值保留、去噪协方差半正定、
+  corr 对角为 1、detone 标记、正交化净暴露精确归零、shape 不匹配抛错、坏矩阵抛错。
+
+### 50.5 测试基线
+
+- 全量 pytest **933 passed / 2 skipped / 0 failed**（918 + 15 新增，零回归；
+  2 skip 为可选 lightgbm 未安装）。
+
+## §51 import 前缀标准化 + 目录改回 quant_swarm（v6.22，2026-12-04）
+
+用户确认"项目本来就是 quant_swarm"，把目录名从 `quant_swarm2` 改回 `quant_swarm`，并顺势
+解决历史遗留的"无前缀 import + `cd src/quant_swarm` 才能跑"的别扭约定。
+
+### 51.1 目录改名（收益确认）
+
+- 项目目录 `quant_swarm2` → `quant_swarm`（用户手动完成，WorkBuddy 会话工作区锁定
+  导致无法程序内改名）。
+- 收益：`.venv` 的 `.pth` 文件一直指向 `...\quant_swarm\src`（无 2），改名后路径匹配，
+  环境残留自动修复；包名 `quant-swarm`、git remote `quant_swarm.git` 本就正确，无需改。
+
+### 51.2 import 前缀标准化
+
+- **问题**：项目包名 `quant_swarm`，但历史代码把 `core`/`main_tier`/`candidate_tier`/
+  `ablation`/`orchestration` 当顶级包无前缀 import（1514 处），导致必须 `cd src/quant_swarm`
+  让它们可解析，且 `.venv/core/` 遗留 12 个 0 字节空壳兜底（`import core` 解析到空壳而非真包）。
+- **修复**：`scripts/migrate_imports.py` 正则迁移 `from core.xxx import y` →
+  `from quant_swarm.core.xxx import y`（幂等、支持多行/别名/裸包、保留相对 import 与
+  第三方/标准库 import）。分两批执行：src 1456 处 + scripts 58 处。
+- **动态 import 补漏**：正则匹配不到字符串动态 import，手动修 7 处——
+  `main_tier/l1_favor/__init__.py` 的 `_LAZY` 懒加载模块名（5 处）、
+  `test_v511_ftshare_source.py` 的 mock patch 目标（1 处）、
+  `test_v56_p0_collaboration.py` 的 ast 模块名比对（1 处）。
+- **sys.path 引导修正**：scripts 里 `_SRC`/`PYTHONPATH` 从 `src/quant_swarm` 统一改为 `src`
+  （build_fused_zhitu / fetch_wudao_price / fetch_zhitu_fundamental / unify_fused_hfq /
+  smoke_l7_real_llm / smoke_llm_main / migrate_event_literals / verify_gvisor_* 共 8 个文件）。
+- **空壳清理**：删除 `.venv/core/` 下 11 个 0 字节空壳（backtest/config/cost_model/data/
+  dsl/event_log/gate/invariant/portfolio/sandbox/stats），消除解析歧义。
+- **配置修正**：`pyproject.toml` 的 `testpaths` 从 `["tests"]` → `["src/quant_swarm/tests"]`，
+  `conftest.py` 的 `_SRC` 引导从错误的 `parent.parent/"src"` → `parent.parent.parent`（src）。
+
+### 51.3 结果
+
+- 从项目根直接 `pytest` 即可跑通全量测试，无需 `cd src/quant_swarm`。
+- `import quant_swarm` 从项目根正确解析到 `src/quant_swarm/__init__.py`（不再落空壳）。
+
+### 51.4 测试基线
+
+- 全量 pytest **933 passed / 2 skipped / 0 failed**（零回归，仅 import 路径变更，
+  无逻辑改动；2 skip 为可选 lightgbm 未安装）。

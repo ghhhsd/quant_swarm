@@ -2,10 +2,10 @@
 import pytest
 import hashlib
 
-from main_tier.l2_agents.prompt_builder import (
+from quant_swarm.main_tier.l2_agents.prompt_builder import (
     build_prompt, build_shadow_prompt, build_prompt_with_learnings,
 )
-from core.skill.schema import Skill, SkillMetadata
+from quant_swarm.core.skill.schema import Skill, SkillMetadata
 
 
 def _make_skill(name, body, layer="evolvable", shadow_id=None):

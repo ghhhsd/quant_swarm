@@ -26,7 +26,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Set
 
-from core.role_taxonomy import RoleClass, role_class
+from quant_swarm.core.role_taxonomy import RoleClass, role_class
 
 # 角色 → 能力画像（冻结件的一部分）
 ROLE_PROFILE: Dict[str, str] = {

@@ -8,10 +8,10 @@
 """
 from typing import Dict, List, Optional, Tuple
 import hashlib
-from core.config import EVOLVABLE_AGENT_PROMPTS
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.config import EVOLVABLE_AGENT_PROMPTS
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import PROMPT_APPENDED, PROMPT_RETRACTED, PROMPT_UPDATED
+from quant_swarm.core.events import PROMPT_APPENDED, PROMPT_RETRACTED, PROMPT_UPDATED
 
 class PromptStore:
     """提示词存储。"""

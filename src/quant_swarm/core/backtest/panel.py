@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import polars as pl
 
-from core.data import DEFAULT_DATA_CONTRACT
+from quant_swarm.core.data import DEFAULT_DATA_CONTRACT
 
 
 @dataclass

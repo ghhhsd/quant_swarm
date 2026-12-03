@@ -14,7 +14,7 @@ from typing import Optional
 import numpy as np
 from scipy import stats as scipy_stats
 
-from core.stats.result import DSRResult
+from quant_swarm.core.stats.result import DSRResult
 
 
 # Euler-Mascheroni 常数

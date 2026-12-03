@@ -1,6 +1,6 @@
 """配置冻结测试。"""
 import pytest
-from core.config import (
+from quant_swarm.core.config import (
     FrozenProjectCriteria, ProjectCriteria, DEFAULT_PROJECT_CRITERIA,
     INVARIANT_AGENT_PROMPTS_HARDCODED, INVARIANT_AGENT_PROMPTS_HASH,
     compute_invariant_agent_prompts_hash,

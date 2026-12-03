@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.20）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.22）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -55,6 +55,7 @@
 ### 多因子筛选
 
 - **边际增益 NW+FDR**：Newey-West + BH-FDR 统计检验（v5.x 起真正对批次 p 值序列做 BH 校正，边际增益 p 值用 NW 检验）。
+- **过拟合防线（v6.21）**：PBO（Probability of Backtest Overfitting，CSCV 组合对称交叉验证）+ 矩阵去噪（Marchenko-Pastur RMT）补齐 López de Prado 框架最后两道统计防线——DSR 回答"Sharpe 是否真实"，PBO 回答"样本内冠军在样本外会掉队多少"，去噪回答"协方差/相关矩阵是否被噪声污染"。`core/stats/pbo.py`（`compute_pbo`）+ `core/stats/denoise.py`（`denoise_covariance` / `denoise_correlation` / `mp_threshold` / `orthogonalize`）。
 - **子集级有效秩**：pairwise 相关性 + 协方差矩阵有效秩（v5.x 起接入主干入库门 `DiversityGate`，不再停留于 l3_evolution 孤岛）。
 - **共拥挤拒绝**：因子级共拥挤升为入库侧拒绝理由（v5.x 起在 `VaGGate` 统计门后生效）。
 - **族体系开放化**：族类别与配额可配置扩展。
@@ -143,6 +144,8 @@
 | **v6.18** | 批量求值消除逐因子容器冷启动：`sandbox_runner.py` 新增 `run_batch`（同一受限环境依次求值多个表达式，输出 `results` 列表，向后兼容单 code 协议）；`DockerExecutor`/`SubprocessExecutor` 新增 `execute_batch`（一次容器/进程求值多个表达式，`return_value` 为 `list[ndarray|None]`，单表达式失败记 None 不影响整体）；`FactorEvaluator.evaluate_batch` 在 executor 支持批量时走 `_evaluate_batch_isolated`；WSL2 内 gVisor 批量求值 8 表达式一次容器、与进程内 eval 一致（容器启动 N→1）。Firecracker 暂缓（需 Go 工具链编译 + rootfs 构建，隔离收益相对 gVisor 有限，KVM 已确认满足）；Kiri 暂缓（无 runsc 会丢 gVisor 强隔离，提速收益被批量求值摊薄） |
 | **v6.19** | 按优先级清完六项未实现项：① 悟道价量补齐 30 只 × 150 天完整落盘 `wudao_price_v3`（修复 `fetch_wudao_price.py` 缺 sys.path 引导 bug）；② 事件流自动检查点 + 旧快照回收（`AutoCheckpoint` + `CheckpointStore.prune` + `EventLog.install_auto_checkpoint` 可选挂载）；③ Bulkhead/CircuitBreaker 真并发场景（asyncio 真并发验证并发上限/无泄漏/熔断恢复）；④ 真实 LLM 供应商 L7 进化闭环（`smoke_l7_real_llm.py` 走真实 DeepSeek/Qwen 跑通七步 CoT，修复 prompt 缺 JSON 字段名契约）；⑤ effectful 工具真实外部源端到端（真实磁盘写盘验证三重放语义 + 失败 TOOL_INFRA）；⑥ 跨 provider 评分分段 eval_anchor 重绑接入 L7 断点检验（`NightlyGrader.grade` 写 eval_anchor + `PromptGate._assert_same_provider_segment` 跨段硬拒绝） |
 | **v6.20** | 设计审查四修复：① 事件名单一真相源——145 个内部审计事件常量补登进 `core/events.py`（`ALL_EVENTS` 全量枚举），74 个源文件 191 处 `append("字面量")` 全量替换为常量引用，新增守护测试静态扫描断言"任何 append 字面量都必须已登记"（负向对照防假断言）；② 删除历史壳文件 `core/data.py`/`core/dsl.py`（与同名包并存导致解析歧义，已确认包优先、壳文件从未被 import）；③ 修复 README 三处过时章节锚点（§15/v6.1 → §48/v6.19）；④ 包版本号 `3.6.0` → `6.19.0` 对齐设计版本 |
+| **v6.21** | 补齐 López de Prado 框架最后两道统计防线：① PBO（`core/stats/pbo.py` `compute_pbo`）——CSCV 组合对称交叉验证度量"样本内冠军在样本外掉队概率"，输出 PBO/logit/ω̄ 分布/绩效退化/一阶随机占优；② 矩阵去噪（`core/stats/denoise.py`）——Marchenko-Pastur RMT 协方差/相关系数去噪（`denoise_covariance`/`denoise_correlation`/`mp_threshold`，噪声特征值收缩保半正定、corr 支持 detoning 剥市场模式）+ 正交化 v1（`orthogonalize` 伪逆投影使非对角净暴露归零）。纯 numpy/scipy 零新增依赖，seed 可注入保可复现 |
+| **v6.22** | import 前缀标准化 + 目录改回 `quant_swarm`：① 项目目录 `quant_swarm2` → `quant_swarm`（与包名 `quant-swarm`、git remote `quant_swarm.git` 对齐，修复 `.pth` 指向不匹配的环境残留）；② 全量 1514 处无前缀顶级包 import（`core.`/`main_tier.`/`candidate_tier.`/`ablation.`/`orchestration.`）迁移为 `quant_swarm.` 标准前缀（`scripts/migrate_imports.py` 自动化，含 7 处动态 import 字符串 + scripts 目录 + sys.path 引导修正）；③ 删除 `.venv/core/` 12 个 0 字节历史空壳，消除解析歧义；④ 现在从项目根直接 `pytest` 即可，无需 `cd src/quant_swarm` |
 
 
 ## 概念出处
@@ -217,7 +220,9 @@ uv run pytest
 .venv/bin/python -m pytest               # macOS / Linux
 ```
 
-当前基线：**889 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+> v6.22 起：import 已统一为 `quant_swarm.core.xxx` 标准前缀（此前须 `cd src/quant_swarm` 才能解析无前缀的 `core.xxx`），现在**从项目根直接 `pytest` 即可**，无需 cd。
+
+当前基线：**933 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -247,7 +252,7 @@ quant_swarm/
 │   │   │   ├── learnings_governance.py  v5.7 容量老化 / scope / 冲突检测
 │   │   │   ├── baseline.py        v5.7 黄金用例基线对比与回归判定
 │   │   │   └── registry.py / loader.py / validator.py / parser.py / executor.py
-│   │   ├── stats/                 trial_counter（N 口径 + SearchBatchCounter）、DSR、BH-FDR
+│   │   ├── stats/                 trial_counter（N 口径 + SearchBatchCounter）、DSR、BH-FDR、Newey-West、PBO（CSCV）、矩阵去噪（MP RMT）
 │   │   ├── research/              确定性 ResearchPolicy（本项目自研概念）
 │   │   ├── tool/                  ToolContract（v6.1 含 version/purity/实现哈希）+ Registry + Executor
 │   │   │   ├── fingerprint.py      实现哈希 + 依赖 + 数据快照进工具指纹
@@ -383,7 +388,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 918 passed / 2 skipped / 0 failed（v6.20 新增事件名守护测试 4 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 933 passed / 2 skipped / 0 failed（v6.21 新增 PBO 6 项 + 去噪 9 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

@@ -8,8 +8,8 @@ Benjamini-Hochberg FDR（v3.1 修正①：批次内 FDR）。
 4. 校验：p 值在 [0, 1]，批次内至少有 2 个试验。
 """
 from typing import List
-from core.stats.result import FDRResult
-from core.stats.pvalue import validate_pvalues
+from quant_swarm.core.stats.result import FDRResult
+from quant_swarm.core.stats.pvalue import validate_pvalues
 
 
 def bh_fdr(p_values: List[float],
@@ -67,7 +67,7 @@ def bh_fdr_from_records(records: List,
             raise ValueError(
                 f"records 中有不同批次: {batch_id} vs {r.batch_id}"
             )
-    from core.stats.pvalue import sharpe_to_pvalue
+    from quant_swarm.core.stats.pvalue import sharpe_to_pvalue
     p_values = [
         sharpe_to_pvalue(r.net_sharpe, r.n_obs) for r in records
     ]

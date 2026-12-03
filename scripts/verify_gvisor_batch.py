@@ -5,8 +5,8 @@
 通过统计 docker run 的实际调用次数 + 结果正确性来证明。
 
 用法（WSL2 内）：
-    cd /mnt/d/softwares/IDE/workSpace/quant_swarm2
-    PYTHONPATH=src/quant_swarm SANDBOX_EXECUTOR_MODE=docker \
+    cd /mnt/d/softwares/IDE/workSpace/quant_swarm
+    PYTHONPATH=src SANDBOX_EXECUTOR_MODE=docker \
         SANDBOX_RUNTIME=gvisor python3 scripts/verify_gvisor_batch.py
 """
 import os
@@ -16,7 +16,7 @@ import numpy as np
 
 
 def _build_panel():
-    from core.backtest.panel import PanelData
+    from quant_swarm.core.backtest.panel import PanelData
     rng = np.random.default_rng(7)
     T, A = 60, 8
     returns = rng.normal(0.001, 0.02, size=(T, A))
@@ -33,9 +33,9 @@ def main() -> int:
     print("主链路 gVisor 批量求值验证（v6.18）")
     print("=" * 60)
 
-    from main_tier.l4_sandbox.sandbox import SandboxLayer
-    from core.backtest import FactorEvaluator
-    from core.executor import SandboxRuntime
+    from quant_swarm.main_tier.l4_sandbox.sandbox import SandboxLayer
+    from quant_swarm.core.backtest import FactorEvaluator
+    from quant_swarm.core.executor import SandboxRuntime
 
     sandbox = SandboxLayer()
     impl = sandbox.executor._impl

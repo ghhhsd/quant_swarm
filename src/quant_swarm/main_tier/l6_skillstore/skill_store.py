@@ -3,17 +3,17 @@
 """
 from typing import List, Optional, Dict, Any
 
-from main_tier.l6_skillstore.state_machine import (
+from quant_swarm.main_tier.l6_skillstore.state_machine import (
     SkillState, SkillStateMachine, StateTransition,
 )
-from main_tier.l6_skillstore.event_sourcing import (
+from quant_swarm.main_tier.l6_skillstore.event_sourcing import (
     SkillProjector, SkillProjection,
 )
-from main_tier.l6_skillstore.content_hash import compute_skill_hash, llm_calls_hash
-from main_tier.l2_agents.llm_client import LLMCallRecord
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l6_skillstore.content_hash import compute_skill_hash, llm_calls_hash
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import SKILL_ACCEPTED, SKILL_COMMITTED, SKILL_DRAFT, SKILL_REJECTED
+from quant_swarm.core.events import SKILL_ACCEPTED, SKILL_COMMITTED, SKILL_DRAFT, SKILL_REJECTED
 
 class SkillStore:
     """技能库（投影视图 + 状态机）。"""

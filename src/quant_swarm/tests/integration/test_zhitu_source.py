@@ -15,8 +15,8 @@ import datetime as dt
 
 import pytest
 
-from core.data.zhitu_source import ZhituDataSource
-from core.data.source import DataSourceError
+from quant_swarm.core.data.zhitu_source import ZhituDataSource
+from quant_swarm.core.data.source import DataSourceError
 
 
 CAPITAL = [

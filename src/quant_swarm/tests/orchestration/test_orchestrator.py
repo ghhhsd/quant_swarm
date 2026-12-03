@@ -9,10 +9,10 @@
 """
 import time
 
-from orchestration.orchestrator import (
+from quant_swarm.orchestration.orchestrator import (
     Orchestrator, SagaExecutor, CircuitBreaker, Bulkhead, StepStatus,
 )
-from core.event_log import EventLog
+from quant_swarm.core.event_log import EventLog
 
 
 def test_saga_success(tmp_path):

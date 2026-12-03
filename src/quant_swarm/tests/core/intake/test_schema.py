@@ -1,6 +1,6 @@
 """批次六：v5.4 事件 schema 与数据结构验收。"""
-from core import events as flow_events
-from core.intake import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.intake import (
     BudgetAllocation,
     NarrativeMode,
     NarrativeRecord,
@@ -8,7 +8,7 @@ from core.intake import (
     PolicyInputsSnapshot,
     Provenance,
 )
-from main_tier.l1_favor.narrative import (
+from quant_swarm.main_tier.l1_favor.narrative import (
     DecayPattern, Direction, Narrative,
 )
 

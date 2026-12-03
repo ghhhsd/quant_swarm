@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 import numpy as np
 
-from core.cost.scenario import (
+from quant_swarm.core.cost.scenario import (
     CostScenarioName, get_scenario, all_scenarios,
 )
-from core.cost.cost_model import CostModel
+from quant_swarm.core.cost.cost_model import CostModel
 
 
 @dataclass

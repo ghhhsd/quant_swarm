@@ -22,10 +22,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from core.llm.config import ProviderConfig, get_api_key
-from core.llm.errors import LLMError
+from quant_swarm.core.llm.config import ProviderConfig, get_api_key
+from quant_swarm.core.llm.errors import LLMError
 
-from core.events import PROVIDER_PAUSED, PROVIDER_RESUMED
+from quant_swarm.core.events import PROVIDER_PAUSED, PROVIDER_RESUMED
 
 class ProviderPaused(LLMError):
     """provider 处于暂停态，调用被拒绝；需用户解决后 resume。"""

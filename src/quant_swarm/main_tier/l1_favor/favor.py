@@ -17,12 +17,12 @@ FavorLayer 兼容层。
 """
 from typing import Optional
 
-from main_tier.l1_favor.narrative import Narrative
-from main_tier.l1_favor.narrative_gate import NarrativeGate, NarrativeGateResult
-from main_tier.l1_favor.factor_gate import FactorGate, FavorResult
-from main_tier.l0_governance import GovernanceLayer
-from core.llm import AuditedLLMClient
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l1_favor.narrative import Narrative
+from quant_swarm.main_tier.l1_favor.narrative_gate import NarrativeGate, NarrativeGateResult
+from quant_swarm.main_tier.l1_favor.factor_gate import FactorGate, FavorResult
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.core.llm import AuditedLLMClient
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 
 class FavorLayer:

@@ -5,10 +5,10 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 import numpy as np
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from ablation.minimal_kernel import KernelResult, MinimalKernel
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.ablation.minimal_kernel import KernelResult, MinimalKernel
 
-from core.events import FALSIFIABLE_BASELINE_BUILT
+from quant_swarm.core.events import FALSIFIABLE_BASELINE_BUILT
 
 @dataclass
 class RegimeBaseline:

@@ -10,8 +10,8 @@
 """
 from typing import Dict, Set
 
-from core.dsl.result import ContractCheckResult
-from core.dsl.type_inference import TypeInference
+from quant_swarm.core.dsl.result import ContractCheckResult
+from quant_swarm.core.dsl.type_inference import TypeInference
 
 
 class ContractChecker:

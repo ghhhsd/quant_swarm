@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from core.skill.schema import Skill
+from quant_swarm.core.skill.schema import Skill
 
 
 @dataclass

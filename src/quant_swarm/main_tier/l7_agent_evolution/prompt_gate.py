@@ -12,16 +12,16 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
-from core import events as flow_events
-from core.skill.registry import SkillRegistry
-from core.skill.contract_guard import ContractGuard, ContractWriteRejected
-from core.skill.learnings_governance import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.skill.registry import SkillRegistry
+from quant_swarm.core.skill.contract_guard import ContractGuard, ContractWriteRejected
+from quant_swarm.core.skill.learnings_governance import (
     ScopedLearning, detect_conflict, normalize_scope,
 )
-from core.skill.spec import (
+from quant_swarm.core.skill.spec import (
     SkillSpec, SpecError, assert_evolution_allowed, load_spec,
 )
-from core.skill.baseline import compare_to_baseline
+from quant_swarm.core.skill.baseline import compare_to_baseline
 
 from .frozen_params import VERIFICATION_PARAMS
 from .schema import (
@@ -84,7 +84,7 @@ class PromptGate:
         # v5.6 批次 C：角色真相源的代码级裁判守卫。
         # 即使某 Skill 被错标为 evolvable，invariant 裁判仍永久拒绝进化。
         try:
-            from core.role_taxonomy import is_referee
+            from quant_swarm.core.role_taxonomy import is_referee
             if is_referee(learning.target_skill):
                 return False, (
                     f"裁判角色 {learning.target_skill} 永久不可被 Learnings 修改"
@@ -161,8 +161,8 @@ class PromptGate:
         详见 core/skill/executor.py 的 TODO。
         """
         try:
-            from core.skill.executor import SkillExecutor
-            from core.tool.registry import ToolRegistry
+            from quant_swarm.core.skill.executor import SkillExecutor
+            from quant_swarm.core.tool.registry import ToolRegistry
             # 用一个空的 ToolRegistry（只验证 required_tools 存在性会失败，
             # 因为真实 Tool 未注册；这里只验证 Skill 存在 + 能构造 prompt）
             executor = SkillExecutor(self._skill_registry, ToolRegistry())
@@ -392,7 +392,7 @@ class PromptGate:
         避免旧数据把新逻辑卡死；只有「明确标注了不同 anchor」的评分才触发
         硬拒绝——新旧模型的评分不得混在同一段内做截距检验。
         """
-        from core.llm.model_lineage import ScorePoint, assert_series_same_segment
+        from quant_swarm.core.llm.model_lineage import ScorePoint, assert_series_same_segment
 
         def _points(grades):
             pts = []
@@ -424,7 +424,7 @@ class PromptGate:
         if self._trial_counter is None:
             return True
         try:
-            from core.stats import ScreeningLevel
+            from quant_swarm.core.stats import ScreeningLevel
             rec = self._trial_counter.record(
                 batch_id=f"l7:{skill}", hid=proposal_id,
                 screening_level=ScreeningLevel.L2_ENCODED,

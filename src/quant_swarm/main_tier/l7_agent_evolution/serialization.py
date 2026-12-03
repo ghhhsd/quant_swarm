@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Tuple
 from .schema import SerializationStatus
 from .skill_state_tracker import _pending_applied
 
-from core.events import PROMPT_LEARNING_QUEUED
+from quant_swarm.core.events import PROMPT_LEARNING_QUEUED
 
 class SerializationManager:
     """串行化锁管理。"""

@@ -6,9 +6,9 @@ from typing import List, Optional
 import numpy as np
 from scipy import stats as scipy_stats
 
-from main_tier.l6_skillstore.skill_store import SkillStore
-from main_tier.l6_skillstore.state_machine import SkillState
-from main_tier.l6_skillstore.blind_audit import (
+from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
+from quant_swarm.main_tier.l6_skillstore.state_machine import SkillState
+from quant_swarm.main_tier.l6_skillstore.blind_audit import (
     BlindAuditor, SlowLoopResult, AuditRoundResult,
 )
 

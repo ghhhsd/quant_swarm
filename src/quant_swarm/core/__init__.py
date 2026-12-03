@@ -3,7 +3,7 @@ core 包入口。
 
 只 re-export 最常用的接口。具体子模块通过显式 import 访问。
 """
-from core.config import (
+from quant_swarm.core.config import (
     INVARIANT_CORE, FrozenThresholds, KernelConfig,
     GLOBAL_THRESHOLDS, GLOBAL_KERNEL,
     FamilyDefinition, FamilyRegistry, GLOBAL_FAMILY_REGISTRY,
@@ -12,17 +12,17 @@ from core.config import (
     assert_invariant_agent_prompts_unchanged,
     ConfigVersion, ConfigVersionManager,
 )
-from core.event_log import Event, EventLog, GLOBAL_EVENT_LOG
-from core.invariant import (
+from quant_swarm.core.event_log import Event, EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.invariant import (
     InvariantRegistry, InvariantViolation,
     compute_hash, canonicalize, canonical_json,
     diff, DiffResult, InvariantVersion, create_version,
 )
-from core.threshold_commit import (
+from quant_swarm.core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
     ThresholdViolation,
 )
-from core.judge_lineage import (
+from quant_swarm.core.judge_lineage import (
     JudgeLineage, JudgeScorePoint, judge_config_key,
     judge_segment_scores, assert_same_judge_segment,
     assert_judge_series_same_segment, audit_judge_change,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quant-swarm"
-version = "6.19.0"
+version = "6.21.0"
 description = "量化科研多 Agent 自主进化系统"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -53,7 +53,7 @@ where = ["src"]
 "*" = ["*.md", "*.json"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["src/quant_swarm/tests"]
 addopts = "-v --tb=short"
 markers = [
     "slow: 慢速测试（集成测试）",

@@ -1,6 +1,6 @@
 """SkillStateTracker 测试：覆盖新刀2（撤回不误删）和新刀3（降权触发）。"""
 import pytest
-from main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
 
 class FakeEvent:

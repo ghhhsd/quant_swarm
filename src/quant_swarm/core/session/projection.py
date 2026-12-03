@@ -1,8 +1,8 @@
 """Session 投影（v5.1：从事件流重建）。"""
 from typing import Dict, Optional
 
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core.session.schema import Session, SessionState
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.session.schema import Session, SessionState
 
 
 class SessionProjection:

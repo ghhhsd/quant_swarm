@@ -1,4 +1,4 @@
 """L4 安全执行与沙箱层（委托 core.dsl + core.executor）。"""
-from main_tier.l4_sandbox.sandbox import SandboxLayer, CheckResult
+from quant_swarm.main_tier.l4_sandbox.sandbox import SandboxLayer, CheckResult
 
 __all__ = ["SandboxLayer", "CheckResult"]

@@ -8,8 +8,8 @@
 import json
 from typing import Dict, Any, Optional
 
-from core.llm.config import ProviderConfig, get_api_key
-from core.llm.errors import ProviderError
+from quant_swarm.core.llm.config import ProviderConfig, get_api_key
+from quant_swarm.core.llm.errors import ProviderError
 
 
 class OpenAICompatibleAdapter:

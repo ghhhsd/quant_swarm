@@ -19,7 +19,7 @@ import os
 import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(_ROOT, "src", "quant_swarm"))
+sys.path.insert(0, os.path.join(_ROOT, "src"))
 
 
 def _load_env(path: str) -> None:
@@ -39,16 +39,16 @@ def _load_env(path: str) -> None:
 def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
-    from core.event_log import EventLog
-    from core.llm import create_llm_client
-    from core.skill.registry import SkillRegistry
-    from core.skill.schema import Skill, SkillMetadata
-    from core.research.research_policy import ResearchPolicy
-    from main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
-    from main_tier.l7_agent_evolution.quarterly_reflector import (
+    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.llm import create_llm_client
+    from quant_swarm.core.skill.registry import SkillRegistry
+    from quant_swarm.core.skill.schema import Skill, SkillMetadata
+    from quant_swarm.core.research.research_policy import ResearchPolicy
+    from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
+    from quant_swarm.main_tier.l7_agent_evolution.quarterly_reflector import (
         QuarterlyReflector, EVOLVABLE_SKILLS,
     )
-    from main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+    from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
     # 1. 真实组件装配
     log = EventLog(":memory:")

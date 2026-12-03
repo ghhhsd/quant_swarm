@@ -173,7 +173,7 @@ def as_audited_client(llm, event_log=None):
     - 传入旧 LLMClient → 作为 stub_backend 包装，走完整审计链路
       （指纹/快照/事件/限流全生效），兼容旧测试与本地桩运行。
     """
-    from core.llm import AuditedLLMClient, create_llm_client
+    from quant_swarm.core.llm import AuditedLLMClient, create_llm_client
     if isinstance(llm, AuditedLLMClient):
         return llm
     # 这是旧 LLMClient 的兼容适配器，不是生产选路入口：显式关闭角色路由

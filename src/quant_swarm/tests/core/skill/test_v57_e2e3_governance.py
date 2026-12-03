@@ -15,23 +15,23 @@ from pathlib import Path
 
 import pytest
 
-from core import events as flow_events
-from core.event_log import EventLog
-from core.skill import (
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.skill import (
     ConflictPair, LearningScope, ScopeContext, ScopedLearning,
     assert_no_regression, compare_to_baseline, detect_conflict,
     injectable_text, normalize_scope, scope_allows, select_for_archive,
 )
-from core.skill.schema import Skill, SkillMetadata
-from core.skill.registry import SkillRegistry
-from core.skill.spec import SkillSpec, EvalAnchor, LearningsPolicy
-from core.stats import SearchBatchCounter, ScreeningLevel
-from ablation.efficacy_budget import EfficacyBudgetRegistry
-from main_tier.l7_agent_evolution.mde_provider import MdeProvider
-from main_tier.l7_agent_evolution.prompt_gate import PromptGate
-from main_tier.l7_agent_evolution.schema import LearningAction, PromptLearning
-from main_tier.l7_agent_evolution.serialization import SerializationManager
-from main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+from quant_swarm.core.skill.schema import Skill, SkillMetadata
+from quant_swarm.core.skill.registry import SkillRegistry
+from quant_swarm.core.skill.spec import SkillSpec, EvalAnchor, LearningsPolicy
+from quant_swarm.core.stats import SearchBatchCounter, ScreeningLevel
+from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
+from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
+from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
+from quant_swarm.main_tier.l7_agent_evolution.schema import LearningAction, PromptLearning
+from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
+from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
 SKILLS_ROOT = Path(__file__).resolve().parents[3] / "skills"
 

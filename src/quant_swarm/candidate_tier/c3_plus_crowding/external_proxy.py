@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 import numpy as np
 
-from core.backtest import PanelData
+from quant_swarm.core.backtest import PanelData
 
 
 @dataclass

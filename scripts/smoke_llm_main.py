@@ -18,7 +18,7 @@ import time
 
 # 项目根 .env 简单加载（不依赖 python-dotenv）
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(_ROOT, "src", "quant_swarm"))
+sys.path.insert(0, os.path.join(_ROOT, "src"))
 
 
 def _load_env(path: str) -> None:
@@ -38,8 +38,8 @@ def _load_env(path: str) -> None:
 def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
-    from core.llm import create_llm_client
-    from core.llm.routing import resolve_provider
+    from quant_swarm.core.llm import create_llm_client
+    from quant_swarm.core.llm.routing import resolve_provider
 
     role = sys.argv[1] if len(sys.argv) > 1 else "narrator"
 

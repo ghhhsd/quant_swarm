@@ -27,7 +27,7 @@ from typing import List
 
 import polars as pl
 
-from core.data import DataLayout, IngestPipeline, FTShareDataSource
+from quant_swarm.core.data import DataLayout, IngestPipeline, FTShareDataSource
 
 
 DEFAULT_CODES = [

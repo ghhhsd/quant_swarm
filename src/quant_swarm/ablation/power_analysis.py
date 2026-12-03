@@ -6,7 +6,7 @@ from typing import List
 import numpy as np
 from scipy import stats as scipy_stats
 
-from ablation.efficacy_budget import EfficacyBudget
+from quant_swarm.ablation.efficacy_budget import EfficacyBudget
 
 
 @dataclass

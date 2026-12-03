@@ -18,16 +18,16 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 from enum import Enum
 
-from main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
-from main_tier.l2_agents.tool_layer import ToolLayer, ToolResult
-from main_tier.l2_agents.output_governor import OutputGovernor
-from main_tier.l7_agent_evolution.shared_memory import SharedMemory
-from main_tier.l0_governance import GovernanceLayer
-from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
-from main_tier.l1_favor.failure import FailureType
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
+from quant_swarm.main_tier.l2_agents.tool_layer import ToolLayer, ToolResult
+from quant_swarm.main_tier.l2_agents.output_governor import OutputGovernor
+from quant_swarm.main_tier.l7_agent_evolution.shared_memory import SharedMemory
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import RUNTIME_LOOP_COMPLETED
+from quant_swarm.core.events import RUNTIME_LOOP_COMPLETED
 
 class LoopState(str, Enum):
     INIT = "init"

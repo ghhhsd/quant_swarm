@@ -11,19 +11,19 @@ L0 门面（组合所有子模块）。
 """
 from typing import Optional, Dict, Any
 
-from main_tier.l0_governance.quota import QuotaManager, RoundQuota, BudgetExceeded
-from main_tier.l0_governance.failure_tracker import FailureTracker, FailurePolicy
-from main_tier.l0_governance.trial_counter import TrialCounter
-from main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
-from main_tier.l0_governance.difficulty_signal import DifficultySignal, SearchSideAdjustment
-from core.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThresholds
-from core.stats import SearchBatchCounter
-from core.threshold_commit import ThresholdDerivation, CommittedThreshold
-from core.invariant import InvariantRegistry, InvariantViolation
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l0_governance.quota import QuotaManager, RoundQuota, BudgetExceeded
+from quant_swarm.main_tier.l0_governance.failure_tracker import FailureTracker, FailurePolicy
+from quant_swarm.main_tier.l0_governance.trial_counter import TrialCounter
+from quant_swarm.main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
+from quant_swarm.main_tier.l0_governance.difficulty_signal import DifficultySignal, SearchSideAdjustment
+from quant_swarm.core.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThresholds
+from quant_swarm.core.stats import SearchBatchCounter
+from quant_swarm.core.threshold_commit import ThresholdDerivation, CommittedThreshold
+from quant_swarm.core.invariant import InvariantRegistry, InvariantViolation
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
-from core.events import FAILURE_RECORDED, QUOTA_RECLAIMED, ROUND_ENDED, ROUND_STARTED
+from quant_swarm.core.events import FAILURE_RECORDED, QUOTA_RECLAIMED, ROUND_ENDED, ROUND_STARTED
 
 class GovernanceLayer:
     """L0 门面。"""
@@ -115,7 +115,7 @@ class GovernanceLayer:
 
         screening_level 缺省由 TrialCounter 补为 BACKTESTED（旧调用兼容）。
         """
-        from core.stats import ScreeningLevel
+        from quant_swarm.core.stats import ScreeningLevel
         level = screening_level or ScreeningLevel.BACKTESTED
         return self.trials.record_trial(
             batch_id, hid, net_sharpe, n_obs,

@@ -1,6 +1,6 @@
 """三层职责测试。"""
 import pytest
-from core.storage import (
+from quant_swarm.core.storage import (
     StorageTier, TIER_CONTRACTS, get_tier_contract,
 )
 

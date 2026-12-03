@@ -4,7 +4,7 @@
 避免两套打分逻辑漂移。旧调用 compute(pool=elite_pool, ...) 由 core 版的
 pool 兼容参数承接。
 """
-from core.research.research_policy import (
+from quant_swarm.core.research.research_policy import (
     FamilyScore, PolicyWeights, ResearchPolicy, ResearchPolicyResult,
 )
 

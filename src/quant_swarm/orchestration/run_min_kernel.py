@@ -3,17 +3,17 @@
 """
 from typing import Optional
 
-from core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-from core.data import (
+from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+from quant_swarm.core.data import (
     SyntheticDataGenerator, SyntheticDataConfig, SignalConfig, DataLayout,
 )
-from core.backtest import PanelBuilder
-from core.threshold_commit import ThresholdCommitter, ThresholdDerivation
-from core.stats import SearchBatchCounter
-from core.portfolio import PortfolioConfig, PortfolioBuilder
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from main_tier.l0_governance import GovernanceLayer
-from main_tier.l5_vag import VaGGate
+from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.threshold_commit import ThresholdCommitter, ThresholdDerivation
+from quant_swarm.core.stats import SearchBatchCounter
+from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.main_tier.l5_vag import VaGGate
 
 
 def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
@@ -32,7 +32,7 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
     data_version_hash：回传 L1 数据版本哈希（供回测指纹/审计）。
     """
     if data_source == "l1_multi":
-        from orchestration.data_loading import load_panel_multi_source, DEFAULT_MULTI_SOURCE
+        from quant_swarm.orchestration.data_loading import load_panel_multi_source, DEFAULT_MULTI_SOURCE
         layout = layout or DataLayout()
         loaded = load_panel_multi_source(
             base_source_id=DEFAULT_MULTI_SOURCE["base"],
@@ -66,7 +66,7 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
     gate = VaGGate(gov, portfolio_sharpe_fn)
 
     # 最小内核
-    from ablation.minimal_kernel import MinimalKernel
+    from quant_swarm.ablation.minimal_kernel import MinimalKernel
     kernel = MinimalKernel(panel, GLOBAL_KERNEL)
     kernel.attach_gate(gate)
     result = kernel.run(round_idx=1)

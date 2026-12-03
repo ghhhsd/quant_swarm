@@ -12,14 +12,14 @@
 """
 import pytest
 
-from core import events as ev
-from core.event_log import EventLog
-from core.stats.trial_counter import SearchBatchCounter
-from core.tool import (
+from quant_swarm.core import events as ev
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.stats.trial_counter import SearchBatchCounter
+from quant_swarm.core.tool import (
     PITGuard, ToolContract, ToolExecutor, ToolPermission, ToolPurity,
     ToolRegistry, ToolReplayPolicy, compute_tool_fingerprint,
 )
-from main_tier.l1_favor.failure import FailureType
+from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def _setup(tmp_path):

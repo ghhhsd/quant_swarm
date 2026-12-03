@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List
 import numpy as np
 
-from core.cost.scenario import CostScenario, get_scenario, CostScenarioName
-from core.cost.cost_model import CostModel
+from quant_swarm.core.cost.scenario import CostScenario, get_scenario, CostScenarioName
+from quant_swarm.core.cost.cost_model import CostModel
 
 
 @dataclass

@@ -1,7 +1,7 @@
 """存储层可观测性测试。"""
 import pytest
-from core.storage import StorageObserver, StorageMetrics
-from core.storage import SegmentLog
+from quant_swarm.core.storage import StorageObserver, StorageMetrics
+from quant_swarm.core.storage import SegmentLog
 
 
 def test_commit_latency(tmp_path):

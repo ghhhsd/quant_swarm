@@ -13,9 +13,9 @@ v5.3 扩展：
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.skill.registry import SkillRegistry
-from core.skill.schema import Skill
-from core.tool.registry import ToolRegistry
+from quant_swarm.core.skill.registry import SkillRegistry
+from quant_swarm.core.skill.schema import Skill
+from quant_swarm.core.tool.registry import ToolRegistry
 
 
 @dataclass

@@ -11,13 +11,13 @@ L5 门控测试。
 import pytest
 import numpy as np
 
-from main_tier.l5_vag import VaGGate
-from main_tier.l1_favor import (
+from quant_swarm.main_tier.l5_vag import VaGGate
+from quant_swarm.main_tier.l1_favor import (
     Narrative, NarrativeCommitter, Direction, DecayPattern,
 )
-from main_tier.l0_governance import GovernanceLayer
-from core.config import KernelConfig, GLOBAL_THRESHOLDS
-from core.event_log import EventLog
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.core.config import KernelConfig, GLOBAL_THRESHOLDS
+from quant_swarm.core.event_log import EventLog
 
 
 def _make_gov(tmp_path, budget_n=50):

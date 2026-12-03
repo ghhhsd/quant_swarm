@@ -20,20 +20,20 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 import numpy as np
 
-from main_tier.l1_favor.narrative import (
+from quant_swarm.main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment, Direction,
 )
-from main_tier.l1_favor.facts import FactChecker, FactCheckResult
-from main_tier.l1_favor.semantic_probe import (
+from quant_swarm.main_tier.l1_favor.facts import FactChecker, FactCheckResult
+from quant_swarm.main_tier.l1_favor.semantic_probe import (
     SemanticProbe, SemanticProbeVerdict,
 )
-from main_tier.l1_favor.failure import FailureType, FailureTrace
-from main_tier.l0_governance import GovernanceLayer
-from core.llm import AuditedLLMClient, Priority
-from main_tier.l2_agents.llm_client import as_audited_client
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.main_tier.l1_favor.failure import FailureType, FailureTrace
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.core.llm import AuditedLLMClient, Priority
+from quant_swarm.main_tier.l2_agents.llm_client import as_audited_client
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from core.events import FACTOR_GATE_FAILED, FACTOR_GATE_PASSED, SEMANTIC_PROBE_ERROR, SEMANTIC_PROBE_VERDICT
+from quant_swarm.core.events import FACTOR_GATE_FAILED, FACTOR_GATE_PASSED, SEMANTIC_PROBE_ERROR, SEMANTIC_PROBE_VERDICT
 
 @dataclass
 class CausalIsolationResult:

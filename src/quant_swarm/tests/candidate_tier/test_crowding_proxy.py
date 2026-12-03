@@ -1,7 +1,7 @@
 """因子拥挤代理测试。"""
 import pytest
 import numpy as np
-from candidate_tier.c3_plus_crowding.external_proxy import (
+from quant_swarm.candidate_tier.c3_plus_crowding.external_proxy import (
     ExternalProxyExtractor,
 )
 

@@ -22,11 +22,11 @@ import json
 from dataclasses import dataclass
 from typing import Optional, List
 
-from main_tier.l1_favor.narrative import Narrative
-from main_tier.l2_agents.llm_client import LLMCallRecord
-from main_tier.l0_governance import GovernanceLayer
-from core.llm import AuditedLLMClient
-from main_tier.l2_agents.base_agent import BaseAgent
+from quant_swarm.main_tier.l1_favor.narrative import Narrative
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.core.llm import AuditedLLMClient
+from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
 
 
 # 语义探针输出 schema

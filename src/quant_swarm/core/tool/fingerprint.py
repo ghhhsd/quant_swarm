@@ -13,7 +13,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
-from core.tool.contract import ToolContract
+from quant_swarm.core.tool.contract import ToolContract
 
 
 def canonical_json(obj: Any) -> str:

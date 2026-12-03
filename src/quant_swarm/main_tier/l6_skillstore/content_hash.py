@@ -5,8 +5,8 @@ import hashlib
 import json
 from typing import Dict, Any, List, Optional
 
-from core.data import DATA_CONTRACT
-from main_tier.l2_agents.llm_client import LLMCallRecord
+from quant_swarm.core.data import DATA_CONTRACT
+from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
 
 
 def llm_calls_hash(calls: List[LLMCallRecord]) -> str:

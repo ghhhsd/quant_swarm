@@ -11,21 +11,21 @@ from typing import List, Optional, Callable, Dict, Any
 import math
 import numpy as np
 
-from main_tier.l5_vag.oos import walk_forward_split, rolling_oos_sharpes
-from main_tier.l5_vag.statistical import StatisticalChecker
-from main_tier.l5_vag.economic_gate import EconomicGate, EconomicGateResult
-from main_tier.l5_vag.marginal import MarginalGainChecker
-from main_tier.l5_vag.consistency import NarrativeConsistencyChecker
-from main_tier.l5_vag.layered_backtest import LayeredBacktestChecker
-from main_tier.l5_vag.result import GateDecision
-from main_tier.l0_governance import GovernanceLayer
-from main_tier.l1_favor import NarrativeCommitment
-from main_tier.l1_favor.failure import FailureType
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
-from core import events as flow_events
-from core.judge_lineage import JudgeLineage
+from quant_swarm.main_tier.l5_vag.oos import walk_forward_split, rolling_oos_sharpes
+from quant_swarm.main_tier.l5_vag.statistical import StatisticalChecker
+from quant_swarm.main_tier.l5_vag.economic_gate import EconomicGate, EconomicGateResult
+from quant_swarm.main_tier.l5_vag.marginal import MarginalGainChecker
+from quant_swarm.main_tier.l5_vag.consistency import NarrativeConsistencyChecker
+from quant_swarm.main_tier.l5_vag.layered_backtest import LayeredBacktestChecker
+from quant_swarm.main_tier.l5_vag.result import GateDecision
+from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from quant_swarm.main_tier.l1_favor import NarrativeCommitment
+from quant_swarm.main_tier.l1_favor.failure import FailureType
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.judge_lineage import JudgeLineage
 
-from main_tier.l5_vag.diversity_gate import DiversityGate, DiversityVerdict
+from quant_swarm.main_tier.l5_vag.diversity_gate import DiversityGate, DiversityVerdict
 
 
 class VaGGate:
@@ -370,7 +370,7 @@ class VaGGate:
 
     def _legacy_marginal_check(self, existing_codes: List[str],
                                new_code: str):
-        from main_tier.l5_vag.marginal import MarginalResult
+        from quant_swarm.main_tier.l5_vag.marginal import MarginalResult
         base = self.portfolio_sharpe_fn(existing_codes) if existing_codes else 0.0
         new = self.portfolio_sharpe_fn(existing_codes + [new_code])
         gain = new - base

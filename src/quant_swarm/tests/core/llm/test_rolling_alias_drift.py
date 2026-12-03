@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import pytest
 
-from core.event_log import EventLog
-from core.llm.config import Capabilities, ProviderConfig
-from core.llm.model_lineage import ModelConfigRegistry
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.llm.config import Capabilities, ProviderConfig
+from quant_swarm.core.llm.model_lineage import ModelConfigRegistry
 
 
 MODEL_CONFIG_CHANGED = "model_config_changed"
@@ -175,7 +175,7 @@ def test_probe_serve_names_skips_fixed_id_provider(tmp_path):
     """固定 id provider（openai，非滚动别名）不拉 /models，返回空。"""
     import asyncio
 
-    from core.llm import create_llm_client
+    from quant_swarm.core.llm import create_llm_client
 
     client = create_llm_client(
         event_log=_log(tmp_path),
@@ -191,7 +191,7 @@ def test_probe_serve_names_reconciles_rolling_alias(tmp_path, monkeypatch):
     """滚动别名 provider 拉 /models 的 name 并对账（mock http）。"""
     import asyncio
 
-    from core.llm import create_llm_client
+    from quant_swarm.core.llm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     log = _log(tmp_path)
@@ -230,7 +230,7 @@ def test_probe_serve_names_detects_drift_and_segments(tmp_path, monkeypatch):
     """probe_serve_names 两次探测到 name 变化 → 切段 + 写事件。"""
     import asyncio
 
-    from core.llm import create_llm_client
+    from quant_swarm.core.llm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     log = _log(tmp_path)

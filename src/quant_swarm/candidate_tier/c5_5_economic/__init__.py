@@ -1,16 +1,16 @@
 """C5.5 实盘经济性门控（shadow mode）。"""
-from candidate_tier.c5_5_economic.cost_scenarios import (
+from quant_swarm.candidate_tier.c5_5_economic.cost_scenarios import (
     CostScenario, CostScenarioName, get_scenario, all_scenarios,
     DEFAULT_SCENARIOS,
 )
-from candidate_tier.c5_5_economic.capacity import (
+from quant_swarm.candidate_tier.c5_5_economic.capacity import (
     CapacityEstimator, CapacityReport, CapacityTier, CapacityCurve,
     TIER_BOUNDARIES, TIER_MONITOR_FREQUENCY_DAYS,
 )
-from candidate_tier.c5_5_economic.decay_monitor import (
+from quant_swarm.candidate_tier.c5_5_economic.decay_monitor import (
     DecayMonitor, DecayCheckResult, DecayStatus,
 )
-from candidate_tier.c5_5_economic.economic_gate import (
+from quant_swarm.candidate_tier.c5_5_economic.economic_gate import (
     EconomicGate, EconomicDecision, ScenarioSharpe,
 )
 

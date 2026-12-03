@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Iterable, List, Optional
 import time
 
-from core import events as flow_events
-from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core import events as flow_events
+from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 # 冻结的契约层文件名（basename 匹配，不依赖具体 skill 目录）
 CONTRACT_FILENAMES = frozenset({"SKILL.md", "spec.yaml", "golden_cases.yaml"})

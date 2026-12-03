@@ -1,6 +1,6 @@
 """批次七：预算拆分与政策输入快照。"""
-from core.event_log import EventLog
-from core.intake import BudgetSplit, NarrativeSource, PolicyInputBuilder
+from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.intake import BudgetSplit, NarrativeSource, PolicyInputBuilder
 
 
 def test_budget_split_preserves_v54_invariants():

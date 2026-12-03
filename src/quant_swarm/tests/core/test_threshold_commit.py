@@ -1,14 +1,14 @@
 """阈值 commit 测试。"""
 import pytest
 
-from core.threshold_commit import (
+from quant_swarm.core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, ThresholdViolation,
 )
-from core.config import FrozenThresholds
+from quant_swarm.core.config import FrozenThresholds
 
 
 def test_commit_with_derivation(tmp_path):
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     log = EventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     derivation = ThresholdDerivation(
@@ -21,7 +21,7 @@ def test_commit_with_derivation(tmp_path):
 
 
 def test_second_commit_rejected(tmp_path):
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     log = EventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     d = ThresholdDerivation(50, 0.10, 0.95)
@@ -31,7 +31,7 @@ def test_second_commit_rejected(tmp_path):
 
 
 def test_hash_includes_derivation(tmp_path):
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     log1 = EventLog(str(tmp_path / "e1.jsonl"))
     log2 = EventLog(str(tmp_path / "e2.jsonl"))
     th = FrozenThresholds()
@@ -43,7 +43,7 @@ def test_hash_includes_derivation(tmp_path):
 
 
 def test_governance_context_logged(tmp_path):
-    from core.event_log import EventLog
+    from quant_swarm.core.event_log import EventLog
     log = EventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     committer.commit(

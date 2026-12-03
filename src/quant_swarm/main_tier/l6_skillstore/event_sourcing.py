@@ -4,8 +4,8 @@
 from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
 
-from main_tier.l6_skillstore.state_machine import SkillState
-from core.event_log import EventLog, Event
+from quant_swarm.main_tier.l6_skillstore.state_machine import SkillState
+from quant_swarm.core.event_log import EventLog, Event
 
 
 @dataclass
