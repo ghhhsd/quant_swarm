@@ -8,6 +8,7 @@ Parquet 数据源（v4.0：走提交器）。
 """
 import hashlib
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -62,10 +63,29 @@ class ParquetDataSource(DataSource):
         if columns is not None:
             lazy = lazy.select(columns)
 
-        if start_date is not None:
-            lazy = lazy.filter(pl.col(self.partition_key) >= pl.lit(start_date))
-        if end_date is not None:
-            lazy = lazy.filter(pl.col(self.partition_key) <= pl.lit(end_date))
+        # 分区键可能是 Date（如 fused/market_daily 的 date=*），也可能是 String。
+        # 直接拿字符串字面量比 Date 列会抛 InvalidOperationError，故先按实际 dtype 归一。
+        if start_date is not None or end_date is not None:
+            def _bound(value):
+                if isinstance(value, str):
+                    try:
+                        value = date.fromisoformat(value)
+                    except ValueError:
+                        return pl.lit(value)
+                return pl.lit(value)
+
+            try:
+                key_dtype = lazy.collect_schema().get(self.partition_key)
+            except Exception:
+                key_dtype = None
+            if key_dtype is not None and key_dtype != pl.Date and not key_dtype.is_temporal():
+                # 列非时间类型时保持原字符串语义
+                _bound = lambda v: pl.lit(v)  # noqa: E731
+
+            if start_date is not None:
+                lazy = lazy.filter(pl.col(self.partition_key) >= _bound(start_date))
+            if end_date is not None:
+                lazy = lazy.filter(pl.col(self.partition_key) <= _bound(end_date))
 
         return lazy
 
