@@ -213,7 +213,7 @@ def test_probe_serve_names_reconciles_rolling_alias(tmp_path, monkeypatch):
     class FakeHttp:
         async def get(self, url, headers=None, timeout=None):
             return FakeResp(200, {"data": [
-                {"id": "deepseek-chat",
+                {"id": "deepseek-flash",
                  "name": "DeepSeek-V4.1-Flash"},
                 {"id": "deepseek-v4-pro",
                  "name": "DeepSeek-V4-Pro"},
@@ -222,8 +222,8 @@ def test_probe_serve_names_reconciles_rolling_alias(tmp_path, monkeypatch):
     client._http = FakeHttp()
 
     result = asyncio.run(client.probe_serve_names("deepseek"))
-    # deepseek pinned_model 是 deepseek-chat，对账到 name
-    assert result == {"deepseek-chat": "DeepSeek-V4.1-Flash"}
+    # deepseek pinned_model 是 deepseek-flash，对账到 name
+    assert result == {"deepseek-flash": "DeepSeek-V4.1-Flash"}
 
 
 def test_probe_serve_names_detects_drift_and_segments(tmp_path, monkeypatch):
@@ -253,7 +253,7 @@ def test_probe_serve_names_detects_drift_and_segments(tmp_path, monkeypatch):
     class FakeHttp:
         async def get(self, url, headers=None, timeout=None):
             return FakeResp({"data": [
-                {"id": "deepseek-chat", "name": state["name"]},
+                {"id": "deepseek-flash", "name": state["name"]},
             ]})
 
     client._http = FakeHttp()
@@ -261,14 +261,14 @@ def test_probe_serve_names_detects_drift_and_segments(tmp_path, monkeypatch):
     # 第一次：冷启动，不切段
     asyncio.run(client.probe_serve_names("deepseek"))
     assert client.model_config_registry.segment_serve_name(
-        "deepseek", "deepseek-chat") == 1
+        "deepseek", "deepseek-flash") == 1
 
     # 大版本漂移：V4.1 → V4.2
     state["name"] = "DeepSeek-V4.2-Flash"
     asyncio.run(client.probe_serve_names("deepseek"))
 
     assert client.model_config_registry.segment_serve_name(
-        "deepseek", "deepseek-chat") == 2
+        "deepseek", "deepseek-flash") == 2
     changes = [e for e in log.events
                if e.event_type == MODEL_CONFIG_CHANGED]
     assert len(changes) == 1

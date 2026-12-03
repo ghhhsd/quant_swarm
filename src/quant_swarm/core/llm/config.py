@@ -77,7 +77,7 @@ PROVIDERS: Dict[str, ProviderConfig] = {
         base_url="https://api.deepseek.com/v1",
         api_key_env="DEEPSEEK_API_KEY",
         model_alias="ds-main",
-        pinned_model="deepseek-chat",
+        pinned_model="deepseek-flash",
         model_env="DEEPSEEK_MODEL",
         capabilities=Capabilities(
             supports_json_object=True, supports_tools=True,
