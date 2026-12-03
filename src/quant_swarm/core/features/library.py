@@ -264,11 +264,12 @@ FEATURE_LIBRARY: Dict[str, FeatureSpec] = {
 }
 
 
-# 废弃因子：依赖的字段（dividend_yield / northbound_net_flow）无任何数据源可提供，
-# 永久为空，对应因子永远算出 NaN。保留在库中仅作占位/留痕，不应被新策略选用。
+# 废弃因子：依赖的字段无任何数据源可提供，永久为空，对应因子永远算出 NaN。
+# 保留在库中仅作占位/留痕，不应被新策略选用。
 # 与 contract.DEFAULT_DATA_CONTRACT 中 required=False 但无数据源的字段对应。
+# v6.23 M4：dividend_yield_rank 已复活（股息率数据源接入），移出废弃集；
+# northbound_flow_intensity 仍废弃（北向资金个股级无免费源）。
 DEPRECATED_FEATURES = frozenset({
-    "dividend_yield_rank",
     "northbound_flow_intensity",
 })
 

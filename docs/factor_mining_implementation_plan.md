@@ -2702,3 +2702,63 @@ skipped / 0 failed（889+25，零回归）。
 
 - 全量 pytest **933 passed / 2 skipped / 0 failed**（零回归，本轮仅配置/文档/死文件清理，
   无逻辑改动）。
+
+---
+
+## §53 因子回测数据/信息缺口补齐（v6.23，2026-12-04）
+
+### 53.1 背景与定位
+
+从「因子挖掘与回测的纯研究角度」审查，系统存在三处地基性缺口（详见
+`docs/factor_research_data_gap_plan.md`）。本节记录补齐实现。
+
+三件事分别解决三个根本问题：**回测能不能信、因子纯不纯、风格全不全**。
+
+### 53.2 M1：可交易性掩码（零新增数据源）
+
+- 新增 `core/backtest/tradable.py`：`build_tradable_mask(panel)` 从已有字段
+  （close/high/low/pre_close/volume）推导 (T,A) 布尔掩码，屏蔽三类不可交易日：
+  无数据（close NaN）、一字板（high==low 且触及 ±10%）、停牌（volume 为 0/NaN）。
+- `PanelData` 新增 `tradable_mask` 字段，`PanelBuilder.build` 自动计算。
+- `PositionBuilder.build/build_batch` 支持 `mask` 参数，`BatchBacktester` 自动
+  传入 panel 的 mask，不可交易日持仓归零。
+
+### 53.3 M2：行业标签 + 中性化
+
+- 新增 `core/data/universe_source.py::IndustryDataSource`：baostock
+  `query_stock_industry` 拉申万一级行业，产 (asset, industry) 长表。
+- 新增 `core/backtest/neutralize.py`：`industry_neutralize`（行业内横截面
+  demean）+ `industry_neutralize_batch`。
+- `PanelData` 新增 `industry` 字段，`PanelBuilder.build` 从 df 的 industry 列
+  提取每资产行业标签（静态快照）。
+- `BatchBacktester` 新增 `neutralize_industry` 开关，在持仓构造前做因子值层面
+  中性化（非收益层面，避免破坏因子经济含义）。
+
+### 53.4 M3：幸存者偏差修正（成分股时点 + 退市/ST）
+
+- 新增 `core/data/universe_source.py::UniverseDataSource`：baostock
+  `query_stock_basic` 拉上市日(ipoDate)/退市日(outDate)/状态，产
+  (asset, ipo_date, delist_date, is_st, status) 长表。
+- 新增 `filter_universe(df, universe)`：按「date<ipo 剔除、date>delist 剔除、
+  is_st 剔除」过滤 long-format 面板，未知资产保守保留（不误删）。
+- `load_panel_from_parquet` 新增 `universe_df` 可选参数，传入即启用过滤。
+
+### 53.5 M4：股息率接入 + 红利因子复活
+
+- 新增 `core/data/universe_source.py::DividendDataSource`：baostock
+  `query_dividend_data` 拉每股现金分红，PIT 用除权日(dividOperateDate)，
+  产 (asset, date, cash_div) 长表；零现金分红跳过。
+- `contract.py` `dividend_yield` 字段移除【废弃】标注，补数据源说明。
+- `features/library.py` `dividend_yield_rank` 因子移出 `DEPRECATED_FEATURES`
+  （`northbound_flow_intensity` 仍废弃，因北向个股级无免费源）。
+
+### 53.6 事件登记
+
+- `core/events.py` 新增 `UNIVERSE_FETCHED` / `INDUSTRY_FETCHED` /
+  `DIVIDEND_FETCHED` 三个常量，`ALL_EVENTS` 自动纳入。
+
+### 53.7 测试基线
+
+- 新增测试：test_tradable.py（9 项）、test_neutralize.py（8 项）、
+  test_universe_source.py（12 项，含 filter_universe 幸存者偏差负向对照）。
+- 全量 pytest **933 + 29 = 962 passed / 2 skipped / 0 failed**（零回归）。

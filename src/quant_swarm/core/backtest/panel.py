@@ -24,11 +24,14 @@ class PanelData:
     - dates：日期列表
     - assets：资产列表
     - contract_hash：数据契约哈希
+    - tradable_mask：可交易性掩码 (T, A)，True=可交易（v6.23 M1，可选）
     """
     fields: Dict[str, np.ndarray]
     dates: List[str]
     assets: List[str]
     contract_hash: str
+    tradable_mask: Optional[np.ndarray] = None
+    industry: Optional[np.ndarray] = None
 
     def get(self, field_name: str) -> np.ndarray:
         if field_name not in self.fields:
@@ -46,11 +49,17 @@ class PanelData:
         sliced_fields = {
             k: v[start:end] for k, v in self.fields.items()
         }
+        sliced_mask = (
+            self.tradable_mask[start:end]
+            if self.tradable_mask is not None else None
+        )
         return PanelData(
             fields=sliced_fields,
             dates=self.dates[start:end],
             assets=self.assets,
             contract_hash=self.contract_hash,
+            tradable_mask=sliced_mask,
+            industry=self.industry,
         )
 
     def to_dict(self):
@@ -95,9 +104,28 @@ class PanelBuilder:
             ]).T
             fields[field_name] = arr
 
-        return PanelData(
+        # v6.23 M2：若数据带 industry 列，提取每资产的行业标签（静态快照）
+        industry = None
+        if "industry" in df_columns:
+            # industry 是低频静态标签，取每个资产的最新非空值
+            ind_map = {}
+            for asset, ind in zip(
+                df[asset_field].to_list(), df["industry"].to_list()
+            ):
+                if ind is not None and str(ind).strip() != "":
+                    ind_map[asset] = str(ind)
+            industry = np.array(
+                [ind_map.get(a, "") for a in assets], dtype=object,
+            )
+
+        panel = PanelData(
             fields=fields,
             dates=[str(d) for d in dates],
             assets=assets,
             contract_hash=self.contract.content_hash(),
+            industry=industry,
         )
+        # v6.23 M1：构建可交易性掩码（延迟导入避免循环依赖）
+        from quant_swarm.core.backtest.tradable import build_tradable_mask
+        panel.tradable_mask = build_tradable_mask(panel)
+        return panel

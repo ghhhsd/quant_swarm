@@ -162,6 +162,10 @@ HOLDOUT_ACCESS = "holdout_access"
 # 各数据源抓取留痕
 BAOSTOCK_DAILY_FETCHED = "baostock_daily_fetched"
 BAOSTOCK_FUNDAMENTAL_FETCHED = "baostock_fundamental_fetched"
+# v6.23 M2/M3/M4：股票池/行业/股息 静态低频数据源
+UNIVERSE_FETCHED = "universe_fetched"
+INDUSTRY_FETCHED = "industry_fetched"
+DIVIDEND_FETCHED = "dividend_fetched"
 EASTMONEY_FLOW_FETCHED = "eastmoney_flow_fetched"
 FTSHARE_FETCHED = "ftshare_fetched"
 TENCENT_HISTORY_FETCHED = "tencent_history_fetched"

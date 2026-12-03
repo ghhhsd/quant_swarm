@@ -1,10 +1,10 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.22）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.23）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
 
 > 本文件描述**当前设计与实现状态**。设计正文见
-> `docs/factor_mining_implementation_plan.md`（最新章节 §51 / v6.22）。
+> `docs/factor_mining_implementation_plan.md`（最新章节 §53 / v6.23）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
 > 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
 
@@ -146,6 +146,7 @@
 | **v6.20** | 设计审查四修复：① 事件名单一真相源——145 个内部审计事件常量补登进 `core/events.py`（`ALL_EVENTS` 全量枚举），74 个源文件 191 处 `append("字面量")` 全量替换为常量引用，新增守护测试静态扫描断言"任何 append 字面量都必须已登记"（负向对照防假断言）；② 删除历史壳文件 `core/data.py`/`core/dsl.py`（与同名包并存导致解析歧义，已确认包优先、壳文件从未被 import）；③ 修复 README 三处过时章节锚点（§15/v6.1 → §48/v6.19）；④ 包版本号 `3.6.0` → `6.19.0` 对齐设计版本 |
 | **v6.21** | 补齐 López de Prado 框架最后两道统计防线：① PBO（`core/stats/pbo.py` `compute_pbo`）——CSCV 组合对称交叉验证度量"样本内冠军在样本外掉队概率"，输出 PBO/logit/ω̄ 分布/绩效退化/一阶随机占优；② 矩阵去噪（`core/stats/denoise.py`）——Marchenko-Pastur RMT 协方差/相关系数去噪（`denoise_covariance`/`denoise_correlation`/`mp_threshold`，噪声特征值收缩保半正定、corr 支持 detoning 剥市场模式）+ 正交化 v1（`orthogonalize` 伪逆投影使非对角净暴露归零）。纯 numpy/scipy 零新增依赖，seed 可注入保可复现 |
 | **v6.22** | import 前缀标准化 + 目录改回 `quant_swarm`：① 项目目录 `quant_swarm2` → `quant_swarm`（与包名 `quant-swarm`、git remote `quant_swarm.git` 对齐，修复 `.pth` 指向不匹配的环境残留）；② 全量 1514 处无前缀顶级包 import（`core.`/`main_tier.`/`candidate_tier.`/`ablation.`/`orchestration.`）迁移为 `quant_swarm.` 标准前缀（`scripts/migrate_imports.py` 自动化，含 7 处动态 import 字符串 + scripts 目录 + sys.path 引导修正）；③ 删除 `.venv/core/` 12 个 0 字节历史空壳，消除解析歧义；④ 现在从项目根直接 `pytest` 即可，无需 `cd src/quant_swarm` |
+| **v6.23** | 因子回测数据/信息缺口补齐（三件，详见 `docs/factor_research_data_gap_plan.md`）：① **M1 可交易性掩码**（`core/backtest/tradable.py`）——用已有字段屏蔽涨跌停/停牌/无数据日，零新增数据源；② **M2 行业中性化**（`core/backtest/neutralize.py` + `IndustryDataSource`）——baostock 申万行业标签 + 行业内 demean，剔除"押行业"假 Alpha；③ **M3 幸存者偏差修正**（`UniverseDataSource` + `filter_universe`）——上市日/退市日/ST 名单过滤，消除回测收益静默虚高；④ **M4 股息率接入**（`DividendDataSource`）——激活 `dividend_yield` 字段与 `dividend_yield_rank` 红利因子，补上"红利"独立风格 |
 
 
 ## 概念出处
@@ -222,7 +223,7 @@ uv run pytest
 
 > v6.22 起：import 已统一为 `quant_swarm.core.xxx` 标准前缀（此前须 `cd src/quant_swarm` 才能解析无前缀的 `core.xxx`），现在**从项目根直接 `pytest` 即可**，无需 cd。
 
-当前基线：**933 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
+当前基线：**962 passed / 2 skipped / 0 failed**。2 项跳过是可选的 LightGBM 未安装，安装 `--extra ml` 后即可运行。
 
 ## 目录结构
 
@@ -303,7 +304,7 @@ quant_swarm/
 │   └── validator/            SKILL.md + spec.yaml + golden_cases.yaml（不可进化裁判）
 │
 ├── docs/                          设计与协议文档
-│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 §51 / v6.22）
+│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 §53 / v6.23）
 │   ├── architecture.md / data_contract.md / dsl_reference.md
 │   ├── glossary.md / storage_protocol.md / a_share_data_source_survey.md / real_llm_onboarding_plan.md
 │
@@ -388,7 +389,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 933 passed / 2 skipped / 0 failed（v6.21 新增 PBO 6 项 + 去噪 9 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 962 passed / 2 skipped / 0 failed（v6.23 新增可交易性/中性化/universe 数据源 29 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

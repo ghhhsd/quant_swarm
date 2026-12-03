@@ -27,10 +27,12 @@ class BatchBacktester:
                  panel: PanelData,
                  cost_scenario: str = CostScenarioName.BASE.value,
                  long_threshold: float = 1.0,
-                 short_threshold: float = -1.0):
+                 short_threshold: float = -1.0,
+                 neutralize_industry: bool = False):
         self.panel = panel
         self.evaluator = FactorEvaluator(panel)
         self.position_builder = PositionBuilder(long_threshold, short_threshold)
+        self.neutralize_industry = neutralize_industry
         scenario = get_scenario(cost_scenario)
         self.cost_model = CostModel(scenario)
 
@@ -45,7 +47,17 @@ class BatchBacktester:
             oos_end = len(self.panel.dates)
 
         factor_tensor = self.evaluator.evaluate_batch(codes)
-        positions_tensor = self.position_builder.build_batch(factor_tensor)
+        # v6.23 M2：可选行业中性化（在持仓构造前，因子值层面）
+        if self.neutralize_industry and self.panel.industry is not None:
+            from quant_swarm.core.backtest.neutralize import (
+                industry_neutralize_batch,
+            )
+            factor_tensor = industry_neutralize_batch(
+                factor_tensor, self.panel.industry,
+            )
+        positions_tensor = self.position_builder.build_batch(
+            factor_tensor, mask=self.panel.tradable_mask,
+        )
         returns = self.panel.get("returns")
 
         results = []

@@ -263,7 +263,8 @@ DEFAULT_DATA_CONTRACT = DataContract(
             missing_policy=MISSING_POLICY_NAN,
             min_value=0.0,
             required=False,
-            description="股息率（小数）。【废弃】无数据源，永久为空",
+            description="股息率（小数）。v6.23 M4 起由 baostock 分红数据源提供"
+                        "（近 12 个月每股现金分红/股价），PIT 用除权日",
         ),
         # --- 财报扩展（低频点披露，必须带 announce_date 做 PIT） ---
         FieldSpec(

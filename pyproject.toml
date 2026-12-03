@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quant-swarm"
-version = "6.21.0"
+version = "6.23.0"
 description = "量化科研多 Agent 自主进化系统"
 readme = "README.md"
 requires-python = ">=3.10"

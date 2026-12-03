@@ -73,6 +73,11 @@ from quant_swarm.core.data.ftshare_source import (
     FTShareDataSource, FTShareFetchStats, TOOL_SPECS,
     load_api_key as _ftshare_api_key, _to_asset as _ftshare_asset,
 )
+# v6.23 新增：股票池/行业/股息静态数据源（幸存者偏差修正 + 中性化 + 红利因子）
+from quant_swarm.core.data.universe_source import (
+    UniverseDataSource, IndustryDataSource, DividendDataSource,
+    UniverseRecord, filter_universe,
+)
 
 __all__ = [
     # 契约
@@ -114,4 +119,7 @@ __all__ = [
     "EastmoneyFlowDataSource", "FlowFetchStats",
     # v5.11 新增：FTShare MCP 数据源
     "FTShareDataSource", "FTShareFetchStats", "TOOL_SPECS",
+    # v6.23 新增：股票池/行业/股息静态数据源
+    "UniverseDataSource", "IndustryDataSource", "DividendDataSource",
+    "UniverseRecord", "filter_universe",
 ]

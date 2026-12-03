@@ -70,6 +70,7 @@ def load_panel_from_parquet(
     end_date: Optional[str] = None,
     contract=None,
     event_log: Optional[EventLog] = None,
+    universe_df: Optional[pl.DataFrame] = None,
 ) -> LoadedPanel:
     """
     从 L1 物化层加载真实数据并构建面板。
@@ -77,10 +78,14 @@ def load_panel_from_parquet(
     步骤：
     1. IngestPipeline.load_parquet 读回 L1 分区（惰性扫描，可日期过滤）。
     2. MultiIndexManager 标准化（补全 (date, asset) 网格）。
-    3. PanelBuilder 构建 PanelData。
-    4. 计算数据版本哈希（ParquetDataSource.get_version_hash）。
+    3. （可选，v6.23 M3）按 universe_df 过滤未上市/已退市/ST，消除幸存者偏差。
+    4. PanelBuilder 构建 PanelData。
+    5. 计算数据版本哈希（ParquetDataSource.get_version_hash）。
 
     返回 LoadedPanel（含 data_version_hash，供回测指纹使用）。
+
+    universe_df：股票池元数据表 (asset, ipo_date, delist_date, is_st, status)，
+    传入则启用幸存者偏差过滤；None 则跳过（保持原行为）。
     """
     layout = layout or DataLayout()
     contract = contract or DEFAULT_DATA_CONTRACT
@@ -96,6 +101,15 @@ def load_panel_from_parquet(
         event_log=event_log,
     )
     standardized = manager.standardize(df).df
+
+    # v6.23 M3：幸存者偏差过滤（可选）
+    if universe_df is not None and universe_df.height > 0:
+        from quant_swarm.core.data.universe_source import filter_universe
+        standardized = filter_universe(
+            standardized, universe_df,
+            time_field=contract.time_index_field,
+            asset_field=contract.asset_id_field,
+        )
 
     # 构建面板
     panel = PanelBuilder(contract).build(standardized)
