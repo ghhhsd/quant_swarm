@@ -2214,6 +2214,61 @@ model——v6.7 机制做不到（deepseek 只有一个 model 槽）。
   逐因子求值会慢；后续优化方向是批量求值（一次容器内求值多个表达式，复用
   `evaluate_batch` + sandbox_runner 的多表达式协议）。
 
+---
+
+## §44 引擎层与隔离层正交解耦（v6.15，2026-12-03）
+
+### 44.1 背景与动机
+
+上轮评估引入「引擎 vs 隔离」两个正交维度后，发现 `DockerExecutor` 把两者**焊死**在
+一个类里：`__init__(runtime="runsc")` 把隔离运行时写死为 gVisor，且默认即 runsc。
+这带来三个问题：
+
+1. **概念混淆**：Kiri（libracoder/kiri，Rust 轻量容器引擎，兼容 docker CLI/Compose/
+   buildx，启动 ~2.5ms / 常驻 ~15MB）是「引擎」，gVisor（runsc）是「隔离运行时」，
+   两者正交；原实现无法表达「引擎换 Kiri 但隔离保持 runc」这类组合。
+2. **Windows 硬伤**：gVisor 是 Linux-only 的 OCI runtime，Windows + Docker Desktop
+   无法注册 runsc（实测 `docker run --runtime=runsc` 报 "unknown or invalid runtime
+   name: runsc"）。默认 runtime=runsc 意味着在 Windows 开发机上**生产路径必然硬失败**。
+3. **死代码**：`_build_seccomp_profile()` 构造了 seccomp profile，但 `_build_docker_command`
+   从未传 `--security-opt seccomp=...`，该方法是死代码；且 runsc 自带 seccomp 过滤，
+   与 profile 语义重叠。
+
+### 44.2 实现
+
+- **`core/executor/engine.py`（新增）**：`EngineBackend` 枚举（DOCKER/KIRI/PODMAN）、
+  `EngineConfig`（backend + bin），`cli_bin` 按后端推断 CLI 可执行名（Kiri 复用 docker
+  CLI 语义，亦可用 `kiri` 原生命令）。
+- **`core/executor/runtime.py`（新增）**：`SandboxRuntime` 枚举（RUNC/GVISOR/FIRECRACKER，
+  隔离强度递进）、`RuntimeConfig`（runtime + require）、`docker_flag` 映射 `--runtime`
+  参数值、`is_linux_only()` 判断平台约束。
+- **`docker_executor.py`（重构）**：`__init__` 改为接受 `engine: EngineConfig` 与
+  `runtime_config: RuntimeConfig`；默认隔离运行时从 runsc 改为 **runc**（Windows 可用）；
+  新增 `engine_backend`/`sandbox_runtime` 属性 + `runtime` 向后兼容属性；删除死代码
+  `_build_seccomp_profile()`；`_build_docker_command` 的 `--runtime` 由 `self.runtime`
+  派生。**隔离失败=硬失败**语义不变。
+- **`executor.py`（门面）**：`Executor.__init__` 透传 `engine`/`runtime_config` 到
+  DockerExecutor。
+- **`__init__.py`（导出）**：导出 `EngineBackend`/`EngineConfig`/`SandboxRuntime`/
+  `RuntimeConfig`，向后兼容保留原有导出。
+
+### 44.3 测试
+
+- `test_executor.py`：`test_docker_executor_stub` 默认 runtime 断言改为 runc；新增
+  `test_docker_executor_engine_runtime_decoupled`（Kiri 引擎 + runc、gVisor 隔离两路命令
+  构造）、`test_docker_executor_runtime_backcompat`（直接传 runtime 字符串向后兼容）。
+- 全量 pytest **881 passed / 2 skipped / 0 failed**（原 879 + 新增 2 项）。
+
+### 44.4 边界与后续
+
+- **引擎/隔离组合矩阵**：Windows 上仅 runc 可用（RUNC）；gVisor/Firecracker 需 WSL2
+  内独立 Docker Engine 或 Linux 裸机。代码已支持任意组合，但真机强隔离验证仍待
+  Linux 环境（`wsl.exe` 当前被沙箱黑名单拦截，需用户解封后推进）。
+- **Firecracker 占位**：`SandboxRuntime.FIRECRACKER.docker_flag` 暂映射为 "runsc"，
+  因 Firecracker 需 containerd 集成（`--runtime io.containerd.firecracker`），无直接
+  docker `--runtime` 值；落地时需专门适配。
+
+
 
 
 

@@ -56,12 +56,13 @@ def test_no_env_globals():
 def test_docker_executor_stub():
     """Docker 已从桩实现为真实执行器：命令构造 + daemon 检测。"""
     from core.executor import DockerExecutor
+    # v6.15：默认隔离运行时为 runc（Windows 上 runsc 不可用会导致硬失败）。
     executor = DockerExecutor(timeout_s=10.0)
 
     # 1. 命令构造包含全部隔离措施
     cmd = executor._build_docker_command("/tmp/quant-sandbox-x")
     joined = " ".join(cmd)
-    assert "--runtime" in joined and "runsc" in joined
+    assert "--runtime" in joined and "runc" in joined
     assert "--network" in joined and "none" in joined
     assert "--cap-drop" in joined and "ALL" in joined
     assert "--read-only" in joined
@@ -74,6 +75,42 @@ def test_docker_executor_stub():
     assert not result.ok
     assert result.mode == "docker"
     assert "daemon" in result.reason.lower() or "docker" in result.reason.lower()
+
+
+def test_docker_executor_engine_runtime_decoupled():
+    """v6.15：引擎层与隔离层正交解耦。"""
+    from core.executor import (
+        DockerExecutor, EngineConfig, EngineBackend,
+        RuntimeConfig, SandboxRuntime,
+    )
+
+    # 引擎换成 Kiri，隔离层用 runc：命令用 kiri 的 CLI（兼容 docker），runtime=runc
+    kiri = DockerExecutor(
+        engine=EngineConfig(backend=EngineBackend.KIRI, bin="kiri"),
+        runtime_config=RuntimeConfig(runtime=SandboxRuntime.RUNC),
+    )
+    assert kiri.docker_bin == "kiri"
+    assert kiri.engine_backend == EngineBackend.KIRI
+    assert kiri.sandbox_runtime == SandboxRuntime.RUNC
+    cmd = kiri._build_docker_command("/tmp/x")
+    assert cmd[0] == "kiri"
+    assert "runc" in cmd  # --runtime runc
+
+    # 隔离层换成 gVisor：runtime 参数变为 runsc
+    gvisor = DockerExecutor(
+        runtime_config=RuntimeConfig(runtime=SandboxRuntime.GVISOR),
+    )
+    assert gvisor.runtime == "runsc"
+    cmd = gvisor._build_docker_command("/tmp/x")
+    assert "runsc" in cmd
+
+
+def test_docker_executor_runtime_backcompat():
+    """v6.15：直接传 runtime 字符串仍向后兼容（按名构造 RuntimeConfig）。"""
+    from core.executor import DockerExecutor, SandboxRuntime
+    executor = DockerExecutor(runtime="runsc")
+    assert executor.sandbox_runtime == SandboxRuntime.GVISOR
+    assert executor.runtime == "runsc"
 
 
 def test_docker_executor_input_payload():

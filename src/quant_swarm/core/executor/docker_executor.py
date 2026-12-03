@@ -1,13 +1,16 @@
 """
-Docker 模式（第 3 层：容器隔离 + seccomp + gVisor）。
+Docker 模式执行器（第 3 层：容器隔离）。
 
-关键设计：
-1. Docker 容器隔离：CPU / 内存 / 网络限额。
-2. seccomp 过滤：限制系统调用。
-3. gVisor / Firecracker：强隔离（runtime=runsc）。
-4. 网络禁用：--network=none。
-5. 能力最小化：--cap-drop=ALL --security-opt=no-new-privileges。
-6. 只读根文件系统 + 只读挂载代码：--read-only。
+关键设计（v6.15：引擎与隔离正交解耦）：
+1. 引擎层与隔离层分离：本类由 EngineConfig（引擎后端）与 RuntimeConfig
+   （隔离运行时）共同驱动，不再把 runtime 写死为 runsc。
+2. 容器隔离：CPU / 内存 / 网络限额（--cpus / --memory / --network=none）。
+3. 隔离运行时：由 RuntimeConfig 注入（runc / gVisor(runsc) / Firecracker），
+   docker 命令的 --runtime 参数由 RuntimeConfig.docker_flag 派生。
+4. 能力最小化：--cap-drop=ALL --security-opt=no-new-privileges。
+5. 只读根文件系统 + 只读挂载代码：--read-only。
+6. 隔离失败 = 硬失败：请求的 runtime 在宿主机不可用时显式失败，绝不静默
+   降级到 runc 或进程内 eval（防「假跑通」）。
 
 执行模型：
 - 把白名单求值脚本（sandbox_runner.py）+ 输入 JSON 写进临时目录，
@@ -17,7 +20,11 @@ Docker 模式（第 3 层：容器隔离 + seccomp + gVisor）。
 
 注：需要本机 Docker daemon 运行且镜像 quant-sandbox 已构建（见 Dockerfile）。
 daemon 不可用或镜像缺失时，返回失败 ExecutorResult（显式失败，不静默
-降级到进程内 eval——这是「必须上 Docker 隔离」的安全纪律）。
+降级到进程内 eval——这是「必须上强隔离」的安全纪律）。
+
+注（平台约束）：gVisor(runsc) / Firecracker 均 Linux-only。Windows + Docker
+Desktop 只能跑 runc；强隔离需在 WSL2 内独立 Docker Engine 或 Linux 裸机上
+注册 runsc（见 runtime.is_linux_only）。
 """
 import json
 import os
@@ -27,6 +34,8 @@ import time
 from typing import Optional, Dict, Any
 
 from core.executor.result import ExecutorResult
+from core.executor.engine import EngineBackend, EngineConfig
+from core.executor.runtime import SandboxRuntime, RuntimeConfig
 from main_tier.l1_favor.failure import FailureType
 
 # 容器内沙箱脚本路径（与 sandbox_runner.py 同目录，随包分发）
@@ -43,25 +52,61 @@ class DockerExecutor:
     Docker 执行器（生产用，强隔离）。
 
     真实实现：构造 docker run 命令，在容器内执行白名单求值脚本。
+
+    v6.15 解耦：
+    - engine：引擎后端（docker/kiri/podman），决定用哪个 CLI 跑容器。
+    - runtime_config：隔离运行时（runc/gvisor/firecracker），决定容器怎么隔离。
+    两者正交，可独立替换。向后兼容：runtime / docker_bin 参数仍可用。
     """
 
     mode = "docker"
 
     def __init__(self,
                  image: str = "quant-sandbox:latest",
-                 runtime: str = "runsc",  # gVisor
+                 runtime: Optional[str] = None,  # 向后兼容：直接传 OCI runtime 名
                  timeout_s: float = 30.0,
                  max_memory_mb: int = 4096,
                  max_cpu_cores: float = 2.0,
                  network_disabled: bool = True,
-                 docker_bin: str = "docker"):
+                 docker_bin: str = "docker",
+                 engine: Optional[EngineConfig] = None,
+                 runtime_config: Optional[RuntimeConfig] = None):
         self.image = image
-        self.runtime = runtime
         self.timeout_s = timeout_s
         self.max_memory_mb = max_memory_mb
         self.max_cpu_cores = max_cpu_cores
         self.network_disabled = network_disabled
-        self.docker_bin = docker_bin
+
+        # 引擎层：缺省 docker；docker_bin 参数向后兼容（优先 engine.bin）。
+        self._engine = engine or EngineConfig(
+            backend=EngineBackend.DOCKER, bin=docker_bin)
+        self.docker_bin = self._engine.cli_bin
+
+        # 隔离层：缺省 runc（不再默认 runsc——Windows 上 runsc 不可用会导致
+        # 生产路径硬失败）。向后兼容：直接传 runtime 字符串时按名构造。
+        if runtime_config is not None:
+            self._runtime_config = runtime_config
+        elif runtime is not None:
+            self._runtime_config = RuntimeConfig(
+                runtime=SandboxRuntime(runtime), require=True)
+        else:
+            self._runtime_config = RuntimeConfig(
+                runtime=SandboxRuntime.RUNC, require=True)
+
+    @property
+    def runtime(self) -> str:
+        """OCI runtime 名（--runtime 参数值），向后兼容属性。"""
+        return self._runtime_config.docker_flag
+
+    @property
+    def engine_backend(self) -> EngineBackend:
+        """引擎后端。"""
+        return self._engine.backend
+
+    @property
+    def sandbox_runtime(self) -> SandboxRuntime:
+        """隔离运行时。"""
+        return self._runtime_config.runtime
 
     # ------------------------------------------------------------------
     # 命令构造（可单测，不依赖 daemon）
@@ -71,7 +116,7 @@ class DockerExecutor:
         构造 docker run 命令。
 
         隔离措施：
-        - --runtime=runsc：gVisor 用户态内核强隔离
+        - --runtime=<runtime>：由 RuntimeConfig 派生（runc / runsc / ...）
         - --cpus / --memory：CPU/内存限额
         - --network=none：禁网
         - --cap-drop=ALL：丢弃全部 capability
@@ -221,23 +266,6 @@ class DockerExecutor:
             return proc.returncode == 0
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
             return False
-
-    def _build_seccomp_profile(self) -> Dict[str, Any]:
-        """构造 seccomp profile（只允许必要的系统调用）。"""
-        return {
-            "defaultAction": "SCMP_ACT_ERRNO",
-            "architectures": ["SCMP_ARCH_X86_64", "SCMP_ARCH_AARCH64"],
-            "syscalls": [
-                {
-                    "names": [
-                        "read", "write", "close", "exit", "exit_group",
-                        "brk", "mmap", "munmap", "mprotect",
-                        "rt_sigaction", "rt_sigprocmask", "futex",
-                    ],
-                    "action": "SCMP_ACT_ALLOW",
-                },
-            ],
-        }
 
 
 def _copy_runner(work_dir: str) -> None:

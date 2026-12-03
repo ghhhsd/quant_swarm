@@ -8,6 +8,8 @@ from core.executor.env import RestrictedEnv
 from core.executor.subprocess_executor import SubprocessExecutor
 from core.executor.docker_executor import DockerExecutor, SandboxUnavailableError
 from core.executor.executor import Executor, ExecutorMode
+from core.executor.engine import EngineBackend, EngineConfig
+from core.executor.runtime import SandboxRuntime, RuntimeConfig
 from core.executor.testset import (
     TestCase, AST_ATTACK_CASES, SEMANTIC_DANGER_CASES,
     RESOURCE_ABUSE_CASES, LEGIT_CASES, all_test_cases,
@@ -23,6 +25,8 @@ __all__ = [
     "DockerExecutor",
     "SandboxUnavailableError",
     "Executor", "ExecutorMode",
+    "EngineBackend", "EngineConfig",
+    "SandboxRuntime", "RuntimeConfig",
     "TestCase", "AST_ATTACK_CASES", "SEMANTIC_DANGER_CASES",
     "RESOURCE_ABUSE_CASES", "LEGIT_CASES", "all_test_cases",
     "ExecutorSecurityMetrics", "compute_metrics",

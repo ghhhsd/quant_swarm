@@ -6,6 +6,9 @@
 2. 子进程模式 / Docker 模式可切换。
 3. 执行前不重复做 DSL 检查（DSL 由 L4 沙箱负责）。
 4. 失败归为 BACKTEST。
+
+v6.15：Docker 模式支持注入 engine（引擎后端）与 runtime_config（隔离运行时），
+使引擎层与隔离层正交解耦（见 core.executor.engine / core.executor.runtime）。
 """
 from typing import Optional, Dict, Any
 from enum import Enum
@@ -13,6 +16,8 @@ from enum import Enum
 from core.executor.result import ExecutorResult
 from core.executor.subprocess_executor import SubprocessExecutor
 from core.executor.docker_executor import DockerExecutor
+from core.executor.engine import EngineConfig
+from core.executor.runtime import RuntimeConfig
 
 
 class ExecutorMode(str, Enum):
@@ -31,6 +36,8 @@ class Executor:
                  mode: ExecutorMode = ExecutorMode.SUBPROCESS,
                  timeout_s: float = 30.0,
                  max_memory_mb: int = 4096,
+                 engine: Optional[EngineConfig] = None,
+                 runtime_config: Optional[RuntimeConfig] = None,
                  **kwargs):
         self.mode = mode
         if mode == ExecutorMode.SUBPROCESS:
@@ -42,6 +49,8 @@ class Executor:
             self._impl = DockerExecutor(
                 timeout_s=timeout_s,
                 max_memory_mb=max_memory_mb,
+                engine=engine,
+                runtime_config=runtime_config,
                 **kwargs,
             )
         else:
