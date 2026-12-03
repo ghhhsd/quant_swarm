@@ -14,6 +14,7 @@ from main_tier.l3_evolution.evolution import EvolutionOperator
 from core.backtest import PanelData
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ADMIT_REJECTED, EXPLORATION_UPDATED
 
 class EvolutionEngine:
     """L3 门面。"""
@@ -59,7 +60,7 @@ class EvolutionEngine:
               pool_returns: Optional[Dict[str, np.ndarray]] = None,
               check_crowding: bool = True) -> bool:
         if not factor.is_evaluated():
-            self.event_log.append("admit_rejected", {
+            self.event_log.append(ADMIT_REJECTED, {
                 "fid": factor.fid, "reason": "not_evaluated",
             })
             return False
@@ -71,7 +72,7 @@ class EvolutionEngine:
             pool_returns=pool_returns,
         )
         if not dv.ok:
-            self.event_log.append("admit_rejected", {
+            self.event_log.append(ADMIT_REJECTED, {
                 "fid": factor.fid, "reason": f"diversity:{dv.constraint}",
                 "detail": dv.reason,
             })
@@ -82,7 +83,7 @@ class EvolutionEngine:
             test_set = current_factors + [factor]
             report = self.crowding.evaluate(panel, test_set)
             if report.flagged:
-                self.event_log.append("admit_rejected", {
+                self.event_log.append(ADMIT_REJECTED, {
                     "fid": factor.fid, "reason": "crowding",
                     "detail": report.reason,
                     "external_proxy": report.external_proxy,
@@ -96,7 +97,7 @@ class EvolutionEngine:
 
     def update_exploration(self, ratio: float) -> None:
         self.evolution.exploration_ratio = max(0.05, min(0.50, ratio))
-        self.event_log.append("exploration_updated", {
+        self.event_log.append(EXPLORATION_UPDATED, {
             "ratio": self.evolution.exploration_ratio,
         })
 

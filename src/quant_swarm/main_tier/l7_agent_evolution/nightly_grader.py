@@ -11,6 +11,7 @@ from core.research.research_policy import ResearchPolicy
 from .frozen_params import GRADING_PARAMS
 from .schema import NightlyGrade
 
+from core.events import SKILL_GRADED
 
 def compute_debate_quality(divergence: float) -> float:
     """辩论质量：分歧度 0.15-0.5 之间为最佳（参数冻结）。"""
@@ -88,7 +89,7 @@ class NightlyGrader:
         payload["skill_score"] = compute_skill_score(grade)
         # 【v6.19】评分分段落点：provider 模型段锚点进事件，供跨段断点检验
         payload["eval_anchor"] = eval_anchor
-        event = self._event_log.append("skill_graded", payload)
+        event = self._event_log.append(SKILL_GRADED, payload)
         return NightlyGrade(
             date=grade.date, fid=grade.fid,
             debate_quality=grade.debate_quality,

@@ -24,6 +24,7 @@ import numpy as np
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import DIVERSITY_REJECTED
 
 @dataclass
 class DiversityVerdict:
@@ -171,5 +172,5 @@ class DiversityGate:
             min_structural_distance=min_dist,
             max_corr=max_corr,
         )
-        self.event_log.append("diversity_rejected", verdict.to_dict())
+        self.event_log.append(DIVERSITY_REJECTED, verdict.to_dict())
         return verdict

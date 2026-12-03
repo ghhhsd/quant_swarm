@@ -19,6 +19,7 @@ import time
 from core.session.schema import Session, MemoryContext, SessionState
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import MEMORY_RECORDED, SESSION_CLOSED, SESSION_CREATED, SESSION_ID_MISMATCH, SESSION_RESUMED
 # 记忆层标识（写入 memory_recorded 事件的 layer 字段）
 LAYER_WORKING = "working"
 LAYER_SESSION = "session"
@@ -104,7 +105,7 @@ class SessionManager:
     # ------------------------------------------------------------------
     def create_session(self, user_id: str, purpose: str) -> Session:
         session = Session.create(user_id, purpose)
-        ev = self.event_log.append("session_created", {
+        ev = self.event_log.append(SESSION_CREATED, {
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
@@ -127,7 +128,7 @@ class SessionManager:
         if existing is not None:
             if (user_id and existing.user_id
                     and user_id != existing.user_id):
-                self.event_log.append("session_id_mismatch", {
+                self.event_log.append(SESSION_ID_MISMATCH, {
                     "session_id": session_id,
                     "requested_user_id": user_id,
                     "owner_user_id": existing.user_id,
@@ -135,7 +136,7 @@ class SessionManager:
                 raise ValueError(
                     f"session_id {session_id} 属于 {existing.user_id}，"
                     f"拒绝被 {user_id} 复用")
-            ev = self.event_log.append("session_resumed", {
+            ev = self.event_log.append(SESSION_RESUMED, {
                 "session_id": session_id,
                 "reason": "cross_round_reuse",
                 "was_closed": existing.state == SessionState.CLOSED,
@@ -151,7 +152,7 @@ class SessionManager:
             state=SessionState.ACTIVE,
             created_at=time.time(),
         )
-        ev = self.event_log.append("session_created", {
+        ev = self.event_log.append(SESSION_CREATED, {
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
@@ -165,7 +166,7 @@ class SessionManager:
         session = self._sessions.get(session_id)
         if session is None or session.state == SessionState.CLOSED:
             return
-        ev = self.event_log.append("session_closed", {
+        ev = self.event_log.append(SESSION_CLOSED, {
             "session_id": session_id})
         self.apply_event(ev)
         self._last_seq += 1
@@ -175,7 +176,7 @@ class SessionManager:
     # ------------------------------------------------------------------
     def append_working_memory(self, session_id: str, agent_role: str,
                               item: Dict) -> None:
-        ev = self.event_log.append("memory_recorded", {
+        ev = self.event_log.append(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_WORKING,
             "agent_role": agent_role, "item": item,
         })
@@ -183,14 +184,14 @@ class SessionManager:
         self._last_seq += 1
 
     def append_session_memory(self, session_id: str, item: Dict) -> None:
-        ev = self.event_log.append("memory_recorded", {
+        ev = self.event_log.append(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_SESSION, "item": item,
         })
         self.apply_event(ev)
         self._last_seq += 1
 
     def append_long_term_memory(self, session_id: str, item: Dict) -> None:
-        ev = self.event_log.append("memory_recorded", {
+        ev = self.event_log.append(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_LONG_TERM, "item": item,
         })
         self.apply_event(ev)

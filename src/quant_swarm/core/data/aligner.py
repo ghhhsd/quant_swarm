@@ -28,6 +28,7 @@ import polars as pl
 from core.data.index_manager import MultiIndexManager
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import MULTI_SOURCE_ALIGNED
 
 @dataclass
 class AlignResult:
@@ -122,7 +123,7 @@ class MultiSourceAligner:
             for c in aux_cols:
                 nan_counts[c] = aligned[c].null_count()
 
-        self.event_log.append("multi_source_aligned", {
+        self.event_log.append(MULTI_SOURCE_ALIGNED, {
             "n_rows": aligned.height,
             "n_sources": 1 + len(aux_dfs),
             "aux_fields": aux_fields,

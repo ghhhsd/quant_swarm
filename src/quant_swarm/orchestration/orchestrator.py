@@ -126,14 +126,13 @@ class SagaExecutor:
                                     "compensated_by": step.name,
                                 })
                         except Exception as ce:
-                            self.event_log.append(
-                                "saga_compensation_failed", {
+                            self.event_log.append(flow_events.SAGA_COMPENSATION_FAILED, {
                                     "step": s.name, "error": str(ce),
                                 })
                 # v5.6 批次 D：显式降级。SKIP_AND_MARK 时记录跳过并继续；
                 # HALT_BATCH 时抛出。绝不静默卡死。
                 if self.degradation == DegradationPolicy.SKIP_AND_MARK:
-                    self.event_log.append("saga_degradation_applied", {
+                    self.event_log.append(flow_events.SAGA_DEGRADATION_APPLIED, {
                         "step": step.name,
                         "policy": DegradationPolicy.SKIP_AND_MARK.value,
                     })
@@ -334,7 +333,7 @@ class Orchestrator:
                 batch = context.get("batch_id", self.batch_id)
                 n_before = (gov.get_trial_n(batch)
                             if gov is not None else None)
-                self.event_log.append("saga_compensation_applied", {
+                self.event_log.append(flow_events.SAGA_COMPENSATION_APPLIED, {
                     "step": name,
                     "note": "副作用标记失效；原事件保留（append-only）",
                     "batch_id": batch,
@@ -444,12 +443,12 @@ class Orchestrator:
                 skills = SkillLoader("skills/", registry=registry).load_all()
                 if skills:
                     self.skill_registry = registry
-                    self.event_log.append("l7_skill_registry_loaded", {
+                    self.event_log.append(flow_events.L7_SKILL_REGISTRY_LOADED, {
                         "n_skills": len(skills),
                         "names": [s.metadata.name for s in skills],
                     })
             except Exception as e:
-                self.event_log.append("l7_skill_registry_load_failed", {
+                self.event_log.append(flow_events.L7_SKILL_REGISTRY_LOAD_FAILED, {
                     "error": str(e),
                 })
 
@@ -503,7 +502,7 @@ class Orchestrator:
                 # v5.7 E3：把 spec map 暴露给 L7 其他环节（基线 evaluator 注入点）
                 ctx["skill_spec_map"] = spec_map
             except Exception as e:
-                self.event_log.append("l7_prompt_gate_build_failed", {
+                self.event_log.append(flow_events.L7_PROMPT_GATE_BUILD_FAILED, {
                     "error": str(e),
                 })
         ctx["prompt_gate"] = self.prompt_gate
@@ -648,7 +647,7 @@ class Orchestrator:
             })
         except Exception as e:
             # 冻结失败不静默：记录但继续（旧环境可能已 commit 过）
-            self.event_log.append("params_commit_skipped", {
+            self.event_log.append(flow_events.PARAMS_COMMIT_SKIPPED, {
                 "reason": str(e), "round_idx": ctx["round_idx"],
             })
 
@@ -677,7 +676,7 @@ class Orchestrator:
             mgr.register_initial(INVARIANT_CORE, th, GLOBAL_KERNEL)
             ctx["config_version_manager"] = mgr
         except Exception as e:  # noqa: BLE001 —— 版本注册失败不阻断主流程
-            self.event_log.append("config_version_register_failed", {
+            self.event_log.append(flow_events.CONFIG_VERSION_REGISTER_FAILED, {
                 "reason": str(e), "round_idx": ctx["round_idx"],
             })
 
@@ -949,7 +948,7 @@ class Orchestrator:
             expr = item["expression"]
             chk = sandbox.check(expr)
             if not chk.ok:
-                self.event_log.append("sandbox_check_failed", {
+                self.event_log.append(flow_events.SANDBOX_CHECK_FAILED, {
                     "hid": item["hid"], "stage": chk.stage,
                     "reason": chk.reason,
                 })
@@ -1395,7 +1394,7 @@ class Orchestrator:
                 current = getattr(rec, "current_state", None) if rec else None
             target = FactorState[target_state_name]
             if current is not None and not is_legal_transition(current, target):
-                self.event_log.append("factor_transition_rejected", {
+                self.event_log.append(flow_events.FACTOR_TRANSITION_REJECTED, {
                     "fid": fid,
                     "from_state": getattr(current, "value", str(current)),
                     "to_state": target.value,
@@ -1412,7 +1411,7 @@ class Orchestrator:
         n = len([e for e in self.event_log.query("promoted")
                  if e.payload.get("fid") == fid or e.payload.get("hid") == fid])
         if n >= max_promotions:
-            self.event_log.append("lifecycle_cycle_detected", {
+            self.event_log.append(flow_events.LIFECYCLE_CYCLE_DETECTED, {
                 "fid": fid, "n_promotions": n, "threshold": max_promotions,
             })
             raise ValueError(
@@ -1471,7 +1470,7 @@ class Orchestrator:
                 n_graded += 1
             ctx["n_graded"] = n_graded
         except Exception as e:
-            self.event_log.append("l7_grade_failed", {"error": str(e)})
+            self.event_log.append(flow_events.L7_GRADE_FAILED, {"error": str(e)})
             ctx["l7_write_cycle"] = {"status": "partial", "stage": "grade"}
             return ctx
 
@@ -1490,7 +1489,7 @@ class Orchestrator:
                 ctx["l7_reflection_reasoning"] = getattr(
                     reflection, "reasoning", "")
         except Exception as e:
-            self.event_log.append("l7_reflect_failed", {"error": str(e)})
+            self.event_log.append(flow_events.L7_REFLECT_FAILED, {"error": str(e)})
 
         # --- apply：过 PromptGate（裁判 invariant 层在此被拒）---------------
         applied = 0
@@ -1506,7 +1505,7 @@ class Orchestrator:
                     else:
                         rejected += 1
                 except Exception as e:
-                    self.event_log.append("l7_apply_failed", {
+                    self.event_log.append(flow_events.L7_APPLY_FAILED, {
                         "proposal_id": getattr(proposal, "proposal_id", ""),
                         "error": str(e),
                     })
@@ -1518,7 +1517,7 @@ class Orchestrator:
             try:
                 tracker.rebuild()
             except Exception as e:
-                self.event_log.append("l7_tracker_rebuild_failed", {
+                self.event_log.append(flow_events.L7_TRACKER_REBUILD_FAILED, {
                     "error": str(e),
                 })
 
@@ -1527,7 +1526,7 @@ class Orchestrator:
             "proposed": len(proposals), "applied": applied,
             "rejected": rejected,
         }
-        self.event_log.append("l7_write_cycle_completed", ctx["l7_write_cycle"])
+        self.event_log.append(flow_events.L7_WRITE_CYCLE_COMPLETED, ctx["l7_write_cycle"])
         return ctx
 
     # 阶段 10
@@ -1538,7 +1537,7 @@ class Orchestrator:
             try:
                 result = tick_fn(ctx)
             except Exception as e:
-                self.event_log.append("l7_evolution_tick_failed", {
+                self.event_log.append(flow_events.L7_EVOLUTION_TICK_FAILED, {
                     "error": str(e),
                 })
 
@@ -1548,7 +1547,7 @@ class Orchestrator:
             try:
                 ctx["drift_report"] = sentinel.evaluate().to_dict()
             except Exception as e:
-                self.event_log.append("drift_check_failed", {"error": str(e)})
+                self.event_log.append(flow_events.DRIFT_CHECK_FAILED, {"error": str(e)})
 
         # v5.4：L7 shadow finalize 闭环。未注入 prompt_gate 时保持可运行降级。
         prompt_gate = ctx.get("prompt_gate") or self.prompt_gate
@@ -1558,14 +1557,14 @@ class Orchestrator:
                     d.to_dict() for d in prompt_gate.finalize_due()
                 ]
             except Exception as e:
-                self.event_log.append("l7_finalize_failed", {"error": str(e)})
+                self.event_log.append(flow_events.L7_FINALIZE_FAILED, {"error": str(e)})
 
         # v5.6 B-3：L7 写路径 grade → reflect → apply 的生产调用。
         # 默认按轮次条件驱动，可用 ctx["l7_write_cycle_fn"] 注入自定义驱动。
         try:
             ctx = self._l7_learning_write_cycle(ctx)
         except Exception as e:
-            self.event_log.append("l7_write_cycle_failed", {"error": str(e)})
+            self.event_log.append(flow_events.L7_WRITE_CYCLE_FAILED, {"error": str(e)})
 
         ctx["l7_tick"] = result
 

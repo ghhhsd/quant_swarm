@@ -11,6 +11,7 @@ import hashlib
 from core.config import EVOLVABLE_AGENT_PROMPTS
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import PROMPT_APPENDED, PROMPT_RETRACTED, PROMPT_UPDATED
 
 class PromptStore:
     """提示词存储。"""
@@ -41,7 +42,7 @@ class PromptStore:
         self._learnings[role] = content
         # P2：整段替换时同步重建条目索引，保持 append/retract/set 三者一致。
         self._entries[role] = [(self._hash(content), content)] if content else []
-        self.event_log.append("prompt_updated", {
+        self.event_log.append(PROMPT_UPDATED, {
             "role": role,
             "content_hash": self._hash(content),
         })
@@ -56,7 +57,7 @@ class PromptStore:
         self._entries.setdefault(role, []).append((ch, content))
         current = self._learnings[role]
         self._learnings[role] = (current + "\n" + content).strip()
-        self.event_log.append("prompt_appended", {
+        self.event_log.append(PROMPT_APPENDED, {
             "role": role,
             "content_len": len(content),
             "content_hash": ch,
@@ -73,7 +74,7 @@ class PromptStore:
             return False  # 未命中：不写事件，保持审计干净
         self._entries[role] = kept
         self._learnings[role] = "\n".join(c for _, c in kept).strip()
-        self.event_log.append("prompt_retracted", {
+        self.event_log.append(PROMPT_RETRACTED, {
             "role": role,
             "content_hash": content_hash,
             "remaining": len(kept),

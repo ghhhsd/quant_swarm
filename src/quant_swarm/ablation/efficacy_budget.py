@@ -22,6 +22,7 @@ import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import EFFICACY_BUDGET_DECLARED
 
 class EffectSize(str, Enum):
     LARGE = "large"
@@ -166,7 +167,7 @@ class EfficacyBudgetRegistry:
             declared_at=time.time(),
         )
         self._committed[budget.layer] = committed
-        self.event_log.append("efficacy_budget_declared", committed.to_dict())
+        self.event_log.append(EFFICACY_BUDGET_DECLARED, committed.to_dict())
         return committed
 
     def get(self, layer: str) -> CommittedBudget:

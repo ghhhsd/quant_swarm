@@ -23,6 +23,7 @@ from main_tier.l3_evolution.factor import Factor
 from core.backtest import PanelData, FactorEvaluator
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ML_SYNTHESIS_COMPLETED
 
 @dataclass
 class MLSynthesisResult:
@@ -171,7 +172,7 @@ class MLSynthesizer:
             parent_fids=tuple(f.fid for f in factors),
         )
 
-        self.event_log.append("ml_synthesis_completed", {
+        self.event_log.append(ML_SYNTHESIS_COMPLETED, {
             "new_fid": new_fid,
             "parent_fids": [f.fid for f in factors],
             "n_train": n_train,

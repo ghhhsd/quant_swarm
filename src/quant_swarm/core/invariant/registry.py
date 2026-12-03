@@ -18,6 +18,7 @@ from core.invariant.violation import InvariantViolation
 from core.invariant.version import InvariantVersion, create_version
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import INVARIANT_ACCESSED, INVARIANT_VIOLATION
 
 class InvariantRegistry:
     """不变核心注册表。"""
@@ -47,7 +48,7 @@ class InvariantRegistry:
             }
             if governance_context:
                 payload["governance_context"] = governance_context
-            self.event_log.append("invariant_accessed", payload)
+            self.event_log.append(INVARIANT_ACCESSED, payload)
         return copy.deepcopy(self._core)
 
     def get_version(self) -> str:
@@ -82,7 +83,7 @@ class InvariantRegistry:
         payload = violation.to_dict()
         if governance_context:
             payload["governance_context"] = governance_context
-        self.event_log.append("invariant_violation", payload)
+        self.event_log.append(INVARIANT_VIOLATION, payload)
         raise violation
 
     def is_unchanged(self, candidate: Dict[str, Any]) -> bool:

@@ -31,6 +31,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import FTSHARE_FETCHED
 
 DEFAULT_FTSHARE_URL = "https://market.ft.tech/gateway/mcp"
 _MCP_VERSION = "2025-06-18"
@@ -351,7 +352,7 @@ class FTShareDataSource(DataSource):
             n_rows_final=df.height, n_assets=df["asset"].n_unique(),
             date_min=str(df["date"].min()), date_max=str(df["date"].max()),
         )
-        self.event_log.append("ftshare_fetched", self.last_stats.to_dict())
+        self.event_log.append(FTSHARE_FETCHED, self.last_stats.to_dict())
         return df
 
     @staticmethod

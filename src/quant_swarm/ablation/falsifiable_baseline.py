@@ -8,6 +8,7 @@ import numpy as np
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 from ablation.minimal_kernel import KernelResult, MinimalKernel
 
+from core.events import FALSIFIABLE_BASELINE_BUILT
 
 @dataclass
 class RegimeBaseline:
@@ -80,6 +81,6 @@ class BaselineBuilder:
             by_regime=by_regime,
             raw_sharpes=overall_sharpes,
         )
-        self.event_log.append("falsifiable_baseline_built",
+        self.event_log.append(FALSIFIABLE_BASELINE_BUILT,
                               baseline.to_dict())
         return baseline

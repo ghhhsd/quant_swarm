@@ -25,6 +25,7 @@ import polars as pl
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 from core.data.dtype_contract import EXPECTED_DTYPES
 
+from core.events import DATA_BATCH_COMMITTED
 
 @dataclass(frozen=True)
 class DataManifest:
@@ -215,7 +216,7 @@ class BatchCommitLog:
             manifest_hash=manifest_hash,
             committed_at=time.time(),
         )
-        self.event_log.append("data_batch_committed", {
+        self.event_log.append(DATA_BATCH_COMMITTED, {
             "batch_id": record.batch_id,
             "date_partitions": record.date_partitions,
             "row_counts": record.row_counts,

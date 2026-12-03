@@ -23,6 +23,7 @@ from core.config import GLOBAL_PROJECT_CRITERIA
 PROJECT_SUCCESS_CRITERIA = GLOBAL_PROJECT_CRITERIA
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import PROMOTION_DECISION_NO_CHANGE, SUCCESS_CRITERIA_FAILED, ZOMBIE_LAYER_ARCHIVED
 
 # 僵尸层阈值：从功效预算反推
 def compute_zombie_threshold(budget: EfficacyBudget) -> int:
@@ -111,7 +112,7 @@ class PromotionProtocol:
                     f"{observed_effect:.3f} <= {zero_threshold}"
                 )
                 # 记录归档事件
-                self.event_log.append("zombie_layer_archived", {
+                self.event_log.append(ZOMBIE_LAYER_ARCHIVED, {
                     "layer": layer,
                     "cumulative_batches": cumulative_batches,
                     "zombie_threshold": zombie_threshold,
@@ -148,7 +149,7 @@ class PromotionProtocol:
                         f"{observed_effect:.3f} < 阈值 "
                         f"{threshold}，归档"
                     )
-                    self.event_log.append("success_criteria_failed", {
+                    self.event_log.append(SUCCESS_CRITERIA_FAILED, {
                         "layer": layer,
                         "observed_effect": observed_effect,
                         "threshold": threshold,
@@ -203,7 +204,7 @@ class PromotionProtocol:
                 reason=reason, evidence_snapshot=evidence_snapshot,
             )
         else:
-            self.event_log.append("promotion_decision_no_change", {
+            self.event_log.append(PROMOTION_DECISION_NO_CHANGE, {
                 "layer": layer, "action": action.value,
                 "reason": reason,
                 "evidence_snapshot": evidence_snapshot,

@@ -33,6 +33,7 @@ from core.llm import AuditedLLMClient, Priority
 from main_tier.l2_agents.llm_client import as_audited_client
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import FACTOR_GATE_FAILED, FACTOR_GATE_PASSED, SEMANTIC_PROBE_ERROR, SEMANTIC_PROBE_VERDICT
 
 @dataclass
 class CausalIsolationResult:
@@ -148,14 +149,14 @@ class FactorGate:
             verdict = self.semantic_probe.run(narrative, code)
         except Exception as e:
             # 探针失败不阻断 gate，只留痕（旁路证据缺失本身是信息）。
-            self.event_log.append("semantic_probe_error", {
+            self.event_log.append(SEMANTIC_PROBE_ERROR, {
                 "hid": hid,
                 "narrative_hash": commitment.hash,
                 "error": str(e),
             })
 
         # 旁路证据落事件流（无论 pass/fail/error，都只记录、不 gate）。
-        self.event_log.append("semantic_probe_verdict", {
+        self.event_log.append(SEMANTIC_PROBE_VERDICT, {
             "hid": hid,
             "narrative_hash": commitment.hash,
             "llm_pass": verdict.llm_pass if verdict else None,
@@ -194,7 +195,7 @@ class FactorGate:
                     direction_consistency=direction_result,
                 )
 
-        self.event_log.append("factor_gate_passed", {
+        self.event_log.append(FACTOR_GATE_PASSED, {
             "hid": hid,
             "narrative_hash": commitment.hash,
             "causal_isolation_similarity": isolation.similarity,
@@ -342,7 +343,7 @@ class FactorGate:
             context={"narrative_hash": (commitment.hash
                                         if commitment else None)},
         )
-        self.event_log.append("factor_gate_failed", trace.to_dict())
+        self.event_log.append(FACTOR_GATE_FAILED, trace.to_dict())
         return FavorResult(
             passed=False, hid=hid,
             narrative=narrative,

@@ -27,6 +27,7 @@ from core.backtest import PanelData, PanelBuilder
 from core.data.index_manager import MultiIndexManager
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import MULTI_SOURCE_PANEL_LOADED, REAL_PANEL_LOADED
 
 # 默认冷启动数据源（v5.13 收敛为单张融合表）：
 # 用户决策（2026-11-29）：数据源数据来自外部、归用户负责，项目不再对
@@ -106,7 +107,7 @@ def load_panel_from_parquet(
     )
     version_hash = source.get_version_hash(df)
 
-    event_log.append("real_panel_loaded", {
+    event_log.append(REAL_PANEL_LOADED, {
         "source_id": source_id,
         "data_version_hash": version_hash,
         "n_rows": df.height,
@@ -193,7 +194,7 @@ def load_panel_multi_source(
 
     source_id = "+".join([base_source_id] + (aux_source_ids or []))
 
-    event_log.append("multi_source_panel_loaded", {
+    event_log.append(MULTI_SOURCE_PANEL_LOADED, {
         "source_id": source_id,
         "base_source_id": base_source_id,
         "aux_source_ids": aux_source_ids or [],

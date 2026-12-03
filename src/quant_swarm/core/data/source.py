@@ -31,6 +31,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.version import DataVersion
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import DATA_EXTRA_FIELDS, DATA_LOADED
 
 class DataSourceError(Exception):
     """数据源异常。"""
@@ -140,7 +141,7 @@ class DataSource(ABC):
         if missing_required:
             raise DataValidationError(f"缺少必需字段: {missing_required}")
         if extra:
-            self.event_log.append("data_extra_fields", {
+            self.event_log.append(DATA_EXTRA_FIELDS, {
                 "source_id": self.source_id(),
                 "extra_fields": list(extra),
             })
@@ -204,7 +205,7 @@ class DataSource(ABC):
             contract_hash=self.contract.content_hash(),
             loaded_at=time.time(),
         )
-        self.event_log.append("data_loaded", self._last_version.to_dict())
+        self.event_log.append(DATA_LOADED, self._last_version.to_dict())
         return df
 
     def get_last_version(self) -> Optional[DataVersion]:

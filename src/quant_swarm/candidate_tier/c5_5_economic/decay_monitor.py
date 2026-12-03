@@ -9,6 +9,7 @@ import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import DECAY_EVENT
 
 class DecayStatus(str, Enum):
     HEALTHY = "healthy"
@@ -92,7 +93,7 @@ class DecayMonitor:
         )
 
         if status == DecayStatus.DECAYED:
-            self.event_log.append("decay_event", result.to_dict())
+            self.event_log.append(DECAY_EVENT, result.to_dict())
 
         self._last_monitor[fid] = time.time()
         return result

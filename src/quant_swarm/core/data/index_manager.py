@@ -22,6 +22,7 @@ import polars as pl
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import INDEX_STANDARDIZED
 
 @dataclass
 class IndexStandardizationResult:
@@ -115,7 +116,7 @@ class MultiIndexManager:
         is_cross_market = len(unique_counts) > 1
 
         # 6. 记录事件
-        self.event_log.append("index_standardized", {
+        self.event_log.append(INDEX_STANDARDIZED, {
             "n_dates": n_dates,
             "n_assets": n_assets,
             "added_assets": added_assets,

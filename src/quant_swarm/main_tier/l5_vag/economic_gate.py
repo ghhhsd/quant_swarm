@@ -28,6 +28,7 @@ from core.cost.capacity import CapacityEstimator, CapacityTier
 from core.stats.newey_west import newey_west_t_test
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ECONOMIC_GATE_EVALUATED
 
 @dataclass
 class EconomicGateResult:
@@ -172,7 +173,7 @@ class EconomicGate:
             capacity_weight_multiplier=cap_weight,
         )
 
-        self.event_log.append("economic_gate_evaluated", {
+        self.event_log.append(ECONOMIC_GATE_EVALUATED, {
             "fid": fid,
             "passed": passed,
             "stress_100_sharpe": stress_100_sharpe,

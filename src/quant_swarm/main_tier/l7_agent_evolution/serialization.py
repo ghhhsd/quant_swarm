@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Tuple
 from .schema import SerializationStatus
 from .skill_state_tracker import _pending_applied
 
+from core.events import PROMPT_LEARNING_QUEUED
 
 class SerializationManager:
     """串行化锁管理。"""
@@ -38,7 +39,7 @@ class SerializationManager:
                 queue.append(proposal_id)
             position = queue.index(proposal_id) + 1
             if hasattr(self._event_log, "append"):
-                self._event_log.append("prompt_learning_queued", {
+                self._event_log.append(PROMPT_LEARNING_QUEUED, {
                     "proposal_id": proposal_id,
                     "target_skill": skill_name,
                     "queue_position": position,

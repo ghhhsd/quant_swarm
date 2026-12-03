@@ -6,6 +6,7 @@ from typing import Optional
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import NOVEL_MECHANISM_DECLARED
 
 KNOWN_MECHANISM_FAMILIES = [
     "momentum", "value", "volatility", "liquidity",
@@ -51,7 +52,7 @@ class MechanismValidator:
             return False, "economic_rationale 不能为空"
 
         if declaration.is_novel_mechanism:
-            self.event_log.append("novel_mechanism_declared", {
+            self.event_log.append(NOVEL_MECHANISM_DECLARED, {
                 "mechanism_family": declaration.mechanism_family,
                 "failure_precondition": declaration.failure_precondition,
                 "note": "新机制声明，待人工评审是否纳入已知族",

@@ -6,6 +6,7 @@ from typing import Dict, List, Optional
 from main_tier.l3_evolution.factor import Factor
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import TREE_NODE_ADDED
 
 @dataclass
 class TreeNode:
@@ -56,7 +57,7 @@ class EvolutionTree:
             parent_hashes=parent_hashes,
             generation=generation,
         )
-        ev = self.event_log.append("tree_node_added", node.to_dict())
+        ev = self.event_log.append(TREE_NODE_ADDED, node.to_dict())
         node.event_hash = ev.content_hash
         self.nodes[factor.fid] = node
         return node

@@ -16,6 +16,7 @@ from candidate_tier.c6_slow_loop.approval import (
 )
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import SLOW_LOOP_SHADOW_ROUND
 
 @dataclass
 class SlowLoopRoundResult:
@@ -103,7 +104,7 @@ class SlowLoop:
             audit_aggregate=audit_result.to_aggregate(),
             shadow=True,
         )
-        self.event_log.append("slow_loop_shadow_round",
+        self.event_log.append(SLOW_LOOP_SHADOW_ROUND,
                               round_result.to_dict())
         return round_result
 

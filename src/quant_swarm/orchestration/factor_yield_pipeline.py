@@ -39,6 +39,7 @@ from core.portfolio.regime_aware_weighting import (
 from orchestration.paper_trading_stub import PaperTradingStub
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import YIELD_PIPELINE_COMPLETED, YIELD_PIPELINE_REJECTED
 
 @dataclass
 class YieldPipelineResult:
@@ -125,7 +126,7 @@ class FactorYieldPipeline:
         if not economic_result.passed:
             result.admitted = False
             result.reasons = economic_result.reasons
-            self.event_log.append("yield_pipeline_rejected", {
+            self.event_log.append(YIELD_PIPELINE_REJECTED, {
                 "fid": fid, "stage": "economic",
                 "reasons": economic_result.reasons,
             })
@@ -175,7 +176,7 @@ class FactorYieldPipeline:
         else:
             result.admitted = True
 
-        self.event_log.append("yield_pipeline_completed", {
+        self.event_log.append(YIELD_PIPELINE_COMPLETED, {
             "fid": fid,
             "admitted": result.admitted,
             "stress_100_sharpe": result.stress_100_sharpe,

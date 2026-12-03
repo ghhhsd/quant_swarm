@@ -29,6 +29,7 @@ from core.data.parquet_source import ParquetDataSource
 from core.data.layout import DataLayout
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import INGEST_COMPLETED
 
 # =============================================================================
 # 列名映射（外部文件 → 契约字段）
@@ -191,7 +192,7 @@ class IngestPipeline:
 
         version_hash = source.get_version_hash(df)
 
-        self.event_log.append("ingest_completed", {
+        self.event_log.append(INGEST_COMPLETED, {
             "source_id": source_id,
             "raw_source": "dataframe",
             "n_rows": df.height,

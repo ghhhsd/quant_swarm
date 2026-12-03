@@ -22,6 +22,7 @@ from main_tier.l1_favor.narrative import (
 )
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import HYPOTHESIS_POOL_ADDED, HYPOTHESIS_POOL_EVICTED, HYPOTHESIS_POOL_TAKEN
 
 @dataclass
 class HypothesisEntry:
@@ -108,7 +109,7 @@ class HypothesisPool:
         )
         self._entries[narrative.hid] = entry
 
-        self.event_log.append("hypothesis_pool_added", {
+        self.event_log.append(HYPOTHESIS_POOL_ADDED, {
             "hid": narrative.hid,
             "narrative_hash": commitment.hash,
             "source_fid": source_fid,
@@ -133,7 +134,7 @@ class HypothesisPool:
         )
         evicted = candidates[0]
         del self._entries[evicted.hid]
-        self.event_log.append("hypothesis_pool_evicted", {
+        self.event_log.append(HYPOTHESIS_POOL_EVICTED, {
             "hid": evicted.hid,
             "reason": "least_reused",
             "reuse_count": evicted.reuse_count,
@@ -152,7 +153,7 @@ class HypothesisPool:
                    key=lambda e: e.reuse_count)
         best.reuse_count += 1
         best.last_reused_at = time.time()
-        self.event_log.append("hypothesis_pool_taken", {
+        self.event_log.append(HYPOTHESIS_POOL_TAKEN, {
             "hid": best.hid,
             "reuse_count": best.reuse_count,
         })

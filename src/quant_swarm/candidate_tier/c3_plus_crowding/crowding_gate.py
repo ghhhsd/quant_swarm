@@ -23,6 +23,7 @@ from core.backtest import PanelData
 from core.config import GLOBAL_THRESHOLDS
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import CROWDING_SHADOW_DECISION, CROWDING_SHADOW_SUMMARY
 
 @dataclass
 class CrowdingDecision:
@@ -123,7 +124,7 @@ class CrowdingGate:
             crowding_rejected=crowding_rejected,
             crowding_reject_reason=crowding_reject_reason,
         )
-        self.event_log.append("crowding_shadow_decision", decision.to_dict())
+        self.event_log.append(CROWDING_SHADOW_DECISION, decision.to_dict())
         return decision
 
     @staticmethod
@@ -174,7 +175,7 @@ class CrowdingGate:
             reason=reason,
             shadow=True,
         )
-        self.event_log.append("crowding_shadow_decision", decision.to_dict())
+        self.event_log.append(CROWDING_SHADOW_DECISION, decision.to_dict())
         return decision
 
     def shadow_summary(self,
@@ -197,5 +198,5 @@ class CrowdingGate:
                 d.external_proxy.n_metrics > 0 for d in decisions
             ) if decisions else False,
         }
-        self.event_log.append("crowding_shadow_summary", summary)
+        self.event_log.append(CROWDING_SHADOW_SUMMARY, summary)
         return summary

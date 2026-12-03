@@ -24,6 +24,7 @@ from main_tier.l2_agents.schema import validate_schema
 from main_tier.l1_favor.failure import FailureType
 from core.llm import AuditedLLMClient, Priority
 
+from core.events import AGENT_TRACE
 # 预算异常：core.llm.errors.BudgetExceeded 与 L0 governance 的同名异常
 # 都在此兼容（避免模块级导入 l0_governance 造成的循环导入）。
 try:
@@ -219,7 +220,7 @@ class BaseAgent(ABC):
 
         # 轨迹记录（prompt_hash / output_hash 分别计算，关联权威事件）
         try:
-            self.gov.event_log.append("agent_trace", {
+            self.gov.event_log.append(AGENT_TRACE, {
                 "agent_role": self.role,
                 "trace_id": trace_id,  # B-5-1：事件里也留唯一 trace
                 # B-5-2：哈希最终发送的 prompt（含注入的 Learnings）。

@@ -22,6 +22,7 @@ from core.cost.capacity import (
 )
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import CAPACITY_DECAY_EVENT
 
 @dataclass
 class CapacityDecayResult:
@@ -119,7 +120,7 @@ class CapacityDecayMonitor:
         )
 
         if status in ("decaying", "retired"):
-            self.event_log.append("capacity_decay_event", {
+            self.event_log.append(CAPACITY_DECAY_EVENT, {
                 "fid": fid, "status": status,
                 "decay_rate": decay_rate,
                 "utilization": utilization,

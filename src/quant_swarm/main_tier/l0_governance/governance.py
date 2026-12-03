@@ -23,6 +23,7 @@ from core.invariant import InvariantRegistry, InvariantViolation
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 from main_tier.l1_favor.failure import FailureType
 
+from core.events import FAILURE_RECORDED, QUOTA_RECLAIMED, ROUND_ENDED, ROUND_STARTED
 
 class GovernanceLayer:
     """L0 门面。"""
@@ -72,7 +73,7 @@ class GovernanceLayer:
                 triggered_by=triggered_by,
             )
         q = self.quota.start_round(**quota_overrides)
-        self.event_log.append("round_started", {
+        self.event_log.append(ROUND_STARTED, {
             "round_idx": self.round_idx,
             "quota": {"token": q.token_total, "compute": q.compute_total,
                       "backtest": q.backtest_total},
@@ -82,7 +83,7 @@ class GovernanceLayer:
     def end_round(self) -> None:
         q = self.quota.current
         if q is not None:
-            self.event_log.append("round_ended", {
+            self.event_log.append(ROUND_ENDED, {
                 "round_idx": self.round_idx,
                 "used": {"token": q.token_used, "compute": q.compute_used,
                          "backtest": q.backtest_used},
@@ -145,7 +146,7 @@ class GovernanceLayer:
     # ---- 失败记录 -------------------------------------------------------
     def record_failure(self, hid: str, failure_type: FailureType) -> bool:
         should_prune = self.failures.record(hid, failure_type)
-        self.event_log.append("failure_recorded", {
+        self.event_log.append(FAILURE_RECORDED, {
             "hid": hid,
             "failure_type": (failure_type.value
                              if hasattr(failure_type, "value")
@@ -161,7 +162,7 @@ class GovernanceLayer:
     def reclaim(self, token: int = 0, compute: float = 0.0,
                 backtest: int = 0) -> None:
         self.quota.reclaim(token, compute, backtest)
-        self.event_log.append("quota_reclaimed", {
+        self.event_log.append(QUOTA_RECLAIMED, {
             "token": token, "compute": compute, "backtest": backtest,
         })
 

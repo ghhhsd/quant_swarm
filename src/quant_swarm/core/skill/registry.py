@@ -14,6 +14,7 @@ from core.skill.schema import Skill
 from core.skill.validator import SkillValidator, ValidationResult
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import SKILL_REGISTERED
 
 @dataclass
 class SkillRegistration:
@@ -70,7 +71,7 @@ class SkillRegistry:
 
         self._skills[skill.metadata.name] = skill
 
-        ev = self.event_log.append("skill_registered", {
+        ev = self.event_log.append(SKILL_REGISTERED, {
             "name": skill.metadata.name,
             "layer": skill.metadata.layer,
             "version": skill.metadata.version,

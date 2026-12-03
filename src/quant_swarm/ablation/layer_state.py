@@ -9,6 +9,7 @@ import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import LAYER_REGISTERED, LAYER_STATE_TRANSITION
 
 class LayerStatus(str, Enum):
     MAIN = "main"
@@ -65,7 +66,7 @@ class LayerStateRegistry:
         self.current_state[layer] = initial_state
         self.history[layer] = []
         self._idempotency_keys[layer] = set()
-        self.event_log.append("layer_registered", {
+        self.event_log.append(LAYER_REGISTERED, {
             "layer": layer, "initial_state": initial_state.value,
         })
 
@@ -97,7 +98,7 @@ class LayerStateRegistry:
             evidence_snapshot=evidence_snapshot,
             idempotency_key=idem_key, timestamp=time.time(),
         )
-        ev = self.event_log.append("layer_state_transition",
+        ev = self.event_log.append(LAYER_STATE_TRANSITION,
                                     transition.to_dict())
         transition.event_hash = ev.content_hash
 

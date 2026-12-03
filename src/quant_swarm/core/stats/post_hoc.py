@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import NEAR_DUPLICATE_NARRATIVE, SAME_FAMILY_ADMITTED_BEFORE_USER_NARRATIVE, SAME_NARRATIVE_HASH
 
 def _tokens(text: str) -> set:
     return set(re.findall(r"[A-Za-z_]+|[\u4e00-\u9fff]+|\d+",
@@ -77,13 +78,13 @@ class PostHocDetector:
             if event_hash == narrative_hash:
                 post_hoc = True
                 cluster_id = str(payload.get("cluster_id") or event_hash[:16])
-                reasons.append("same_narrative_hash")
+                reasons.append(SAME_NARRATIVE_HASH)
                 break
             other_text = self._event_text(payload)
             if other_text and _jaccard(text, other_text) >= self.threshold:
                 post_hoc = True
                 cluster_id = str(payload.get("cluster_id") or event_hash[:16])
-                reasons.append("near_duplicate_narrative")
+                reasons.append(NEAR_DUPLICATE_NARRATIVE)
                 break
 
         if not post_hoc and source_value == "user_directed":
@@ -93,7 +94,7 @@ class PostHocDetector:
                     continue
                 if ts > 0 and event.timestamp < ts:
                     suspected = True
-                    reasons.append("same_family_admitted_before_user_narrative")
+                    reasons.append(SAME_FAMILY_ADMITTED_BEFORE_USER_NARRATIVE)
                     break
 
         return PostHocAssessment(

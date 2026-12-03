@@ -35,6 +35,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import EASTMONEY_FLOW_FETCHED
 
 _FLOW_HOST = "https://push2his.eastmoney.com"
 _FLOW_PATH = "/api/qt/stock/fflow/daykline/get"
@@ -240,7 +241,7 @@ class EastmoneyFlowDataSource(DataSource):
             n_rows_final=df.height, n_assets=df["asset"].n_unique(),
             date_min=str(df["date"].min()), date_max=str(df["date"].max()),
         )
-        self.event_log.append("eastmoney_flow_fetched",
+        self.event_log.append(EASTMONEY_FLOW_FETCHED,
                               self.last_stats.to_dict())
         return df
 

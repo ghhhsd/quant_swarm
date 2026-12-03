@@ -21,6 +21,7 @@ from core.skill.learnings_governance import (
 
 from .frozen_params import VERIFICATION_PARAMS
 
+from core.events import LEARNINGS_ARCHIVED, LEARNINGS_REVIVED
 
 def _query_with_filter(event_log, event_type: str,
                        filter_dict: Dict) -> List:
@@ -193,7 +194,7 @@ class SkillStateTracker:
             payload = d.to_dict()
             payload["target_skill"] = skill_name
             payload["archived_at"] = datetime.now(timezone.utc).isoformat()
-            self._event_log.append("learnings_archived", payload)
+            self._event_log.append(LEARNINGS_ARCHIVED, payload)
             written.append(payload)
         if written:
             self.rebuild()
@@ -204,7 +205,7 @@ class SkillStateTracker:
         """复活归档项；命中返回 True 并写 learnings_revived 事件。"""
         if proposal_id not in self._archived.get(skill_name, {}):
             return False
-        self._event_log.append("learnings_revived", {
+        self._event_log.append(LEARNINGS_REVIVED, {
             "target_skill": skill_name, "proposal_id": proposal_id,
             "reason": reason,
         })

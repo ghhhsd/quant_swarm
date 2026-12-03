@@ -41,6 +41,7 @@ from core.llm.routing import (
 )
 from core.llm.snapshot_store import SnapshotStore
 
+from core.events import CONTEXT_COMPACTED, LLM_CALL_COMPLETED, LLM_CALL_FAILED, LLM_CALL_INITIATED, LLM_CALL_RETRIED, PROVIDER_CALL_BLOCKED_PAUSED, PROVIDER_ROUTING_VIOLATION
 
 @dataclass
 class LLMResponse:
@@ -161,7 +162,7 @@ class AuditedLLMClient:
                 )
                 assert_route_honored(decision, provider)
             except (NonLLMRoleError, RoutingViolationError) as e:
-                self.event_log.append("provider_routing_violation", {
+                self.event_log.append(PROVIDER_ROUTING_VIOLATION, {
                     "role": role, "provider": provider,
                     "reason": str(e), "trace_id": trace_id,
                 })
@@ -175,7 +176,7 @@ class AuditedLLMClient:
         # 提示用户解决后 resume。写事件留痕。
         if self.health_gate.is_paused(provider):
             reason = self.health_gate.reason(provider)
-            self.event_log.append("provider_call_blocked_paused", {
+            self.event_log.append(PROVIDER_CALL_BLOCKED_PAUSED, {
                 "provider": provider, "trace_id": trace_id, "role": role,
                 "reason": reason,
             })
@@ -218,7 +219,7 @@ class AuditedLLMClient:
                 not known_served
                 or cached.get("served_model", known_served) == known_served
             ):
-                self.event_log.append("llm_call_completed", {
+                self.event_log.append(LLM_CALL_COMPLETED, {
                     "fingerprint": fp.combined_hash,
                     "trace_id": trace_id,
                     "cache_hit": True,
@@ -248,7 +249,7 @@ class AuditedLLMClient:
             # 4) 预算守卫
             budget = await self.budget_guard.ensure_budget(messages, max_tokens)
             if budget.compacted:
-                self.event_log.append("context_compacted", {
+                self.event_log.append(CONTEXT_COMPACTED, {
                     "fingerprint": fp.combined_hash,
                     "original_hash": budget.original_hash,
                     "compacted_hash": budget.compacted_hash,
@@ -266,7 +267,7 @@ class AuditedLLMClient:
                 fp.combined_hash, payload)
 
             # 6) 发请求（同 provider 瞬态重试，见 _call_with_retry）
-            self.event_log.append("llm_call_initiated", {
+            self.event_log.append(LLM_CALL_INITIATED, {
                 "fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
                 "provider": provider,
@@ -300,7 +301,7 @@ class AuditedLLMClient:
             resp_ref = self.snapshot_store.put_response(
                 fp_eff.combined_hash, raw)
             usage = self._normalize_usage(raw)
-            self.event_log.append("llm_call_completed", {
+            self.event_log.append(LLM_CALL_COMPLETED, {
                 "fingerprint": fp_eff.combined_hash,
                 "request_fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
@@ -454,7 +455,7 @@ class AuditedLLMClient:
             except Exception as e:
                 decision = self.retry_policy.decide(attempt_index, e)
                 if not decision.should_retry:
-                    self.event_log.append("llm_call_failed", {
+                    self.event_log.append(LLM_CALL_FAILED, {
                         "trace_id": trace_id,
                         "error": type(e).__name__,
                         "detail": str(e)[:300],
@@ -465,7 +466,7 @@ class AuditedLLMClient:
                         "reason": decision.reason,
                     })
                     return None
-                self.event_log.append("llm_call_retried", {
+                self.event_log.append(LLM_CALL_RETRIED, {
                     "trace_id": trace_id,
                     "provider": provider,
                     "role": role,
@@ -488,7 +489,7 @@ class AuditedLLMClient:
         fp_eff = fp.for_served_model(served)
         if decision is not None:
             decision = decision.with_served_model(served)
-        self.event_log.append("llm_call_initiated", {
+        self.event_log.append(LLM_CALL_INITIATED, {
             "fingerprint": fp.combined_hash,
             "trace_id": trace_id,
             "provider": provider,
@@ -501,7 +502,7 @@ class AuditedLLMClient:
                 max_tokens=max_tokens)
             output = record.output
         except Exception as e:
-            self.event_log.append("llm_call_failed", {
+            self.event_log.append(LLM_CALL_FAILED, {
                 "fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
                 "error": f"{type(e).__name__}: {e}",
@@ -524,7 +525,7 @@ class AuditedLLMClient:
             provider, fp.model, served,
             event_log=self.event_log, trace_id=trace_id,
             fingerprint=fp_eff.combined_hash)
-        self.event_log.append("llm_call_completed", {
+        self.event_log.append(LLM_CALL_COMPLETED, {
             "fingerprint": fp_eff.combined_hash,
             "request_fingerprint": fp.combined_hash,
             "trace_id": trace_id,

@@ -20,6 +20,7 @@ import numpy as np
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import PROXY_CLASSIFIER_TRAINED, STAGE_UPGRADED
 
 class CascadeStage(str, Enum):
     """级联阶段。"""
@@ -83,7 +84,7 @@ class ProxyScreener:
         old_stage = getattr(self, "_last_stage", None)
         if new_stage.value != old_stage:
             self._last_stage = new_stage.value
-            self.event_log.append("stage_upgraded", {
+            self.event_log.append(STAGE_UPGRADED, {
                 "from": old_stage,
                 "to": new_stage.value,
                 "tiers_hash": cascade_tiers_hash(),
@@ -194,7 +195,7 @@ class ProxyScreener:
                 return c["pos"] / c["total"]
 
         self._classifier = FrequencyClassifier()
-        self.event_log.append("proxy_classifier_trained", {
+        self.event_log.append(PROXY_CLASSIFIER_TRAINED, {
             "n_samples": len(samples),
             "n_categories": len(counts),
         })

@@ -8,6 +8,7 @@ from core.data.source import DataSource, DataSourceError
 from core.data.version import DataVersion
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import DATA_SOURCE_REGISTERED
 
 class DataSourceRegistry:
     """数据源注册表。"""
@@ -22,7 +23,7 @@ class DataSourceRegistry:
             raise ValueError(f"数据源 {name} 已注册")
         self._sources[name] = source
         self._versions[name] = []
-        self.event_log.append("data_source_registered", {
+        self.event_log.append(DATA_SOURCE_REGISTERED, {
             "name": name,
             "source_id": source.source_id(),
             "contract_hash": source.contract.content_hash(),

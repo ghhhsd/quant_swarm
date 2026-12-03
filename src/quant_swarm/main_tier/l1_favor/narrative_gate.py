@@ -17,6 +17,7 @@ from main_tier.l1_favor.narrative import (
 from main_tier.l1_favor.failure import FailureType, FailureTrace
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import NARRATIVE_GATE_FAILED, NARRATIVE_GATE_PASSED
 
 @dataclass
 class NarrativeGateResult:
@@ -77,7 +78,7 @@ class NarrativeGate:
                 raise
             return self._fail(narrative, f"叙事提交失败: {e}")
 
-        self.event_log.append("narrative_gate_passed", {
+        self.event_log.append(NARRATIVE_GATE_PASSED, {
             "hid": narrative.hid,
             "narrative_hash": commitment.hash,
         })
@@ -97,7 +98,7 @@ class NarrativeGate:
             stage="narrative_gate",
             message=message,
         )
-        self.event_log.append("narrative_gate_failed", trace.to_dict())
+        self.event_log.append(NARRATIVE_GATE_FAILED, trace.to_dict())
         return NarrativeGateResult(
             passed=False,
             hid=narrative.hid,

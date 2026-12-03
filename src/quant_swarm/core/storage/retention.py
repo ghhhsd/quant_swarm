@@ -17,6 +17,7 @@ import time
 from core.storage.tier_contract import StorageTier
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import DATA_RETIRED
 
 class RetentionPolicy(str, Enum):
     """保留策略。"""
@@ -106,7 +107,7 @@ class RetentionManager:
                         item.unlink()
                     deleted.append(str(item))
                     # v5.3 P0-2：删除留痕，可审计
-                    self.event_log.append("data_retired", {
+                    self.event_log.append(DATA_RETIRED, {
                         "tier": tier.value,
                         "path": str(item),
                         "reason": f"retention_policy_{rule.policy.value}",

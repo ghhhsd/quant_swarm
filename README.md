@@ -1,10 +1,10 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.19）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.20）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
 
 > 本文件描述**当前设计与实现状态**。设计正文见
-> `docs/factor_mining_implementation_plan.md`，最新章节为 §15（v6.1 工具层血统）。
+> `docs/factor_mining_implementation_plan.md`（最新章节 §48 / v6.19）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
 > 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
 
@@ -142,6 +142,7 @@
 | **v6.17** | 主链路接入 gVisor 并真机跑通因子回测：`SandboxLayer` 新增 `runtime_config`/`engine` 参数透传给 `Executor`→`DockerExecutor`，docker 模式从 `SANDBOX_RUNTIME` 环境变量 opt-in 隔离运行时（`gvisor`/`runsc`→GVISOR、`firecracker`→FIRECRACKER，缺省 runc，非法值回退）；WSL2 内以 `SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor` 跑通主链路 `SandboxLayer.execute("ts_mean(returns,20)")` 返回正确 (60,8) 因子矩阵、与进程内 eval 逐元素一致、逃逸被 DSL 拦截、容器内 `/proc/version` 返回 `4.19.0-gvisor`（铁证跑在 Sentry 非降级 runc）；真机修复 2 个跨平台 bug——`subprocess.run(input=...)` 需 bytes（Py3.10 报 TypeError）、`tempfile.mkdtemp()` 0700 致容器非 root 无法进入只读挂载（改 0755） |
 | **v6.18** | 批量求值消除逐因子容器冷启动：`sandbox_runner.py` 新增 `run_batch`（同一受限环境依次求值多个表达式，输出 `results` 列表，向后兼容单 code 协议）；`DockerExecutor`/`SubprocessExecutor` 新增 `execute_batch`（一次容器/进程求值多个表达式，`return_value` 为 `list[ndarray|None]`，单表达式失败记 None 不影响整体）；`FactorEvaluator.evaluate_batch` 在 executor 支持批量时走 `_evaluate_batch_isolated`；WSL2 内 gVisor 批量求值 8 表达式一次容器、与进程内 eval 一致（容器启动 N→1）。Firecracker 暂缓（需 Go 工具链编译 + rootfs 构建，隔离收益相对 gVisor 有限，KVM 已确认满足）；Kiri 暂缓（无 runsc 会丢 gVisor 强隔离，提速收益被批量求值摊薄） |
 | **v6.19** | 按优先级清完六项未实现项：① 悟道价量补齐 30 只 × 150 天完整落盘 `wudao_price_v3`（修复 `fetch_wudao_price.py` 缺 sys.path 引导 bug）；② 事件流自动检查点 + 旧快照回收（`AutoCheckpoint` + `CheckpointStore.prune` + `EventLog.install_auto_checkpoint` 可选挂载）；③ Bulkhead/CircuitBreaker 真并发场景（asyncio 真并发验证并发上限/无泄漏/熔断恢复）；④ 真实 LLM 供应商 L7 进化闭环（`smoke_l7_real_llm.py` 走真实 DeepSeek/Qwen 跑通七步 CoT，修复 prompt 缺 JSON 字段名契约）；⑤ effectful 工具真实外部源端到端（真实磁盘写盘验证三重放语义 + 失败 TOOL_INFRA）；⑥ 跨 provider 评分分段 eval_anchor 重绑接入 L7 断点检验（`NightlyGrader.grade` 写 eval_anchor + `PromptGate._assert_same_provider_segment` 跨段硬拒绝） |
+| **v6.20** | 设计审查四修复：① 事件名单一真相源——145 个内部审计事件常量补登进 `core/events.py`（`ALL_EVENTS` 全量枚举），74 个源文件 191 处 `append("字面量")` 全量替换为常量引用，新增守护测试静态扫描断言"任何 append 字面量都必须已登记"（负向对照防假断言）；② 删除历史壳文件 `core/data.py`/`core/dsl.py`（与同名包并存导致解析歧义，已确认包优先、壳文件从未被 import）；③ 修复 README 三处过时章节锚点（§15/v6.1 → §48/v6.19）；④ 包版本号 `3.6.0` → `6.19.0` 对齐设计版本 |
 
 
 ## 概念出处
@@ -297,7 +298,7 @@ quant_swarm/
 │   └── validator/            SKILL.md + spec.yaml + golden_cases.yaml（不可进化裁判）
 │
 ├── docs/                          设计与协议文档
-│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 v6.1 §15）
+│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 §48 / v6.19）
 │   ├── architecture.md / data_contract.md / dsl_reference.md
 │   ├── glossary.md / storage_protocol.md
 │
@@ -340,7 +341,7 @@ quant_swarm/
 
 ## 文档
 
-- **主设计**：`docs/factor_mining_implementation_plan.md`（§11 v5.7 Skill 双层，§12 v5.8 架构目标闭环，§13 v5.9 协作可审计性，§14 v6.0 provider 血统治理，§15 v6.1 工具层血统）
+- **主设计**：`docs/factor_mining_implementation_plan.md`（早期章节 v5.4–v6.1 为自由编号，§23 起采用 `## §N` 统一编号；最新章节 §48 / v6.19。各版本演进摘要见本文「版本演进」表）
 - 架构：`docs/architecture.md`
 - 数据契约：`docs/data_contract.md`
 - DSL 参考：`docs/dsl_reference.md`
@@ -382,7 +383,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 914 passed / 2 skipped / 0 failed（v6.19 新增自动检查点 7 项 + 真并发 7 项 + effectful 真实外部源 4 项 + 跨 provider 段断点 7 项，共 +25；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 918 passed / 2 skipped / 0 failed（v6.20 新增事件名守护测试 4 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

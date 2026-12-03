@@ -15,6 +15,7 @@ from typing import Optional, Dict, Any
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import HOLDOUT_ACCESS
 
 @dataclass
 class HoldoutAccessRecord:
@@ -63,7 +64,7 @@ class HoldoutVault:
             granted=granted,
             reason=None if granted else "requester_not_allowed",
         )
-        self.event_log.append("holdout_access", {
+        self.event_log.append(HOLDOUT_ACCESS, {
             "requester": record.requester,
             "partition": record.partition,
             "timestamp": record.timestamp,

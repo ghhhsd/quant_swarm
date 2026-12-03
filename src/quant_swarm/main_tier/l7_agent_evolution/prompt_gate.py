@@ -180,7 +180,7 @@ class PromptGate:
                    "passed": passed, "tested_at": _now_iso()}
         if error:
             payload["error"] = error
-        self._event_log.append("prompt_learning_immediate_smoke", payload)
+        self._event_log.append(flow_events.PROMPT_LEARNING_IMMEDIATE_SMOKE, payload)
         return passed
 
     # ---- 应用主流程 -------------------------------------------------------
@@ -189,7 +189,7 @@ class PromptGate:
         # 1) Schema
         schema_ok, schema_reason = self._check_schema(learning, performance_facts)
         if not schema_ok:
-            self._event_log.append("prompt_learning_rejected", {
+            self._event_log.append(flow_events.PROMPT_LEARNING_REJECTED, {
                 "proposal_id": learning.proposal_id,
                 "target_skill": learning.target_skill,
                 "schema_ok": False, "schema_reject_reason": schema_reason,
@@ -254,7 +254,7 @@ class PromptGate:
         shadow_skill = base.inject_learnings(learning.content, mode="shadow")
         shadow_id = shadow_skill.shadow_id
 
-        self._event_log.append("prompt_learning_applied", {
+        self._event_log.append(flow_events.PROMPT_LEARNING_APPLIED, {
             "proposal_id": learning.proposal_id,
             "target_skill": learning.target_skill,
             "content": learning.content,
@@ -310,7 +310,7 @@ class PromptGate:
                 sample_before=len(before), sample_after=len(after),
                 reviewed_at=_now_iso(), counted_in_n=counted,
             )
-            self._event_log.append("prompt_learning_verification_result",
+            self._event_log.append(flow_events.PROMPT_LEARNING_VERIFICATION_RESULT,
                                    decision.to_dict())
             self._emit_shadow_finalized(
                 proposal_id, p.get("shadow_id"), decision)
@@ -333,10 +333,9 @@ class PromptGate:
                 sample_before=len(before), sample_after=len(after),
                 reviewed_at=_now_iso(), counted_in_n=counted,
             )
-            self._event_log.append("prompt_learning_verification_result",
+            self._event_log.append(flow_events.PROMPT_LEARNING_VERIFICATION_RESULT,
                                    decision.to_dict())
-            self._event_log.append(
-                "within_skill_cross_segment_rejected", {
+            self._event_log.append(flow_events.WITHIN_SKILL_CROSS_SEGMENT_REJECTED, {
                     "proposal_id": proposal_id, "target_skill": skill,
                     "reason": cross_segment, "reviewed_at": _now_iso(),
                 })
@@ -360,7 +359,7 @@ class PromptGate:
             sample_before=result.n_before, sample_after=result.n_after,
             reviewed_at=_now_iso(), counted_in_n=counted,
         )
-        self._event_log.append("prompt_learning_verification_result",
+        self._event_log.append(flow_events.PROMPT_LEARNING_VERIFICATION_RESULT,
                                decision.to_dict())
         self._emit_shadow_finalized(
             proposal_id, p.get("shadow_id"), decision)
@@ -433,7 +432,7 @@ class PromptGate:
             )
             return bool(rec.counted_in_n)
         except Exception as exc:  # pragma: no cover - 防御性
-            self._event_log.append("trial_counter_derive_failed", {
+            self._event_log.append(flow_events.TRIAL_COUNTER_DERIVE_FAILED, {
                 "proposal_id": proposal_id, "target_skill": skill,
                 "error": str(exc)[:200],
             })
@@ -453,13 +452,13 @@ class PromptGate:
         try:
             observed = self._baseline_evaluator(skill)
         except Exception as exc:  # evaluator 故障不误伤：视为未观测到回归
-            self._event_log.append("baseline_eval_failed", {
+            self._event_log.append(flow_events.BASELINE_EVAL_FAILED, {
                 "target_skill": skill, "proposal_id": proposal_id,
                 "error": str(exc)[:200],
             })
             return False
         result = compare_to_baseline(spec, observed)
-        self._event_log.append("baseline_evaluated", {
+        self._event_log.append(flow_events.BASELINE_EVALUATED, {
             "target_skill": skill, "proposal_id": proposal_id,
             **result.to_dict(),
         })
@@ -475,7 +474,7 @@ class PromptGate:
             "reason": "baseline_regression", "retracted_at": _now_iso(),
         })
         # 同步写标准撤回事件，供 SkillStateTracker 投影移除
-        self._event_log.append("prompt_learning_retracted", {
+        self._event_log.append(flow_events.PROMPT_LEARNING_RETRACTED, {
             "proposal_id": proposal_id, "target_skill": skill,
             "content_hash": content_hash,
             "reason": "baseline_regression", "retracted_at": _now_iso(),
@@ -530,7 +529,7 @@ class PromptGate:
 
     def _mark_verified(self, proposal_id: str, skill: str) -> None:
         """append-only 状态覆盖：写 verified=true 事件，解除永久 busy。"""
-        self._event_log.append("prompt_learning_verified", {
+        self._event_log.append(flow_events.PROMPT_LEARNING_VERIFIED, {
             "proposal_id": proposal_id,
             "target_skill": skill,
             "verified": True,
@@ -539,14 +538,14 @@ class PromptGate:
 
     def _promote(self, proposal_id: str, shadow_id: str,
                  decision: VerificationDecision) -> None:
-        self._event_log.append("prompt_learning_promoted", {
+        self._event_log.append(flow_events.PROMPT_LEARNING_PROMOTED, {
             "proposal_id": proposal_id, "shadow_id": shadow_id,
             "stat": decision.to_dict(), "promoted_at": _now_iso(),
         })
 
     def _retract(self, proposal_id: str, skill: str, content_hash: str,
                  decision: VerificationDecision) -> None:
-        self._event_log.append("prompt_learning_retracted", {
+        self._event_log.append(flow_events.PROMPT_LEARNING_RETRACTED, {
             "proposal_id": proposal_id, "target_skill": skill,
             "content_hash": content_hash,
             "reason": "within_skill_shift_not_significant",

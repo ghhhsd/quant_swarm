@@ -24,6 +24,7 @@ import polars as pl
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import TWO_PHASE_COMMIT_COMPLETED, TWO_PHASE_COMMIT_FAILED
 
 @dataclass
 class FileManifest:
@@ -175,7 +176,7 @@ class StagingContext:
         if exc_type is not None:
             # 异常：清理 staging
             self._cleanup()
-            self.event_log.append("two_phase_commit_failed", {
+            self.event_log.append(TWO_PHASE_COMMIT_FAILED, {
                 "run_id": self.run_id,
                 "error": str(exc_val),
             })
@@ -186,7 +187,7 @@ class StagingContext:
             self._commit()
         except Exception as e:
             self._cleanup()
-            self.event_log.append("two_phase_commit_failed", {
+            self.event_log.append(TWO_PHASE_COMMIT_FAILED, {
                 "run_id": self.run_id,
                 "error": str(e),
             })
@@ -263,7 +264,7 @@ class StagingContext:
             os.rename(src, dst)
 
         # 4) 记录事件
-        ev = self.event_log.append("two_phase_commit_completed", {
+        ev = self.event_log.append(TWO_PHASE_COMMIT_COMPLETED, {
             "run_id": self.run_id,
             "n_files": len(self._files),
             "manifest_hash": self._manifest_hash,

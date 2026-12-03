@@ -15,6 +15,7 @@ from core.backtest import FactorEvaluator, PanelData
 from core.cost import CostModel, get_scenario as _get_scenario
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ECONOMIC_SHADOW_DECISION, ECONOMIC_SHADOW_SUMMARY
 
 @dataclass
 class ScenarioSharpe:
@@ -143,7 +144,7 @@ class EconomicGate:
             reasons=reasons,
             shadow=True,
         )
-        self.event_log.append("economic_shadow_decision", decision.to_dict())
+        self.event_log.append(ECONOMIC_SHADOW_DECISION, decision.to_dict())
         return decision
 
     def shadow_summary(self, decisions: List[EconomicDecision]) -> Dict:
@@ -164,7 +165,7 @@ class EconomicGate:
                 for d in decisions
             ])) if decisions else 0.0,
         }
-        self.event_log.append("economic_shadow_summary", summary)
+        self.event_log.append(ECONOMIC_SHADOW_SUMMARY, summary)
         return summary
 
 

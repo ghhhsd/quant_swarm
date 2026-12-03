@@ -9,6 +9,7 @@ import json
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import NARRATIVE_COMMITTED
 
 class Direction(str, Enum):
     LONG = "long"
@@ -80,7 +81,7 @@ class NarrativeCommitter:
                 f"叙事已 commit（hid={narrative.hid}），禁止二次 commit"
             )
         n_hash = narrative.content_hash()
-        ev = self.event_log.append("narrative_committed", {
+        ev = self.event_log.append(NARRATIVE_COMMITTED, {
             "hid": narrative.hid,
             "narrative_hash": n_hash,
             "narrative": narrative.to_dict(),

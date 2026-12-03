@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from core.role_taxonomy import role_class, RoleClass
 from core.llm.routing import NonLLMRoleError
 
+from core.events import DEGRADED_PRODUCT_QUARANTINED, MODEL_CONFIG_CHANGED, PROVIDER_FALLBACK_REJECTED, PROVIDER_SWITCHED
 
 class CrossSegmentComparisonError(ValueError):
     """跨 provider/版本段的评分直接比较被拒绝。"""
@@ -101,7 +102,7 @@ class ModelConfigRegistry:
                 "note": "服务端实际版本变化，评分序列按新段重新开始",
             }
             if event_log is not None:
-                event_log.append("model_config_changed", payload)
+                event_log.append(MODEL_CONFIG_CHANGED, payload)
             return anchor
 
     def observe_serve_name(
@@ -152,7 +153,7 @@ class ModelConfigRegistry:
                 "note": "服务端 /models name 变化（大版本漂移），评分序列按新段重新开始",
             }
             if event_log is not None:
-                event_log.append("model_config_changed", payload)
+                event_log.append(MODEL_CONFIG_CHANGED, payload)
             return anchor
 
     def served_model(self, provider: str, requested_model: str) -> str:
@@ -314,7 +315,7 @@ def audit_provider_switch(
         "note": "切换产物必须隔离重算，不得直接进主统计门或计入 N",
     }
     if event_log is not None:
-        event_log.append("provider_switched", payload)
+        event_log.append(PROVIDER_SWITCHED, payload)
     return payload
 
 
@@ -322,7 +323,7 @@ def reject_fallback(event_log, *, provider: str, role: str = "",
                     trace_id: str = "", reason: str = "") -> None:
     """熔断/失败时拒绝切换的留痕：候选挂起，不产生任何可用产物。"""
     if event_log is not None:
-        event_log.append("provider_fallback_rejected", {
+        event_log.append(PROVIDER_FALLBACK_REJECTED, {
             "provider": provider,
             "role": role,
             "trace_id": trace_id,
@@ -335,7 +336,7 @@ def quarantine(event_log, *, item_id: str, reason: str,
                trace_id: str = "") -> None:
     """降级产物隔离留痕（不删除历史，只追加事件）。"""
     if event_log is not None:
-        event_log.append("degraded_product_quarantined", {
+        event_log.append(DEGRADED_PRODUCT_QUARANTINED, {
             "item_id": item_id, "reason": reason,
             "trace_id": trace_id,
         })

@@ -18,6 +18,7 @@ from candidate_tier.c1_5_novelty.heterogeneous import (
 )
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import NOVELTY_SHADOW_DECISION, NOVELTY_SHADOW_SUMMARY, NOVELTY_THRESHOLDS_COMMITTED
 
 class NoveltyVerdict(str, Enum):
     NOVEL = "novel"
@@ -112,7 +113,7 @@ class NoveltyThresholdCommitter:
             "ast_threshold": ast_threshold,
             "note": calibration_note,
         }
-        self.event_log.append("novelty_thresholds_committed",
+        self.event_log.append(NOVELTY_THRESHOLDS_COMMITTED,
                               self._calibration)
         return th
 
@@ -175,7 +176,7 @@ class NoveltyGate:
             source=hyp.source.value,
             shadow=True,
         )
-        self.event_log.append("novelty_shadow_decision", decision.to_dict())
+        self.event_log.append(NOVELTY_SHADOW_DECISION, decision.to_dict())
         return decision
 
     def evaluate_batch(self,
@@ -204,5 +205,5 @@ class NoveltyGate:
             "would_filter": n_variant + n_dup,
             "filter_rate": (n_variant + n_dup) / n_total if n_total else 0.0,
         }
-        self.event_log.append("novelty_shadow_summary", summary)
+        self.event_log.append(NOVELTY_SHADOW_SUMMARY, summary)
         return summary

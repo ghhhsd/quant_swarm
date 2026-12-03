@@ -16,6 +16,7 @@ import time
 from core.config import FrozenThresholds
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import THRESHOLD_COMMITTED
 
 class ThresholdViolation(Exception):
     """运行期试图修改已 commit 的阈值。"""
@@ -96,7 +97,7 @@ class ThresholdCommitter:
         payload = committed.to_dict()
         if governance_context:
             payload["governance_context"] = governance_context
-        self.event_log.append("threshold_committed", payload)
+        self.event_log.append(THRESHOLD_COMMITTED, payload)
         return committed
 
     def get(self) -> CommittedThreshold:

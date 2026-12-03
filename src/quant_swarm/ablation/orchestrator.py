@@ -18,6 +18,7 @@ from ablation.layer_state import LayerStateRegistry, LayerStatus
 from ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import CROSS_CUTTING_REPORT
 
 @dataclass
 class LayerAblationReport:
@@ -161,5 +162,5 @@ class AblationOrchestrator:
             layer_reports=layer_reports,
             final_states=final_states,
         )
-        self.event_log.append("cross_cutting_report", report.to_dict())
+        self.event_log.append(CROSS_CUTTING_REPORT, report.to_dict())
         return report

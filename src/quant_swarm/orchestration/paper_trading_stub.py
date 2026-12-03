@@ -24,6 +24,7 @@ import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import PAPER_TRADING_COMPLETED
 
 @dataclass
 class PaperTrade:
@@ -132,7 +133,7 @@ class PaperTradingStub:
             total_cost=total_cost, is_real=False,
         )
 
-        self.event_log.append("paper_trading_completed", {
+        self.event_log.append(PAPER_TRADING_COMPLETED, {
             "fid": fid, "total_pnl": total_pnl,
             "n_trades": len(trades), "is_real": False,
         })

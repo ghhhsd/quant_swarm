@@ -15,6 +15,7 @@ from ablation.efficacy_budget import EfficacyBudget
 from ablation.power_analysis import PowerAnalyzer, PowerResult
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import POLICY_ABLATION_RUN
 
 @dataclass
 class PolicyAblationResult:
@@ -55,7 +56,7 @@ class ResearchPolicyAblation:
         for name, weights in weight_configs.items():
             sharpe = portfolio_sharpe_fn(weights)
             sharpes[name] = sharpe
-            self.event_log.append("policy_ablation_run", {
+            self.event_log.append(POLICY_ABLATION_RUN, {
                 "config_name": name,
                 "weights_hash": weights.content_hash(),
                 "regime_window": list(self.regime_window),

@@ -18,6 +18,7 @@ from core.portfolio import (
 )
 from main_tier.l5_vag import VaGGate
 
+from core.events import MINIMAL_KERNEL_ROUND
 
 @dataclass
 class KernelResult:
@@ -139,5 +140,5 @@ class MinimalKernel:
             n_tested=len(candidates),
             n_admitted=len(admitted_codes),
         )
-        self.event_log.append("minimal_kernel_round", result.to_dict())
+        self.event_log.append(MINIMAL_KERNEL_ROUND, result.to_dict())
         return result

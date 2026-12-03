@@ -139,6 +139,169 @@ TOOL_INFRA_FAILURE = "tool_infra_failure"
 MCP_CALL_AUDITED = "mcp_call_audited"
 MCP_HIDDEN_STATE_REJECTED = "mcp_hidden_state_rejected"
 
+# v6.20：内部审计事件补登（此前散落为字符串字面量，现收敛为单一真相源）
+# 数据层 / 存储层
+DATA_LOADED = "data_loaded"
+DATA_APPENDED = "data_appended"
+DATA_BATCH_COMMITTED = "data_batch_committed"
+DATA_EXTRA_FIELDS = "data_extra_fields"
+DATA_RETIRED = "data_retired"
+DATA_SOURCE_REGISTERED = "data_source_registered"
+APPEND_NOOP = "append_noop"
+INGEST_COMPLETED = "ingest_completed"
+INDEX_STANDARDIZED = "index_standardized"
+MULTI_SOURCE_ALIGNED = "multi_source_aligned"
+MULTI_SOURCE_PANEL_LOADED = "multi_source_panel_loaded"
+REAL_PANEL_LOADED = "real_panel_loaded"
+HOLDOUT_ACCESS = "holdout_access"
+# 各数据源抓取留痕
+BAOSTOCK_DAILY_FETCHED = "baostock_daily_fetched"
+BAOSTOCK_FUNDAMENTAL_FETCHED = "baostock_fundamental_fetched"
+EASTMONEY_FLOW_FETCHED = "eastmoney_flow_fetched"
+FTSHARE_FETCHED = "ftshare_fetched"
+TENCENT_HISTORY_FETCHED = "tencent_history_fetched"
+ZHITU_HISTORY_FETCHED = "zhitu_history_fetched"
+WUDAO_PARTIAL_FETCH = "wudao_partial_fetch"
+WUDAO_QUOTA_EXHAUSTED = "wudao_quota_exhausted"
+# LLM 调用 / provider 运维
+LLM_CALL_INITIATED = "llm_call_initiated"
+LLM_CALL_COMPLETED = "llm_call_completed"
+LLM_CALL_FAILED = "llm_call_failed"
+LLM_CALL_RETRIED = "llm_call_retried"
+COST_BUDGET_EXCEEDED = "cost_budget_exceeded"
+PROVIDER_PAUSED = "provider_paused"
+PROVIDER_RESUMED = "provider_resumed"
+PROVIDER_CALL_BLOCKED_PAUSED = "provider_call_blocked_paused"
+JUDGE_CONFIG_CHANGED = "judge_config_changed"
+# 特征 / 配置 / 阈值
+FEATURE_REGISTERED = "feature_registered"
+FEATURE_CACHE_HIT = "feature_cache_hit"
+FEATURE_CACHE_MISS = "feature_cache_miss"
+FEATURE_CACHE_SAVED = "feature_cache_saved"
+CONFIG_VERSION_REGISTERED = "config_version_registered"
+CONFIG_VERSION_UPDATED = "config_version_updated"
+CONFIG_VERSION_REGISTER_FAILED = "config_version_register_failed"
+FAMILY_REGISTERED = "family_registered"
+THRESHOLD_COMMITTED = "threshold_committed"
+TOOL_REGISTERED = "tool_registered"
+INVARIANT_ACCESSED = "invariant_accessed"
+INVARIANT_VIOLATION = "invariant_violation"
+# L0 治理 / 失败分流
+FAILURE_RECORDED = "failure_recorded"
+DIFFICULTY_SIGNAL = "difficulty_signal"
+DIFFICULTY_ESCALATION = "difficulty_escalation"
+AGENT_TRACE = "agent_trace"
+# L1/L2 叙事与假设
+NARRATIVE_COMMITTED = "narrative_committed"
+NARRATIVE_GATE_PASSED = "narrative_gate_passed"
+NARRATIVE_GATE_FAILED = "narrative_gate_failed"
+NEAR_DUPLICATE_NARRATIVE = "near_duplicate_narrative"
+NOVEL_MECHANISM_DECLARED = "novel_mechanism_declared"
+NARROW_DIRECTION_VARIANT_EXPLOSION = "narrow_direction_variant_explosion"
+SAME_NARRATIVE_HASH = "same_narrative_hash"
+SAME_FAMILY_ADMITTED_BEFORE_USER_NARRATIVE = "same_family_admitted_before_user_narrative"
+FACTOR_GATE_PASSED = "factor_gate_passed"
+FACTOR_GATE_FAILED = "factor_gate_failed"
+PROXY_CLASSIFIER_TRAINED = "proxy_classifier_trained"
+# L3 进化
+ELITE_ADMITTED = "elite_admitted"
+ELITE_EVICTED = "elite_evicted"
+EXPLORATION_UPDATED = "exploration_updated"
+ADMIT_REJECTED = "admit_rejected"
+ML_SYNTHESIS_COMPLETED = "ml_synthesis_completed"
+TREE_NODE_ADDED = "tree_node_added"
+# L5 门控
+ECONOMIC_GATE_EVALUATED = "economic_gate_evaluated"
+DIVERSITY_REJECTED = "diversity_rejected"
+SUCCESS_CRITERIA_FAILED = "success_criteria_failed"
+# L6 Skill
+SKILL_DRAFT = "skill_draft"
+SKILL_COMMITTED = "skill_committed"
+SKILL_ACCEPTED = "skill_accepted"
+SKILL_REJECTED = "skill_rejected"
+SKILL_REGISTERED = "skill_registered"
+SKILL_GRADED = "skill_graded"
+HYPOTHESIS_POOL_ADDED = "hypothesis_pool_added"
+HYPOTHESIS_POOL_TAKEN = "hypothesis_pool_taken"
+HYPOTHESIS_POOL_EVICTED = "hypothesis_pool_evicted"
+# L7 进化
+BASELINE_EVALUATED = "baseline_evaluated"
+BASELINE_EVAL_FAILED = "baseline_eval_failed"
+PROMPT_LEARNING_QUEUED = "prompt_learning_queued"
+PROMPT_LEARNING_VERIFIED = "prompt_learning_verified"
+PROMPT_LEARNING_REJECTED = "prompt_learning_rejected"
+PROMPT_LEARNING_RETRACTED = "prompt_learning_retracted"
+PROMPT_LEARNING_APPLIED = "prompt_learning_applied"
+PROMPT_LEARNING_PROMOTED = "prompt_learning_promoted"
+PROMPT_LEARNING_IMMEDIATE_SMOKE = "prompt_learning_immediate_smoke"
+WITHIN_SKILL_CROSS_SEGMENT_REJECTED = "within_skill_cross_segment_rejected"
+# L7 编排失败留痕
+L7_APPLY_FAILED = "l7_apply_failed"
+L7_EVOLUTION_TICK_FAILED = "l7_evolution_tick_failed"
+L7_FINALIZE_FAILED = "l7_finalize_failed"
+L7_GRADE_FAILED = "l7_grade_failed"
+L7_PROMPT_GATE_BUILD_FAILED = "l7_prompt_gate_build_failed"
+L7_REFLECT_FAILED = "l7_reflect_failed"
+L7_SKILL_REGISTRY_LOADED = "l7_skill_registry_loaded"
+L7_SKILL_REGISTRY_LOAD_FAILED = "l7_skill_registry_load_failed"
+L7_TRACKER_REBUILD_FAILED = "l7_tracker_rebuild_failed"
+L7_WRITE_CYCLE_COMPLETED = "l7_write_cycle_completed"
+L7_WRITE_CYCLE_FAILED = "l7_write_cycle_failed"
+# Prompt 治理
+PROMPT_UPDATED = "prompt_updated"
+PROMPT_RETRACTED = "prompt_retracted"
+PROMPT_APPENDED = "prompt_appended"
+# Session
+SESSION_CREATED = "session_created"
+SESSION_CLOSED = "session_closed"
+# 候选层（C1.5/C3+/C5.5/C7）
+NOVELTY_SHADOW_DECISION = "novelty_shadow_decision"
+NOVELTY_SHADOW_SUMMARY = "novelty_shadow_summary"
+NOVELTY_THRESHOLDS_COMMITTED = "novelty_thresholds_committed"
+CROWDING_SHADOW_DECISION = "crowding_shadow_decision"
+CROWDING_SHADOW_SUMMARY = "crowding_shadow_summary"
+ECONOMIC_SHADOW_DECISION = "economic_shadow_decision"
+ECONOMIC_SHADOW_SUMMARY = "economic_shadow_summary"
+ML_SYNTHESIS_SHADOW_DECISION = "ml_synthesis_shadow_decision"
+CAPACITY_DECAY_EVENT = "capacity_decay_event"
+DECAY_EVENT = "decay_event"
+QUOTA_RECLAIMED = "quota_reclaimed"
+PAPER_TRADING_COMPLETED = "paper_trading_completed"
+SLOW_LOOP_SHADOW_ROUND = "slow_loop_shadow_round"
+# 消融层
+LAYER_REGISTERED = "layer_registered"
+LAYER_STATE_TRANSITION = "layer_state_transition"
+EFFICACY_BUDGET_DECLARED = "efficacy_budget_declared"
+FALSIFIABLE_BASELINE_BUILT = "falsifiable_baseline_built"
+MINIMAL_KERNEL_ROUND = "minimal_kernel_round"
+POLICY_ABLATION_RUN = "policy_ablation_run"
+CROSS_CUTTING_REPORT = "cross_cutting_report"
+# Saga 补偿 / 两阶段 commit / 运行时
+SAGA_COMPENSATION_APPLIED = "saga_compensation_applied"
+SAGA_COMPENSATION_FAILED = "saga_compensation_failed"
+SAGA_DEGRADATION_APPLIED = "saga_degradation_applied"
+TWO_PHASE_COMMIT_COMPLETED = "two_phase_commit_completed"
+TWO_PHASE_COMMIT_FAILED = "two_phase_commit_failed"
+TRIAL_COUNTER_DERIVE_FAILED = "trial_counter_derive_failed"
+# 编排 / 运行闭环
+ROUND_STARTED = "round_started"
+ROUND_ENDED = "round_ended"
+RUNTIME_LOOP_COMPLETED = "runtime_loop_completed"
+LIFECYCLE_CYCLE_DETECTED = "lifecycle_cycle_detected"
+DRIFT_CHECK_FAILED = "drift_check_failed"
+SANDBOX_CHECK_FAILED = "sandbox_check_failed"
+PROMOTION_DECISION_NO_CHANGE = "promotion_decision_no_change"
+PROPOSAL_PIPELINE_STALLED = "proposal_pipeline_stalled"
+USER_SHARE_TOO_HIGH = "user_share_too_high"
+SUBSET_SELECTED = "subset_selected"
+YIELD_PIPELINE_COMPLETED = "yield_pipeline_completed"
+YIELD_PIPELINE_REJECTED = "yield_pipeline_rejected"
+FAMILY_COLLAPSE = "family_collapse"
+ZOMBIE_LAYER_ARCHIVED = "zombie_layer_archived"
+PARAMS_COMMIT_SKIPPED = "params_commit_skipped"
+SEMANTIC_PROBE_VERDICT = "semantic_probe_verdict"
+SEMANTIC_PROBE_ERROR = "semantic_probe_error"
+
 FLOW_EVENTS = (
     DIRECTION_SELECTED, NARRATIVE_PROPOSED, PROXY_SCREENED,
     L2_ENCODED, CODEGEN_FAILED, BACKTESTED, STAGE_UPGRADED,
@@ -173,5 +336,16 @@ FLOW_EVENTS = (
     TOOL_PIT_VIOLATION, TOOL_TRIAL_ACCOUNTING, TOOL_INFRA_FAILURE,
     MCP_CALL_AUDITED, MCP_HIDDEN_STATE_REJECTED,
 )
+
+# 全量事件名集合（流程阶段事件 + 内部审计事件），单一真相源。
+# ALL_EVENTS 收集模块内所有大写字符串常量（即事件名本身），去重后排序。
+# 新增事件常量后自动纳入；用于"事件名是否已登记"的守护测试。
+ALL_EVENTS = tuple(sorted({
+    globals()[name]
+    for name in dir()
+    if name.isupper()
+    and name not in ("FLOW_EVENTS", "ALL_EVENTS")
+    and isinstance(globals()[name], str)
+}))
 
 __all__ = [name for name in dir() if name.isupper()]

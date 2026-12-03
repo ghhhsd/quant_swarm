@@ -20,6 +20,7 @@ from main_tier.l3_evolution.factor import Factor
 from core.stats.newey_west import newey_west_t_test
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import SUBSET_SELECTED
 
 @dataclass
 class SubsetSelectionResult:
@@ -130,7 +131,7 @@ class SubsetSelector:
             terminated_reason=terminated_reason,
         )
 
-        self.event_log.append("subset_selected", {
+        self.event_log.append(SUBSET_SELECTED, {
             "n_candidates": len(candidates),
             "n_selected": len(selected),
             "selection_order": selection_order,

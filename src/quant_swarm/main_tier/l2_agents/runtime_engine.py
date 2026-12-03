@@ -27,6 +27,7 @@ from main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
 from main_tier.l1_favor.failure import FailureType
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import RUNTIME_LOOP_COMPLETED
 
 class LoopState(str, Enum):
     INIT = "init"
@@ -165,7 +166,7 @@ class RuntimeEngine:
             iterations.append(iteration)
 
         # 7) 记录轨迹
-        self.event_log.append("runtime_loop_completed", {
+        self.event_log.append(RUNTIME_LOOP_COMPLETED, {
             "hid": narrative.hid,
             "completed": state == LoopState.COMPLETED,
             "n_iterations": len(iterations),

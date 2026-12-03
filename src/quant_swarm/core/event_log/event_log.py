@@ -17,6 +17,7 @@ from core.event_log.checkpoint import (
     default_checkpoint_dir, verify_checkpoint, replay_from,
     AutoCheckpoint,
 )
+from core.events import CHECKPOINT_CREATED, CHECKPOINT_REJECTED, CHECKPOINT_RESTORED
 
 
 class EventLog:
@@ -227,7 +228,7 @@ class EventLog:
                 source_path=str(self.path),
             )
             self.checkpoint_store.save(name, cp)
-        self.append("checkpoint_created", {
+        self.append(CHECKPOINT_CREATED, {
             "name": name,
             "last_seq": cp.last_seq,
             "last_hash": cp.last_hash,
@@ -249,11 +250,11 @@ class EventLog:
                 verify_checkpoint(cp, events)
                 replayed = replay_from(cp, events, projections)
         except CheckpointError as e:
-            self.append("checkpoint_rejected", {
+            self.append(CHECKPOINT_REJECTED, {
                 "name": name, "error": str(e),
             })
             raise
-        self.append("checkpoint_restored", {
+        self.append(CHECKPOINT_RESTORED, {
             "name": name,
             "last_seq": cp.last_seq,
             "replayed_events": replayed,

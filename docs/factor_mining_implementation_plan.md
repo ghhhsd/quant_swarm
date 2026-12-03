@@ -2522,3 +2522,49 @@ skipped / 0 failed（889+25，零回归）。
 
 
 
+
+## §49 设计审查四修复（v6.20，2026-12-04）
+
+用户提出"项目设计有需要优化的地方吗"，系统性审查后定位四类真实缺陷（根子正确、执行有缝），逐一修复。
+
+### 49.1 事件名单一真相源（问题 2，风险最高）
+
+- **问题**：`core/events.py` 自称"流程事件名唯一权威来源"，但历史上只登记阶段 0-10 的流程事件，
+  大量内部审计事件（skill_graded / model_config_changed / llm_call_completed 等）仍以字符串字面量
+  散落在 191 处 `append("...")` 调用里，事件名无法静态枚举、错别字只能靠运行时/回放才发现。
+- **修复**：
+  - `events.py` 补登 145 个内部审计事件常量（按数据/LLM/特征/L0~L7/候选/消融/编排分类），新增
+    `ALL_EVENTS` 全量事件名元组（模块内大写字符串常量值去重、自动纳入新增常量）。
+  - `scripts/migrate_event_literals.py` 一次性把 74 个源文件 191 处 `append("字面量")` 替换为
+    `append(常量)`（自动加 `from core.events import ...`，已识别 `flow_events` 别名避免重复 import）。
+  - `tests/core/test_event_name_registry.py` 守护测试：用 ast 解析静态扫描全部生产源码，断言每个
+    `append("字面量")` 都已在 `ALL_EVENTS` 登记；负向对照用 tests/ 目录仍有字面量验证扫描器非空转。
+- **纪律落点**：新增事件名忘登记 → 守护测试即失败，"真相源唯一"从口头约定变成代码级守卫。
+
+### 49.2 删除历史壳文件（问题 3）
+
+- **问题**：`core/data.py`（31 行 re-export 壳）与 `core/data/`（包）、`core/dsl.py`（0 字节空文件）
+  与 `core/dsl/`（包）同名并存，是 Python 包解析的经典歧义点。此前 `fetch_wudao_price.py` 曾因
+  `.venv` 里空壳 `core/data.py` 解析歧义报错，浪费排查。
+- **修复**：实测确认 Python 包优先于同名模块（`import core.data` 解析到 `data/__init__.py`），
+  壳文件从未被 import 到，100% 死代码；删除 `core/data.py`/`core/dsl.py`，统一由包 `__init__.py`
+  承担 re-export（已确认 `data/__init__.py` 导出壳文件全部符号且更多）。
+
+### 49.3 修复 README 章节锚点脱节（问题 1）
+
+- **问题**：README 三处硬编码"§15 / v6.1"（头部引言、目录结构注释、文档章节列表），而设计文档
+  已写到 §48 / v6.19，且设计文档 `## §` 编号实际从 §23 起（早期 v5.4~v6.1 为自由编号），
+  "§11~§15" 根本不存在的章节号。
+- **修复**：三处锚点改为动态/准确表述（"最新章节 §48 / v6.19"、"早期章节 v5.4–v6.1 自由编号，
+  §23 起统一 `## §N`"）。
+
+### 49.4 包版本号对齐设计版本（问题 4）
+
+- **问题**：`pyproject.toml` 的 `version = "3.6.0"` 与设计版本 v6.19 差 3 个大版本；`.venv` 里
+  还有更旧的 `quant_swarm-3.1.0.dist-info` 历史安装残留。
+- **修复**：`pyproject.toml` 版本对齐为 `6.19.0`（与设计版本同大版本、点号对应）；代码内无
+  硬编码包版本（各 `version =` 均为 ConfigVersion/DataVersion 等其它语义），无需联动改动。
+
+### 49.5 测试基线
+
+- 全量 pytest **918 passed / 2 skipped / 0 failed**（914 + 4 守护测试，零回归）。

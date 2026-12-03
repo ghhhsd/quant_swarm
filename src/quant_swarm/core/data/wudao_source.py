@@ -28,6 +28,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.source import DataSource, DataSourceError
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import WUDAO_PARTIAL_FETCH, WUDAO_QUOTA_EXHAUSTED
 
 # 悟道 MCP 返回的日 K 字段 → 契约字段名。
 # 注意：pct_chg/turnover_rate 是百分比口径，需 ÷100（见 _normalize）。
@@ -200,7 +201,7 @@ class WudaoDataSource(DataSource):
                 except DataSourceError as exc:
                     if "额度" in str(exc) or "LIMIT" in str(exc):
                         # 额度耗尽：优雅降级，保留已拉到的数据
-                        self.event_log.append("wudao_quota_exhausted", {
+                        self.event_log.append(WUDAO_QUOTA_EXHAUSTED, {
                             "code": code,
                             "remaining_codes": codes[codes.index(code):],
                         })
@@ -229,7 +230,7 @@ class WudaoDataSource(DataSource):
                     frames.append(frame)
 
         if skipped:
-            self.event_log.append("wudao_partial_fetch", {
+            self.event_log.append(WUDAO_PARTIAL_FETCH, {
                 "skipped_codes": skipped,
                 "fetched_assets": (
                     len(frames) if frames else 0

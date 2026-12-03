@@ -38,6 +38,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ZHITU_HISTORY_FETCHED
 DEFAULT_BASE_URL = "https://api.zhituapi.com"
 # 免费证书默认值；实际部署用构造参数或 ZHITU_TOKEN 环境变量覆盖
 DEFAULT_TOKEN = "A218331D-A41F-423E-B42C-D3382EA511E9"
@@ -299,7 +300,7 @@ class ZhituDataSource(DataSource):
             date_max=str(df["date"].max()),
             n_equity_calls=self.n_equity_calls,
         )
-        self.event_log.append("zhitu_history_fetched",
+        self.event_log.append(ZHITU_HISTORY_FETCHED,
                               self.last_stats.to_dict())
         return _coerce_contract_dtypes(df, self.contract)
 

@@ -18,6 +18,7 @@ import json
 import time
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
+from core.events import CONFIG_VERSION_REGISTERED, CONFIG_VERSION_UPDATED, FAMILY_REGISTERED
 # compute_hash 改为函数内延迟导入：模块级导入会经 core.invariant.__init__
 # 触发 registry → core.config 的循环导入，导致 config 尚未定义 INVARIANT_CORE
 # 就被 registry 读取。
@@ -198,7 +199,7 @@ class FamilyRegistry:
         if family.family_name in self._families:
             raise ValueError(f"族 {family.family_name} 已存在")
         self._families[family.family_name] = family
-        self.event_log.append("family_registered", {
+        self.event_log.append(FAMILY_REGISTERED, {
             "family_name": family.family_name,
             "quota": family.quota,
             "is_composite": family.is_composite,
@@ -444,7 +445,7 @@ class ConfigVersionManager:
             reason=reason,
         )
         self._history.setdefault(config_type, []).append(version)
-        self.event_log.append("config_version_registered", {
+        self.event_log.append(CONFIG_VERSION_REGISTERED, {
             "config_type": config_type, "version": version.version,
             "content_hash": version.content_hash, "reason": reason,
         })
@@ -465,7 +466,7 @@ class ConfigVersionManager:
             reason=reason,
         )
         self._history.setdefault(config_type, []).append(version)
-        self.event_log.append("config_version_updated", {
+        self.event_log.append(CONFIG_VERSION_UPDATED, {
             "config_type": config_type, "version": version.version,
             "content_hash": version.content_hash, "reason": reason,
         })

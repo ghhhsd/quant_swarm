@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 from core.llm.config import ProviderConfig, get_api_key
 from core.llm.errors import LLMError
 
+from core.events import PROVIDER_PAUSED, PROVIDER_RESUMED
 
 class ProviderPaused(LLMError):
     """provider 处于暂停态，调用被拒绝；需用户解决后 resume。"""
@@ -73,7 +74,7 @@ class ProviderHealthGate:
         self._paused[provider] = reason
         log = event_log or self._event_log
         if log is not None:
-            log.append("provider_paused", {
+            log.append(PROVIDER_PAUSED, {
                 "provider": provider, "reason": reason,
                 "trace_id": trace_id,
             })
@@ -85,7 +86,7 @@ class ProviderHealthGate:
             del self._paused[provider]
         log = event_log or self._event_log
         if log is not None:
-            log.append("provider_resumed", {
+            log.append(PROVIDER_RESUMED, {
                 "provider": provider, "trace_id": trace_id,
             })
 

@@ -87,16 +87,16 @@ class DriftSentinel:
 
         reasons: List[str] = []
         if user_share > self.thresholds["max_user_share"]:
-            reasons.append("user_share_too_high")
+            reasons.append(flow_events.USER_SHARE_TOO_HIGH)
         if (max_entropy > 0
                 and family_entropy < max_entropy
                 * self.thresholds["min_entropy_ratio"]):
-            reasons.append("family_collapse")
+            reasons.append(flow_events.FAMILY_COLLAPSE)
         if (len(proposals) >= self.thresholds["min_proposals_for_rate"]
                 and approval_rate < self.thresholds["min_approval_rate"]):
-            reasons.append("proposal_pipeline_stalled")
+            reasons.append(flow_events.PROPOSAL_PIPELINE_STALLED)
         if variant_share > self.thresholds["max_variant_share"]:
-            reasons.append("narrow_direction_variant_explosion")
+            reasons.append(flow_events.NARROW_DIRECTION_VARIANT_EXPLOSION)
 
         metrics = DriftMetrics(
             user_share=user_share,

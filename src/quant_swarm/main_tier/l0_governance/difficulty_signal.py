@@ -12,6 +12,7 @@ from typing import Optional
 
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import DIFFICULTY_ESCALATION, DIFFICULTY_SIGNAL
 
 @dataclass
 class SearchSideAdjustment:
@@ -64,7 +65,7 @@ class DifficultySignal:
                 escalate=False,
             )
 
-        self.event_log.append("difficulty_signal", {
+        self.event_log.append(DIFFICULTY_SIGNAL, {
             "recent_growth": recent_growth,
             "avg": avg,
             "exploration_ratio": adj.exploration_ratio,
@@ -83,7 +84,7 @@ class DifficultySignal:
             if all(g <= self.low_threshold for g in recent_n):
                 adj.escalate = True
                 adj.reason += f"；连续 {n_rounds} 轮低于阈值，触发系统告警"
-                self.event_log.append("difficulty_escalation", {
+                self.event_log.append(DIFFICULTY_ESCALATION, {
                     "recent_growth": recent_n,
                     "message": "假设生成端质量不足，需上游换血（禁止降门槛）",
                 })

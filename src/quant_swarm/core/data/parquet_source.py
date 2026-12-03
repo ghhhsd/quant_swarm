@@ -22,6 +22,7 @@ from core.storage.atomic_replace import TwoPhaseCommitter
 from core.storage.manifest_v2 import (
     ManifestBuilderV2, DataManifestV2, compute_version_hash_v2,
 )
+from core.events import APPEND_NOOP, DATA_APPENDED, DATA_BATCH_COMMITTED, DATA_LOADED
 
 
 class ParquetDataSource(DataSource):
@@ -100,7 +101,7 @@ class ParquetDataSource(DataSource):
             contract_hash=contract_hash,
             loaded_at=time.time(),
         )
-        self.event_log.append("data_loaded", {
+        self.event_log.append(DATA_LOADED, {
             "source_id": self.source_id(),
             "version_hash": version_hash,
             "manifest": manifest.to_dict(),
@@ -152,7 +153,7 @@ class ParquetDataSource(DataSource):
         # 使 L0 能追溯"这批 Parquet 由哪个数据版本/契约/运行时生成"。
         version_hash = compute_version_hash_v2(manifest, df)
         from core.storage.manifest_v2 import capture_runtime_fingerprint
-        self.event_log.append("data_batch_committed", {
+        self.event_log.append(DATA_BATCH_COMMITTED, {
             "batch_id": batch_id,
             "source_id": self.source_id(),
             "data_version_hash": version_hash,
@@ -195,7 +196,7 @@ class ParquetDataSource(DataSource):
                 to_write[date_str] = part_df
 
         if not to_write:
-            self.event_log.append("append_noop", {
+            self.event_log.append(APPEND_NOOP, {
                 "batch_id": batch_id,
                 "source_id": self.source_id(),
                 "n_skipped": len(skipped),
@@ -217,7 +218,7 @@ class ParquetDataSource(DataSource):
             ),
             pl.concat(list(to_write.values()), how="vertical"),
         )
-        self.event_log.append("data_appended", {
+        self.event_log.append(DATA_APPENDED, {
             "batch_id": batch_id,
             "source_id": self.source_id(),
             "data_version_hash": version_hash,

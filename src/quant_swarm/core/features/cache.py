@@ -27,6 +27,7 @@ import numpy as np
 from core.backtest import PanelData
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import FEATURE_CACHE_HIT, FEATURE_CACHE_MISS, FEATURE_CACHE_SAVED
 
 @dataclass
 class CacheResult:
@@ -90,14 +91,14 @@ class FeatureCache:
         for name in feature_names:
             path = self._feature_path(name, panel_hash)
             if not path.exists():
-                self.event_log.append("feature_cache_miss", {
+                self.event_log.append(FEATURE_CACHE_MISS, {
                     "feature_name": name,
                     "panel_hash": panel_hash,
                 })
                 return None
             data = np.load(path)
             features[name] = data["arr_0"]
-        self.event_log.append("feature_cache_hit", {
+        self.event_log.append(FEATURE_CACHE_HIT, {
             "feature_names": feature_names,
             "panel_hash": panel_hash,
         })
@@ -110,7 +111,7 @@ class FeatureCache:
         for name, arr in features.items():
             path = self._feature_path(name, panel_hash)
             np.savez_compressed(path, arr)
-        self.event_log.append("feature_cache_saved", {
+        self.event_log.append(FEATURE_CACHE_SAVED, {
             "feature_names": list(features.keys()),
             "panel_hash": panel_hash,
         })

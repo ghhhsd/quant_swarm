@@ -24,6 +24,7 @@ from typing import Dict, Optional, Tuple
 
 from core.llm.errors import LLMError
 
+from core.events import COST_BUDGET_EXCEEDED
 
 class CostBudgetExceeded(LLMError):
     """每日成本预算超限。"""
@@ -115,7 +116,7 @@ class CostTracker:
             spent = self.total_spent_today()
             if spent + cost > self.daily_budget_cny:
                 if self.event_log is not None:
-                    self.event_log.append("cost_budget_exceeded", {
+                    self.event_log.append(COST_BUDGET_EXCEEDED, {
                         "provider": provider,
                         "input_tokens": input_tokens,
                         "output_tokens": output_tokens,

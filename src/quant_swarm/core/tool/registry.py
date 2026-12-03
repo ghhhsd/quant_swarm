@@ -36,7 +36,7 @@ class ToolRegistry:
                 f"MCP 工具 {tool.name} 声明了外部隐状态，拒绝注册")
 
         self._tools[tool.name] = tool
-        ev = self.event_log.append("tool_registered", {
+        ev = self.event_log.append(flow_events.TOOL_REGISTERED, {
             "name": tool.name,
             "permission": tool.permission.value,
             "failure_fallback": tool.failure_fallback,

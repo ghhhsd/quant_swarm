@@ -30,6 +30,7 @@ from core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import BAOSTOCK_DAILY_FETCHED, BAOSTOCK_FUNDAMENTAL_FETCHED
 
 # 日线扩展字段（baostock 原生名 → 契约字段）
 _DAILY_FIELDS = (
@@ -244,7 +245,7 @@ class BaostockDataSource(DataSource):
             n_rows_final=df.height, n_assets=df["asset"].n_unique(),
             date_min=str(df["date"].min()), date_max=str(df["date"].max()),
         )
-        self.event_log.append("baostock_daily_fetched",
+        self.event_log.append(BAOSTOCK_DAILY_FETCHED,
                               self.last_stats.to_dict())
         return df
 
@@ -357,7 +358,7 @@ class BaostockDataSource(DataSource):
             n_rows_final=df.height, n_assets=df["asset"].n_unique(),
             date_min=str(df["date"].min()), date_max=str(df["date"].max()),
         )
-        self.event_log.append("baostock_fundamental_fetched",
+        self.event_log.append(BAOSTOCK_FUNDAMENTAL_FETCHED,
                               self.last_stats.to_dict())
         return df
 

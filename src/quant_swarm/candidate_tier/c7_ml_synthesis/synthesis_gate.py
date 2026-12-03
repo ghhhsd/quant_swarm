@@ -17,6 +17,7 @@ from main_tier.l3_evolution import (
 from core.backtest import PanelData
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ML_SYNTHESIS_SHADOW_DECISION
 
 @dataclass
 class SynthesisDecision:
@@ -78,7 +79,7 @@ class MLSynthesisGate:
             decision = SynthesisDecision(
                 ok=False, reason=result.reason,
             )
-            self.event_log.append("ml_synthesis_shadow_decision",
+            self.event_log.append(ML_SYNTHESIS_SHADOW_DECISION,
                                   decision.to_dict())
             return decision
 
@@ -92,7 +93,7 @@ class MLSynthesisGate:
                     reason=f"树添加失败: {e}",
                     new_fid=new_fid,
                 )
-                self.event_log.append("ml_synthesis_shadow_decision",
+                self.event_log.append(ML_SYNTHESIS_SHADOW_DECISION,
                                       decision.to_dict())
                 return decision
 
@@ -105,6 +106,6 @@ class MLSynthesisGate:
             feature_importance=result.feature_importance,
             shadow=True,
         )
-        self.event_log.append("ml_synthesis_shadow_decision",
+        self.event_log.append(ML_SYNTHESIS_SHADOW_DECISION,
                               decision.to_dict())
         return decision

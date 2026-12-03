@@ -7,6 +7,7 @@ from main_tier.l3_evolution.factor import Factor
 from main_tier.l3_evolution.tree import EvolutionTree
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import ELITE_ADMITTED, ELITE_EVICTED
 
 DEFAULT_FAMILY_QUOTA: Dict[str, int] = {
     "momentum": 12, "value": 12, "volatility": 12,
@@ -49,7 +50,7 @@ class ElitePool:
 
         self.factors[factor.fid] = factor
         self.family_counts[family] = self.family_counts.get(family, 0) + 1
-        self.event_log.append("elite_admitted", {
+        self.event_log.append(ELITE_ADMITTED, {
             "fid": factor.fid, "family": family,
             "sharpe": factor.sharpe, "marginal_gain": factor.marginal_gain,
             "pool_size": len(self.factors),
@@ -85,7 +86,7 @@ class ElitePool:
         if f:
             self.family_counts[f.family] = max(
                 0, self.family_counts.get(f.family, 0) - 1)
-            self.event_log.append("elite_evicted", {
+            self.event_log.append(ELITE_EVICTED, {
                 "fid": fid, "family": f.family, "reason": reason,
             })
 

@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from core.config import FrozenThresholds
 
+from core.events import JUDGE_CONFIG_CHANGED
 
 class CrossJudgeSegmentError(ValueError):
     """跨裁判版本的评分直接比较被拒绝。"""
@@ -90,7 +91,7 @@ class JudgeLineage:
                 "note": "裁判阈值变更，评分序列按新段重新开始",
             }
             if event_log is not None:
-                event_log.append("judge_config_changed", payload)
+                event_log.append(JUDGE_CONFIG_CHANGED, payload)
             return anchor
 
     def judge_hash(self) -> str:
@@ -198,7 +199,7 @@ def audit_judge_change(
         "note": "裁判阈值变更已审批留痕；历史评分按新段切分重算",
     }
     if event_log is not None:
-        event_log.append("judge_config_changed", payload)
+        event_log.append(JUDGE_CONFIG_CHANGED, payload)
     return payload
 
 

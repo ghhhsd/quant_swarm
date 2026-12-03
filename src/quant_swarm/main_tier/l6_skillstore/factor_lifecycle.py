@@ -164,7 +164,7 @@ class FactorLifecycleManager:
             record.current_state = new_state
             record.state_since = time.time()
             record.reason = reason
-            self.event_log.append("factor_state_transition", {
+            self.event_log.append(flow_events.FACTOR_STATE_TRANSITION, {
                 "fid": fid,
                 "from_state": old_state.value,
                 "to_state": new_state.value,
@@ -176,7 +176,7 @@ class FactorLifecycleManager:
             })
         elif weight_multiplier is not None and weight_multiplier != old_weight:
             # 状态未变但权重变了（容量衰减）：独立事件，投影层必须消费。
-            self.event_log.append("factor_weight_updated", {
+            self.event_log.append(flow_events.FACTOR_WEIGHT_UPDATED, {
                 "fid": fid,
                 "from_weight": old_weight,
                 "weight_multiplier": weight_multiplier,
@@ -215,7 +215,7 @@ class FactorLifecycleManager:
             reason="initial",
             history=[],
         )
-        self.event_log.append("factor_state_transition", {
+        self.event_log.append(flow_events.FACTOR_STATE_TRANSITION, {
             "fid": fid, "from_state": None,
             "to_state": initial_state.value,
             "reason": "registered",

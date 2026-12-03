@@ -12,6 +12,7 @@ from typing import Optional
 from core.features.library import FEATURE_LIBRARY, FeatureSpec
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import FEATURE_REGISTERED
 
 @dataclass
 class FeatureRegistration:
@@ -39,7 +40,7 @@ class FeatureRegistry:
             raise ValueError(f"特征 {spec.name} 已注册")
 
         self._custom_features[spec.name] = spec
-        ev = self.event_log.append("feature_registered", {
+        ev = self.event_log.append(FEATURE_REGISTERED, {
             "feature_name": spec.name,
             "feature_type": spec.feature_type,
             "description": spec.description,

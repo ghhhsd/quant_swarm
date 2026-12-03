@@ -13,6 +13,7 @@ from main_tier.l6_skillstore.content_hash import compute_skill_hash, llm_calls_h
 from main_tier.l2_agents.llm_client import LLMCallRecord
 from core.event_log import EventLog, GLOBAL_EVENT_LOG
 
+from core.events import SKILL_ACCEPTED, SKILL_COMMITTED, SKILL_DRAFT, SKILL_REJECTED
 
 class SkillStore:
     """技能库（投影视图 + 状态机）。"""
@@ -29,7 +30,7 @@ class SkillStore:
               llm_calls: List[LLMCallRecord]) -> SkillProjection:
         ch = compute_skill_hash(code, gate_params, llm_calls)
         lh = llm_calls_hash(llm_calls)
-        ev = self.event_log.append("skill_draft", {
+        ev = self.event_log.append(SKILL_DRAFT, {
             "fid": fid,
             "code": code,
             "content_hash": ch,
@@ -42,7 +43,7 @@ class SkillStore:
 
     def accept(self, fid: str, reason: str = "") -> StateTransition:
         t = self.state_machine.transition(fid, SkillState.ACCEPTED, reason)
-        ev = self.event_log.append("skill_accepted", {
+        ev = self.event_log.append(SKILL_ACCEPTED, {
             "fid": fid, "reason": reason,
             "idempotency_key": t.idempotency_key,
         })
@@ -51,7 +52,7 @@ class SkillStore:
 
     def commit(self, fid: str, reason: str = "") -> StateTransition:
         t = self.state_machine.transition(fid, SkillState.COMMITTED, reason)
-        ev = self.event_log.append("skill_committed", {
+        ev = self.event_log.append(SKILL_COMMITTED, {
             "fid": fid, "reason": reason,
             "idempotency_key": t.idempotency_key,
         })
@@ -60,7 +61,7 @@ class SkillStore:
 
     def reject(self, fid: str, reason: str = "") -> StateTransition:
         t = self.state_machine.transition(fid, SkillState.REJECTED, reason)
-        ev = self.event_log.append("skill_rejected", {
+        ev = self.event_log.append(SKILL_REJECTED, {
             "fid": fid, "reason": reason,
             "idempotency_key": t.idempotency_key,
         })
