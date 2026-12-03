@@ -53,23 +53,23 @@ class ProviderConfig:
         return self.pinned_model
 
 
-# TODO(v5.3): 把 pinned_model 替换为当前官方文档的实际模型名
-#   - 为什么现在不做: 模型名随版本演进，代码里不应硬编码。
-#   - 预期补的阶段: P0（接入真实 API 时）
-#   - 关联组件: ProviderConfig
+# 三家 provider 的 pinned_model：deepseek/qwen 已接真实 API，用当前官方模型名
+# （deepseek-flash 为滚动别名、qwen-plus 为通用名，均置 rolling_alias=True 走
+# v6.13 的 name 对账治理）；openai 尚未接入真实 key，pinned_model 用官方固定日期
+# 快照 id（gpt-4o-2024-11-20，可钉死、非滚动），待接入时若换模型经 model_env 覆盖。
 PROVIDERS: Dict[str, ProviderConfig] = {
     "openai": ProviderConfig(
         name="openai",
         base_url="https://api.openai.com/v1",
         api_key_env="OPENAI_API_KEY",
         model_alias="gpt-main",
-        pinned_model="gpt-4o-2024-xx",   # TODO: 替换为实际模型名
+        pinned_model="gpt-4o-2024-11-20",
         model_env="OPENAI_MODEL",
         capabilities=Capabilities(
             supports_json_object=True, supports_tools=True,
             supports_reasoning=False, supports_logprobs=True,
         ),
-        # 固定日期 id（gpt-4o-2024-xx）可钉死，非滚动别名
+        # 固定日期 id（gpt-4o-2024-11-20）可钉死，非滚动别名
         rolling_alias=False,
     ),
     "deepseek": ProviderConfig(
