@@ -1,0 +1,15 @@
+{
+    "runtimes": {
+        "runsc": {
+            "path": "/usr/local/bin/runsc",
+            "runtimeArgs": [
+                "--platform=ptrace"
+            ]
+        }
+    },
+    "registry-mirrors": [
+        "https://docker.m.daocloud.io",
+        "https://docker.1ms.run",
+        "https://docker.xuanyuan.me"
+    ]
+}

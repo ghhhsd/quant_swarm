@@ -19,7 +19,8 @@
 FROM python:3.11-slim
 
 # 只装 numpy（白名单求值脚本的唯一运行时依赖）
-RUN pip install --no-cache-dir numpy
+# 用清华 PyPI 镜像加速（直连 pypi.org 在国内极慢）
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple numpy
 
 # 非 root 用户（纵深防御：即使容器内逃逸，也非 root）
 RUN useradd --create-home --uid 10001 sandbox

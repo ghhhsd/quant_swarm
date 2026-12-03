@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.15）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.16）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -138,6 +138,7 @@
 | **v6.13** | 滚动别名漂移治理（方案 C）：`deepseek-flash`/`qwen-plus` 等滚动别名请求名不变、底层模型静默升级，且响应 `served_model` 也返回别名，导致既有 `ModelConfigRegistry.observe()` 探测不到换脑；新增「服务端 `/models` 的 `name` 字段对账」——`ProviderConfig` 加 `rolling_alias` 标记、`ModelConfigRegistry.observe_serve_name()` 以 name（大版本号）为信号源、`adapter.list_models()` + `audited_client.probe_serve_names()` 拉 `/models` 对账，大版本漂移即写 `model_config_changed`（`source="serve_name"`）切段记账、不阻断流程；检查点级漂移（如 V4.1→V4.1-1017，name 也不更新）属已知盲区，由裁判层兜底 |
 | **v6.14** | Docker 沙箱隔离落地：`DockerExecutor` 从 `NotImplementedError` 桩实现为真实容器执行（`docker run --runtime=runsc --network=none --cap-drop=ALL --security-opt=no-new-privileges --read-only` 强隔离）；新增自包含求值脚本 `sandbox_runner.py`（空 builtins + 白名单函数 + 资源限制，容器/子进程共用，结果与进程内 eval 一致）；`SubprocessExecutor` 复用同一脚本，修复旧 wrapper「eval 后丢弃结果只打印 EXEC_OK、且依赖 host 包不注入数据」两个缺陷；`FactorEvaluator` 支持注入 executor（`evaluate` 走隔离求值）；`SandboxLayer` 通过 `SANDBOX_EXECUTOR_MODE` 环境变量 opt-in docker（默认 subprocess 向后兼容）；主链路 `_compute_metrics` 接入 sandbox executor，隔离失败为「硬失败」不静默降级为零矩阵；新增 `Dockerfile`（python:3.11-slim + numpy + 非 root 用户） |
 | **v6.15** | 引擎层与隔离层正交解耦：新增 `core/executor/engine.py`（`EngineBackend` DOCKER/KIRI/PODMAN + `EngineConfig`）与 `core/executor/runtime.py`（`SandboxRuntime` RUNC/GVISOR/FIRECRACKER + `RuntimeConfig` + `is_linux_only`）；`DockerExecutor` 不再把 runtime 写死为 runsc，改为由 `engine`/`runtime_config` 注入，默认隔离运行时改 runc（Windows 上 runsc 不可用）；删除死代码 `_build_seccomp_profile()`；`Executor` 门面透传引擎/隔离配置；支持「引擎换 Kiri 提速 + 隔离保持 runc」「隔离上 gVisor 强隔离」等任意正交组合，隔离失败=硬失败纪律不变 |
+| **v6.16** | gVisor 真机验证 + DockerExecutor stdin bug 修复：在 WSL2 内独立 Docker Engine（29.10.1）+ runsc（release-20261130.0）完成三连验证——runsc 可用（`--runtime=runsc hello-world` 成功）、Sentry 真实拦截（容器内 `/proc/version` 返回 `4.19.0-gvisor` 而非宿主内核）、沙箱端到端求值（`ts_mean` 正确、`__import__` 逃逸被拦截）；修复 `DockerExecutor` 未传 stdin 导致容器内 `eval("")` 报 SyntaxError 的真机 bug（命令加 `-i` + `subprocess.run` 传 `input=`）；WSL2 关键坑：gVisor 默认 systrap 平台 OOM，需 `--platform=ptrace`；arch 目录是 `x86_64` 而非 `amd64` |
 
 
 ## 概念出处

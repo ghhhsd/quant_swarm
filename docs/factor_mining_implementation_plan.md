@@ -2268,6 +2268,50 @@ model——v6.7 机制做不到（deepseek 只有一个 model 槽）。
   因 Firecracker 需 containerd 集成（`--runtime io.containerd.firecracker`），无直接
   docker `--runtime` 值；落地时需专门适配。
 
+---
+
+## §45 gVisor 真机验证 + DockerExecutor stdin bug 修复（v6.16，2026-12-03）
+
+### 45.1 真机验证（WSL2 内独立 Docker Engine + runsc）
+
+在用户解封 `wsl.exe` 后，于 WSL2 的 Ubuntu-22.04（内核 6.6.87.2）内完成了 gVisor
+真机验证，完整链路：
+
+1. **环境**：Ubuntu-22.04 装独立 Docker Engine 29.10.1（阿里云镜像源）+ gVisor
+   runsc `release-20261130.0`（手动下载 `gvisor.tar.zstd`，arch 目录是 `x86_64` 而非
+   `amd64`；WSL2 DNS 只返回 IPv6，用 `--resolve` 强制 IPv4）。
+2. **runsc 注册**：`runsc install` 成功写入 `/etc/docker/daemon.json`，`docker info`
+   的 Runtimes 出现 `"runsc":{"path":"/usr/local/bin/runsc"}`（对照 Docker Desktop 报
+   "unknown runtime: runsc"）。
+3. **WSL2 关键坑**：gVisor 默认 systrap 平台在 WSL2 报 "out of memory"（非物理内存
+   不足，7.7GB 空闲），改用 `--platform=ptrace` 后正常（daemon.json 的 runtimeArgs）。
+4. **三连验证全过**：
+   - 验证 1（runsc 可用）：`docker run --runtime=runsc hello-world` 成功。
+   - 验证 2（Sentry 真实拦截）：容器内 `/proc/version` 返回 `4.19.0-gvisor`，对照
+     runc 返回宿主 `6.6.87.2-microsoft-standard-WSL2`——铁证 syscall 被 Sentry 拦截，
+     未直通宿主内核。
+   - 验证 3（沙箱端到端）：`sandbox_runner.py` 在 gVisor 容器内 `ts_mean(returns,3)`
+     返回正确结果；`__import__('os').system(...)` 逃逸被拦截（`blocked builtin`）。
+
+### 45.2 修复 DockerExecutor 的 stdin 传递 bug
+
+真机验证暴露一个**真实 bug**：`DockerExecutor.execute()` 把 input.json 写进挂载目录，
+但 `subprocess.run(cmd)` 未传 `input=`，且 `docker run` 无 `-i`，导致容器内
+`sandbox_runner.py` 读 `sys.stdin` 得到空串 → `eval("")` 报 `SyntaxError`。即 v6.14
+的 Docker 路径在真机上根本跑不通（单测只验证命令构造，未覆盖 stdin 传递）。
+
+修复：
+- `_build_docker_command` 加 `-i`（保持 stdin 打开）；
+- `subprocess.run` 加 `input=json.dumps(payload)`（把 payload 从 stdin 传入容器）。
+
+修复后真机验证 3 通过，与 subprocess 路径的 stdin 协议（`input=json.dumps(payload)`）
+完全对齐。
+
+### 45.3 测试
+
+- `test_executor.py`：`test_docker_executor_stub` 增加 `-i` 标志断言。
+- 全量 pytest **881 passed / 2 skipped / 0 failed**（零回归）。
+
 
 
 

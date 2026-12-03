@@ -67,6 +67,7 @@ def test_docker_executor_stub():
     assert "--cap-drop" in joined and "ALL" in joined
     assert "--read-only" in joined
     assert "no-new-privileges" in joined
+    assert "-i" in joined  # 保持 stdin 打开（sandbox_runner 从 stdin 读输入）
     assert "sandbox_runner.py" in joined
 
     # 2. daemon 不可用时显式失败（不静默降级、不抛 NotImplementedError）

@@ -139,6 +139,7 @@ class DockerExecutor:
             "--pids-limit", "128",
             "--read-only",
             "--tmpfs", "/tmp:size=16m,noexec",
+            "-i",  # 保持 stdin 打开，让 sandbox_runner 从 stdin 读输入
             "-v", f"{work_dir}:/sandbox:ro",
             "-w", "/sandbox",
             self.image,
@@ -195,6 +196,7 @@ class DockerExecutor:
             try:
                 proc = subprocess.run(
                     cmd,
+                    input=json.dumps(payload),
                     capture_output=True,
                     timeout=self.timeout_s + 10,
                 )
