@@ -40,11 +40,11 @@ embedding = ["sentence-transformers>=2.0"]
 # v5.10：baostock 历史序列（估值/换手/财报 PIT）；会带入 pandas，仅拉取脚本用
 market-data = ["baostock>=0.9.4"]
 
-# CLI 入口
-[project.scripts]
-quant-swarm-verify = "scripts.verify_chain:main"
-quant-swarm-report = "scripts.export_report:main"
-quant-swarm-calibrate = "scripts.calibrate_capacity:main"
+# 注：本项目不提供 pip 安装的 console_scripts 入口。
+# 运维脚本位于 src/ 外的 scripts/（不属于包，packages.find where=["src"] 不打包），
+# 用 `python scripts/<name>.py` 直接运行（脚本内部自行处理 sys.path）。
+# 历史上曾声明 scripts.verify_chain:main 等入口点，但 scripts/ 不在包内，
+# 安装后 `No module named 'scripts'` 失效，故已移除。
 
 [tool.setuptools.packages.find]
 where = ["src"]

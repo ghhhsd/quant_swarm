@@ -4,7 +4,7 @@
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
 
 > 本文件描述**当前设计与实现状态**。设计正文见
-> `docs/factor_mining_implementation_plan.md`（最新章节 §48 / v6.19）。
+> `docs/factor_mining_implementation_plan.md`（最新章节 §51 / v6.22）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
 > 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
 
@@ -229,8 +229,8 @@ uv run pytest
 ```text
 quant_swarm/
 ├── README.md                      本文件
-├── pyproject.toml                 依赖 + 测试配置 + CLI 入口
-├── events_dir/                    事件流目录（v4.0 分段）
+├── pyproject.toml                 依赖 + 测试配置（无 console_scripts 入口，运维脚本见 scripts/）
+├── src/                           包根（事件流运行时数据落于此，如 events.jsonl）
 │
 ├── src/quant_swarm/
 │   ├── core/                      基础设施
@@ -303,11 +303,11 @@ quant_swarm/
 │   └── validator/            SKILL.md + spec.yaml + golden_cases.yaml（不可进化裁判）
 │
 ├── docs/                          设计与协议文档
-│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 §48 / v6.19）
+│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 §51 / v6.22）
 │   ├── architecture.md / data_contract.md / dsl_reference.md
-│   ├── glossary.md / storage_protocol.md
+│   ├── glossary.md / storage_protocol.md / a_share_data_source_survey.md / real_llm_onboarding_plan.md
 │
-├── scripts/                       运维脚本
+├── scripts/                       运维脚本（用 `python scripts/<name>.py` 直接运行，非 pip 入口）
 └── src/quant_swarm/tests/         测试（含 v5.5/v5.6/v5.7/v5.8/v5.9/v6.0/v6.1 断言测试，含负向对照）
 ```
 

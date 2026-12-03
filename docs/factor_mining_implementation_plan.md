@@ -2661,3 +2661,44 @@ skipped / 0 failed（889+25，零回归）。
 
 - 全量 pytest **933 passed / 2 skipped / 0 failed**（零回归，仅 import 路径变更，
   无逻辑改动；2 skip 为可选 lightgbm 未安装）。
+
+## §52 命名/路径/包名一致性系统排查（v6.22 续，2026-12-04）
+
+承接 §51 import 前缀标准化，用户要求"除了 import 前缀，还有没有其它类似的包名/路径/命名
+不一致场景，一并排查修正"。系统性扫描后定位并修复 4 类残留不一致：
+
+### 52.1 失效的 console_scripts 入口点
+
+- **问题**：`pyproject.toml` 的 `[project.scripts]` 声明 `quant-swarm-verify =
+  "scripts.verify_chain:main"` 等 3 个入口点，但 `scripts/` 目录在 `src/` 外、无
+  `__init__.py`、不属于包，`packages.find where=["src"]` 不打包它，安装后运行直接
+  `ModuleNotFoundError: No module named 'scripts'`（`.venv/Scripts/quant-swarm-verify.exe`
+  实测复现）。
+- **修复**：移除 3 个失效入口点，注释说明运维脚本用 `python scripts/<name>.py` 直接运行
+  （脚本内部自行 `sys.path` 处理 src）。
+
+### 52.2 空壳死文件
+
+- `src/quant_swarm/cli/`（`__init__.py`/`commands.py`/`main.py` 全 0 字节、无任何引用）：
+  未实现的 CLI 空骨架，删除。
+- `src/quant_swarm/tests/main_tier/test_yield_pipeline.py`（0 字节空测试）：删除。
+- `src/quant_swarm/candidate_tier/__init__.py`（0 字节空 init，无 docstring）：补
+  `"""candidate_tier 包入口（空，只标记包）。"""`，与 main_tier 等包一致。
+
+### 52.3 README 过时锚点与不存在的目录
+
+- 第 7 行、目录结构 docs 章节的"§48 / v6.19"→"§51 / v6.22"。
+- 目录结构里不存在的 `events_dir/`（v4.0 分段）→ 改为说明 `src/` 是事件流运行时数据落点。
+- `pyproject.toml` 注释"CLI 入口"→"无 console_scripts 入口"。
+- docs 章节补上实际存在的 `a_share_data_source_survey.md` / `real_llm_onboarding_plan.md`。
+
+### 52.4 .history 历史快照误入版本库
+
+- `.history/`（编辑器历史快照）虽在 `.gitignore`，但此前有 2 个文件被 `git add` 误纳入
+  版本库（`.history/src/quant_swarm/core/config_*.py`）。
+- **修复**：`git rm -r --cached .history/` 移出索引（本地文件保留），`.gitignore` 规则继续生效。
+
+### 52.5 测试基线
+
+- 全量 pytest **933 passed / 2 skipped / 0 failed**（零回归，本轮仅配置/文档/死文件清理，
+  无逻辑改动）。
