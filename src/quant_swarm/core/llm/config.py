@@ -33,6 +33,12 @@ class ProviderConfig:
     max_concurrency: int = 4
     rpm: int = 600
     timeout_s: float = 120.0
+    # v6.13 滚动别名治理：pinned_model / model_env 指向的是「滚动别名」时置
+    # True。滚动别名（如 deepseek-flash、qwen-plus）请求名不变、底层模型随
+    # 官方升级静默变化，且响应 served_model 也原样返回别名，靠 served_model
+    # 探测不到漂移；需走「/models 的 name 字段对账」治理（见 model_lineage
+    # 的 observe_serve_name）。固定 id（如 gpt-4o-2024-11-20）置 False。
+    rolling_alias: bool = False
 
     def effective_model(self) -> str:
         """实际生效的模型名：model_env 有值则覆盖，否则回落 pinned_model。
@@ -63,6 +69,8 @@ PROVIDERS: Dict[str, ProviderConfig] = {
             supports_json_object=True, supports_tools=True,
             supports_reasoning=False, supports_logprobs=True,
         ),
+        # 固定日期 id（gpt-4o-2024-xx）可钉死，非滚动别名
+        rolling_alias=False,
     ),
     "deepseek": ProviderConfig(
         name="deepseek",
@@ -75,6 +83,8 @@ PROVIDERS: Dict[str, ProviderConfig] = {
             supports_json_object=True, supports_tools=True,
             supports_reasoning=True, supports_logprobs=False,
         ),
+        # deepseek-chat / deepseek-flash 是滚动别名，底层随官方静默升级
+        rolling_alias=True,
     ),
     "qwen": ProviderConfig(
         name="qwen",
@@ -87,6 +97,8 @@ PROVIDERS: Dict[str, ProviderConfig] = {
             supports_json_object=True, supports_tools=True,
             supports_reasoning=True, supports_logprobs=False,
         ),
+        # qwen-plus / qwen-flash 是通用名（滚动），版本化名可能被端点归一化
+        rolling_alias=True,
     ),
 }
 

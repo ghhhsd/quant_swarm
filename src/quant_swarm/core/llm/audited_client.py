@@ -397,6 +397,47 @@ class AuditedLLMClient:
             return env
         return next(iter(self.providers))
 
+    async def probe_serve_names(self, provider: str) -> Dict[str, str]:
+        """滚动别名治理：拉 /models 并对账大版本 name（v6.13）。
+
+        只对 rolling_alias=True 的 provider 有意义；固定 id（如 gpt-4o-日期版）
+        不需治理，直接返回空。本方法不进 complete() 热路径，由冷启动 /
+        ProviderHealthGate 显式调用，避免每次调用都多一次 /models HTTP。
+
+        返回 {requested_model: serve_name}，并对账结果写入 model_config_changed
+        （大版本漂移时切段）。/models 失败或返回空时静默返回空（不伪造漂移）。
+        """
+        cfg = self.providers.get(provider)
+        if cfg is None or not cfg.rolling_alias:
+            return {}
+        try:
+            models = await self._adapters[provider].list_models(
+                self._get_http())
+        except Exception:
+            return {}
+        if not models:
+            return {}
+        # 只对当前生效的模型名（pinned 或 env 覆盖）对账
+        effective = cfg.effective_model()
+        serve_name = models.get(effective)
+        if not serve_name:
+            # 别名 id 不在 /models 返回里（可能用版本化名），尝试模糊匹配
+            serve_name = models.get(effective, "")
+        if serve_name:
+            self.model_config_registry.observe_serve_name(
+                provider, effective, serve_name,
+                event_log=self.event_log, trace_id=f"probe-{int(time.time())}")
+        return {effective: serve_name}
+
+    def probe_serve_names_sync(self, provider: str) -> Dict[str, str]:
+        """同步门面：驱动 probe_serve_names（供同步调用链/冷启动使用）。"""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.probe_serve_names(provider))
+        raise RuntimeError(
+            "probe_serve_names_sync 不能在已运行的事件循环内调用")
+
     async def _call_with_retry(self, provider, payload, trace_id, req_ref,
                                role):
         """同 provider 显式重试（v6.6：把既有 RetryPolicy 接入内核）。

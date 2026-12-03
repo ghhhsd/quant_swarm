@@ -63,3 +63,29 @@ class OpenAICompatibleAdapter:
             raise ProviderError(
                 self.cfg.name, r.status_code, r.text[:500])
         return r.json()
+
+    async def list_models(self, http_client) -> Dict[str, str]:
+        """拉取 /models 接口，返回 {model_id: display_name}（v6.13）。
+
+        用于滚动别名治理：display_name 是大版本号（如 "DeepSeek-V4.1-Flash"），
+        比响应里的 served_model（返回别名）更细一层，可探测大版本漂移。
+        失败（非 200）返回空 dict，由调用方决定是否降级为「无信号」。
+        """
+        headers = {
+            "Authorization": f"Bearer {get_api_key(self.cfg)}",
+            "Content-Type": "application/json",
+        }
+        try:
+            r = await http_client.get(
+                f"{self.cfg.base_url}/models", headers=headers,
+                timeout=self.cfg.timeout_s,
+            )
+        except Exception:
+            return {}
+        if r.status_code >= 400:
+            return {}
+        data = r.json().get("data", []) or []
+        return {
+            m.get("id", ""): (m.get("name") or m.get("id") or "")
+            for m in data if isinstance(m, dict)
+        }

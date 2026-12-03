@@ -1,4 +1,4 @@
-# 量化科研多 Agent 自主进化系统（设计版本 v6.12）
+# 量化科研多 Agent 自主进化系统（设计版本 v6.13）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
@@ -135,6 +135,8 @@
 | **v6.10** | 画像级 provider 覆盖（折中方案落地）：`.env` 暴露 `REASONING_PROVIDER`/`DIVERSE_PROVIDER`/`CHEAP_PROVIDER` 只覆盖「画像 → provider」层（「角色 → 画像」仍冻结），`effective_profile_mapping()` 缺省回落冻结值；覆盖进 `routing_table_hash` → 进任务快照 → 切换即切新评分段；覆盖值必须是已声明 provider，否则启动期硬失败 |
 | **v6.11** | 异构 LLM 校验器归位：`HeterogeneousValidator` 彻底重命名为 `SemanticProbe`（文件 `validator.py`→`semantic_probe.py`、类/`SemanticProbeVerdict`/`SEMANTIC_PROBE_SCHEMA` 全对齐）、归类 `LLM_AGENT`（与裁判 `validator` 彻底解耦），从「一票否决的裁判」降为「提怀疑的选手」；`FactorGate` 去掉 `llm_pass=False` 一票否决、字段 `validator_verdict`→`semantic_probe_verdict`，LLM 校验结论只作旁路证据落事件流（`semantic_probe_verdict`/`semantic_probe_error`），最终 gate 由 `facts.py` 确定性校验 + 因果隔离/方向一致性决定（对齐微软白皮书：LLM 只产证据，分数在模型外由确定性规则算） |
 | **v6.12** | 画像二元定制（provider + model）：画像 = `(provider, model)` 两个字段，`.env` 暴露 `REASONING_MODEL`/`DIVERSE_MODEL`/`CHEAP_MODEL` 覆盖画像级 model（缺省回落该 provider 的 `pinned_model`）；`RoutingDecision` 新增 `model` 字段、`effective_profile_model()`、`PROFILE_MODEL_ENV`；解决了 v6.7 的死穴——model 原来只能按 provider 覆盖，无法表达「同 provider 不同画像用不同 model」（如 reasoning 用 `deepseek-reasoner`、cheap 用 `deepseek-chat` 省钱）；画像级 model 也进 `routing_table_hash` → 换 model 即切段 |
+| **v6.13** | 滚动别名漂移治理（方案 C）：`deepseek-flash`/`qwen-plus` 等滚动别名请求名不变、底层模型静默升级，且响应 `served_model` 也返回别名，导致既有 `ModelConfigRegistry.observe()` 探测不到换脑；新增「服务端 `/models` 的 `name` 字段对账」——`ProviderConfig` 加 `rolling_alias` 标记、`ModelConfigRegistry.observe_serve_name()` 以 name（大版本号）为信号源、`adapter.list_models()` + `audited_client.probe_serve_names()` 拉 `/models` 对账，大版本漂移即写 `model_config_changed`（`source="serve_name"`）切段记账、不阻断流程；检查点级漂移（如 V4.1→V4.1-1017，name 也不更新）属已知盲区，由裁判层兜底 |
+
 
 ## 概念出处
 
@@ -374,7 +376,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 868 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项；2 skip 为可选 lightgbm 未安装） |
+| 测试基线 | 877 passed / 2 skipped / 0 failed（新增模型覆盖 8 项 + 健康门控 8 项 + 裁判血统 10 项 + 画像覆盖 9 项 + 语义探针归位 7 项 + 画像二元定制 10 项 + 滚动别名治理 9 项；2 skip 为可选 lightgbm 未安装） |
 
 ## 未实现项与明确不做的事
 

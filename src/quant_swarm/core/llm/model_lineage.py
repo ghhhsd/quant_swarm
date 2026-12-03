@@ -43,6 +43,13 @@ class ModelConfigRegistry:
 
     第一次观测记为段 1，不写变更事件（冷启动不是变更）；此后任何实际版本
     变化都写 `model_config_changed`，段号 +1，并派生新的 eval_anchor。
+
+    v6.13 滚动别名治理：新增 serve_name 对账（observe_serve_name）。因为
+    滚动别名（deepseek-flash / qwen-plus）响应里的 served_model 也是别名、
+    永远不变，靠 observe() 探测不到底层换脑。改用 /models 接口返回的 name
+    （大版本号，如 "DeepSeek-V4.1-Flash"）作为更强的信号源，探测大版本
+    漂移。检查点级漂移（如 V4.1→V4.1-1017）name 也不变，属已知盲区，靠
+    裁判层兜底。
     """
 
     def __init__(self) -> None:
@@ -50,6 +57,10 @@ class ModelConfigRegistry:
         self._served: Dict[Tuple[str, str], str] = {}
         self._segments: Dict[Tuple[str, str], int] = {}
         self._anchors: Dict[Tuple[str, str], str] = {}
+        # v6.13：serve_name 对账的独立状态（与 served_model 对账互不干扰）
+        self._serve_names: Dict[Tuple[str, str], str] = {}
+        self._serve_name_segments: Dict[Tuple[str, str], int] = {}
+        self._serve_name_anchors: Dict[Tuple[str, str], str] = {}
 
     def observe(
         self,
@@ -80,6 +91,7 @@ class ModelConfigRegistry:
             payload = {
                 "provider": provider,
                 "requested_model": requested_model,
+                "source": "served_model",
                 "previous_served_model": prev,
                 "served_model": served,
                 "segment": segment,
@@ -87,6 +99,57 @@ class ModelConfigRegistry:
                 "trace_id": trace_id,
                 "fingerprint": fingerprint,
                 "note": "服务端实际版本变化，评分序列按新段重新开始",
+            }
+            if event_log is not None:
+                event_log.append("model_config_changed", payload)
+            return anchor
+
+    def observe_serve_name(
+        self,
+        provider: str,
+        requested_model: str,
+        serve_name: str,
+        *,
+        event_log=None,
+        trace_id: str = "",
+    ) -> Optional[str]:
+        """记录一次服务端 /models 的 name 观测（v6.13 滚动别名治理）。
+
+        信号源是 /models 接口返回的 ``name`` 字段（大版本号，如
+        "DeepSeek-V4.1-Flash"），比响应里的 served_model（返回别名）更细一层，
+        能探测大版本漂移。变更时写 model_config_changed（source="serve_name"），
+        段号 +1，派生新 eval_anchor。
+
+        已知盲区：检查点级漂移（V4.1→V4.1-1017）时 name 字段也可能不更新，
+        探测不到——这是厂商不暴露精确版本的客观限制，由裁判层兜底，不在本
+        函数内强行解决。
+        """
+        key = (str(provider), str(requested_model))
+        name = str(serve_name or "").strip()
+        if not name:
+            # 空 name 视为「无有效信号」，不切段（不伪造漂移）
+            return None
+        with self._lock:
+            prev = self._serve_names.get(key)
+            changed = prev is not None and prev != name
+            self._serve_names[key] = name
+            if not changed:
+                return None
+
+            segment = self._serve_name_segments.get(key, 1) + 1
+            self._serve_name_segments[key] = segment
+            anchor = f"{provider}@{requested_model}@{name}@seg{segment}"
+            self._serve_name_anchors[key] = anchor
+            payload = {
+                "provider": provider,
+                "requested_model": requested_model,
+                "source": "serve_name",
+                "previous_serve_name": prev,
+                "serve_name": name,
+                "segment": segment,
+                "eval_anchor": anchor,
+                "trace_id": trace_id,
+                "note": "服务端 /models name 变化（大版本漂移），评分序列按新段重新开始",
             }
             if event_log is not None:
                 event_log.append("model_config_changed", payload)
@@ -100,6 +163,18 @@ class ModelConfigRegistry:
         with self._lock:
             return self._segments.get((str(provider), str(requested_model)), 1)
 
+    def segment_serve_name(self, provider: str, requested_model: str) -> int:
+        """serve_name 对账的段号（v6.13）。"""
+        with self._lock:
+            return self._serve_name_segments.get(
+                (str(provider), str(requested_model)), 1)
+
+    def serve_name(self, provider: str, requested_model: str) -> str:
+        """当前记录的 /models name（v6.13）。"""
+        with self._lock:
+            return self._serve_names.get(
+                (str(provider), str(requested_model)), "")
+
     def eval_anchor(self, provider: str, requested_model: str) -> str:
         """当前 config 段的 eval_anchor（冷启动也有稳定标识）。"""
         key = (str(provider), str(requested_model))
@@ -108,6 +183,16 @@ class ModelConfigRegistry:
                 return self._anchors[key]
             served = self._served.get(key, str(requested_model))
             return f"{key[0]}@{key[1]}@{served}@seg{self._segments.get(key, 1)}"
+
+    def eval_anchor_serve_name(self, provider: str, requested_model: str) -> str:
+        """serve_name 对账的当前段锚点（v6.13）。"""
+        key = (str(provider), str(requested_model))
+        with self._lock:
+            if key in self._serve_name_anchors:
+                return self._serve_name_anchors[key]
+            name = self._serve_names.get(key, str(requested_model))
+            return (f"{key[0]}@{key[1]}@{name}@seg"
+                    f"{self._serve_name_segments.get(key, 1)}")
 
 
 @dataclass(frozen=True)

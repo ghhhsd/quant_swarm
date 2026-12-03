@@ -2073,5 +2073,78 @@ model——v6.7 机制做不到（deepseek 只有一个 model 槽）。
 - 全量 pytest **868 passed / 2 skipped / 0 failed**（新增 10 项；2 skip 为
   可选 lightgbm 未安装）。
 
+## §42 滚动别名漂移治理：服务端 name 对账（v6.13，2026-12-03）
+
+### 42.1 背景与动机
+
+用户发现：`deepseek-flash` 是**滚动别名**，请求名不变、底层模型随官方升级静默
+变化（V4-Flash → V4.1-Flash → V4.1-Flash-1017，五周内换两次），且响应里的
+`served_model` 也原样返回别名 `deepseek-flash`——导致既有的
+`ModelConfigRegistry.observe()`（靠 served_model 变化探测换脑）**完全失效**：
+厂商静默换脑时，`prev == served` 恒成立，不写 `model_config_changed`、不切段，
+新旧模型的评分混在同一 `eval_anchor` 段内比较，评分序列被静默污染。
+
+实测证据（2026-12-03）：
+
+- DeepSeek `/models` 接口只返回两个合法 id：`deepseek-flash` 与 `deepseek-v4-pro`，
+  且 `name` 字段返回 `DeepSeek-V4.1-Flash`（**未更新到 1017 检查点**）。
+- 请求 `DeepSeek-V4.1-Flash-1017` 直接 400 拒绝（"supported API model names are
+  deepseek-flash, deepseek-v4-pro"）——**DeepSeek 不提供可钉死的固定版本 id**，
+  带版本号的名称只是 release-note 标签，不能作 model 参数。
+- 对比：OpenAI（`gpt-4o-2024-11-20`）、Anthropic（`claude-sonnet-4-20250514`）、
+  Google（`gemini-2.5-pro-preview-03-25`）都提供可钉死的固定日期 id；DeepSeek
+  是「只暴露滚动别名」的少数派，这是其商业化取舍。
+
+### 42.2 认识论决策（用户拍板）
+
+用户判断：**大版本之间的漂移是可接受的**。理由：① 项目有多 agent + 多方面条件
+约束，最终 gate 是确定性裁判（`facts.py` + 统计门 + 回测），LLM 只在提议层，漂移
+不伤裁判标准；② 人类自己读同一文档也做不到逐次一致，项目本就在模仿人类逻辑，
+其规则性已远高于量化专家。
+
+因此方案 C 的语义从「硬拒绝漂移」降级为「**给漂移记账**」：
+
+- **大版本漂移**（V4.0→V4.1）能被 `/models` 的 `name` 字段自动探测 → 写
+  `model_config_changed` + 切段，但**不阻断流程**（不硬拒绝跨段比较）；
+- **检查点级漂移**（V4.1→V4.1-1017）任何 API 字段都探测不到 → 属已知盲区，
+  接受其发生在同段内，由裁判层兜底。
+
+### 42.3 实现
+
+- `config.py`：`ProviderConfig` 新增 `rolling_alias: bool = False` 标记；三 provider
+  声明——openai 固定 id（`gpt-4o-2024-xx`）置 False，deepseek（`deepseek-chat`）
+  与 qwen（`qwen-plus`）为滚动别名置 True。
+- `model_lineage.py`：`ModelConfigRegistry` 新增独立于 `observe()` 的
+  `observe_serve_name()` / `segment_serve_name()` / `serve_name()` /
+  `eval_anchor_serve_name()`。信号源是 `/models` 的 `name` 字段（大版本号），
+  变更写 `model_config_changed`（`source="serve_name"`，与 served_model 对账的
+  `source="served_model"` 区分），段号 +1、派生新 anchor。空 name 不伪造漂移。
+- `adapter.py`：`OpenAICompatibleAdapter` 新增 `list_models()`，拉 `/models` 返回
+  `{model_id: display_name}`；失败返回空 dict。
+- `audited_client.py`：新增 `probe_serve_names()` / `probe_serve_names_sync()`，
+  只对 `rolling_alias=True` 的 provider 拉 `/models` 并对账；固定 id provider 直接
+  返回空。**不进 complete() 热路径**（避免每次调用多一次 HTTP），由冷启动 /
+  ProviderHealthGate 显式调用。
+
+### 42.4 测试
+
+- `test_rolling_alias_drift.py`（9 项）：rolling_alias 标记识别 / name 变化切段 /
+  name 不变不切（负向对照）/ serve_name 与 served_model 信号独立 / 检查点级漂移
+  盲区固化 / 不同 requested_model 隔离 / probe 跳过固定 id provider / probe 对账
+  滚动别名 / probe 探测漂移切段。
+- 全量 pytest **877 passed / 2 skipped / 0 failed**（868 + 9，零回归）。
+
+### 42.5 残余风险与边界
+
+- **已知盲区**：检查点级漂移（如 V4.1→V4.1-1017）时 `/models` 的 `name` 字段也
+  不更新（DeepSeek 实测 name 仍返回 `DeepSeek-V4.1-Flash`），`observe_serve_name`
+  探测不到。这不是代码 bug，而是厂商不暴露精确版本的客观限制，由裁判层兜底。
+- **更强出路**：需要绝对可比时，diverse/reasoning 画像应优先选能钉死固定版本的
+  provider（OpenAI/Anthropic 固定日期 id）；方案 C 是「留在滚动别名厂商上的次优解」。
+- **附带发现**：`.env` 当前 `DIVERSE_MODEL=DeepSeek-V4.1-Flash-1017` 是非法模型名
+  （DeepSeek API 400 拒绝），需改为 `deepseek-flash` 或 `deepseek-v4-pro`；config.py
+  的 `pinned_model="deepseek-chat"` 已被官方弃用，`/models` 已不返回它。
+
+
 
 
