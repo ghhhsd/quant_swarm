@@ -581,6 +581,29 @@ FTShare 的 `delist_end=True` 表示区间延续至今（含退市标的，退�
 
 ---
 
+### 9.12 智兔接口文档核对（用户提供 hsdataapi / hsstockapi / hsindexapi 三页）
+
+三页路径：`https://zhituapi.com/hsdataapi.html`、`hsstockapi.html`、`hsindexapi.html`。
+核对结论：**有增益，但不改变免费优先的路线，只作校验源**。
+
+关键接口与取舍：
+
+| 接口 | 能力 | 是否采用 |
+|---|---|---|
+| `hs/fin/capital` 公司股本表 | 全历史股本 + 公告日，可 PIT 市值 | ❌ 不替换 |
+| `hs/history/transaction` 资金流向 | 365 天/次主力资金流 | ❌ 不替换 |
+| 财报三表 | 10 只/批，带披露日 | ⚠️ 仅 2010–2017 补充候选 |
+
+不替换原因：两者都是**单只逐标的 + 付费 token**；FTShare 免费代理已提供
+`pe_ttm/pb_mrq/ps_ttm/total_market_cap/main_net`，口径与现有 30 只完全一致，
+且资金流已全市场落盘 5,225 只。智兔及其 PIT 股本仅用于交叉校验，
+不进主链路（与 §9.7 的"运行时层 vs 准备层"分层原则一致）。
+
+`hsindexapi.html` 的指数成分接口仍只给当前截面，无法补历史成分（与 NeoData 结论一致），
+放弃。
+
+---
+
 ## 10. 原始待决策（已由用户答复）
 
 1. ~~是否注册同花顺取 key~~ → **已提供，dump 权限 `code=0`，零成本成立**
