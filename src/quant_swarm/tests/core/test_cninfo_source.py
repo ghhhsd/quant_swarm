@@ -255,3 +255,53 @@ def test_fetch_missing_orgid_counted_as_failed(monkeypatch):
     assert stats.failed == 1
     assert stats.succeeded == 0
     assert "无 orgId" in stats.errors[0]
+
+
+def test_collect_paginates_when_total_exceeds_page(monkeypatch):
+    """巨潮 pageSize>30 会被截断且 pageNum 失效，必须显式 30 并翻页。"""
+    src = CninfoSource(request_interval=0.0)
+    rows: list[dict] = []
+    stats = FetchStats(requested=1)
+    seen_pages: list[tuple[int, int]] = []
+
+    def fake_query(code, orgid, page_size=100, category="", searchkey="",
+                   page_num=1):
+        seen_pages.append((page_size, page_num))
+        titles = (["退市风险警示公告 A", "退市风险警示公告 B"]
+                  if page_num == 1 else
+                  ["其他风险警示撤销公告 C"] if page_num == 2 else [])
+        return {
+            "totalAnnouncement": 3,
+            "announcements": [
+                {"announcementTime": 1700000000000 + page_num,
+                 "announcementTitle": t} for t in titles
+            ],
+        }
+
+    monkeypatch.setattr(src, "_query", fake_query)
+    n = src._collect("000670", "org", "000670.SZ", rows, stats)
+    assert n == 3
+    assert (30, 1) in seen_pages and (30, 2) in seen_pages
+    assert not any(e.startswith("000670") for e in stats.errors)
+
+
+def test_collect_stops_on_empty_page(monkeypatch):
+    """页为空即停，避免 total 虚高时无限翻页。"""
+    src = CninfoSource(request_interval=0.0)
+    calls: list[int] = []
+
+    def fake_query(code, orgid, page_size=100, category="", searchkey="",
+                   page_num=1):
+        calls.append(page_num)
+        return {
+            "totalAnnouncement": 1000,
+            "announcements": [{"announcementTime": 1700000000000,
+                               "announcementTitle": "退市风险警示公告"}]
+            if page_num == 1 else [],
+        }
+
+    monkeypatch.setattr(src, "_query", fake_query)
+    rows: list[dict] = []
+    src._collect("000001", "org", "000001.SZ", rows, FetchStats(requested=1))
+    assert len(calls) <= 20
+    assert calls[-1] == 2

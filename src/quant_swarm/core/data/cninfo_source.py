@@ -149,9 +149,11 @@ class CninfoSource:
         return self._orgid
 
     def _query(self, code: str, orgid: str, page_size: int = 100,
-               category: str = ST_CATEGORY, searchkey: str = "") -> dict:
+               category: str = ST_CATEGORY, searchkey: str = "",
+               page_num: int = 1) -> dict:
         body = urllib.parse.urlencode({
-            "pageNum": 1, "pageSize": page_size, "column": "szse", "tabName": "fulltext",
+            "pageNum": page_num, "pageSize": page_size,
+            "column": "szse", "tabName": "fulltext",
             "plate": "", "stock": f"{code},{orgid}", "searchkey": searchkey, "secid": "",
             "category": category, "trade": "", "seDate": "", "sortName": "", "sortType": "",
             "isHLtitle": "true",
@@ -181,14 +183,33 @@ class CninfoSource:
         for q in queries:
             try:
                 self._throttle()
-                payload = self._query(code, orgid, **q)
+                # 巨潮硬限制：pageSize>30 会被静默截成 30，且此时 pageNum 失效
+                # （实测 000670 传 pageSize=100 时四页返回完全相同的 30 条）。
+                # 必须显式 pageSize=30，pageNum 才会真正翻页。
+                payload = self._query(code, orgid, page_size=30, **q)
             except (urllib.error.URLError, TimeoutError, ValueError) as e:
                 stats.errors.append(f"{code} {q}: {type(e).__name__}: {e}")
                 continue
-            anns = payload.get("announcements") or []
+
+            anns = list(payload.get("announcements") or [])
             total = payload.get("totalAnnouncement") or 0
+            page = 1
+            while total > len(anns) and page < 20:
+                page += 1
+                try:
+                    self._throttle()
+                    nxt = self._query(code, orgid, page_size=30,
+                                      page_num=page, **q)
+                except (urllib.error.URLError, TimeoutError, ValueError) as e:
+                    stats.errors.append(f"{code} {q} p{page}: {type(e).__name__}: {e}")
+                    break
+                batch = nxt.get("announcements") or []
+                if not batch:
+                    break
+                anns.extend(batch)
             if total > len(anns):
-                stats.errors.append(f"{code} {q}: total={total} 超过单页 {len(anns)}，可能漏公告")
+                stats.errors.append(
+                    f"{code} {q}: total={total} 仅取到 {len(anns)}，仍可能漏公告")
             for a in anns:
                 ts = a.get("announcementTime")
                 if ts is None:
