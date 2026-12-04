@@ -74,6 +74,27 @@ def run(cmd: list[str]) -> int:
     return subprocess.call(cmd, cwd=str(ROOT))
 
 
+def load_dotenv_key() -> None:
+    """环境变量未设时从项目 .env 读取 THS_KEY（.env 已 gitignore）。
+
+    供 automation 无人值守调用：不在命令行/prompt 明文传 key。
+    只读取 THS_KEY 一行，忽略其他配置，避免污染进程环境。
+    """
+    import os
+    if os.environ.get("THS_KEY"):
+        return
+    env_file = ROOT / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("THS_KEY="):
+            value = line.split("=", 1)[1].strip().strip('"').strip("'")
+            if value:
+                os.environ["THS_KEY"] = value
+            break
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="同花顺全市场日线每日更新")
     ap.add_argument("--skip-fetch", action="store_true", help="跳过下载，用已有 dump 重建")
@@ -83,6 +104,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         return check_freshness()
+
+    # 无人值守：从 .env 注入 key（仅子进程继承，不进版本库）
+    load_dotenv_key()
 
     if not args.skip_fetch:
         rc = run([PY, "scripts/fetch_ths_dump.py"])
