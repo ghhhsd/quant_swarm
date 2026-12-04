@@ -42,23 +42,31 @@ DEFAULT_MULTI_SOURCE = {
 }
 
 ST_INTERVALS_PATH = ("parquet", "st_intervals", "data.parquet")
+# FTShare 结构化 ST 历史优先：50 只/批、带明确起止日与公告日，
+# 且已验证比巨潮公告解析更完整（000670 多出 2 段）。独立路径避免
+# 仍在运行的巨潮重拉任务覆盖。
+ST_FTSHARE_PATH = ("parquet", "st_intervals_ftshare", "data.parquet")
 
 
 def load_st_intervals(layout: Optional[DataLayout] = None) -> Optional[pl.DataFrame]:
-    """从 L1 读取巨潮 ST 区间表；文件不存在返回 None（不影响旧链路）。
+    """从 L1 读取 ST 区间表；文件不存在返回 None（不影响旧链路）。
 
-    区间表由 scripts/fetch_st_intervals.py 落盘，非分区单文件。
-    列：asset / start_date / end_date / flag，end_date 为 null 表示至今仍 ST。
+    优先级：FTShare 结构化历史 > 巨潮公告解析表。
+    两者都是非分区单文件，列 asset / start_date / end_date / flag，
+    end_date 为 null 表示至今仍 ST。
     """
     layout = layout or DataLayout()
-    path = layout.root.joinpath(*ST_INTERVALS_PATH)
-    if not path.exists():
-        return None
-    iv = pl.read_parquet(path)
-    required = {"asset", "start_date", "end_date"}
-    if iv.height == 0 or not required.issubset(iv.columns):
-        return None
-    return iv
+    for rel in (ST_FTSHARE_PATH, ST_INTERVALS_PATH):
+        path = layout.root.joinpath(*rel)
+        if not path.exists():
+            continue
+        iv = pl.read_parquet(path)
+        required = {"asset", "start_date", "end_date"}
+        if iv.height == 0 or not required.issubset(iv.columns):
+            continue
+        return iv.select([c for c in ("asset", "start_date", "end_date", "flag")
+                          if c in iv.columns])
+    return None
 
 
 @dataclass

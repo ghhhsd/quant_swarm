@@ -47,6 +47,37 @@ def test_load_st_intervals_missing_returns_none(tmp_path):
     assert load_st_intervals(layout) is None
 
 
+def test_ftshare_intervals_take_priority(tmp_path):
+    """FTShare 结构化历史优先于巨潮表，且只返回下游需要的 4 列。"""
+    layout = DataLayout(str(tmp_path)).ensure_dirs()
+    _write_intervals(layout, "A", "2020-01-01", "2020-01-02")  # 巨潮表
+
+    d = layout.parquet_dir / "st_intervals_ftshare"
+    d.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(
+        {
+            "asset": ["FT"],
+            "start_date": ["2021-01-01"],
+            "end_date": [None],
+            "flag": ["*ST"],
+            "publish_date": ["2020-12-31"],
+            "reason": ["test"],
+        },
+        schema={
+            "asset": pl.Utf8,
+            "start_date": pl.Utf8,
+            "end_date": pl.Utf8,
+            "flag": pl.Utf8,
+            "publish_date": pl.Utf8,
+            "reason": pl.Utf8,
+        },
+    ).write_parquet(d / "data.parquet")
+
+    iv = load_st_intervals(layout)
+    assert iv["asset"].to_list() == ["FT"]
+    assert iv.columns == ["asset", "start_date", "end_date", "flag"]
+
+
 def test_st_intervals_auto_filter_multi_source(tmp_path):
     """ST 表落盘后，多源主链路应自动把该标的整段剔除。"""
     layout, df = _setup(tmp_path)
