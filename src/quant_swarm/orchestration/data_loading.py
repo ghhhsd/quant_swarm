@@ -41,6 +41,25 @@ DEFAULT_MULTI_SOURCE = {
     "aux": [],
 }
 
+ST_INTERVALS_PATH = ("parquet", "st_intervals", "data.parquet")
+
+
+def load_st_intervals(layout: Optional[DataLayout] = None) -> Optional[pl.DataFrame]:
+    """从 L1 读取巨潮 ST 区间表；文件不存在返回 None（不影响旧链路）。
+
+    区间表由 scripts/fetch_st_intervals.py 落盘，非分区单文件。
+    列：asset / start_date / end_date / flag，end_date 为 null 表示至今仍 ST。
+    """
+    layout = layout or DataLayout()
+    path = layout.root.joinpath(*ST_INTERVALS_PATH)
+    if not path.exists():
+        return None
+    iv = pl.read_parquet(path)
+    required = {"asset", "start_date", "end_date"}
+    if iv.height == 0 or not required.issubset(iv.columns):
+        return None
+    return iv
+
 
 @dataclass
 class LoadedPanel:
@@ -71,6 +90,7 @@ def load_panel_from_parquet(
     contract=None,
     event_log: Optional[EventLog] = None,
     universe_df: Optional[pl.DataFrame] = None,
+    st_intervals: Optional[pl.DataFrame] = None,
 ) -> LoadedPanel:
     """
     从 L1 物化层加载真实数据并构建面板。
@@ -85,7 +105,9 @@ def load_panel_from_parquet(
     返回 LoadedPanel（含 data_version_hash，供回测指纹使用）。
 
     universe_df：股票池元数据表 (asset, ipo_date, delist_date, is_st, status)，
-    传入则启用幸存者偏差过滤；None 则跳过（保持原行为）。
+    传入则启用幸存者偏差过滤。
+    st_intervals：巨潮 ST 区间表；None 时自动从 layout 读取（存在即启用）。
+    传空表可显式禁用 ST 过滤。
     """
     layout = layout or DataLayout()
     contract = contract or DEFAULT_DATA_CONTRACT
@@ -102,13 +124,19 @@ def load_panel_from_parquet(
     )
     standardized = manager.standardize(df).df
 
-    # v6.23 M3：幸存者偏差过滤（可选）
-    if universe_df is not None and universe_df.height > 0:
+    # v6.23 M3 幸存者偏差 + v6.24 逐日 ST 区间过滤（可选，默认自动读 ST 表）
+    if st_intervals is None:
+        st_intervals = load_st_intervals(layout)
+    has_universe = universe_df is not None and universe_df.height > 0
+    has_st = st_intervals is not None and st_intervals.height > 0
+    if has_universe or has_st:
         from quant_swarm.core.data.universe_source import filter_universe
         standardized = filter_universe(
-            standardized, universe_df,
+            standardized,
+            universe_df if has_universe else pl.DataFrame(),
             time_field=contract.time_index_field,
             asset_field=contract.asset_id_field,
+            st_intervals=st_intervals,
         )
 
     # 构建面板
@@ -147,6 +175,8 @@ def load_panel_multi_source(
     end_date: Optional[str] = None,
     contract=None,
     event_log: Optional[EventLog] = None,
+    universe_df: Optional[pl.DataFrame] = None,
+    st_intervals: Optional[pl.DataFrame] = None,
 ) -> LoadedPanel:
     """
     多源加载：价量基准源 + 若干低频辅助源 left join 成统一面板（v5.12）。
@@ -162,8 +192,10 @@ def load_panel_multi_source(
        (date, asset) left join，低频字段保持稀疏 NaN（不 ffill），
        消除财报/估值的 PIT 前视偏差。
     3. PanelBuilder 构建 PanelData。
-    4. data_version_hash 对"对齐后的整张 df"计算，覆盖所有参与源——
-       同一价量契约下换/增辅助数据会改变指纹，回测可区分。
+    4. （v6.24）按 universe_df + ST 区间过滤；ST 表存在时自动启用，
+       避免 ST 段（±5% 涨跌停）被按 ±10% 撮合。
+    5. data_version_hash 对"实际入面板的 df"计算，覆盖所有参与源及过滤——
+       同一价量契约下换/增辅助数据或启用 ST 过滤都会改变指纹。
 
     返回 LoadedPanel（含 data_version_hash，供回测指纹）。
     """
@@ -197,6 +229,26 @@ def load_panel_multi_source(
         event_log=event_log,
     )
     standardized = manager.standardize(aligned).df
+
+    # 3.5) v6.24：幸存者偏差 + 逐日 ST 区间过滤。
+    # 有 ST 表就自动生效——否则 ST 段仍按 ±10% 撮合，回测收益虚高。
+    if st_intervals is None:
+        st_intervals = load_st_intervals(layout)
+    has_universe = universe_df is not None and universe_df.height > 0
+    has_st = st_intervals is not None and st_intervals.height > 0
+    version_df = aligned
+    if has_universe or has_st:
+        from quant_swarm.core.data.universe_source import filter_universe
+        standardized = filter_universe(
+            standardized,
+            universe_df if has_universe else pl.DataFrame(),
+            time_field=contract.time_index_field,
+            asset_field=contract.asset_id_field,
+            st_intervals=st_intervals,
+        )
+        # 指纹必须覆盖实际入面板的数据；否则"过滤前/后"回测无法区分
+        version_df = standardized
+
     panel = PanelBuilder(contract).build(standardized)
 
     # 4) 数据版本哈希（内容级，覆盖所有参与源，进回测指纹）
@@ -204,7 +256,7 @@ def load_panel_multi_source(
         str(layout.source_parquet_dir(base_source_id)),
         contract=contract, event_log=event_log,
     )
-    version_hash = base_source.get_version_hash(aligned)
+    version_hash = base_source.get_version_hash(version_df)
 
     source_id = "+".join([base_source_id] + (aux_source_ids or []))
 
@@ -214,6 +266,8 @@ def load_panel_multi_source(
         "aux_source_ids": aux_source_ids or [],
         "data_version_hash": version_hash,
         "n_rows": aligned.height,
+        "n_rows_after_filter": standardized.height,
+        "st_filter_applied": has_st,
         "n_dates": len(panel.dates),
         "n_assets": len(panel.assets),
         "aux_fields": align_result.aux_fields,

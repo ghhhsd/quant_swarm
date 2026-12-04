@@ -23,6 +23,7 @@ import polars as pl
 
 from quant_swarm.core.data.source import DataSource, DataSourceError
 from quant_swarm.core.data.baostock_source import _to_bs_code, _to_asset, _parse_date
+from quant_swarm.core.data.cninfo_source import build_st_mask
 from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
 from quant_swarm.core.events import (
@@ -329,11 +330,43 @@ def _safe_float(row: List[str], idx: Optional[int]) -> Optional[float]:
         return None
 
 
+def _qs_date_expr(name: str, dtype) -> pl.Expr:
+    """把日期列归一为 pl.Date（兼容 Utf8 / Date / Datetime）。"""
+    expr = pl.col(name)
+    if dtype == pl.Date:
+        return expr
+    if isinstance(dtype, pl.Datetime):
+        return expr.dt.date()
+    # YYYY-MM-DD 及 "YYYY-MM-DD HH:MM:SS" 都能截出日期段
+    return expr.cast(pl.Utf8).str.slice(0, 10).str.to_date("%Y-%m-%d", strict=False)
+
+
+def _qs_universe_meta(universe: pl.DataFrame) -> pl.DataFrame:
+    """universe → 临时元数据表（统一 Date 类型、唯一资产键）。"""
+    cols = set(universe.columns)
+    sel: list[pl.Expr] = [pl.col("asset").cast(pl.Utf8).alias("__qs_asset")]
+    for src, dst in (("ipo_date", "__qs_ipo"), ("delist_date", "__qs_delist")):
+        if src in cols:
+            sel.append(
+                pl.col(src).cast(pl.Utf8).str.slice(0, 10)
+                .str.to_date("%Y-%m-%d", strict=False).alias(dst)
+            )
+        else:
+            sel.append(pl.lit(None, dtype=pl.Date).alias(dst))
+    sel.append(
+        pl.col("is_st").fill_null(False).cast(pl.Boolean).alias("__qs_st")
+        if "is_st" in cols else pl.lit(False).alias("__qs_st")
+    )
+    return universe.select(sel).unique(subset=["__qs_asset"], keep="last")
+
+
 def filter_universe(
     df: pl.DataFrame,
     universe: pl.DataFrame,
     time_field: str = "date",
     asset_field: str = "asset",
+    st_intervals: Optional[pl.DataFrame] = None,
+    drop_st: bool = True,
 ) -> pl.DataFrame:
     """
     M3：按股票池元数据过滤 long-format DataFrame，消除幸存者偏差。
@@ -342,58 +375,70 @@ def filter_universe(
     - asset 未在 universe 中出现 → 保留（universe 可能不全，保守策略不误删）
     - date < ipo_date → 剔除（未上市）
     - delist_date 非空 且 date > delist_date → 剔除（已退市）
-    - is_st 为 True → 剔除（ST 流动性差、涨跌停 5%）
+    - ST 剔除：优先用 st_intervals 逐日判定；无区间表时退回 universe.is_st
+      静态快照（会把该股全部历史删掉，仅用于兼容旧调用）
 
     参数：
     - df: long-format (date, asset, ...) 面板数据
     - universe: (asset, ipo_date, delist_date, is_st, status)
     - time_field / asset_field: 字段名
+    - st_intervals: 巨潮 ST 区间表 (asset, start_date, end_date, flag)，
+      由 cninfo_source.build_st_intervals 生成。传入后 is_st 静态列被忽略。
+    - drop_st: False 则完全不做 ST 过滤（诊断用）
 
-    返回：过滤后的 DataFrame。
+    返回：过滤后的 DataFrame，列名与顺序与输入一致。
 
-    注意：ipo_date / delist_date 在 universe 里是字符串（YYYY-MM-DD）或 null。
-    df 的 time_field 需为字符串或 Date，做日期比较。
+    性能：全量 join + 表达式过滤，避免逐行 Python 循环
+    （全市场日线千万行级，逐行循环要几十秒且内存线性增长）。
     """
-    if universe is None or universe.height == 0:
+    if df.height == 0:
         return df
 
-    # 把 universe 转成 {asset: (ipo, delist, is_st)}
-    meta = {}
-    for row in universe.to_dicts():
-        asset = row.get("asset")
-        if asset is None:
-            continue
-        meta[asset] = (
-            row.get("ipo_date"),
-            row.get("delist_date"),
-            bool(row.get("is_st", False)),
+    use_intervals = (
+        drop_st and st_intervals is not None and st_intervals.height > 0
+    )
+    original_cols = list(df.columns)
+
+    work = df.with_row_index("__qs_rid").with_columns(
+        pl.col(asset_field).cast(pl.Utf8).alias("__qs_asset"),
+        _qs_date_expr(time_field, df.schema[time_field]).alias("__qs_date"),
+    )
+
+    # 1) IPO / 退市元数据过滤（universe 为空或缺列时全部放行）
+    if universe is not None and universe.height > 0 and "asset" in universe.columns:
+        meta = _qs_universe_meta(universe)
+        work = work.join(meta, on="__qs_asset", how="left")
+        keep = (
+            pl.col("__qs_ipo").is_null()
+            | (pl.col("__qs_date") >= pl.col("__qs_ipo"))
+        ) & (
+            pl.col("__qs_delist").is_null()
+            | (pl.col("__qs_date") <= pl.col("__qs_delist"))
         )
+        # 静态 is_st 只在没有区间表时兜底；有区间表时以逐日区间为准
+        if drop_st and not use_intervals:
+            keep = keep & ~pl.col("__qs_st").fill_null(False)
+        work = work.filter(keep)
 
-    if not meta:
-        return df
+    # 2) ST 逐日区间过滤：用 build_st_mask 在同一价格网格上打掩码后反连接
+    if use_intervals:
+        grid = work.select([
+            pl.col("__qs_asset").alias("asset"),
+            pl.col("__qs_date").alias("date"),
+        ]).unique()
+        mask = build_st_mask(grid, st_intervals)
+        bad = (
+            mask.filter(pl.col("is_st"))
+            .select([
+                pl.col("asset").alias("__qs_asset"),
+                pl.col("date").alias("__qs_date"),
+            ])
+            .unique()
+        )
+        if bad.height:
+            work = work.join(bad, on=["__qs_asset", "__qs_date"], how="anti")
 
-    # 把 df 的 date 转成字符串做字典序比较（YYYY-MM-DD 字典序 == 时间序）
-    df_dates = df[time_field].cast(pl.Utf8)
-
-    keep = []
-    for i, (date_str, asset) in enumerate(
-        zip(df_dates.to_list(), df[asset_field].to_list())
-    ):
-        info = meta.get(asset)
-        if info is None:
-            keep.append(True)
-            continue
-        ipo, delist, is_st = info
-        if is_st:
-            keep.append(False)
-            continue
-        if ipo is not None and date_str < ipo:
-            keep.append(False)
-            continue
-        if delist is not None and date_str > delist:
-            keep.append(False)
-            continue
-        keep.append(True)
-
-    mask = pl.Series("_keep", keep)
-    return df.filter(mask)
+    return (
+        work.sort("__qs_rid")
+        .select(original_cols)
+    )

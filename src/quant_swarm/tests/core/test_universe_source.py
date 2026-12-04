@@ -204,3 +204,108 @@ def test_filter_universe_empty_universe():
     })
     out = filter_universe(df, pl.DataFrame())
     assert out.height == 1
+
+
+# --- v6.24：逐日 ST 区间过滤 -------------------------------------------
+# 静态 is_st 是"今天"的快照：今天 ST 的股票，全历史都会被删；
+# 今天不 ST 的股票，历史上的 ST 区间又全都漏掉。区间表修掉这两个方向。
+
+def _make_st_intervals() -> pl.DataFrame:
+    return pl.DataFrame({
+        "asset": ["D", "D", "A"],
+        "start_date": ["2020-01-02", "2021-05-01", "2019-01-01"],
+        "end_date": ["2020-03-01", None, "2019-03-01"],
+        "flag": ["ST", "ST", "ST"],
+    }).with_columns(
+        pl.col("start_date").str.to_date(),
+        pl.col("end_date").str.to_date(),
+    )
+
+
+def test_filter_universe_st_intervals_keep_prior_history():
+    """区间表优先于静态 is_st：只删 ST 区间内的行，保留 ST 前历史。"""
+    df = pl.DataFrame({
+        "date": ["2020-01-01", "2020-01-02", "2020-02-15",
+                 "2020-03-01", "2020-03-02", "2021-06-01"],
+        "asset": ["D"] * 6,
+        "close": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    })
+    out = filter_universe(df, _make_universe_df(), st_intervals=_make_st_intervals())
+    # 区间首尾都含；2021-05-01 起 open-ended 一直过滤到数据末尾
+    assert out["date"].to_list() == ["2020-01-01", "2020-03-02"]
+    assert out["close"].to_list() == [1.0, 5.0]
+
+
+def test_filter_universe_st_intervals_without_universe():
+    """没有 universe 元数据时，ST 区间仍应生效。"""
+    df = pl.DataFrame({
+        "date": ["2020-01-01", "2020-02-01", "2020-04-01"],
+        "asset": ["D"] * 3,
+        "close": [1.0, 2.0, 3.0],
+    })
+    out = filter_universe(df, pl.DataFrame(), st_intervals=_make_st_intervals())
+    assert out["date"].to_list() == ["2020-01-01", "2020-04-01"]
+
+
+def test_filter_universe_st_intervals_no_false_positive():
+    """未命中区间的标的不得被误删。"""
+    df = pl.DataFrame({
+        "date": ["2019-02-01", "2019-02-01", "2019-04-01", "2019-04-01"],
+        "asset": ["A", "B", "A", "B"],
+        "close": [1.0, 2.0, 3.0, 4.0],
+    })
+    # 用空 universe 隔离 IPO 规则，只考察 ST 区间
+    out = filter_universe(df, pl.DataFrame(), st_intervals=_make_st_intervals())
+    assert out["asset"].to_list() == ["B", "A", "B"]
+    assert out["close"].to_list() == [2.0, 3.0, 4.0]
+
+
+def test_filter_universe_drop_st_false():
+    """drop_st=False 时静态与区间 ST 过滤都不做（诊断用途）。"""
+    df = pl.DataFrame({
+        "date": ["2020-01-01", "2020-02-01"],
+        "asset": ["D", "D"],
+        "close": [1.0, 2.0],
+    })
+    out = filter_universe(
+        df, _make_universe_df(), st_intervals=_make_st_intervals(), drop_st=False,
+    )
+    assert out.height == 2
+
+
+def test_filter_universe_st_intervals_datetime_date():
+    """Datetime 日期列需归一为 Date 后再和区间比较，不能类型报错。"""
+    df = pl.DataFrame({
+        "date": ["2020-01-01 00:00:00", "2020-02-01 00:00:00",
+                 "2020-04-01 00:00:00"],
+        "asset": ["D", "D", "D"],
+        "close": [1.0, 2.0, 3.0],
+    }).with_columns(pl.col("date").str.to_datetime())
+    out = filter_universe(df, _make_universe_df(), st_intervals=_make_st_intervals())
+    assert out.height == 2
+    assert out["date"].dtype == pl.Datetime  # 保持原列类型
+
+
+def test_filter_universe_st_intervals_schema_and_order():
+    """过滤后列名/顺序不变，且不引入临时列。"""
+    df = pl.DataFrame({
+        "date": ["2020-01-01", "2020-02-01"],
+        "asset": ["D", "D"],
+        "close": [1.0, 2.0],
+        "volume": [100, 200],
+    })
+    out = filter_universe(df, _make_universe_df(), st_intervals=_make_st_intervals())
+    assert out.columns == df.columns
+    assert out.schema == df.schema
+
+
+def test_filter_universe_st_intervals_scales():
+    """向量化路径在 10 万行上应秒级完成（旧逐行循环会明显更慢）。"""
+    n = 100_000
+    df = pl.DataFrame({
+        "date": ["2020-01-01"] * n,
+        "asset": ["D"] * n,
+        "close": [1.0] * n,
+    })
+    out = filter_universe(df, _make_universe_df(), st_intervals=_make_st_intervals())
+    assert out.height == n
