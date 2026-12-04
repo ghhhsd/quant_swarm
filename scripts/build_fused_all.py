@@ -44,12 +44,53 @@ DEEP_COLS = [
 KEYS = ["date", "asset"]
 
 
-def load_deep(layout: DataLayout) -> pl.DataFrame:
+# FTShare 全市场深度源（v6.25）：估值 2018 起、资金流 2024 起
+FTS_VAL_COLS = ["market_cap", "pe_ratio", "pb_ratio", "ps_ratio"]
+FTS_FLOW_COLS = ["main_net_inflow"]
+
+
+def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
+    """加载深度字段。
+
+    deep_source="fused"：仅原 30 只，保持旧行为。
+    deep_source="ftshare_all"：FTShare 全市场估值/资金流 + fused 的
+        roe/毛利率/营收增速/换手率（这些字段 FTShare 不提供，仍只有 30 只）。
+        同一列以 FTShare 新数据优先，fused 仅兜底。
+    """
     p = layout.source_parquet_dir("fused")
     lf = pl.scan_parquet(str(p / BASE_GLOB))
     schema = lf.collect_schema()
-    cols = [c for c in DEEP_COLS if c in schema]
-    return lf.select([*KEYS, *cols]).collect()
+
+    if deep_source == "fused":
+        cols = [c for c in DEEP_COLS if c in schema]
+        return lf.select([*KEYS, *cols]).collect()
+
+    # 只取 fused 独有的列，避免与新源重复
+    fused_only = [c for c in DEEP_COLS
+                  if c in schema and c not in FTS_VAL_COLS + FTS_FLOW_COLS]
+    deep = lf.select([*KEYS, *fused_only]).collect()
+
+    for source_id, cols in (
+        ("ftshare_valuation_all", FTS_VAL_COLS),
+        ("ftshare_capital_flow_all", FTS_FLOW_COLS),
+    ):
+        sp = layout.source_parquet_dir(source_id)
+        slf = pl.scan_parquet(str(sp / BASE_GLOB))
+        s_schema = slf.collect_schema()
+        present = [c for c in cols if c in s_schema]
+        if not present:
+            continue
+        new = slf.select([*KEYS, *present]).collect()
+        # 新数据源列名加后缀，join 后 coalesce：新优先、旧兜底
+        new = new.rename({c: f"{c}_new" for c in present})
+        deep = deep.join(new, on=KEYS, how="left")
+        deep = deep.with_columns([
+            pl.coalesce(pl.col(f"{c}_new"), pl.col(c)).alias(c)
+            if c in deep.columns else pl.col(f"{c}_new").alias(c)
+            for c in present
+        ]).drop([f"{c}_new" for c in present])
+
+    return deep
 
 
 def year_chunks(lf: pl.LazyFrame) -> list[int]:
@@ -63,14 +104,20 @@ def main() -> int:
     ap.add_argument("--base", default="market_daily",
                     help="价量基底 source_id，可选 market_daily_full")
     ap.add_argument("--out", default=OUT_ID, help="输出 source_id")
+    ap.add_argument("--deep-source", choices=["fused", "ftshare_all"],
+                    default="fused", help="深度字段来源，v6.25 新增 ftshare_all")
     args = ap.parse_args()
 
     layout = DataLayout().ensure_dirs()
     base_lf = pl.scan_parquet(str(layout.source_parquet_dir(args.base) / BASE_GLOB))
-    deep = load_deep(layout)
+    deep = load_deep(layout, args.deep_source)
 
     print(f"[base] market_daily schema={base_lf.collect_schema()}")
-    print(f"[deep] fused 深度字段 {deep.height} 行 / {len(deep.columns)} 列")
+    print(f"[deep] {args.deep_source} 深度字段 {deep.height} 行 / "
+          f"{len(deep.columns)} 列")
+    for col in ("market_cap", "pe_ratio", "pb_ratio", "main_net_inflow"):
+        if col in deep.columns:
+            print(f"       {col} 覆盖 {deep[col].is_not_null().mean():.1%}")
 
     years = year_chunks(base_lf)
     print(f"[plan] {len(years)} 个年度分块: {years[0]}~{years[-1]}")
@@ -97,7 +144,7 @@ def main() -> int:
     manifest = {
         "source_id": args.out,
         "base": args.base,
-        "deep_from": "fused",
+        "deep_from": args.deep_source,
         "deep_columns": [c for c in DEEP_COLS if c in deep.columns],
         "rows": total_rows,
         "assets": len(total_assets),
