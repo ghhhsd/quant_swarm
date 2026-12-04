@@ -60,10 +60,13 @@ def year_chunks(lf: pl.LazyFrame) -> list[int]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--base", default="market_daily",
+                    help="价量基底 source_id，可选 market_daily_full")
+    ap.add_argument("--out", default=OUT_ID, help="输出 source_id")
     args = ap.parse_args()
 
     layout = DataLayout().ensure_dirs()
-    base_lf = pl.scan_parquet(str(layout.source_parquet_dir("market_daily") / BASE_GLOB))
+    base_lf = pl.scan_parquet(str(layout.source_parquet_dir(args.base) / BASE_GLOB))
     deep = load_deep(layout)
 
     print(f"[base] market_daily schema={base_lf.collect_schema()}")
@@ -75,7 +78,7 @@ def main() -> int:
     if args.dry_run:
         return 0
 
-    out_dir = layout.source_parquet_dir(OUT_ID)
+    out_dir = layout.source_parquet_dir(args.out)
     source = ParquetDataSource(str(out_dir))
     total_rows = 0
     total_assets: set[str] = set()
@@ -86,14 +89,14 @@ def main() -> int:
         total_rows += joined.height
         total_assets.update(joined["asset"].to_list())
         if i == 0:
-            source.write_partitioned(joined, batch_id=f"{OUT_ID}_full")
+            source.write_partitioned(joined, batch_id=f"{args.out}_full")
         else:
-            source.append_partitioned(joined, batch_id=f"{OUT_ID}_full")
-        print(f"[{i+1}/{len(years)}] {year}: {joined.height} 行 -> {OUT_ID}")
+            source.append_partitioned(joined, batch_id=f"{args.out}_full")
+        print(f"[{i+1}/{len(years)}] {year}: {joined.height} 行 -> {args.out}")
 
     manifest = {
-        "source_id": OUT_ID,
-        "base": "market_daily",
+        "source_id": args.out,
+        "base": args.base,
         "deep_from": "fused",
         "deep_columns": [c for c in DEEP_COLS if c in deep.columns],
         "rows": total_rows,
