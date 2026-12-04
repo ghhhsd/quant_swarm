@@ -467,12 +467,54 @@ python scripts/run_ths_daily.py --check        # 只看近 5 日新鲜度
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| ST 接入 filter_universe | 未做 | 区间表已就绪，`build_st_mask` 可生成逐日掩码，待接线 |
-| 全市场 ST 拉取 | 未做 | 脚本就绪，约 84 分钟，等决定何时跑 |
-| 深度字段扩池 | 未做 | market_daily 只有价量 6 列；pe/pb/市值/财报/资金流仍需按标的补 |
-| 2014-12~2016-12 两年 | 缺口 | 同花顺滚动 10 年窗口不吃这段，需智兔补 |
+| ST 接入 filter_universe | **已完成** | `filter_universe(st_intervals=...)` 逐日判定；单源/多源加载器自动读 `parquet/st_intervals/data.parquet`。静态 `is_st` 降级为兜底；指纹覆盖过滤后数据。全量 1,023 passed |
+| 全市场 ST 拉取 | 进行中 | 5,583 只后台拉取中（任务 18U0U1），日志 `D:/quant_data/st_fetch_full.log` |
+| 深度字段扩池 | 部分 | `fused_all` 已落盘 5,583 只价量；深度字段仍只有原 30 只覆盖，未编造 |
+| 2014-12~2016-12 两年 | 回补中 | 发现同花顺历史批量接口可覆盖 2010 起（见 §9.9），5,583 只后台回补中 |
 | fused 4 只基准断裂 | 待决策 | 见 9.4② |
 | 自动调度 | 未挂 | 脚本已就绪，可接 automations |
+
+### 9.9 同花顺完整文档带来的两条新通道（2026-12-04）
+
+来源：<https://fuyao.aicubes.cn/llms-full.txt>（用户提供的官方聚合文档）。
+核对后确认的信息：
+
+1. **限流政策**：「本服务当前不限制累计调用次数」，仅约束瞬时并发；
+   HTTP 429 或 `code=4001` 表示触发限流，应降频而非立即重试。
+2. **Market Dumps 仅三种**（与现有 `fetch_ths_dump.py` 完全一致）：
+   `daily-k`（10 年）、`daily-k-10d`（近 10 交易日）、
+   `adjustment-factors`（全历史复权因子）。**没有估值/财务 dump**。
+3. **原生批量查询**（此前未掌握）：
+   - `/api/a-share/prices/historical-batch`：单次 10 个代码，任意 10 自然年窗口，
+     `adjust=none/forward/backward`；
+   - `/api/a-share/financials/{income-statements,balance-sheets,cash-flow-statements}-batch`：
+     单次 10 个代码，多期报表；另有 `/api/a-share/financials/indicators`
+     覆盖成长/盈利/偿债/营运/现金流五类指标。
+   以上均为零成本，可作为深度字段补池路径。
+
+实测（新 key，2026-12-04）：一次批量请求取 600519.SH + 000001.SZ 的
+2010-01-01~2019-12-31 不复权日线，分别返回 2,425 / 2,361 根，
+最早 `date_ms=1262534400000`（2010-01-04），证实滚动 dump 之外的历史可取。
+
+据此新增：
+
+- `scripts/fetch_ths_early_history.py`：5,583 只 × 2010-01-01~2016-12-31
+  不复权日线，10 只/批、每 50 批 checkpoint，失败批次写 manifest。
+  取 `adjust=none` 而非 `backward`——本项目后复权由自研
+  `core/data/adjust.py` 基于同花顺全历史复权因子事件生成
+  （因子最早 1991-02-25），用上游 backward 会引入第二套口径。
+- `scripts/build_fused_all.py`：以 `market_daily` 为基底，
+  `fused` 的 11 个深度字段按 (date, asset) 稀疏左连接，
+  按年分块落盘 `parquet/fused_all`：10,435,500 行 / 5,583 只 / 11 年。
+  **深度字段覆盖率仍是 30/5,583，不可宣称估值数据已补齐。**
+- `orchestration/run_min_kernel.py` 新增 `base_source_id` 参数，
+  可切到 `fused_all` 做扩池对照；默认仍为 `fused`（30 只），
+  避免默认值变化影响既有回测指纹。
+
+关键取舍：`docs/factor_mining_implementation_plan.md` 记录过 100 只扩池
+Sharpe 从 0.760 降到 0.686，根因是新增 70 只市值/资金流覆盖为 0。
+因此 `fused_all` 只解决「样本量」，不解决「因子覆盖」；
+扩池回测若仍用价值类因子，预期不会改善，需先走上面的财报批量通道补字段。
 
 ---
 

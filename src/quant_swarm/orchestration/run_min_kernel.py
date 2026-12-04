@@ -20,7 +20,8 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
                    verbose: bool = True,
                    data_source: str = "synthetic",
                    layout: Optional[DataLayout] = None,
-                   data_version_hash: Optional[str] = None) -> dict:
+                   data_version_hash: Optional[str] = None,
+                   base_source_id: Optional[str] = None) -> dict:
     """
     最小内核 + 组合层 PnL。
 
@@ -30,12 +31,14 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
         需先增量拉取数据落盘。无 L1 数据时抛错（不静默回退，避免环境相关行为）。
     layout：L1 数据布局（data_source="l1_multi" 时生效，默认 D:\\quant_data）。
     data_version_hash：回传 L1 数据版本哈希（供回测指纹/审计）。
+    base_source_id：l1_multi 时覆盖基准源，默认 fused（30 只）；
+        传 "fused_all" 可用 5,583 只全市场价量表（深度字段仅 30 只覆盖）。
     """
     if data_source == "l1_multi":
         from quant_swarm.orchestration.data_loading import load_panel_multi_source, DEFAULT_MULTI_SOURCE
         layout = layout or DataLayout()
         loaded = load_panel_multi_source(
-            base_source_id=DEFAULT_MULTI_SOURCE["base"],
+            base_source_id=base_source_id or DEFAULT_MULTI_SOURCE["base"],
             aux_source_ids=list(DEFAULT_MULTI_SOURCE["aux"]),
             layout=layout,
         )
