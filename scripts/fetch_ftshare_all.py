@@ -70,9 +70,13 @@ def fetch_one(kind: str, code: str, raw_dir: Path, start: str, end: str,
         return code, "cached", 0
 
     source = FTShareDataSource(request_interval=interval)
+    # 关键：FTShare 的 valuation 工具只认 6 位裸码；传 000001.SZ 会静默返回
+    # 空 data（不报错），曾在全市场拉取中造成 5,583 个 0 行空壳文件。
+    # flow 工具恰好兼容带后缀代码，但统一传裸码两边都安全。
+    bare = code.split(".")[0]
     for attempt in range(retries):
         try:
-            df = source.load_history([code], kind=kind, start=start, end=end)
+            df = source.load_history([bare], kind=kind, start=start, end=end)
             tmp = cache.with_suffix(".tmp")
             df.write_parquet(tmp)
             tmp.rename(cache)
