@@ -604,6 +604,595 @@ FTShare 的 `delist_end=True` 表示区间延续至今（含退市标的，退�
 
 ---
 
+### 9.17 AKShare 估值全量拉取与估值统一表（2026-12-07，执行中）
+
+**关键澄清（修正 §9.16 对缺口的理解）**：实测发现 `fused_full` 主表的估值覆盖率
+远低于预期——pe_ratio 在 2010–2019 全年为 0，2020+ 也仅 0.5%（2024-01-05 只有 29 只
+有市值）。原因：`fused_full` 当初用默认 `--deep-source fused`（30 只）生成，FTShare
+全市场估值（9.7M 行）从未被 join 进来。而 FTShare 估值表本身是完整的 5,230 只 / 2018 起。
+
+所以真实缺口比 §9.16 判断更严重，且分两段：
+1. **2010–2017 估值**：FTShare 完全没有（2018 起点），AKShare 百度可补（1991 起）。
+2. **2018+ 估值**：数据已在盘（FTShare 9.7M 行），但没 join 进 fused_full，属构建遗漏。
+
+**落地（两步）**：
+- `scripts/fetch_akshare_valuation.py`：逐只拉百度「市盈率TTM + 总市值」（5,583 只 ×
+  2 指标，1.5 QPS ≈ 2 小时），落盘 `raw/akshare_valuation/`。**已启动后台任务**。
+- `scripts/build_valuation_full.py`：合并 FTShare(2018+) 为主表 + AKShare(1991起) 左连
+  补 pe_ratio/market_cap，输出统一估值源 `parquet/valuation_full/`。PB 仅 FTShare 2018+，
+  2010–2017 留空（AKShare 除权日口径缺陷，§9.16）。
+
+后续：`valuation_full` 生成后，重跑 `build_fused_all.py --base market_daily_full
+--out fused_full --deep-source ftshare_all`（已有 v6.25 修复逻辑，但需确认它指向
+`valuation_full` 而非旧的 `ftshare_valuation_all`），让估值真正进主表。
+
+---
+
+### 9.19 全量回顾：NeoData 资金流推翻「2018-23 无解」结论（2026-12-07 晚）
+
+用户要求全量回顾数据源，三条指令：①漏掉的补上 ②已恢复的继续拉（限流则次日）
+③无解缺口用连接器对话一点点补。回顾中**重大发现**：
+
+**NeoData 连接器 `fund_flow` 支持历史时序 + 日期区间（start_date/end_date）**，
+实测资金流历史起点约 **2019-07**（2019-09-30 有数据，2019-06-30 空，2018 空）。
+字段含 `main_net_inflow/main_inflow/main_outflow/retail_net_inflow/super_large_net_inflow/
+large_net_inflow`，口径与 FTShare `main_net_inflow` 一致（主力净流入）。
+
+**推翻 §9.18 的「2018-23 资金流无解」结论**：
+- 之前判定无解，是因为当时只测了 FTShare（2024 起）+ efinance（近 100 日），
+  **从未系统测过已连接的 NeoData 连接器**。
+- 实际只剩「2018 ~ 2019-06」约 18 个月真无解；**2019-07 起可用 NeoData 补**。
+- 粒度：`limit` 控制每代码返回天数（≤100），一次可拉 ~100 交易日；`codes` 最多 10 个，
+  `output_fields` 可裁剪。批量策略：10 代码 × 100 天/次，5,583 只 × 6 段（2019H2~2024）
+  ≈ 3,350 次。
+
+**选股魔方 `company_f10` 新增因子维度**（一次可取）：
+- `SW_INDUSTRY`：申万 2/3 级行业 + 板块代码（当前截面，非历史）
+- `EARNINGEST`：未来 3 年一致预测 EPS/净利润（forward 估值因子）
+- `STOCK_RATING_CONSUS`：机构评级（买入/增持/中性家数）
+- `VAL_IND`/`VAL_BAND`：估值趋势/通道（近 1/3/5/10 年）
+
+**通达信 `tdx_api_data` 补充**：资金流向(zjlx)、两融(rzrq)、北向(bszj)、
+研报一致预期(yzyq)、估值历史(gzfx)、行业排名(hypm) 等 30 接口。
+
+**已执行**：巨潮 2016 前披露日全量重拉（`fetch_ann_dates_cninfo.py` 改造为低并发 2
++ 0.5s + RateLimited 检测优雅停止，`--pre2016-only` 聚焦 efinance 未覆盖段），
+后台任务运行中。
+
+**待办**：① 巨潮跑完后接 build_financials_full；② NeoData 资金流 2019-07~2024
+全市场补拉脚本；③ 选股魔方一致预期 + 申万行业全市场快照脚本。
+
+#### 9.19.1 NeoData 资金流补拉落地（2026-12-07 深夜）
+
+用户确认「先易后难、时间非考虑项」。已落地：
+
+- **编排器** `scripts/fetch_neodata_flow.py`：`--gen/--next/--feed/--mark/--finalize`
+  五命令，断点续传用 `state.json`。因 NeoData 是 streamable-http MCP（会话鉴权，
+  无独立 token，脚本不能直连），脚本只做编排+落盘，实际数据由 agent 逐批调
+  `mcp__neodata__fund_flow` 喂回。
+- **缺口精确化**：FTShare 资金流实测 2024-01-02 起（707 交易日）；NeoData 补
+  **2019-07-01~2023-12-31**（约 4.5 年 ≈ 1,100 交易日），剩「2018~2019-06」约
+  18 个月真无解。
+- **规模**：5,225 只沪深（排除 358 只北交所 .BJ，NeoData 不支持）× 10 窗口 /
+  10 只每批 = **5,220 批 MCP 调用**。
+- **成本坑（重要）**：NeoData MCP 每次返回同时含 `result`（结构化 JSON）+
+  `output`（冗长 markdown 表格），后者占大头；`output_fields` 参数实测被忽略无法
+  裁剪；单次 10 只 × 100 天返回 ~643KB。故 5,220 批必须自动化逐批跑，不能手动。
+- **口径对齐**：NeoData `main_net_inflow` 单位为元，与 FTShare 一致；finalize 时
+  FTShare 优先（重叠日 keep=last 且 FTShare 排后）。
+- **已验证**：`--feed` 解析 result 数组落盘正确（1,000 行/10 只）、`--mark` 标记、
+  `--finalize` 合并 FTShare+NeoData（3,615,556 行/5,225 只，2019-08-02~2026-12-03）。
+  修了 finalize 的列宽（FTShare 4 列 vs NeoData 7 列）、列序、date 类型三处对齐。
+- **自动化**：`409b7226` 每日 02:00 逐批补拉（携带 neodata 连接器），断点续传，
+  全部完成后自动 `--finalize`。
+
+#### 9.19.2 新因子维度判断（2026-12-07 深夜）
+
+用户问「还需要新因子维度吗」。结论：**需要，但首要不是加因子，而是修行业偏差**。
+
+现有 `FEATURE_LIBRARY` 已有 7 族约 15 因子（高阶矩/微观结构/流动性/趋势/估值/财报/
+资金流），但都停在「全市场横截面 rank」。按先易后难排序：
+
+1. **申万行业中性化（易，数据已就绪）**：`pb_rank/pe_rank/roe_rank` 等全市场分位
+   系统性偏向低估值行业（银行 vs 科技），行业中性化是数据补齐后暴露的最大隐性缺陷。
+   数据源选股魔方 `SW_INDUSTRY`（MCP 对话式）。
+2. **NeoData 资金流补拉自动化（中，已挂）**：见 9.19.1。
+3. **一致预期 forward PE/PEG + 盈利修正（难）**：选股魔方 `EARNINGEST`，当前快照需
+   每日累积成历史时序。
+4. **资金流分档背离因子（难，依赖前置）**：`super_large - retail`，依赖 NeoData 补完。
+
+#### 9.19.3 申万行业历史分类免费落库（2026-12-07 深夜，重要突破）
+
+**行业分类从「MCP 逐只拉」降级为「akshare 一次直连」**，且从「当前截面」升级为
+「历史时点（PIT）」：
+
+- **发现**：akshare `stock_industry_clf_hist_sw`（申万宏源研究-行业分类-全部行业分类）
+  返回**全市场历史行业归属**，免费、脚本可直连、无需 MCP。
+- **数据形态**（实测）：12,942 行 / 5,944 只（含历史退市股），字段 `symbol/start_date/
+  industry_code`。`industry_code` 为申万**旧版 6 位代码**（如 340301 白酒），前 2 位
+  （34=食品饮料、64=电子等，共 38 个）唯一标识申万一级行业。`start_date` 为生效日 →
+  可做时点行业归属（PIT）。
+- **落库**：`scripts/fetch_sw_industry.py` → `D:/quant_data/parquet/sw_industry_history/
+  data.parquet`，映射后 11,990 行 / 5,583 只全市场覆盖（剔除 952 行历史退市股），
+  字段 `asset/start_date/sw_code/sw_l1`。
+- **对比**：选股魔方 `SW_INDUSTRY` 是逐只调用（`company_f10` 的 secId 多代码实测只
+  返回第一个）+ 当前截面；akshare 是免费一次全量 + 历史时序，**完胜**。
+- **遗留**：① 申万旧版前 2 位 → 中文名映射表未建（`index_first_info_sw` 是 801xxx
+  新版代码，与旧版 34/64 不对应）；② 行业中性化**尚未接进主链路**（`neutralize.py`
+  函数 + `IndustryDataSource` 类是 M2 遗留半成品，主链路 data_loading.py/run_min_kernel.py
+  从未调用，`IndustryDataSource.load_industry` 还依赖已废弃的 baostock）。
+- **待办（难）**：用 sw_industry_history 替换 baostock 依赖，把行业标签真正接进
+  factor 生成链路做中性化。
+
+---
+
+### 9.18 efinance 评估：资金流补不了，但业绩报表可补财务披露日（2026-12-07）
+
+用户问「efinance 对我们字段有帮助吗？」。装 efinance 0.5.9 实测（底层东财数据源），
+结论：**资金流补不了，但 `get_all_company_performance` 的「公告日期」字段是巨潮封禁后
+唯一免费的财务披露日来源，价值明确。**
+
+**逐缺口判定（实测）**：
+
+| 缺口 | efinance 接口 | 实测 | 判定 |
+|---|---|---|---|
+| 2018–2023 资金流 | `get_history_bill` | 底层 URL `lmt=100`，只返回**近 100 交易日** | ❌ 补不了 |
+| 财务 PIT 披露日 | `get_all_company_performance` | 含「公告日期」字段，覆盖 **2016 起 / 40 个报告期 / 全市场 4,611 只** | ✅ 可补披露日 |
+| 2010–2017 估值 | `get_base_info` | 仅**当前快照**（PE/PB/市值单时点） | ❌ 无历史 |
+| 分钟/tick | `get_quote_history(klt=...)` | 有分钟线，但 P2 已放弃 | ⚠️ 不采用 |
+
+**两个关键细节**：
+
+1. **`get_history_bill` 底层是东财 `fflow/daykline/get?lmt=100`**——固定返回最近 100 个
+   交易日资金流，无法指定历史区间。我们 2018–2023 资金流缺口需要 2018 起（1400+ 交易日），
+   efinance 无法覆盖。资金流缺口仍需等 FTShare 的 2024 起点之外另想办法（当前无免费源）。
+
+2. **`get_all_company_performance` 的「公告日期」= 真实披露日**，但要注意坑：
+   以 `2016-12-31` 年报为例，返回的公告日期范围是 2017-01-14 到 **2020-04-03**——
+   混入了后来才上市、补发历史财报的公司（如三峡能源 2020 年上市）。使用时必须按
+   公告日期过滤掉超过法定截止日（+缓冲）的行，否则会把补发财报误当 PIT 披露日。
+
+**环境注意**：efinance 走 `HTTP_PROXY`（127.0.0.1:64285）时，资金流接口被代理拒绝
+（`lmt=100` 的 fflow 域名不通），但业绩报表接口（另一域名）正常。真正落地时需确认
+代理对东财 `push2his.eastmoney.com` 的放行，或用 `proxies={'http':None,'https':None}`
+直连（当前直连也被远程关闭，可能是网络环境限制）。
+
+**价值定位**：`get_all_company_performance` 可作为 `build_financials_full.py` 的披露日
+补充源——巨潮被封禁、同花顺财务无披露日、理杏仁 token 耗尽之后，这是唯一能免费拿到
+2016+ 全市场真实披露日的通道。优先级：先用它补 2016+ 披露日（替换法定截止日兜底），
+2016 之前仍用法定截止日 + 2 月缓冲。
+
+**落地结果（2026-12-07 完成）**：
+- `scripts/fetch_efinance_report_dates.py` 已拉全 40 个报告期（2016-12-31 ~ 2026-09-30），
+  落盘 `raw/efinance_report_dates/data.parquet`：186,856 行 / 5,582 只 / 40 期。
+  近期报告期覆盖 5,532–5,582 只（近全市场），2016–2017 早期约 3,000–3,900 只（上市少，合理）。
+- 关键处理：6 位数字代码→asset 映射（唯一，含 BJ 358 只）；过滤公告日期∈
+  [报告期末, 法定截止日+2月缓冲]，剔除补发历史财报的后来上市公司（§9.18 坑 2）。
+- `build_financials_full.py` 已改造：披露日源优先级 efinance > 巨潮 > 法定兜底，
+  `ann_source` 标记相应来源。dry-run 验证：efinance 匹配 68,568/96,308 行（71%），
+  剩余走法定兜底（含 2016 前报告期，efinance 覆盖不到，属预期）。
+- 注意：同花顺数值表当时仅 1,873 只（仍在每日续拉），财务三字段非空率 73.5–79.9%。
+
+---
+
+### 9.16 AKShare 估值对拍结果：百度股市通与 fused 完全同口径（2026-12-07）
+
+装 akshare 1.20.74 实测，纠正 §9.15 一个关键错误：
+
+**`stock_a_indicator_lg`（乐咕乐股个股估值）在当前版本已移除**，`ak.search` 找不到。
+实际可用的 A 股个股历史估值接口是 **`stock_zh_valuation_baidu`（百度股市通）**。
+
+`stock_zh_valuation_baidu(symbol, indicator, period='全部')` 实测：
+
+| indicator | 历史深度（000001） | 说明 |
+|---|---|---|
+| 市盈率(TTM) | 1992-03-16 起 | 605 行 |
+| 市盈率(静) | 1992-03-16 起 | 605 行 |
+| 市净率 | 1991-04-11 起 | 593 行 |
+| 市现率 | 1999-05-02 起 | 594 行 |
+| 总市值 | 1991-04-11 起 | 593 行（单位亿元） |
+
+**对拍结果（7 只 fused 股票，与 fused `pe_ratio/pb_ratio/market_cap` 逐日比对）**：
+
+| 标的 | 重叠行 | PE中位差 | PE>0.1占比 | PB中位差 | PB>0.1占比 | 市值比值中位 |
+|---|---|---|---|---|---|---|
+| 600519.SH | 111 | 0.002 | 0.0% | 0.005 | 39.6% | 1.0000 |
+| 000725.SZ | 111 | 0.003 | 5.4% | 0.005 | 2.7% | 1.0000 |
+| 600036.SH | 111 | 0.002 | 0.0% | 0.004 | 0.0% | 1.0000 |
+| 300750.SZ | 417 | 0.002 | 0.7% | 0.004 | 42.2% | 1.0000 |
+| 601899.SH | 158 | 0.003 | 0.6% | 0.005 | 43.0% | 1.0000 |
+| 002475.SZ | 185 | 0.003 | 7.6% | 0.043 | 49.7% | 1.0000 |
+| 300059.SZ | 185 | 0.003 | 0.5% | 0.005 | 34.1% | 1.0000 |
+
+**结论**：
+1. **市值完全一致**：`fused.market_cap = bd_mv × 1e8`，7 只比值中位全部 1.0000，零偏差。
+   即 fused 市值与百度同源同口径，百度 `总市值`（亿元）可直接 ×1e8 补 2010–2017。
+2. **PE 完全一致**：中位差 ≤0.003，绝大部分日偏差 <0.1。可放心用于补 pe_ttm。
+3. **PB 有除权日口径偏差**：PB>0.1 占比高达 34–50%，但**中位差仅 0.005**——
+   偏差集中在除权除息日附近（如 300750 在 2022-07-01/08-26 转增除权日，
+   百度用未复权滞后每股净资产，PB 虚高 1.6~1.7 倍，除权后自动对齐）。
+   即：百度 PB 在除权日有 1–数日的短暂口径错位，非系统性偏差。
+
+**采用策略**：
+- **市值 + PE_TTM 直接采信**（与 fused 零偏差），补 2010–2017 及全历史估值段。
+- **PB 需处理除权日**：百度 PB 用未复权净资产；本项目 PB 应基于自研复权后的
+  每股净资产计算，或对百度 PB 在除权日前后做区间校正。最稳妥是**不用百度 PB 补值，
+  改由「百度总市值 ÷ 复权后股本」自算，或接受除权日短暂偏差并加掩码**。
+- 股息率/市现率/市销率可作新增字段（fused 原本没有）。
+
+**落地（待执行）**：写 `scripts/fetch_akshare_valuation.py` 逐只拉
+`市盈率(TTM)` + `总市值`（5,583 只 × 2 指标），按 (date,asset) 落盘
+`parquet/valuation_akshare`，与 fused 主表左连补齐 2010–2017 估值段。
+百度接口单指标单只、需限速（第三方站点），建议 1–2 QPS。
+
+---
+
+### 9.15 AKShare 评估：乐咕乐股估值接口可补 2010–2017 估值缺口（2026-12-07）
+
+用户问「AKShare 对我们的字段有帮助吗？」。查 AKShare 官方文档（akshare.akfamily.xyz 1.20.74）
+与源码后结论：**帮助极大，且恰好命中当前最大的未解缺口——2010–2017 估值。**
+
+核心接口 `stock_a_indicator_lg`（乐咕乐股，AKShare 1.20.74，原名 `stock_a_lg_indicator`）：
+
+| 字段 | 含义 | 我们的用途 |
+|---|---|---|
+| `trade_date` | 交易日 | date |
+| `pe` / `pe_ttm` | 市盈率 / PE-TTM | 补齐 `pe_ttm` |
+| `pb` | 市净率 | 补齐 `pb` |
+| `ps` / `ps_ttm` | 市销率 / PS-TTM | 补齐 `ps_ttm` |
+| `dv_ratio` / `dv_ttm` | 股息率 / 股息率TTM | 新增（原无） |
+| `total_mv` | 总市值 | 补齐 `market_cap` |
+
+**历史深度**：示例数据 trade_date 从 **1999-08-29** 起（000001 平安银行，5,599 行到 2023-04）。
+即单只股票可拉全历史逐日估值，**直接覆盖我们 2010–2017 估值覆盖 0.3% 的缺口**，且比
+FTShare（2018 起）更早。
+
+**判定（逐缺口）**：
+
+| 缺口 | AKShare 能力 | 判定 |
+|---|---|---|
+| 2010–2017 估值 pe/pb/市值 | `stock_a_indicator_lg` 逐日历史到 1999 起，含 pe/pe_ttm/pb/ps/ps_ttm/股息率/总市值 | ✅ **可补，首优先** |
+| 2018–2023 资金流 | `stock_individual_fund_flow`（东财）仅近 100 日左右；`stock_fund_flow_individual_ths` 是排行非历史序列 | ❌ 仍无历史 |
+| 财务 PIT 披露日 | 无披露日接口 | ❌ 仍走法定兜底 |
+| 指数成分历史 | `index_stock_cons` 等仅当前截面 | ❌ 仍无解 |
+| 分钟/tick | `stock_zh_a_hist_min_em` 有分钟线但历史浅 | ⚠️ P2 已放弃 |
+
+**口径风险（必须对拍）**：乐咕乐股 PE/PB 是第三方爬虫口径，与 FTShare `pe_ttm/pb_mrq`
+及现有 30 只 fused 未必一致。接入前必须小样本对拍（与 FTShare 2018+ 重叠区、与 fused 30 只
+重叠区），确认口径后再决定「替换 vs 仅补 2010–2017 空白段」。总市值 `total_mv` 单位是万元
+（示例 3.735296e6 = 373.5 亿），需换算；且乐咕总市值是当日口径，与 FTShare 全市场市值需
+对齐货币/单位。
+
+**免费性**：免注册、免 token、`pip install akshare` 即用，符合「免费优先」。
+**风险**：依赖第三方站点（乐咕乐股），上游改版时接口可能失效，需抓取后立即落盘静态表，
+不进运行时流水线（与分层原则一致）。
+
+**待办**：装 akshare → 小样本对拍（FTShare 重叠区 + fused 30 只）→ 确认口径 → 全市场拉取
+补 2010–2017 估值段。注意乐咕逐只单请求，5,583 只需逐只调用（约 5,583 次），建议限速。
+
+---
+
+### 9.14 同花顺财务全量拉取：首轮限流污染与修复（2026-12-04）
+
+`fetch_ths_financials.py --workers 12` 首轮跑完报 `DONE assets=5564 failed=0`，
+但实为**大面积假成功**：接口在 HTTP 200 下返回业务信封 `code=4001 daily_limited`，
+旧脚本只检查 HTTP 状态、不检查 `code`，把限流响应当成功写成全 null 行。
+污染统计：5,567 个分片中 4,511 个全空，仅 1,007 只有效（36,000 行 ROE 非空）。
+
+**修复**（`scripts/fetch_ths_financials.py`）：
+1. 检查响应信封 `code`，`4001`/含 limit|quota 抛 `RateLimited`；主循环捕获后
+   取消剩余 future、优雅停止（已落盘分片保留）；
+2. 只写至少一个财务字段非空的行，杜绝空壳；
+3. 断点续传与合并都跳过全 null 分片；
+4. `X-RateLimit-Limit=15`（QPS 上限），并发由 12 降到 4。
+
+**补救**：已删除 4,511 个空壳，`data.parquet` 重建为 54,973 行 / 1,007 只；
+`build_financials_full.py --dry-run` 验证下游正常（53,966 行，三字段非空率 58–65%，
+巨潮披露日未抓全部走法定兜底）。剩余 4,576 只由自动化 `c5226b17`
+每日 07:30 断点续拉（限流停止则次日重试），全部补齐后自动跑 finalize。
+教训：**任何 HTTP 200 的数据源都必须检查业务信封 `code`，否则限流会被静默写成缺失值**。
+
+---
+
+### 9.13 TickDB 评估：不接入（2026-12-04）
+
+用户问「tickdb 可以补足数据吗？」。查官方文档 `docs.tickdb.ai`（pricing / kline /
+fundamentals / capital-flow）后结论：**补不了当前任何关键缺口，维持不接入**。
+
+| 我们的剩余缺口 | 现状 | TickDB 能力 | 判定 |
+|---|---|---|---|
+| 2010–2017 估值 pe/pb/市值 | 覆盖 0.3% | 估值时序 `valuation/ts` **只有 PE 一个 metric**；PB/PS/市值/股息率无历史接口；日频默认近 1 年、月频 5 年，且基础版禁用 | ❌ |
+| 2018–2023 资金流 | 覆盖 0% | `capital-flow` **只接受 symbol 一个参数**，无日期/区间/分页；返回当日 `intraday_flow` + 大中小单分布快照 | ❌ 历史无解 |
+| 财务 PIT 披露日 | 法定截止日 + 2 月缓冲兜底 | 财务行只有 `period_end`（报告期末），**无 announce_date**；`n` 上限 20 期 | ❌ 仍需自建映射 |
+| 指数成分历史 | 无解（§9.12） | 无此接口 | ❌ |
+| 分钟/tick | P2 放弃 | 有 1m K 线，但 **A 股不支持 trades 逐笔**；盘口仅 5 档 | ⚠️ 付费且非当前需求 |
+
+**免费档等于无法验证**：7 天试用、A 股仅 10 只精选标的（600519/601318/600036/
+000858/000333/600900/601012/000002/600276/002594）、财务/历史估值/资金流全部禁用、
+K 线不支持 `start_time/end_time`——连小样本对拍都跑不了。能同时拿到财务+PE时序+资金流的
+最低档是**专业版 $299/月**（年付 -20% ≈ $239/月），A 股全量 $599/月，与「免费优先」冲突。
+
+**方向相反**：它的强项是实时 WebSocket、跨市场（港美股/期货/外汇/加密）、当日五档盘口——
+我们是 A 股日频选股，P2 已明确放弃分钟/tick；我们已有的 16 年全市场价量
+（13,905,816 行）+ FTShare 免费估值/资金流/ST + 同花顺免费财务，成本为零，历史更深。
+
+**额外风险**：官方 K 线文档写明「复权历史价格可能随公司行动或数据更新调整」，
+与第三方评测所称「固定复权基准不漂移」口径不一致；若引入会成为第二套复权口径，
+冲撞 `core/data/adjust.py` 的审计链。
+
+**触发条件**：仅当将来做日内策略或跨市场时，再评估 A 股全量档；当前不接入。
+
+---
+
+### 9.21 Alpha Vantage 评估：不接入（2026-12-08）
+
+用户问「Alpha Vantage 这个对我们有用吗？」。查官方文档（documentation / support）
+与第三方横评后结论：**补不了当前任何关键缺口，维持不接入**。出处列在段末。
+
+| 我们的剩余缺口 | 现状 | Alpha Vantage 能力 | 判定 |
+|---|---|---|---|
+| 2018–2019-06 资金流 | 真无解（§9.19） | 九大类 API 中**无 capital/money flow 端点**；文档全篇未出现资金流向指标 | ❌ 无接口 |
+| 指数成分历史 | 无解（§9.12） | 无成分股接口（指数端点仅 OHLCV 指数行情） | ❌ |
+| 2010–2017 估值 pe/pb/市值 | 已由 AKShare 百度股市通解决（§9.16） | `OVERVIEW` 有 PE/PB/市值，但**实测仅覆盖美股 SEC 标的**，A 股无基本面；且为当前截面非时序 | ❌ 已被免费源替代 |
+| 财务 PIT 披露日 | efinance 解决 2016+（§9.18） | 财报端点仅美股；无 announce_date 语义 | ❌ |
+| A 股日线价量 | 16 年全市场已落盘 | 支持 `.SHH`/`.SHZ` 后缀（如 `600104.SHH`、`000002.SHZ`），日/周/月 25+ 年；但 `outputsize=full` 需 Premium | ❌ 无增量价值 |
+
+**额度是硬伤**：官方 support 页明确「free stock API service ... for **25 API requests per day**」
+（verified 开源/教育项目可申请无限）。全市场 5,583 只，仅拉一遍日线就要 223 天，
+更别说估值/财务/新闻。我们已落盘的零成本全量源（同花顺 dump / FTShare / AKShare /
+efinance / NeoData）在覆盖和历史上全面胜出。
+
+**基本面不支持 A 股**：官方 `OVERVIEW`（PE/PB/市值/财报）在主流 MCP 封装文档中被明确标注
+「Only US equities with SEC filings」；第三方横评亦指出 AV「优势在于美股市场，A股、港股
+标的覆盖不全，部分标的存在数据缺失、粒度粗糙」。因此它补不了我们的估值/财务缺口。
+
+**方向相反 + 口径冲突**：它的强项是美股、外汇、加密、期权、内置 50+ 技术指标、实时行情；
+我们是 A 股日频选股，P2 已放弃分钟/tick。若引入其内置指标或复权价，会形成第二套指标/复权
+口径，冲撞自研 DSL 因子与 `core/data/adjust.py` 审计链（与 §9.13 TickDB 同一风险）。
+
+**付费端点**：intraday、复权日线、实时/批量报价、指数、期权均需 Premium，起步约
+$49.99/月（75 req/min）；与「免费优先」冲突。
+
+**触发条件**：仅当将来做美股/跨市场策略时再评估；当前不接入。
+
+**出处**：
+- Alpha Vantage 官方文档：https://www.alphavantage.co/documentation/ （9 大类 130+ 端点、
+  A 股后缀 `.SHH`/`.SHZ`、25+ 年历史、Premium 门槛）
+- Alpha Vantage 官方 support：https://www.alphavantage.co/support/ （免费 25 次/天）
+- 同花顺量化《跨市场量化行情：迁移对照与五项核验》2026-12-01：
+  https://quant.10jqka.com.cn/view/article/C5Z4LEPRXL160570GWENGM17CM （AV 偏内置技术指标、
+  港/A 实时深度有限）
+- 火山引擎开发者社区《2026 年 A股/港股/美股免费实时行情 API 横向对比评测》：
+  https://developer.volcengine.com/articles/7686379482513342483 （AV 优势在美股，A股覆盖不全）
+- Sablier MCP `get_fundamentals` 文档（Alpha Vantage OVERVIEW 数据源）：
+  https://glama.ai/mcp/servers/sablier-ai/sablier-mcp/tools/get_fundamentals （仅美股 SEC 标的）
+
+---
+
+### 9.22 AlphaFeed 评估：不接入（2026-12-08）
+
+用户问「AlphaFeed 呢」。查官方文档（docs.alphafeed.org）+ 官网/定价页 + 多篇第三方
+实测后结论：**只做行情，补不了任何关键缺口，维持不接入**。与 §9.21 Alpha Vantage 不同，
+AlphaFeed 是国产量化行情 API（A股沪深京/美股/港股），覆盖质量比 AV 好，但方向仍是行情。
+
+| 我们的剩余缺口 | 现状 | AlphaFeed 能力 | 判定 |
+|---|---|---|---|
+| 2018–2019-06 资金流 | 真无解（§9.19） | 官方核心功能仅 K线/实时/盘口/分时/标的信息，**无资金流接口**；第三方明确「AlphaFeed 只做行情，财务/资金流/板块仍需其它」 | ❌ 无接口 |
+| 指数成分历史 | 无解（§9.12） | 无指数成分接口 | ❌ |
+| 估值/财务 PIT | 已由 AKShare+efinance 解决 | 官方功能列表无估值/财报；多篇第三方「财务/基本面不覆盖，要另配 Tushare/AkShare」 | ❌ 无接口 |
+| 2010–2017 价量 | 已全量落盘 16 年 | 日/周/月线可到上市首日（茅台约 6032 根回到 2001） | ⚠️ 覆盖但无增量价值 |
+| 分钟/tick | P2 放弃 | 分钟线远端无数据（1m 约近 2 个月、5m 约去年底） | ❌ 深度不够且不需求 |
+
+**方向错配**：它的卖点是实时快照（约 3 秒）、五档盘口、日内分时、跨市场统一 SDK、
+5 种复权口径——都是日内/实盘/跨市场场景；我们是 A 股日频选股，价量已 16 年全市场
+（13,905,816 行）零成本落盘，P2 已放弃分钟/tick。
+
+**口径冲突**：它提供 none/forward/backward/forward_additive/backward_additive 五种复权，
+而我们有自研 `core/data/adjust.py` 审计链（§9.3）；跨源拼接复权价必错（第三方亦强调
+「同一序列固定一种复权口径」）。引入它会形成第二套复权口径。
+
+**需 API Key + 付费**：全市场快照（`universes=["CN_Stock"]`）需 A 股 Starter 及以上权限，
+长历史/高频/大批量建议 Starter 以上；与「免费优先」冲突。
+
+**结论**：作为行情 API 它质量好、比 Alpha Vantage 更适合 A 股，但我们的行情缺口已全部
+由免费源覆盖；它缺的正是我们唯一真无解的资金流和指数成分。**触发条件**：将来做日内/
+跨市场/实盘且愿付费时再评估；当前不接入。
+
+**出处**：
+- AlphaFeed 官方文档：https://docs.alphafeed.org/zh-Hans （核心功能：K线/实时/盘口/分时/标的信息）
+- AlphaFeed 官网：https://alphafeed.org/ （A股/美股/港股行情，全市场快照需 Starter 权限）
+- REST API 说明：https://docs.alphafeed.org/zh-Hans/api-reference/introduction （代码后缀体系）
+- 官方博客《A股历史数据能取多久》：https://blog.alphafeed.org/blog/history-length-count-limit-explained
+  （日线到上市首日、分钟线近段、单次约 1 万根上限）
+- 腾讯云《A股数据源和 API 怎么选(2026 全景选型指南)》：
+  https://cloud.tencent.com.cn/developer/article/2747516 （AlphaFeed 不提供财务/龙虎榜/北向）
+- 腾讯云《新浪财经/东方财富接口不稳替代方案》：
+  https://cloud.tencent.com/developer/article/2785420 （财务/资金流/板块仍需其它源）
+
+---
+
+### 9.23 TickPlus 评估：不接入（2026-12-08）
+
+用户问「TickPlus 呢」。注意与 §9.13 TickDB **不是同一家**（域名 tickplus.org，
+独立 SDK `pip install tickplus`）。查官方 API 文档（apidoc.md，16 个接口）+ 官网后结论：
+**补不了当前任何关键缺口，维持不接入**。
+
+容易误判的两个点，先澄清（官方文档逐字核实）：
+- `capital` **不是资金流**，是「股本数据」（总股本/流通A股/限售股），只是恰好支持
+  `startDate`/`endDate`。**全接口清单里没有资金流接口**，也无主力净流入类字段。
+- `financecore` 有 `publicDate`（公告日），但**只有当期截面财务**、且需逐只查询
+  （明确「不支持批量/ALL」）；披露日我们已用 efinance 拿到 2016+ 全市场 18.6 万行（§9.18），
+  它无增量。
+
+| 我们的剩余缺口 | 现状 | TickPlus 能力 | 判定 |
+|---|---|---|---|
+| 2018–2019-06 资金流 | 真无解（§9.19） | 16 个接口**无资金流**；`capital` 是股本数据 | ❌ 无接口 |
+| 指数成分历史 | 无解（§9.12） | `gncgf` 行业/概念成分**仅当前截面**，无日期参数（只有 symbol+token） | ❌ 无历史 |
+| 估值 pe/pb/市值 历史 | 已由 AKShare 解决（§9.16） | `fullmetric` 有 PE(静/动/TTM)/PB/总市值，但**实时截面**、无历史日期参数 | ❌ 仅截面 |
+| 财务 PIT 披露日 | efinance 已解决 2016+ | `financecore.publicDate` 有公告日但逐只查、无批量 | ❌ 无增量 |
+| 价量历史 | 16 年全量已落盘 | `daykline` 支持 startDate/endDate，但文档未给最早日期/深度；仅行情 | ❌ 无增量 |
+
+**方向相反 + 需付费**：它的强项是实时全推、逐笔、五档、集合竞价、涨停板池、WebSocket
+秒级推送（Pro/Expert 分级，WebSocket 仅专业版）——全是日内打板/实盘场景；我们是 A 股
+日频选股，P2 已放弃分钟/tick。复权有 dividend=1/2/3（不复权/前复权/后复权），
+引入会与自研 `core/data/adjust.py` 审计链形成第二套口径（同 §9.13/9.22 风险）。
+
+**结论**：作为实时行情 API 它覆盖比 AlphaFeed 更广（含逐笔/五档/竞价/异动）且 A 股原生，
+但我们的行情缺口已全由免费源覆盖；它唯一看着像答案的 `capital` 其实是股本、不是资金流。
+**触发条件**：将来做日内打板/实盘且愿付费时再评估；当前不接入。
+
+**出处**：
+- TickPlus 官网：http://www.tickplus.org/ （A股/ETF/指数/可转债行情，99.99% 可用性，
+  <200ms 延迟，36,000+ 品种）
+- 官方 API 文档（GitHub `tickplusx/TickPlusSkill`）：
+  https://raw.githubusercontent.com/tickplusx/TickPlusSkill/main/tickplus/references/apidoc.md
+  （16 接口清单；`capital`=股本数据、`gncgf` 无日期参数、`fullmetric` 实时截面、
+  `financecore.publicDate` 公告日、`daykline` 支持日期区间但无深度说明）
+- CSDN DevPress《速度快过东财，全推行情数据源 Skill 技能库开源啦》：
+  https://devpress.csdn.net/v1/article/detail/160533503 （Basic/Pro/Expert 三级接口与权限）
+
+---
+
+### 9.24 QuantDash 评估：不接入（2026-12-08）
+
+用户问「quantdash 呢」。查官方文档（简介页、Python 快速开始、定价页）后结论：
+**与 §9.22 AlphaFeed 几乎是同一类产品，补不了任何关键缺口，不接入。**
+
+官方「核心功能」只有五项：K 线数据、实时行情、五档盘口、日内分时、标的信息。
+第三方实操文明确划线：「QuantDash 覆盖 A 股、美股、港股等市场的**交易型行情**，
+**不提供财务和宏观数据**，这些仍需 Baostock、efinance 或 Tushare 等来源。」
+
+| 我们的剩余缺口 | 现状 | QuantDash 能力 | 判定 |
+|---|---|---|---|
+| 2018–2019-06 资金流 | 真无解（§9.19） | 核心功能无资金流接口；SDK 对象仅 klines/quotes/depth/instruments | ❌ 无接口 |
+| 指数成分历史 | 无解（§9.12） | 无指数/板块成分接口；标的池 `CN_Stock` 只是实时快照池 | ❌ 无接口 |
+| 估值 pe/pb/市值 历史 | 已由 AKShare 解决（§9.16） | 官方明确「不提供财务和宏观数据」 | ❌ 无接口 |
+| 财务 PIT 披露日 | efinance 已解决 2016+（§9.18） | 无财务接口 | ❌ 无接口 |
+| 价量历史 | 16 年全量已落盘 | 日线**不限历史**且支持 `start_time`/`end_time` 区间 + `count`；但仅行情，无增量 | ❌ 无增量 |
+
+**日线历史是它唯一比 AlphaFeed 强的地方**（官方定价页各档均注明日 K 线「不限历史」，
+免费档即可用；分钟线才限近一年且需 Pro ¥98/月起）。但我们的价量已全量落盘 16 年，
+这条优势对我们无效。
+
+**需付费 + 口径冲突**：全市场快照 `universes=["CN_Stock"]`（5500+ 只一次拉完）从
+Starter ¥58/月起，免费档实时快照仅 10/min、5 只/次；违反「免费优先」。复权提供
+forward/backward/forward_additive/backward_additive/none 五种，引入会与自研
+`core/data/adjust.py` 审计链形成第二套口径（同 §9.13/9.22/9.23 风险）。
+
+**规律性观察（第 6 个同类源）**：QuantDash 与 §9.22 AlphaFeed 在产品形态上高度雷同——
+同样覆盖 A股/美股/港股、同样的五类核心功能、同样的 `CN_Stock` 标的池、同样的 5 种复权、
+同样的 Starter/Pro/Expert 分级。这类「专业金融数据平台」交易型行情 API 可视作同一类产品：
+**评估一个即可推及其余**。我们真正缺的两块（历史资金流、指数成分历史）都是历史时序问题，
+筛选条件应直接卡死「支持历史区间 + 有该字段」，而非再看行情类平台。
+
+**结论**：行情质量与工程体验好，但与我们 A 股日频选股的需求错配；当前不接入。
+将来做日内/跨市场/实盘且愿付费时可重新评估。
+
+**出处**：
+- QuantDash 官方文档《简介》（核心功能五项清单）：https://docs.quantdash.net/
+- 官方《Python SDK 快速开始》（`start_time`/`end_time` 区间、5 种复权、`CN_Stock` 标的池）：
+  https://docs.quantdash.net/zh-Hans/sdk/python-quickstart
+- 官方定价页（Free 10/min 5只/次、日K线不限历史；Starter ¥58/月、Pro ¥98/月、Expert ¥188/月）：
+  https://quantdash.net/pricing/
+- 腾讯云《A 股免费数据源选型：efinance 与 Baostock 的适用场景和局限》：
+  https://cloud.tencent.com/developer/article/2798949 （原文「不提供财务和宏观数据」）
+- 火山引擎《2026 年 Python 股票数据接口选型指南》：
+  https://developer.volcengine.com/articles/7689024211028803647 （定位为跨市场/日内/批量场景）
+
+---
+
+### 9.25 全量市场调研：哪些数据源真正能补我们的缺口（2026-12-08）
+
+用户要求「全量搜索市场上现有的数据源，看看哪些对我们数据有帮助」。
+用 domain_search 做跨源深度检索，再对**每个候选的关键结论逐条实测/查官方文档**
+（不照搬二手综述）。核心结论：**只有一个源能同时补我们两个真无解缺口——Tushare Pro；
+但它需 2000 积分（付费专业群 5000 积分或赞助），是本项目首个需要真金白银的选项。**
+
+#### 9.25.1 先明确「有帮助」的判定基准（当前真实缺口）
+
+已解决的不算：价量 16 年全量、ST、估值（AKShare+FTShare）、财务三表+披露日
+（同花顺+efinance+巨潮）、申万行业历史分类（akshare）。
+**真缺口只剩两个**（§9.19/§9.12）：
+1. **2018 ~ 2019-06 资金流**（约 18 个月）——NeoData 起点 2019-07，FTShare 起点 2024，
+   AKShare/efinance/通达信均近 100 日。
+2. **指数成分历史（PIT）**——所有已接入源都只有当期截面。
+
+#### 9.25.2 逐源实测判定
+
+| 数据源 | 历史资金流 | 指数成分历史 | 成本 | 判定 |
+|---|---|---|---|---|
+| **Tushare Pro** | ✅ `moneyflow` **数据开始于 2010 年**（官方原文），2000 积分，单次 6000 行、总量不限 | ✅ `index_weight` 2005 起月度成分+权重（2000 积分）；`index_member_all` 带 in_date/out_date PIT | 2000 积分门槛 | ✅ **唯一真能补两个缺口**；需决策是否付费 |
+| 聚宽 JQData | ✅ `get_money_flow` **2015 至今**（日级）；分钟级需单独采购 | ✅ `get_index_stocks(date)` **2010 至今**，任意时点 | 试用 3 个月但历史限「距今 15~3 个月」；正式 ¥2000/年左右 | ⚠️ 能补但付费；试用窗口够不着 2018 |
+| 米筐 RQData | ⚠️ 资金流入流出**仅企业版** | ✅ Indices 模块含成分与权重（2005 起股票） | 试用 15 天，正式约 ¥5000/年起 | ❌ 付费且资金流要企业版 |
+| Wind / iFinD / Choice | ✅ 有（wsd 分类资金流） | ✅ `w.wset("sectorconstituent", date=...)` 任意时点 | Wind ~¥6.8 万/年、iFinD ~¥1 万/年、Choice ~¥1.2 万/年 | ❌ 机构级付费；iFinD MCP 2026-03 上线但 `capital-flow` REST 仅对自家客户端开放 |
+| Baostock（免费） | ❌ 无资金流 | ⚠️ 仅三大宽基当期成分，无历史 | 免费 | ❌ 无增量 |
+| AKShare（免费） | ❌ 近 100 交易日 | ⚠️ 见下方实测纠正 | 免费 | ❌ 无增量 |
+| efinance（免费） | ❌ 近 100 交易日 | ❌ 无 | 免费 | ❌ 无增量 |
+
+#### 9.25.3 两处必须纠正的二手错误（实测）
+
+1. **AKShare `index_stock_hist` 已不存在**：多篇二手文章（含腾讯云 1671189）
+   推荐 `ak.index_stock_hist(index="sh000300")` 拿 2005 年至今历史成分。
+   **本机实测 akshare 1.20.74 报 `AttributeError: module 'akshare' has no attribute
+   'index_stock_hist'`**，相近接口只有 `index_stock_info`/`index_stock_cons`（后者当期）。
+   → 免费历史成分这条路**断了**，二手文章过期。
+2. **`index_member_all` 不是指数成分 PIT**：二手综述称它能给指数 in_date/out_date，
+   **官方文档（doc_id=335）实为「申万行业成分构成(分级)」**——给的是申万三级行业归属
+   （l1/l2/l3_code + in_date/out_date），不是指数成分。真正的指数成分历史是
+   `index_weight`（月度快照，需自行按相邻月差集推调入调出）或 `index_members`
+   （带 in_date/out_date，但官方主站文档未列入公开接口清单，须核实权限）。
+
+#### 9.25.4 已连接连接器实测（零新增成本优先）
+
+- **通达信 `tdx_api_data` 资金流**（`entry=TdxSharePCCW.tdxf10_gg_jyds,
+  fixedTag=zjlx, code=600519`）：实测返回 **20 行，2026-11-10~2026-12-07**，
+  即近 20 个交易日；同响应另有 30 行复权因子（2002~2026）。→ **补不了 2018 资金流**。
+- **Wind 连接器**：`get_index_fundamentals` 只给指数加权 PE/PB，非成分列表；
+  `natural_language_get_edb_data` 限宏观 EDB。→ 无 PIT 成分接口。
+- **iFinD 连接器**：`search_edb`/`fetch_edb` 限宏观及行业经济指标。→ 无 PIT 成分接口。
+- **NeoData / 选股魔方**：见 §9.19，资金流起点 2019-07、行业仅截面。→ 无增量。
+
+#### 9.25.5 Tushare 成本现实（官方积分规则原文）
+
+官方积分规则（doc_id=13）：注册 100 分、改真实资料 20 分、推荐有效用户 50 分/人、
+贡献代码 100~500 分、写文章 100~1000 分、提交 bug 5~50 分；
+**付费微信专业群直接送 5000 积分**（doc_id=270）；赞助金额随意、不设限。
+积分及权限**一年有效期**，「权限足够的话调取的数据总量不设限制」。
+→ 达到 2000 积分的现实路径：①付费入群（最快，直接 5000）；②攒贡献/推荐
+（慢，需至少 38 个推荐用户或若干篇高质量文章）；③赞助。
+**这是本项目第一次出现「免费源无解、必须付费」的缺口**，需用户决策，
+不擅自注册或付费。
+
+#### 9.25.6 最终建议（按先易后难）
+
+1. **零成本、立即做**：无需为新数据源付费就能推进的剩余工作——
+   行业中性化接主链路（§9.19.3 遗留）、NeoData 资金流自动化续拉（已挂）、
+   资金流「窗口截断」问题按 §9.24 日志诊断的 140 天窗口方案修正。
+2. **需用户决策**：是否启用 Tushare Pro（2000 积分）补
+   ①2018~2019-06 资金流 ②指数成分 PIT。若同意，先注册拿 token，
+   写 `fetch_tushare_flow.py`（补 18 个月）+ `fetch_tushare_index_weight.py`（补 PIT），
+   小样本对拍口径（Tushare 主力 = 大单+特大单，与 NeoData/FTShare 口径需核）后落库。
+3. **备选（若不愿付费）**：JQData 正式账号 ¥2000/年左右也能补两块；
+   指数成分历史可用「从今天起按月快照自建 PIT」——但**覆盖不了历史**，只能给将来用。
+
+**出处**（本轮新增）：
+- domain_search 跨源检索（Tushare/JQData/RQData/Wind/iFinD/Choice/AKShare/Baostock 全景 + 雪球实测）
+- Tushare 官方文档 moneyflow（doc_id=170，「数据开始于 2010 年」、2000 积分）：
+  https://tushare.pro/document/2?doc_id=170
+- Tushare 官方文档 index_weight（doc_id=96，2005 起月度、2000 积分）：
+  https://tushare.pro/document/2?doc_id=96
+- Tushare 官方文档 index_member_all（doc_id=335，实为申万行业成分）：
+  https://tushare.pro/document/2?doc_id=335
+- Tushare 官方积分规则（doc_id=13，付费群送 5000 积分、一年有效）：
+  https://tushare.pro/document/1?doc_id=13
+- 聚宽 JQData 官方试用说明（doc_id=9830，历史限 15~3 个月、指数成分 2010 起）：
+  https://www.joinquant.com/help/api/doc?id=9830
+- 聚宽股票日分钟资金流向（doc_id=10665，2015 至今）：
+  https://www.joinquant.com/help/api/doc?id=10665
+- 实测：akshare 1.20.74 无 `index_stock_hist`；通达信 zjlx 近 20 日（本轮 agent 实调）
+
+---
+
 ## 10. 原始待决策（已由用户答复）
 
 1. ~~是否注册同花顺取 key~~ → **已提供，dump 权限 `code=0`，零成本成立**

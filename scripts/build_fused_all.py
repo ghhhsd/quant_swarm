@@ -47,48 +47,90 @@ KEYS = ["date", "asset"]
 # FTShare 全市场深度源（v6.25）：估值 2018 起、资金流 2024 起
 FTS_VAL_COLS = ["market_cap", "pe_ratio", "pb_ratio", "ps_ratio"]
 FTS_FLOW_COLS = ["main_net_inflow"]
+FIN_COLS = ["roe", "gross_margin", "yoy_revenue_growth"]
 
 
 def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
     """加载深度字段。
 
     deep_source="fused"：仅原 30 只，保持旧行为。
-    deep_source="ftshare_all"：FTShare 全市场估值/资金流 + fused 的
-        roe/毛利率/营收增速/换手率（这些字段 FTShare 不提供，仍只有 30 只）。
-        同一列以 FTShare 新数据优先，fused 仅兜底。
+    deep_source="ftshare_all"：以 FTShare 全市场估值为主表（5,583 只 ×
+        2,164 天 / 9.7M 行），左连接资金流与 fused 独有列。
+
+    【关键修复 v6.25】初版以 fused（30 只 / 68K 行）作 join 主表，
+    把 FTShare 全市场当"新列"左连，结果只保留 30 只的行——9.7M 行
+    估值全被丢弃，fused_deep 里 market_cap 仅覆盖 0.4%。必须反过来：
+    主表 = 覆盖最广的全市场估值，其余源都是被 join 的补充列。
     """
-    p = layout.source_parquet_dir("fused")
-    lf = pl.scan_parquet(str(p / BASE_GLOB))
-    schema = lf.collect_schema()
+    fused_lf = pl.scan_parquet(str(layout.source_parquet_dir("fused") / BASE_GLOB))
+    schema = fused_lf.collect_schema()
 
     if deep_source == "fused":
         cols = [c for c in DEEP_COLS if c in schema]
-        return lf.select([*KEYS, *cols]).collect()
+        return fused_lf.select([*KEYS, *cols]).collect()
 
-    # 只取 fused 独有的列，避免与新源重复
-    fused_only = [c for c in DEEP_COLS
-                  if c in schema and c not in FTS_VAL_COLS + FTS_FLOW_COLS]
-    deep = lf.select([*KEYS, *fused_only]).collect()
+    # 1) 主表：FTShare 全市场估值（2018 起，覆盖最广）
+    val_lf = pl.scan_parquet(
+        str(layout.source_parquet_dir("ftshare_valuation_all") / BASE_GLOB))
+    val_cols = [c for c in FTS_VAL_COLS if c in val_lf.collect_schema()]
+    deep = val_lf.select([*KEYS, *val_cols]).collect()
 
-    for source_id, cols in (
-        ("ftshare_valuation_all", FTS_VAL_COLS),
-        ("ftshare_capital_flow_all", FTS_FLOW_COLS),
-    ):
-        sp = layout.source_parquet_dir(source_id)
-        slf = pl.scan_parquet(str(sp / BASE_GLOB))
-        s_schema = slf.collect_schema()
-        present = [c for c in cols if c in s_schema]
-        if not present:
-            continue
-        new = slf.select([*KEYS, *present]).collect()
-        # 新数据源列名加后缀，join 后 coalesce：新优先、旧兜底
-        new = new.rename({c: f"{c}_new" for c in present})
-        deep = deep.join(new, on=KEYS, how="left")
+    # 2) 左连接资金流（2024 起）
+    flow_lf = pl.scan_parquet(
+        str(layout.source_parquet_dir("ftshare_capital_flow_all") / BASE_GLOB))
+    flow_cols = [c for c in FTS_FLOW_COLS if c in flow_lf.collect_schema()]
+    if flow_cols:
+        deep = deep.join(
+            flow_lf.select([*KEYS, *flow_cols]).collect(), on=KEYS, how="left")
+
+    # 3) 财务三字段（roe/毛利率/营收增速）：优先全市场 PIT 表 financials_full
+    #    （同花顺披露当时数值 + efinance 真实披露日），缺失时回落 fused 的 30 只。
+    fin_p = layout.source_parquet_dir("financials_full") / BASE_GLOB
+    fin_cols = []
+    if fin_p.parent.exists():
+        fin_lf = pl.scan_parquet(str(fin_p))
+        fin_cols = [c for c in FIN_COLS if c in fin_lf.collect_schema()]
+        if fin_cols:
+            fin = fin_lf.select([*KEYS, *fin_cols]).collect()
+            fin = fin.rename({c: f"{c}_new" for c in fin_cols})
+            deep = deep.join(fin, on=KEYS, how="left")
+            deep = deep.with_columns([
+                pl.coalesce(pl.col(f"{c}_new"),
+                            pl.col(c) if c in deep.columns else pl.lit(None))
+                .alias(c) if c in deep.columns
+                else pl.col(f"{c}_new").alias(c)
+                for c in fin_cols
+            ]).drop([f"{c}_new" for c in fin_cols])
+
+    # 4) fused 三财务字段兜底：新源（financials_full）优先，旧 30 只仅补空
+    fallback_cols = [c for c in fin_cols if c in schema]
+    if fallback_cols:
+        fb = fused_lf.select([*KEYS, *fallback_cols]).collect()
+        fb = fb.rename({c: f"{c}_fb" for c in fallback_cols})
+        deep = deep.join(fb, on=KEYS, how="left")
         deep = deep.with_columns([
-            pl.coalesce(pl.col(f"{c}_new"), pl.col(c)).alias(c)
-            if c in deep.columns else pl.col(f"{c}_new").alias(c)
-            for c in present
-        ]).drop([f"{c}_new" for c in present])
+            pl.coalesce(pl.col(c), pl.col(f"{c}_fb")).alias(c)
+            if c in deep.columns else pl.col(f"{c}_fb").alias(c)
+            for c in fallback_cols
+        ]).drop([f"{c}_fb" for c in fallback_cols])
+
+    # 5) fused 独有列（换手率等，全市场新源没有的字段）——左连接补到主表
+    consumed = FTS_VAL_COLS + FTS_FLOW_COLS + fin_cols
+    fused_only = [c for c in DEEP_COLS
+                  if c in schema and c not in consumed]
+    if fused_only:
+        deep = deep.join(
+            fused_lf.select([*KEYS, *fused_only]).collect(), on=KEYS, how="left")
+
+    # 4) 2010-2017 的旧估值兜底：fused 中不在主表键集合里的行（仅原 30 只），
+    #    保证回溯窗口不因估值源 2018 起点而截断
+    fused_all_cols = [c for c in DEEP_COLS if c in schema]
+    tail = (fused_lf.select([*KEYS, *fused_all_cols]).collect()
+            .join(deep.select(KEYS), on=KEYS, how="anti"))
+    if tail.height:
+        # 列顺序必须与 deep 一致，否则 polars concat 报 schema names differ
+        tail = tail.select([c for c in deep.columns])
+        deep = pl.concat([deep, tail], how="vertical_relaxed")
 
     return deep
 
