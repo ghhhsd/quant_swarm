@@ -16,6 +16,7 @@ import pytest
 
 from quant_swarm.core.event_log import EventLog
 from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+from quant_swarm.core.event_log import GLOBAL_SQLITE_EVENT_LOG, GLOBAL_EVENT_LOG
 
 
 def _append_sequence(log, n=50):
@@ -141,3 +142,27 @@ def test_checkpoint_roundtrip_parity(log):
     # checkpoint 之前的 20 条」。两边应逐条一致。
     assert p2.n >= 5
     assert p2.n <= log.size()
+
+
+# ---------------------------------------------------------------------------
+# 7. 全局单例：GLOBAL_SQLITE_EVENT_LOG 与 GLOBAL_EVENT_LOG 并存，互不替换
+# ---------------------------------------------------------------------------
+def test_global_singletons_coexist():
+    """新增 SQLite 单例，不替换现有 EventLog 单例（v2 §7 第 3 步「只新增不替换」）。"""
+    from quant_swarm.core.event_log import GLOBAL_SQLITE_EVENT_LOG, GLOBAL_EVENT_LOG
+    assert isinstance(GLOBAL_EVENT_LOG, EventLog)
+    assert isinstance(GLOBAL_SQLITE_EVENT_LOG, SqliteEventLog)
+    # 两者是不同对象、不同后端（文件 vs DB）
+    assert GLOBAL_EVENT_LOG is not GLOBAL_SQLITE_EVENT_LOG
+    assert GLOBAL_EVENT_LOG.path.name == "events.jsonl"
+    assert GLOBAL_SQLITE_EVENT_LOG.path.name == "events.db"
+
+
+def test_global_sqlite_singleton_append_query(tmp_path):
+    """SQLite 单例类实例可 append / query / 验链（用独立实例避免污染全局单例）。"""
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "singleton.db"))
+    log.append("singleton_probe", {"x": 1})
+    assert log.size() >= 1
+    assert log.query("singleton_probe")
+    assert log.verify_chain() == []

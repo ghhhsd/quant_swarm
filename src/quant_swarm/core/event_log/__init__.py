@@ -14,6 +14,9 @@ from quant_swarm.core.event_log.checkpoint import (
     default_checkpoint_dir, verify_checkpoint, replay_from,
     AutoCheckpoint, StoredCheckpoint,
 )
+from quant_swarm.core.event_log.sqlite_event_log import (
+    SqliteEventLog, GLOBAL_SQLITE_EVENT_LOG,
+)
 
 __all__ = [
     "Event", "EventLog", "GLOBAL_EVENT_LOG",
@@ -21,4 +24,5 @@ __all__ = [
     "Checkpoint", "CheckpointStore", "CheckpointError", "Projection",
     "default_checkpoint_dir", "verify_checkpoint", "replay_from",
     "AutoCheckpoint", "StoredCheckpoint",
+    "SqliteEventLog", "GLOBAL_SQLITE_EVENT_LOG",
 ]

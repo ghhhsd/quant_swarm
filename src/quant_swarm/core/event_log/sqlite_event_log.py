@@ -406,3 +406,11 @@ def _verify_chain_no_timestamp(events: List[Event]) -> List[str]:
         prev_content_hash = event.content_hash
 
     return errors
+
+
+# 全局 SQLite 事实源单例（对应 EventLog 的 GLOBAL_EVENT_LOG）。
+# 默认落盘 events.db（SQLite 三表），供新代码/迁移后代码使用。
+# 与 GLOBAL_EVENT_LOG（events.jsonl）并存，二者互不替换——迁移策略
+# v2 §7 第 3 步「只新增不替换」：现有 EventLog 单例与其 90+ 调用方
+# 保持不变，本单例作为 SQLite 后端的独立入口。
+GLOBAL_SQLITE_EVENT_LOG = SqliteEventLog("events.db")
