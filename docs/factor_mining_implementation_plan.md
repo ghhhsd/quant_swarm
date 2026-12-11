@@ -2796,3 +2796,13 @@ skipped / 0 failed（889+25，零回归）。
 ### 54.4 测试基线
 
 - 全量 pytest **1044 passed / 2 skipped / 0 failed**（较 §53.7 的 962 增 82；2 skip 为可选 lightgbm 未安装）。
+
+### 54.5 第 2 批：补偿显式声明 + 并发顺序一致性 + checkpoint 主链路（v6.25 续）
+
+对应评审结论 §7 第 2 批三项结构性风险（A1/A2/A3）的收口：
+
+- **A1 补偿显式声明**：`add_step` 新增 `no_compensation` 参数与 `NO_COMPENSATION` 哨兵；新增 `assert_compensation_declared()` 可失败断言，生产编排在 `execute()` 前强制调用，任何「漏注册补偿」的步骤在此抛错，不再等运行时静默跳过。12 步全部显式声明（6 有补偿 + 6 显式 no_compensation），其中 l7 的副作用为 append-only 持久化、不可撤销，故显式声明无需补偿（补偿反而会引入「删历史」违规）。
+- **A2 追加→投影同临界区**：新增 `_append_and_project()`，把「event_log.append → apply_event → _last_seq 推进」合成一个原子序列，锁顺序恒为「manager 锁 → EventLog 锁」。消除原「append 与 project 分属两把锁」的窗口，使状态迁移型投影（created/closed/resumed）顺序与事件流权威顺序一致。
+- **A3 checkpoint 接主链路**：`_ensure_defaults` 补 `SessionManager` 默认构造（此前仅靠注入、默认 None，会话记忆在默认生产链路完全未启用），并在存在 `session_default` checkpoint 时走 `restore_from_checkpoint`（对账失败由 SessionManager 内部退化全量 rebuild）；无 checkpoint 时普通构造，不写 `checkpoint_rejected` 噪声事件。
+
+新增测试：补偿声明负向对照 + 哨兵归一化、并发状态迁移投影与重放一致、checkpoint 恢复路径（共 5 项）。**全量 pytest 1049 passed / 2 skipped / 0 failed**（较 §54.4 增 5）。

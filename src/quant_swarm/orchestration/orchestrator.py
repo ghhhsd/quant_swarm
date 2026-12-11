@@ -30,6 +30,27 @@ class StepStatus(str, Enum):
     SKIPPED = "skipped"
 
 
+# v6.25 批次 2（A1）：补偿哨兵——「无补偿」必须是显式声明，而非默认 None。
+# 用 None 表示「漏注册」会在运行时才暴露；用哨兵强制调用方在 add_step 时
+# 明确回答「此步骤是否纯计算/裁判，无需补偿」，让「不需要」与「漏注册」
+# 在接口层即可区分（对应治理问答 Q4.4 自认的债）。
+class _NoCompensation:
+    """哨兵：显式声明该步骤无需补偿（纯计算/只读/裁判）。"""
+
+    _instance = None
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __repr__(self) -> str:
+        return "NO_COMPENSATION"
+
+
+NO_COMPENSATION = _NoCompensation()
+
+
 # v5.6 批次 D：显式降级策略（不得默认卡死）。
 # - SKIP_AND_MARK：某 Agent/节点持续失败时跳过并标记，流水线继续（默认）。
 # - HALT_BATCH：整批停摆，任何节点失败即中止（严格模式）。
@@ -43,6 +64,7 @@ class SagaStep:
     name: str
     action: Callable
     compensation: Optional[Callable] = None
+    no_compensation: bool = False
     status: StepStatus = StepStatus.PENDING
 
 
@@ -58,9 +80,31 @@ class SagaExecutor:
         self.degradation = degradation
 
     def add_step(self, name: str, action: Callable,
-                 compensation: Optional[Callable] = None) -> "SagaExecutor":
-        self._steps.append(SagaStep(name, action, compensation))
+                 compensation: Optional[Callable] = None,
+                 no_compensation: bool = False) -> "SagaExecutor":
+        # v6.25 批次 2（A1）：补偿显式声明。生产编排路径在 execute 前调用
+        # assert_compensation_declared() 强制「无补偿」显式声明；此处对
+        # NO_COMPENSATION 哨兵做归一化（→ no_compensation=True, compensation=None）。
+        if compensation is NO_COMPENSATION:
+            no_compensation = True
+            compensation = None
+        self._steps.append(SagaStep(
+            name=name, action=action, compensation=compensation,
+            no_compensation=no_compensation))
         return self
+
+    def assert_compensation_declared(self) -> None:
+        """可失败断言：每个步骤必须显式声明补偿或无需补偿。
+
+        三步必居其一，否则抛 ValueError——从接口层区分「漏注册补偿」与
+        「确认无需补偿」，对应治理问答 Q4.4 自认的债。
+        """
+        for step in self._steps:
+            if step.compensation is None and not step.no_compensation:
+                raise ValueError(
+                    f"步骤 {step.name} 未显式声明补偿：要么传 "
+                    f"compensation=callable，要么显式声明 no_compensation=True "
+                    f"（或 compensation=NO_COMPENSATION）。禁止隐式跳过补偿声明。")
 
     @staticmethod
     def _fingerprint(context: Dict[str, Any]) -> str:
@@ -373,25 +417,37 @@ class Orchestrator:
         saga = SagaExecutor(
             self.event_log,
             degradation=degradation or DegradationPolicy.HALT_BATCH)
-        saga.add_step("l0_freeze_and_invariants", self._l0_freeze_and_invariants)
-        saga.add_step("l1_research_policy", self._l1_research_policy)
+        saga.add_step("l0_freeze_and_invariants", self._l0_freeze_and_invariants,
+                      no_compensation=True)  # 只读冻结校验，无副作用
+        saga.add_step("l1_research_policy", self._l1_research_policy,
+                      no_compensation=True)  # 纯策略计算
         saga.add_step("l1_narrator", self._l1_narrator,
                       compensation=_compensate("l1_narrator"))
-        saga.add_step("l1_proxy_screen", self._l1_proxy_screen)
+        saga.add_step("l1_proxy_screen", self._l1_proxy_screen,
+                      no_compensation=True)  # 只读筛选
         saga.add_step("l2_agent_coding", self._l2_agent_coding,
                       compensation=_compensate("l2_agent_coding"))
         saga.add_step("l4_sandbox_and_backtest", self._l4_sandbox_and_backtest,
                       compensation=_compensate("l4_sandbox_and_backtest"))
         # v5.9 G4：裁判三票作为 Saga 确定性子状态（串行短路 + 短路点留痕）
-        saga.add_step("l5_invariant_referees", self._l5_invariant_referees)
+        saga.add_step("l5_invariant_referees", self._l5_invariant_referees,
+                      no_compensation=True)  # 裁判不可进化，纯判定
         saga.add_step("l5_vag_gate", self._l5_vag_gate,
                       compensation=_compensate("l5_vag_gate"))
-        saga.add_step("l5_ablation", self._l5_ablation)
+        saga.add_step("l5_ablation", self._l5_ablation,
+                      no_compensation=True)  # 只读消融对照
         saga.add_step("l6_shadow", self._l6_shadow,
                       compensation=_compensate("l6_shadow"))
         saga.add_step("l6_promotion", self._l6_promotion,
                       compensation=_compensate("l6_promotion"))
-        saga.add_step("l7_evolution_tick", self._l7_evolution_tick)
+        # l7 副作用（写 Learnings / 会话记忆）为 append-only 持久化，不可撤销，
+        # 补偿反而会引入「删历史」违规，故显式声明无需补偿。
+        saga.add_step("l7_evolution_tick", self._l7_evolution_tick,
+                      no_compensation=True)
+
+        # v6.25 批次 2（A1）：生产编排强制补偿显式声明——任何「漏注册」在此
+        # 抛错，不等到运行时静默跳过补偿。
+        saga.assert_compensation_declared()
 
         result = saga.execute(ctx)
         self.last_result = result
@@ -518,6 +574,27 @@ class Orchestrator:
                     pairs = tracker.get_active_learnings(role)
                 return pairs
             ctx["learnings_provider"] = _learnings_provider
+
+        # v6.25 批次 2（A3）：SessionManager 进入生产默认构造，并接入 checkpoint
+        # 冷启动。此前 session_manager 仅靠注入、默认 None，会话记忆在默认生产
+        # 链路完全未启用（P0-5 的工作记忆生产者因此也无宿主）。此处补默认构造：
+        # - 若事件流已有同名 checkpoint，走 restore_from_checkpoint（位点恢复 +
+        #   投影对账，对账失败由 SessionManager 内部退化全量 rebuild）；
+        # - 否则普通构造（全量 rebuild），不写 checkpoint_rejected 噪声事件。
+        if self.session_manager is None:
+            from quant_swarm.core.session.manager import SessionManager
+            ckpt_name = "session_default"
+            try:
+                existing = [
+                    s for s in self.event_log.checkpoint_store.list_checkpoints()
+                    if s.name == ckpt_name
+                ]
+            except Exception:
+                existing = []
+            self.session_manager = SessionManager(
+                self.event_log,
+                restore_from_checkpoint=ckpt_name if existing else None)
+        ctx["session_manager"] = self.session_manager
 
         # v5.8 P0：Session 记忆读回路径。此前 inject_memory/ContextAssembler
         # 只有定义没有调用点——写进事件流却从不回流进 prompt。这里构造 provider，

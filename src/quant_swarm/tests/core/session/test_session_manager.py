@@ -246,6 +246,52 @@ def test_concurrent_append_memory_no_drift(tmp_path):
     assert manager.last_seq == 1 + total
 
 
+def test_concurrent_state_transition_projection_matches_replay(tmp_path):
+    """A2：并发状态迁移（create/close/resumed）后，投影与事件流重放一致。
+
+    此前「append→project」分属两把锁，状态迁移型投影顺序可能与事件流权威
+    顺序分叉。A2 修复后，追加与投影同临界区，因此并发结束后用另一个
+    SessionManager 从事件流 rebuild，其结果应与原 manager 的投影逐项一致。
+    """
+    import threading
+
+    log = EventLog(":memory:")
+    manager = SessionManager(log)
+
+    def _create_attach_close(sid, uid):
+        manager.create_session(uid, "p")
+        # 跨轮复用 + 关闭 + 恢复，制造状态迁移
+        s = manager.attach_session(sid, uid, "r1")
+        manager.close_session(sid)
+        s2 = manager.attach_session(sid, uid, "r2")  # resumed
+        return s2.session_id
+
+    sids = [f"conc-{i}" for i in range(6)]
+    uids = [f"u{i % 2}" for i in range(6)]  # 两个用户交错
+    threads = [
+        threading.Thread(target=_create_attach_close, args=(sids[i], uids[i]))
+        for i in range(6)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    # 从同一事件流重放，得到权威投影
+    replayed = SessionManager(log)
+
+    # 逐 session 对比状态：原 manager 投影必须与事件流重放完全一致
+    for sid in sids:
+        assert sid in manager._sessions, f"{sid} 未投影"
+        assert sid in replayed._sessions, f"{sid} 重放缺失"
+        proj_state = manager._sessions[sid].state
+        replay_state = replayed._sessions[sid].state
+        assert proj_state == replay_state, (
+            f"{sid} 状态分叉：投影={proj_state} 重放={replay_state}")
+    # 位点一致
+    assert manager.last_seq == replayed.last_seq
+
+
 # ----------------------------------------------------------------------
 # P1-2：missing-role 告警
 # ----------------------------------------------------------------------

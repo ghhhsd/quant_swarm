@@ -97,3 +97,63 @@ def test_get_bulkhead_per_agent():
     assert bh1 is not bh2
     bh3 = orch.get_bulkhead("codegen")
     assert bh1 is bh3
+
+
+def test_add_step_requires_explicit_compensation_declaration(tmp_path):
+    """A1 负向对照：未显式声明补偿的步骤被 assert_compensation_declared 拦截。"""
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    saga = SagaExecutor(log)
+    # 有补偿的步骤：通过
+    saga.add_step("with_comp", lambda ctx: ctx, compensation=lambda ctx: None)
+    # 显式声明无需补偿的步骤：通过
+    saga.add_step("pure_calc", lambda ctx: ctx, no_compensation=True)
+    # 漏声明（compensation=None 且 no_compensation=False）：应被拦截
+    saga.add_step("undeclared", lambda ctx: ctx)
+    try:
+        saga.assert_compensation_declared()
+        raise AssertionError("漏声明补偿的步骤未被拦截")
+    except ValueError as e:
+        assert "undeclared" in str(e)
+
+
+def test_no_compensation_sentinel_normalizes(tmp_path):
+    """A1：NO_COMPENSATION 哨兵归一化为 no_compensation=True。"""
+    from quant_swarm.orchestration.orchestrator import NO_COMPENSATION
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    saga = SagaExecutor(log)
+    saga.add_step("pure", lambda ctx: ctx, compensation=NO_COMPENSATION)
+    # 归一化后 assert_compensation_declared 应通过，且 step 的 compensation 为 None
+    saga.assert_compensation_declared()
+    assert saga._steps[0].no_compensation is True
+    assert saga._steps[0].compensation is None
+
+
+def test_ensure_defaults_constructs_session_manager(tmp_path):
+    """A3：_ensure_defaults 默认构造 SessionManager（会话记忆进入生产链路）。"""
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    orch = Orchestrator(event_log=log)
+    assert orch.session_manager is None
+    orch._ensure_defaults({})
+    assert orch.session_manager is not None, \
+        "session_manager 未默认构造，会话记忆仍未接生产链路"
+    # 无 checkpoint 时应全量 rebuild，不写 checkpoint_rejected 噪声事件
+    rejected = [e for e in log.events if e.event_type == "checkpoint_rejected"]
+    assert not rejected, "无 checkpoint 时不应写 checkpoint_rejected 噪声事件"
+
+
+def test_ensure_defaults_restores_from_checkpoint_when_present(tmp_path):
+    """A3：存在 session_default checkpoint 时，走恢复路径。"""
+    from quant_swarm.core.session.manager import SessionManager
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    # 先建 checkpoint（模拟上一轮冷启动后落盘）
+    sm = SessionManager(log)
+    s = sm.create_session("u1", "research")
+    sm.append_session_memory(s.session_id, {"round": 0})
+    log.create_checkpoint("session_default", {"session": sm})
+
+    orch = Orchestrator(event_log=log)
+    orch._ensure_defaults({})
+    assert orch.session_manager is not None
+    # 恢复路径应写 checkpoint_restored 事件
+    restored = [e for e in log.events if e.event_type == "checkpoint_restored"]
+    assert restored, "存在 checkpoint 时未走恢复路径"

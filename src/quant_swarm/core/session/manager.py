@@ -137,14 +137,13 @@ class SessionManager:
                        max_context_tokens: int = 128000) -> Session:
         session = Session.create(user_id, purpose,
                                  max_context_tokens=max_context_tokens)
-        ev = self.event_log.append(SESSION_CREATED, {
+        self._append_and_project(SESSION_CREATED, {
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
             "tenant": tenant,
             "max_context_tokens": max_context_tokens,
         }, scope=self._scope(session.session_id, user_id, tenant))
-        self._project(ev)
         # 返回投影重建后的权威对象（apply_event 存入 _sessions 的实例），
         # 避免"create 返回对象"与"投影对象"分叉——二者此前是两个独立实例。
         return self._sessions[session.session_id]
@@ -162,6 +161,23 @@ class SessionManager:
         with self._lock:
             self.apply_event(ev)
             self._last_seq += 1
+
+    def _append_and_project(self, etype: str, payload: Dict[str, Any],
+                            scope: Optional[Dict[str, Any]] = None) -> Any:
+        """追加事件并投影，全程同一临界区（v6.25 批次 2 / A2）。
+
+        此前写入路径是「event_log.append（EventLog 锁）→ _project（本 manager
+        锁）」两段式，两把锁之间存在窗口：A 追加 ev1 后尚未投影时被抢占，B
+        追加 ev2 并先投影，随后 A 才投影 ev1。对 append-only 列表无害，但会
+        使状态迁移型投影（created/closed/resumed）顺序与事件流权威顺序不一致，
+        并发下 rebuild() 后结果可能分叉。此处把「追加→投影→位点推进」合成
+        一个原子序列，锁顺序恒为「本 manager 锁 → EventLog 锁」，无反向嵌套。
+        """
+        with self._lock:
+            ev = self.event_log.append(etype, payload, scope=scope)
+            self.apply_event(ev)
+            self._last_seq += 1
+            return ev
 
     def attach_session(self, session_id: str, user_id: str = "",
                        purpose: str = "", tenant: str = "",
@@ -188,12 +204,11 @@ class SessionManager:
                 raise ValueError(
                     f"session_id {session_id} 属于 {existing.user_id}，"
                     f"拒绝被 {user_id} 复用")
-            ev = self.event_log.append(SESSION_RESUMED, {
+            ev = self._append_and_project(SESSION_RESUMED, {
                 "session_id": session_id,
                 "reason": "cross_round_reuse",
                 "was_closed": existing.state == SessionState.CLOSED,
             }, scope=self._scope(session_id, user_id, tenant))
-            self._project(ev)
             return self._sessions[session_id]
 
         session = Session(
@@ -204,7 +219,7 @@ class SessionManager:
             created_at=time.time(),
             max_context_tokens=max_context_tokens,
         )
-        ev = self.event_log.append(SESSION_CREATED, {
+        self._append_and_project(SESSION_CREATED, {
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
@@ -212,17 +227,15 @@ class SessionManager:
             "tenant": tenant,
             "max_context_tokens": max_context_tokens,
         }, scope=self._scope(session_id, user_id, tenant))
-        self._project(ev)
         return self._sessions[session_id]
 
     def close_session(self, session_id: str) -> None:
         session = self._sessions.get(session_id)
         if session is None or session.state == SessionState.CLOSED:
             return
-        ev = self.event_log.append(SESSION_CLOSED, {
+        self._append_and_project(SESSION_CLOSED, {
             "session_id": session_id},
             scope=self._scope(session_id, session.user_id))
-        self._project(ev)
 
     # ------------------------------------------------------------------
     # 生产写入（全部先落事件，再增量投影）
@@ -231,27 +244,24 @@ class SessionManager:
                               item: Dict) -> None:
         session = self._sessions.get(session_id)
         owner = session.user_id if session is not None else ""
-        ev = self.event_log.append(MEMORY_RECORDED, {
+        self._append_and_project(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_WORKING,
             "agent_role": agent_role, "item": item,
         }, scope=self._scope(session_id, owner))
-        self._project(ev)
 
     def append_session_memory(self, session_id: str, item: Dict) -> None:
         session = self._sessions.get(session_id)
         owner = session.user_id if session is not None else ""
-        ev = self.event_log.append(MEMORY_RECORDED, {
+        self._append_and_project(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_SESSION, "item": item,
         }, scope=self._scope(session_id, owner))
-        self._project(ev)
 
     def append_long_term_memory(self, session_id: str, item: Dict) -> None:
         session = self._sessions.get(session_id)
         owner = session.user_id if session is not None else ""
-        ev = self.event_log.append(MEMORY_RECORDED, {
+        self._append_and_project(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_LONG_TERM, "item": item,
         }, scope=self._scope(session_id, owner))
-        self._project(ev)
 
     # ------------------------------------------------------------------
     # 读取（按 Agent 角色分层）
