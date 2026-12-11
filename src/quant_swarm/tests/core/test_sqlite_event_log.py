@@ -198,3 +198,29 @@ def test_first_event_prev_hash_is_genesis(tmp_path):
     log = SqliteEventLog(str(tmp_path / "genesis.db"))
     e = log.append("first", {"a": 1})
     assert e.prev_hash == SENTINEL_GENESIS
+
+
+# ---------------------------------------------------------------------------
+# 8. 实验锚点联动（v2 §2.3）：experiment_id 由锚点派生，无锚点分数拒收
+# ---------------------------------------------------------------------------
+def test_record_anchored_score_derives_experiment_id(tmp_path):
+    from quant_swarm.core.experiment_anchor import ExperimentAnchor
+
+    log = SqliteEventLog(str(tmp_path / "anchor.db"))
+    log.append("factor_proposed", {"factor_id": "f1"})
+    eid = log.last_insert_id()
+
+    anchor = ExperimentAnchor(
+        data_version="hfq-v3", code_version="v6.24", provider="openai",
+        model="gpt-4o", prompt_hash="p1", threshold_version="t1", seed=42,
+    )
+    log.record_anchored_score(event_ref=eid, anchor=anchor,
+                              producer="eval", value=0.42)
+
+    # 落库的 experiment_id 与锚点派生键一致，而非手填字符串
+    row = log._conn.execute(
+        "SELECT experiment_id, producer, value FROM scores"
+    ).fetchone()
+    assert row[0] == anchor.experiment_id
+    assert row[1] == "eval"
+    assert row[2] == 0.42

@@ -30,7 +30,7 @@
   复现。此处按可复算的 233 钉死，不写「约」。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- CURRENT_BASELINE: 1157 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
+- CURRENT_BASELINE: 1187 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 
@@ -292,6 +292,23 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 
 **全局判据**：任何一次「分数变好」，都能用 `experiment_id` 精确复现，并回答三个问题——
 「N 从哪来、锚点有没有漂、裁判有没有被进化」。
+
+### 7.1 实施进度（随落地更新）
+
+| 阶段 | 状态 | 落点 |
+|---|---|---|
+| 1 地基：SQLite 事实源（三表） | ✅ 已落地 | `core/event_log/sqlite_event_log.py`（events/decisions/scores 三表、INSERT-only 触发器、链序=提交序） |
+| 1 地基：三态语义 | ✅ 已落地 | `core/tristate.py`（`Some[T]`/`Missing`/`Unavailable`，`unwrap` 显式取值） |
+| 1 地基：实验锚点 | ✅ 已落地 | `core/experiment_anchor.py`（`ExperimentAnchor.experiment_id`、`AnchoredScore` 无锚点拒收、跨锚点比较抛错） |
+| 1 地基：强类型契约 | ⏳ 已有雏形 | `core/data/dtype_contract.py` / `core/data/contract.py`（dtype 强制 + 缺失一致性），待把口径字段升为一等主键（§3 分歧 3） |
+| 2 纯函数层 | ⏳ 已有 | `core/stats/` 已照搬（DSR/PBO/去噪/NW/FDR），「独立发包」未做 |
+| 3 编排 + DSL→AST→沙箱 | ⏳ 已有 | `core/dsl/`（AST/semantic/contract 三层）+ `core/executor/`（Docker 强隔离）；双态显式切换待做 |
+| 4 四类假 LLM 桩 harness | 🔶 起步 | `core/llm/fake_llm_stubs.py`（越权/未来函数/数据污染/分布回归四类桩 + 审计链路「桩≠真机」测试），端到端「坏输出被约束拦截」待接 |
+| 5 真机接入/调度/成本/观测 trace | ⬜ 未启动 | — |
+
+> 「🔶 起步」含义：桩与审计链路已可编程注入坏输出并留痕 `stub:True`；但「坏输出被
+> 上层约束（裁判不产分数 / N 系统派生 / PIT / 口径进主键）拦截」的端到端断言尚未
+> 接上现有 invariant/dsl 模块，属后续批次。
 
 ---
 

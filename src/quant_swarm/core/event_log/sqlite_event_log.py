@@ -38,6 +38,12 @@ from quant_swarm.core.events import CHECKPOINT_CREATED, CHECKPOINT_REJECTED, CHE
 # 首条事件的 prev_hash 哨兵值（与既有 EventLog 的 "GENESIS" 一致）。
 SENTINEL_GENESIS = "GENESIS"
 
+# 初始化串行化锁：PRAGMA journal_mode=WAL 是文件级锁，不受 busy_timeout 保护。
+# 多写者各自 SqliteEventLog(path) 并发初始化时，若两个线程同时首次切 WAL /
+# executescript 建库，会竞争数据库文件锁抛 `database is locked`。用进程内锁把
+# 同一进程内的初始化串行化（跨进程仍有 SQLite 自身锁兜底 + busy_timeout）。
+_INIT_LOCK = threading.Lock()
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,13 +96,17 @@ class SqliteEventLog:
 
     def __init__(self, path: str = "events.db"):
         self.path = Path(path)
-        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.execute("PRAGMA busy_timeout = 5000")
-        self._conn.executescript(_SCHEMA)
-        self._conn.executescript(_TRIGGERS)
-        self._conn.commit()
+        # 串行化初始化（见 _INIT_LOCK 注释）：WAL 切换/建库在进程内不并发，
+        # 避免两个写者线程同时连库初始化时 `database is locked`。
+        with _INIT_LOCK:
+            self._conn = sqlite3.connect(
+                str(self.path), check_same_thread=False)
+            self._conn.execute("PRAGMA journal_mode = WAL")
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA busy_timeout = 5000")
+            self._conn.executescript(_SCHEMA)
+            self._conn.executescript(_TRIGGERS)
+            self._conn.commit()
         # 内存镜像（与 EventLog 兼容的查询面）：从 DB 加载，保证 append/query
         # 语义与 EventLog 的 self.events 一致。链序=提交序（按 id）。
         self.events: List[Event] = self._load_events()
@@ -370,6 +380,22 @@ class SqliteEventLog:
             (event_ref, experiment_id, producer, value),
         )
         self._conn.commit()
+
+    def record_anchored_score(self, event_ref: int,
+                              anchor, producer: str, value: float) -> None:
+        """按实验锚点落分（v2 §2.3）：experiment_id 由锚点派生，非手填字符串。
+
+        与 `record_score`（收裸 experiment_id 字符串，向后兼容）的区别：
+        这里接受 `ExperimentAnchor` 对象，`experiment_id` 只能从锚点派生，
+        「无锚点分数」在类型层就写不进来——这正是 §2.3「任何分数不带该键即拒收」
+        的落点（配套 `experiment_anchor.AnchoredScore` 的构造即拒收）。
+        """
+        self.record_score(
+            event_ref=event_ref,
+            experiment_id=anchor.experiment_id,
+            producer=producer,
+            value=value,
+        )
 
     def _count(self, table: str) -> int:
         row = self._conn.execute(
