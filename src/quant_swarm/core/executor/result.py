@@ -26,6 +26,11 @@ class ExecutorResult:
     regime_metrics: Optional[Dict[str, Any]] = None
     timed_out: bool = False
     oom: bool = False
+    # v2 §7 阶段 3 延伸：执行结果必须自证来自哪个世界（STUB/REAL）。
+    # 默认 "real" 保持既有调用零改动；STUB 世界由 SandboxLayer 显式写入，
+    # 使桩跑出的分数无法混进真机 N（对齐 v6.0「降级产物不计 N」）。
+    run_mode: str = "real"
+    run_mode_fingerprint: str = ""
 
     def to_dict(self):
         return {
@@ -40,4 +45,6 @@ class ExecutorResult:
             "oom": self.oom,
             "stdout_len": len(self.stdout),
             "stderr_len": len(self.stderr),
+            "run_mode": self.run_mode,
+            "run_mode_fingerprint": self.run_mode_fingerprint,
         }

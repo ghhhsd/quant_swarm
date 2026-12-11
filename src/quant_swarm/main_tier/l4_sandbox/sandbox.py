@@ -20,6 +20,7 @@ from quant_swarm.core.executor import (
     SandboxRuntime, RuntimeConfig,
 )
 from quant_swarm.core.features import FeatureResolver
+from quant_swarm.core.runmode import RunMode, RuntimeMode
 from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
@@ -81,7 +82,8 @@ class SandboxLayer:
                  executor_mode: Optional[ExecutorMode] = None,
                  timeout_s: float = 30.0,
                  runtime_config: Optional[RuntimeConfig] = None,
-                 engine=None):
+                 engine=None,
+                 runtime_mode: Optional[RuntimeMode] = None):
         # v6.14：executor_mode 缺省从环境变量 SANDBOX_EXECUTOR_MODE 读取，
         # 默认 subprocess（向后兼容）。设为 docker 时启用容器强隔离。
         if executor_mode is None:
@@ -104,6 +106,11 @@ class SandboxLayer:
                     runtime = SandboxRuntime.RUNC
             runtime_config = RuntimeConfig(runtime=runtime, require=True)
 
+        # v2 §7 阶段 3 延伸：执行层显式双态。缺省 REAL 保持既有调用零改动；
+        # STUB 世界需显式传 RuntimeMode(mode=RunMode.STUB)，其执行结果会
+        # 携带 run_mode=stub + 指纹，无法混进真机 N。
+        self.runtime_mode = runtime_mode or RuntimeMode(mode=RunMode.REAL)
+
         self.dsl_checker = DSLChecker()
         self.executor = Executor(
             mode=executor_mode,
@@ -111,6 +118,12 @@ class SandboxLayer:
             engine=engine,
             runtime_config=runtime_config,
         )
+
+    def _tag_run_mode(self, result: ExecutorResult) -> ExecutorResult:
+        """给执行结果打上世界标记（所有返回路径统一走这里）。"""
+        result.run_mode = self.runtime_mode.mode.value
+        result.run_mode_fingerprint = self.runtime_mode.fingerprint()
+        return result
 
     def check(self, code: str) -> CheckResult:
         """DSL 检查 + PIT 静态检查（快，不执行）。"""
@@ -154,11 +167,11 @@ class SandboxLayer:
         """
         chk = self.check(code)
         if not chk.ok:
-            return ExecutorResult(
+            return self._tag_run_mode(ExecutorResult(
                 ok=False, mode=self.executor.mode.value,
                 reason=f"[{chk.stage}] {chk.reason}",
                 failure_type=chk.failure_type,
-            )
+            ))
 
         features: Dict[str, Any] = {}
         if panel_data is not None:
@@ -172,14 +185,14 @@ class SandboxLayer:
         try:
             result = self.executor.execute(code, env_globals)
         except NotImplementedError as exc:
-            return ExecutorResult(
+            return self._tag_run_mode(ExecutorResult(
                 ok=False, mode=self.executor.mode.value,
                 reason=f"[executor] {exc}",
                 failure_type=FailureType.BACKTEST,
                 regime_metrics=self.compute_regime_metrics(panel),
-            )
+            ))
         result.regime_metrics = self.compute_regime_metrics(panel)
-        return result
+        return self._tag_run_mode(result)
 
     @staticmethod
     def compute_regime_metrics(panel: Dict[str, Any]) -> Dict[str, Any]:

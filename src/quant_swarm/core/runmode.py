@@ -136,7 +136,60 @@ def enter_mode(
     return event_log.append(flow_events.RUN_MODE_ENTERED, payload, scope=scope)
 
 
+# ---------------------------------------------------------------------------
+# DSL 执行层延伸（v2 §7 阶段 3）：执行结果的世界标记守卫
+# ---------------------------------------------------------------------------
+def _result_run_mode(result: Any) -> RunMode:
+    """读执行结果的 run_mode 标记（鸭子类型，避免依赖 executor 模块）。
+
+    缺失/非法标记一律按 REAL 处理是**不允许**的——那会让桩结果静默混进
+    真机 N。缺省只接受显式 "real"；缺失即抛错（强制执行层打标）。
+    """
+    value = getattr(result, "run_mode", None)
+    if value is None or value == "":
+        raise ModeViolationError(
+            "执行结果未携带 run_mode 标记：无法判定世界，禁止计入 N"
+        )
+    try:
+        return RunMode(value)
+    except ValueError as exc:
+        raise ModeViolationError(f"执行结果 run_mode 非法: {value!r}") from exc
+
+
+def assert_execution_countable(result: Any) -> None:
+    """STUB 世界的执行结果不得计入 N / 不得 promotion（硬守卫）。
+
+    对齐 v6.0「降级产物不计 N」与 model_lineage.assert_countable_in_n。
+    桩世界跑出的因子 Sharpe 是假输出，混进真机 N 是最隐蔽的自我欺骗。
+    """
+    if _result_run_mode(result) == RunMode.STUB:
+        raise ModeViolationError(
+            "STUB 世界执行结果不得计入 N / promotion（假输出不算真实试验）"
+        )
+
+
+def execution_trial_mode(result: Any) -> str:
+    """把执行结果映射为 trial_counter.record(mode=...) 的合规值。
+
+    STUB 世界返回 "stub"（≠ "production"，counter 自动 counted_in_n=False），
+    真机世界返回 "production"。调用方**不需要**自己判断世界——这样即使
+    未来新增调用点忘记守卫，N 也不会被桩结果污染。
+    """
+    return "stub" if _result_run_mode(result) == RunMode.STUB else "production"
+
+
+def assert_same_execution_world(result_a: Any, result_b: Any) -> None:
+    """跨世界结果不可比（对齐实验锚点「跨锚点分数不可比」）。"""
+    ma, mb = _result_run_mode(result_a), _result_run_mode(result_b)
+    if ma != mb:
+        raise ModeViolationError(
+            f"跨世界执行结果不可比: {ma.value} vs {mb.value}"
+        )
+
+
 __all__ = [
     "RunMode", "RuntimeMode", "ModeViolationError",
     "assert_mode_consistent", "enter_mode",
+    "assert_execution_countable", "execution_trial_mode",
+    "assert_same_execution_world",
 ]
