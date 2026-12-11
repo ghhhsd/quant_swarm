@@ -157,3 +157,71 @@ def test_ensure_defaults_restores_from_checkpoint_when_present(tmp_path):
     # 恢复路径应写 checkpoint_restored 事件
     restored = [e for e in log.events if e.event_type == "checkpoint_restored"]
     assert restored, "存在 checkpoint 时未走恢复路径"
+
+
+def test_cold_start_rolling_alias_reconcile_skips_without_keys(
+        tmp_path, monkeypatch):
+    """第 3 批：无密钥时冷启动对账守卫静默跳过，不空发 HTTP、不抛异常。
+
+    负向对照：rolling_alias provider（deepseek/qwen）未配密钥时，
+    _ensure_defaults 不应触发 /models 对账，也不应因对账失败阻断冷启动。
+    """
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    orch = Orchestrator(event_log=log)
+    # 不应抛异常（对账是增强治理，非冷启动硬前提）
+    orch._ensure_defaults({})
+    assert orch.llm is not None
+    # 无密钥 → 不应有任何 /models 对账痕迹（无 model_config_changed 事件）
+    changes = [e for e in log.events
+               if e.event_type == "model_config_changed"]
+    assert not changes, "无密钥时不应触发对账产生 model_config_changed"
+
+
+def test_cold_start_rolling_alias_reconcile_runs_with_keys(
+        tmp_path, monkeypatch):
+    """第 3 批：rolling_alias provider 配密钥后，冷启动对账触发一次。
+
+    用 mock http 让 /models 返回稳定 name，验证对账被调用、且不产生
+    漂移事件（冷启动首次观测不切段）。
+    """
+    from quant_swarm.core.llm import create_llm_client
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
+
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    orch = Orchestrator(event_log=log)
+
+    called = []
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"data": [
+                {"id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash"},
+                {"id": "qwen-plus", "name": "Qwen-Plus-Latest"},
+            ]}
+
+    class FakeHttp:
+        async def get(self, url, headers=None, timeout=None):
+            called.append(url)
+            return FakeResp()
+
+    # 用带 mock http 的 llm 替换 orchestrator 默认构造的 llm
+    orch.llm = create_llm_client(
+        event_log=log, enforce_role_routing=False, stub_backend=None)
+    orch.llm._http = FakeHttp()
+    orch._reconcile_rolling_aliases_on_cold_start()
+
+    # 只对 rolling_alias provider（deepseek + qwen）拉 /models，openai 跳过
+    assert len(called) == 2
+    assert all("/models" in u for u in called)
+    # 冷启动首次观测 → 不切段、不写漂移事件
+    changes = [e for e in log.events
+               if e.event_type == "model_config_changed"]
+    assert not changes, "冷启动首次 name 观测不应误报漂移"

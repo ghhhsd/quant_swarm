@@ -2806,3 +2806,14 @@ skipped / 0 failed（889+25，零回归）。
 - **A3 checkpoint 接主链路**：`_ensure_defaults` 补 `SessionManager` 默认构造（此前仅靠注入、默认 None，会话记忆在默认生产链路完全未启用），并在存在 `session_default` checkpoint 时走 `restore_from_checkpoint`（对账失败由 SessionManager 内部退化全量 rebuild）；无 checkpoint 时普通构造，不写 `checkpoint_rejected` 噪声事件。
 
 新增测试：补偿声明负向对照 + 哨兵归一化、并发状态迁移投影与重放一致、checkpoint 恢复路径（共 5 项）。**全量 pytest 1049 passed / 2 skipped / 0 failed**（较 §54.4 增 5）。
+
+### 54.6 第 3 批：服务端版本指纹强制校验（滚动别名换脑接冷启动，v6.25 续）
+
+对应评审结论 §7 第 3 批「服务端版本指纹强制校验」。核实后的事实：served_model 进指纹（v6.0）、serve_name 对账（v6.13）、跨段拒绝、降级隔离、rolling_alias 标记等底层能力**均已实现并有测试**，真正缺口是 `probe_serve_names` 在生产链路**零调用点**——「滚动别名换脑触发切段」此前只有测试在驱动，生产冷启动不拉 /models 就永远探测不到大版本漂移。
+
+收口动作：
+
+- **`AuditedLLMClient.reconcile_rolling_aliases_sync()`**：新增生产冷启动入口，遍历 `rolling_alias=True` 的 provider 做 /models name 对账；固定 id（openai）跳过、单个 provider 失败静默跳过、不伪造漂移。
+- **`Orchestrator._reconcile_rolling_aliases_on_cold_start()`**：在 `_ensure_defaults` 构造 `self.llm` 后调用，仅当存在「rolling_alias 且已配密钥」的 provider 时才触发对账——无密钥（测试/未配置）环境跳过，避免空发 HTTP；对账失败静默吞掉（增强治理、非冷启动硬前提，探活与真实调用各自兜底）。
+
+新增测试：冷启动对账守卫无密钥跳过、配密钥触发（mock http）、首次观测不误报漂移，共 4 项。**全量 pytest 1053 passed / 2 skipped / 0 failed**（较 §54.5 增 4）。

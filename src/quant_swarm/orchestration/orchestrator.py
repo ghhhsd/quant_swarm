@@ -453,6 +453,29 @@ class Orchestrator:
         self.last_result = result
         return result
 
+    def _reconcile_rolling_aliases_on_cold_start(self) -> None:
+        """冷启动滚动别名对账守卫（第 3 批）。
+
+        仅当存在「rolling_alias=True 且已配密钥」的 provider 时触发一次
+        /models name 对账，把「滚动别名换脑能触发切段」从测试-only 变为生产
+        生效。任何异常静默吞掉——对账是增强治理、不是冷启动的硬前提，失败
+        时探活（probe_all_async，若被显式调用）与后续真实调用会各自兜底。
+        """
+        try:
+            from quant_swarm.core.llm.config import check_api_keys
+            keys = check_api_keys(self.llm.providers)
+            rolling = {
+                name: cfg for name, cfg in self.llm.providers.items()
+                if cfg.rolling_alias and keys.get(name)
+            }
+            if not rolling:
+                return
+            self.llm.reconcile_rolling_aliases_sync()
+        except Exception:
+            # 对账失败不阻断冷启动；不写噪声事件（这里尚未有可用的失败留痕
+            # 语义，且 model_config_changed 只在「漂移」时由底层写）。
+            return
+
     def _ensure_defaults(self, ctx: Dict[str, Any]) -> None:
         """按需惰性构造默认组件，保证可运行。"""
         if self.governance is None:
@@ -463,6 +486,11 @@ class Orchestrator:
         if self.llm is None:
             from quant_swarm.core.llm import create_llm_client
             self.llm = create_llm_client(event_log=self.event_log)
+            # 第 3 批：滚动别名换脑治理接冷启动。仅当有 rolling_alias provider
+            # 已配密钥时才做 /models name 对账——对账失败静默跳过（不伪造漂移、
+            # 不阻断冷启动），漂移由 observe_serve_name 写 model_config_changed
+            # + 切段。无密钥（测试/未配置）环境跳过，避免空发 HTTP。
+            self._reconcile_rolling_aliases_on_cold_start()
         ctx["llm"] = self.llm
 
         if self.narrator is None:

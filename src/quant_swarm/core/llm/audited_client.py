@@ -439,6 +439,35 @@ class AuditedLLMClient:
         raise RuntimeError(
             "probe_serve_names_sync 不能在已运行的事件循环内调用")
 
+    def reconcile_rolling_aliases_sync(self) -> Dict[str, Dict[str, str]]:
+        """冷启动入口：对每个 rolling_alias=True 的 provider 做 /models name
+        对账（v6.13 → 生产接线，第 3 批）。
+
+        此前 probe_serve_names 只有测试在调，滚动别名换脑治理在生产链路悬空：
+        冷启动时不拉一次 /models，就永远探测不到大版本漂移，直到评分序列在
+        无解释的情况下跳变。本方法把「滚动别名换脑能触发切段」变成冷启动的
+        显式动作——漂移即由 observe_serve_name 写 model_config_changed + 切段。
+
+        语义约束（与 probe_serve_names 一致）：
+        - 固定 id provider（rolling_alias=False）跳过，不发 HTTP；
+        - /models 失败或返回空时静默跳过，不伪造漂移；
+        - 单个 provider 异常不阻断其余 provider 的对账。
+
+        返回 {provider: {requested_model: serve_name}}，供冷启动日志/留痕。
+        """
+        results: Dict[str, Dict[str, str]] = {}
+        for name, cfg in self.providers.items():
+            if not cfg.rolling_alias:
+                continue
+            try:
+                r = self.probe_serve_names_sync(name)
+            except Exception:
+                # 对账失败不阻断冷启动（探活另有 probe_all_async 兜底）。
+                r = {}
+            if r:
+                results[name] = r
+        return results
+
     async def _call_with_retry(self, provider, payload, trace_id, req_ref,
                                role):
         """同 provider 显式重试（v6.6：把既有 RetryPolicy 接入内核）。

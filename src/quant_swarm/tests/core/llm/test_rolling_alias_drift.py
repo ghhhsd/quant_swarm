@@ -273,3 +273,76 @@ def test_probe_serve_names_detects_drift_and_segments(tmp_path, monkeypatch):
                if e.event_type == MODEL_CONFIG_CHANGED]
     assert len(changes) == 1
     assert changes[0].payload["source"] == "serve_name"
+
+
+def test_reconcile_rolling_aliases_cold_start(tmp_path, monkeypatch):
+    """冷启动对账：仅 rolling_alias provider 走 /models，固定 id 跳过。
+
+    第 3 批：让「滚动别名换脑能触发切段」从测试-only 变为生产冷启动的
+    显式动作。openai（rolling_alias=False）不应发 HTTP；deepseek/qwen
+    （rolling_alias=True）应各自对账。
+    """
+    from quant_swarm.core.llm import create_llm_client
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
+    log = _log(tmp_path)
+    client = create_llm_client(
+        event_log=log,
+        enforce_role_routing=False,
+        stub_backend=None,
+    )
+
+    requested = []
+
+    class FakeResp:
+        def __init__(self, data):
+            self.status_code = 200
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class FakeHttp:
+        async def get(self, url, headers=None, timeout=None):
+            requested.append(url)
+            # 按 base_url 区分返回，模拟两家 rolling_alias provider
+            return FakeResp({"data": [
+                {"id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash"},
+                {"id": "qwen-plus", "name": "Qwen-Plus-Latest"},
+            ]})
+
+    client._http = FakeHttp()
+
+    result = client.reconcile_rolling_aliases_sync()
+
+    # 只对 rolling_alias provider 拉 /models（deepseek + qwen），openai 跳过
+    assert set(result.keys()) == {"deepseek", "qwen"}
+    assert len(requested) == 2
+    assert all("/models" in u for u in requested)
+    # openai 未出现在任何请求里
+    assert not any("openai" in u for u in requested)
+
+
+def test_reconcile_rolling_aliases_skips_when_http_fails(tmp_path, monkeypatch):
+    """对账 HTTP 失败不阻断冷启动，静默跳过（不伪造漂移）。"""
+    from quant_swarm.core.llm import create_llm_client
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
+    log = _log(tmp_path)
+    client = create_llm_client(
+        event_log=log,
+        enforce_role_routing=False,
+        stub_backend=None,
+    )
+
+    class FakeHttp:
+        async def get(self, url, headers=None, timeout=None):
+            raise RuntimeError("network down")
+
+    client._http = FakeHttp()
+
+    # 不应抛异常——对账失败静默跳过，冷启动继续
+    result = client.reconcile_rolling_aliases_sync()
+    assert result == {}
