@@ -30,6 +30,7 @@ htmlcov/
 # 运行期生成
 .snapshots/
 events.jsonl
+_chain_head.json
 audit_events.jsonl
 approval_events.jsonl
 report.md

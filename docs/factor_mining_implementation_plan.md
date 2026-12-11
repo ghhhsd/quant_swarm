@@ -2892,3 +2892,31 @@ skipped / 0 failed（889+25，零回归）。
 ### 57.4 测试基线
 
 新增 8 项测试。**全量 pytest 1105 passed / 2 skipped / 0 failed**（较 §56.4 的 1097 增 8，含本批版本号单一事实源 8 项）。
+
+---
+
+## §58 纪律补充：投影可证伪 + 写入原子性（纪律 D，v6.25 续，2026-12-12）
+
+### 58.1 背景
+
+纪律 D 提案（`docs/discipline_supplement_proposal.md` §二）原文：任何 checkpoint/缓存/投影位点必须带校验钩子并定期全量重放对账；任何读-改-写状态迁移必须在单一临界区内完成。现状核查：`core/memory/projection_check.py` 的 `verify_projection`（抽样全量重放 + 不一致写 `projection_checksum_mismatch` + 自动 rebuild）只覆盖 SessionManager 一个投影类；其余投影类（LineageGraph / FactorMemory / SkillProjector / SkillStateMachine / SessionProjection / SkillStateTracker）的「rebuild == 事件流真相」校验散落各测试、无系统性约束。纪律 D 把这条个案规律化为可失败断言。
+
+### 58.2 实现
+
+- **单一真相源** `docs/projection_reconciliation_registry.json`：`projections` 列出 7 个投影类（module + class + `rebuild_verified_by` 校验测试名）+ `atomicity` 列出 2 个已兑现的写入原子性先例。
+- **扫描器** `core/observability/projection_governance.py`：
+  - `scan_projection_governance()`：断言每个注册投影类 (a) 模块/类存在 (b) 实现 `rebuild` (c) 校验测试真实存在；断言每个原子性先例的模式字符串仍在源码中（防回退）。
+  - `find_rebuild_classes()`：静态扫生产代码所有实现 `rebuild` 的类，用于「漏登记必检出」负向对照。
+- **测试** `tests/core/test_projection_governance.py`（6 项）：正向 2（注册合规 / 注册表覆盖所有 rebuild 类）+ 负向对照 4（缺 rebuild 必检出 / 缺校验测试必检出 / 原子性回退必检出 / 扫描器不空转）。
+
+### 58.3 关键设计决策
+
+**纪律 D 不重造校验器，而是规律化「已有个案」**：`verify_projection` 能力已存在，缺的是「每个投影类都必须有校验测试」的系统性约束。用注册表 + `find_rebuild_classes()` 的反向扫描，实现「任何新增投影类（实现 rebuild）若未登记 + 未补校验测试 → fail」，与纪律 A（可达性）同构。
+
+**「增量投影」与「全量重建」两类投影统一用「rebuild == 事件流真相」一个判据**：SessionManager 是唯一真增量投影（有 `_last_seq` 位点 + `verify_projection` 抽样对账）；其余 6 个是「事件驱动累加器」或「纯全量重建」，其可证伪性靠「同一事件流两次 rebuild 逐字段相等 + 删关键事件后 rebuild 结果变化」验证。判据统一为「rebuild 结果是否忠实反映事件流」，不要求所有类都实现增量位点。
+
+**写入原子性防回退**：`CheckpointStore.save` 的 `tmp.replace()` 与 `SessionManager._append_and_project` 的 `with self._lock:` 单临界区，作为已兑现先例登记，模式字符串消失即 fail（防未来重构回退）。
+
+### 58.4 测试基线
+
+新增 6 项测试。**全量 pytest 1122 passed / 2 skipped / 0 failed**（较 §57.4 增 17，含本批投影可证伪与原子性 6 项 + 工作树中既有未提交批次事件索引 11 项）。

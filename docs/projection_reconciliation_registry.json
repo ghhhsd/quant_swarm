@@ -1,0 +1,61 @@
+{
+  "projections": [
+    {
+      "class": "LineageGraph",
+      "module": "quant_swarm.core.lineage.lineage_graph",
+      "rebuild_verified_by": "test_lineage_graph_rebuilds_in_append_order",
+      "note": "血统图从事件流重建；按 append 顺序覆盖状态"
+    },
+    {
+      "class": "FactorMemory",
+      "module": "quant_swarm.core.memory.factor_memory",
+      "rebuild_verified_by": "test_factor_memory_rebuilds_in_append_order_not_event_type",
+      "note": "因子记忆投影；promote/retire 顺序敏感"
+    },
+    {
+      "class": "SessionManager",
+      "module": "quant_swarm.core.session.manager",
+      "rebuild_verified_by": "test_checkpoint_incremental_matches_full_rebuild",
+      "note": "增量投影 + 位点抽样全量重放校验（verify_projection）；P1-1 apply_event 与 _last_seq 同临界区"
+    },
+    {
+      "class": "SessionProjection",
+      "module": "quant_swarm.core.session.projection",
+      "rebuild_verified_by": "test_session_memory_is_event_projection",
+      "note": "纯全量重建（无 apply_event）；关闭/恢复语义对齐 SessionManager"
+    },
+    {
+      "class": "SkillProjector",
+      "module": "quant_swarm.main_tier.l6_skillstore.event_sourcing",
+      "rebuild_verified_by": "test_skill_store_state_machine_rebuild_after_restart",
+      "note": "Skill 事件源投影"
+    },
+    {
+      "class": "SkillStateMachine",
+      "module": "quant_swarm.main_tier.l6_skillstore.state_machine",
+      "rebuild_verified_by": "test_skill_store_state_machine_rebuild_after_restart",
+      "note": "Skill 状态机重建；重启后不得退回 DRAFT"
+    },
+    {
+      "class": "SkillStateTracker",
+      "module": "quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker",
+      "rebuild_verified_by": "test_retract_by_proposal_id_not_content_hash",
+      "note": "L7 Learnings 投影；纯全量重建（无 apply_event）；rebuild 后按 proposal_id 过滤"
+    }
+  ],
+  "atomicity": [
+    {
+      "mechanism": "CheckpointStore.save",
+      "module": "quant_swarm.core.event_log.checkpoint",
+      "pattern": "tmp.replace",
+      "note": "检查点写入原子性：临时文件 + replace() 原子替换"
+    },
+    {
+      "mechanism": "SessionManager._append_and_project",
+      "module": "quant_swarm.core.session.manager",
+      "pattern": "_append_and_project",
+      "note": "append→apply_event→_last_seq 推进在单临界区（A2 批，v6.24）"
+    }
+  ],
+  "update_rule": "投影可证伪纪律（纪律 D）：凡从事件流投影的类（有 rebuild），必须有一条校验『rebuild 结果 == 事件流真相』的测试。本文件列出所有已知投影类及其校验测试；新增投影类必须同时登记于此并补校验测试，否则扫描器 fail。atomicity 列出已兑现的写入原子性先例，防回退。"
+}
