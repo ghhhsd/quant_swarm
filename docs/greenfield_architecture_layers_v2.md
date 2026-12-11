@@ -3,6 +3,7 @@
 > 状态：设计定稿 v2（纯设计，不含代码，不承诺实施）。
 > 相对 v1（`docs/greenfield_architecture_layers.md`）的修订：修正三处表述错误、
 > 吸收「五件事 + 三点分歧 + 两条补充」的收敛结论，并把「纪律沉进结构」确立为全文主线。
+> 外部评审复核（单写者假设 / 唯一写口权限 / referee 归位 / 常量口径）见 §10。
 > 语境：把「量化科研多智能体自主进化系统」当作全新项目、零历史包袱重做。
 > 关联：`storage_protocol.md`、`real_llm_onboarding_plan.md`、`architecture.md`、
 > `factor_mining_implementation_plan.md`。
@@ -23,7 +24,10 @@
 - 308 个源码文件（41,661 行）、157 个 `test_*.py`（176 个 `.py` / 18,609 行）、
   `events.py` 233 个事件常量、`scripts/` 47 个脚本、主设计文档最新章节 §58。
   （口径说明：上一轮把「不含测试的文件数 308」与「含测试的总行数 60,270」并列，
-  属口径混用；本稿统一按「生产代码 / 测试代码」分开计。）
+  属口径混用；本稿统一按「生产代码 / 测试代码」分开计。
+  **233 的出处**：`ALL_EVENTS` 全量枚举长度 = 233，与 `events.py` 模块内大写字符串
+  常量数一致；221 是 `^[A-Z_]* = "` 窄正则漏掉 12 个含数字的常量名，235 未在本工作树
+  复现。此处按可复算的 233 钉死，不写「约」。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
 - CURRENT_BASELINE: 1122 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
@@ -75,30 +79,53 @@
   「事实」耦合；
 - `prev_hash` 与 `prev_id` 是**两个字段**，不可合并：`prev_id` 是引擎顺序的引用，
   `prev_hash` 是密码学链尾，一个保证「引用完整」，一个保证「内容没被改」；
-- 外键**不保证单调**：`prev_id` 合法地指向任何已存在行，需触发器约束
-  `prev_id = (SELECT MAX(id) FROM events)`，把「引用完整」补成「顺序正确」。
+- 外键**不保证单调**：`prev_id` 合法地指向任何已存在行。「顺序正确」不靠
+  `prev_id = (SELECT MAX(id) FROM events)` 这类触发器补，而由**单写者假设**保证（见下）。
+
+**单写者假设（必须显式声明，不可藏在引擎里）**：**链式结构 + 多写者本质矛盾**。
+本设计假定事实源**单写者**：唯一写口在同一写事务内取得上一条已提交的 `id` 作为
+`prev_id`，AUTOINCREMENT 派生 `id` 保证单调，外键只负责「指向的行真实存在」。
+- 依据：`README.md:327` 的 v5.9 写序列化点（进程内锁 + 跨进程文件锁、锁内回读权威链尾），
+  以及 `docs/event_log_convergence_plan.md:130` 的已知缺口裁定——「切段模式 `prev_hash`
+  取内存链尾，隐含单进程单实例单写者假设；多进程共写即写出 `prev_hash` 相同的两条事件
+  → 哈希链分叉」，接入生产前必须在锁内回读磁盘尾部。SQLite 把「锁」换成「写事务
+  串行化」，但**「链尾是谁」的语义问题并没有消失**。
+- 精确化一处外部评审的并发断言：SQLite WAL 的写事务串行化会把「两个进程同时读到同一
+  `MAX(id)` 再各自插入」串行化、或以 `SQLITE_BUSY_SNAPSHOT` 拒绝，不会静默造出两条同
+  `prev_id` 的行；但该触发器方案**仍应删除**——它把单写者前提藏进引擎，一旦事实源换成
+  分散写口的存储、或把 INSERT 分散到多个服务，分叉必然复现，正是上述 `v5.9 G2` 缺口。
+- 若将来必须多写者：要么在写事务内回读权威链尾（等价 v5.9 锁内回读），要么放弃链式
+  结构改用「批内排序 + 事后验链」。二选一，不得默认两者共存。
 
 **INSERT-only 的实现（修正 v1 的偷懒表述）**：SQLite 无 `GRANT`，不能只写一句「INSERT-only
-权限」。落地要四层：
+权限」。落地要三层：
 - **视图 + `INSTEAD OF` 触发器**：生产代码只暴露 `events_view`；必须同时提供
   `INSTEAD OF INSERT`（转发到基表，否则视图根本不可写）与 `INSTEAD OF UPDATE/DELETE`
   （`SELECT RAISE(ABORT, 'append-only')`）——只写后两者会让生产代码插不进事件；
 - **基表触发器**：`BEFORE UPDATE/DELETE` 上 `SELECT RAISE(ABORT, 'append-only')`，
   挡住绕过视图直连基表的路径；
-- **受限 DAO**：应用层只暴露 `insert()`，物理上不提供 update/delete 方法；
-- **单调性触发器**：见上文第三条约束。
+- **受限 DAO**：应用层只暴露 `insert()`，物理上不提供 update/delete 方法。
 
-这一层单点消解自研文件流的全部痛点：「两套事件流并存、从未交汇」（`storage_protocol.md:84,97`）、
-seq 落盘、链头丢弃、多进程哈希分叉、P2-1 倒排索引（换成 `WHERE event_type = ?`）。
+（单调性由单写者假设与唯一写口保证，不另设触发器。）
+
+这一层消解自研文件流的**引擎层**痛点：「两套事件流并存、从未交汇」
+（`storage_protocol.md:84,97`）、seq 落盘、链头丢弃、P2-1 倒排索引
+（换成 `WHERE event_type = ?`）。**多进程哈希分叉不在被消解之列**：它由单写者假设
+约束，SQLite 只是把锁换成事务（见上）。
 
 ### 2.2 N 由系统派生：靠 schema，不靠纪律
 
 现状「生产者不得自报 `counted_in_n`」是一句纪律，白纸把它做成**契约层不可表达**：
 
 - Agent 的输出 schema（pydantic 强类型契约）里**没有 N 字段**，LLM 无法填、也无法伪造；
-- trial 只在**唯一写口**（`TrialRecorder`）产生，N 由系统在写口派生，任何其他路径写不进去。
+- trial 只在**唯一写口**（`TrialRecorder`）产生，N 由系统在写口派生，任何其他路径写不进去；
+- **「唯一写口」必须落到权限层，否则只是约定**：pydantic 只挡住「LLM 输出里带 N」，
+  挡不住「某个进化 Agent 自己 new 一个 trial 对象、绕过 `TrialRecorder` 直接写库」。
+  落地复用 2.1 的受限 DAO 与 `INSTEAD OF INSERT` 视图：`trials` 表的写权限只经
+  `TrialRecorder` 的 DAO 暴露，进化 Agent 侧只拿只读连接/视图，物理上拿不到 `insert()`
+  入口。这与 2.4「裁判与进化物理隔离」用的是同一件武器（权限 / 进程隔离）。
 
-「违反纪律」从「会被审计发现」变成「类型上根本写不出来」。
+「违反纪律」从「会被审计发现」变成「类型上写不出、权限上写不进」。
 
 ### 2.3 评估锚点是一等键
 
@@ -192,8 +219,8 @@ v1 把「发生了什么」都塞进一张 `events` 表（或 JSONL 流），但
 | 表 | 职责 | 关键列 |
 |---|---|---|
 | `events` | 事实流（唯一真相源，append-only） | `id`/`prev_id`/`prev_hash`/`content_hash`/`event_type`/`payload`/`timestamp` |
-| `decisions` | 决策 trace（派生投影） | `decision_id`/`event_ref`(FK)/`agent`/`input_snapshot`/`output_action`/`constraints_hit` |
-| `scores` | 评分（派生投影，锚点落点） | `score_id`/`event_ref`(FK)/`experiment_id`(FK)/`referee`/`N`/`value` |
+| `decisions` | 决策 trace（派生投影，含裁判判定行） | `decision_id`/`event_ref`(FK)/`agent`/`input_snapshot`/`output_action`/`constraints_hit`/`score_id`(FK)/`referee`/`verdict` |
+| `scores` | 评分（派生投影，锚点落点） | `score_id`/`event_ref`(FK)/`experiment_id`(FK)/`producer`/`N`/`value` |
 
 **边界澄清（与 4.2 一致，不可造成第二真相源）**：三表中只有 `events` 是 append-only 事实源；
 `decisions` / `scores` 是**可重建的派生投影**，各自带 `event_ref`（FK → `events.id`），
@@ -201,8 +228,17 @@ v1 把「发生了什么」都塞进一张 `events` 表（或 JSONL 流），但
 若把它们当独立事实源写，就违背了 §4.2 自己刚确立的「图状态是投影」原则，也违背
 `README.md:331` 事实源唯一纪律。
 
-这样「一个分数在什么锚点下、裁判是谁、N 是多少」变成跨表外键 join，而非在扁平 event 的
-payload 里塞字段去猜。这是 2.3（锚点一等键）与 v1 F4（观测 trace）在**数据模型层**的落地。
+**`referee` 不该出现在 `scores` 表（纪律在结构层被架空的典型）**：2.4 已定「裁判不产
+分数、只产判定」。若 `scores` 带 `referee` 列，等于在数据模型层暗示「分数由裁判产出」，
+与 2.4 直接冲突。精确化后：
+- `scores.producer` = **产分数者**（进化 / 评估 Agent），分数是对候选的度量；
+- 裁判的**判定**是 `decisions` 的一类行，带 `score_id`(FK) 引用被判定的分数，以及
+  `referee`/`verdict`；裁判引用分数、判定分数，但不产分数；
+- 判定的权威记录仍在 `events`，`decisions` 只是投影视角。
+
+这样「一个分数在什么锚点下、由谁产出、被哪个裁判判定、N 是多少」变成跨表外键 join，
+而非在扁平 event 的 payload 里塞字段去猜。这是 2.3（锚点一等键）、2.4（裁判隔离）与
+v1 F4（观测 trace）在**数据模型层**的落地。
 
 ### 4.2 依赖方向：图框架不是真相源
 
@@ -221,8 +257,8 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 
 - **A 数据**：A1 数据 ETL（口径进主键）、A2 数据契约（强类型 + 静态校验）
 - **B 计算**：B1 统计/回测纯函数（照搬 `core/stats/`）、B2 列式因子计算（DuckDB）
-- **C 存储**：C1 SQLite 事实源（外键 + content_hash + INSERT-only，见 2.1）、C2 DuckDB
-  派生层、C3 Parquet 面板
+- **C 存储**：C1 SQLite 事实源（外键 + content_hash + INSERT-only + 单写者假设，见 2.1）、
+  C2 DuckDB 派生层、C3 Parquet 面板
 - **D 编排**：D1 受治理编排（控制流，checkpoint 落 C 层）、D2 DSL→AST→沙箱受限执行
 - **E 安全**：E1 权限模型 + 沙箱 + 出口审计
 - **F 可信**：F1 harness（四类假 LLM 桩）、F2 评估锚点（一等键）、F3 实验复现、F4 观测
@@ -276,3 +312,22 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
    的结构，不是 README 的条款。
 4. 三点分歧 + 两条补充，是对 v1 的修正：外键≠哈希链、INSERT-only 需触发器/视图、
    口径进主键、checkpoint 落 C 层、事件/决策/评分分表。
+5. 事实源**单写者假设**与 2.2 的**权限层唯一写口**是前述五件事成立的隐含前提，
+   不是可选项（见 §10 复核一、二）。
+
+---
+
+## 10. 外部评审复核记录（2026-12-12）
+
+按「纪律沉进结构」这条主线复核四处意见，三条全采纳、一条采纳结论并精确化论证：
+
+| # | 意见 | 处置 |
+|---|---|---|
+| 一 | 2.1「`prev_id = MAX(id)` 单调性触发器」在并发下错误，等于把 v5.9 G2「多进程哈希分叉」搬进 SQLite | **采纳结论、精确化论证**：删该触发器与 INSERT-only 第四层，新增「单写者假设」段并改写「单点消解全部痛点」表述；同时注明 SQLite WAL 写事务串行化/`SQLITE_BUSY_SNAPSHOT` 不会静默造同 `prev_id` 两行，删除理由是「把单写者前提藏进引擎」，而非断言 SQLite 必然分叉 |
+| 二 | 2.2「唯一写口」只是架构描述，缺数据库层权限 | **采纳**：补 `trials` 表写权限只经 `TrialRecorder` 受限 DAO 暴露，进化 Agent 只拿只读连接 |
+| 三 | 4.1 `scores.referee` 与 2.4「裁判不产分数」冲突 | **采纳**：`scores` 改 `producer`；裁判判定作为 `decisions` 的一类行带 `score_id`/`referee`/`verdict` |
+| 四 | 事件常量 221/233/235 三处口径对不上 | **采纳口径要求、不改数字**：钉死 233 并给出 `ALL_EVENTS` 可复算出处，说明 221 是窄正则、235 未复现 |
+
+依据：`README.md:327`（v5.9 写序列化点）、`docs/event_log_convergence_plan.md:130`
+（切段模式链尾缺口的单写者裁定）、`README.md:331`（事实源唯一）、本工作树实测
+`ALL_EVENTS == 233`。
