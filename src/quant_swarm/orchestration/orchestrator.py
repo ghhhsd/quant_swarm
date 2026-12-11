@@ -529,6 +529,27 @@ class Orchestrator:
             assembler = ContextAssembler(self.event_log)
             memory_cache: Dict[str, str] = {}
 
+            # v5.8 P0 补（P2-2）：会话记忆是跨轮累积、可被历史事件污染的内容，
+            # 注入前做字段级白名单——只保留契约允许的字段，其余丢弃；比在
+            # base_agent 里对整块文本做字符过滤更贴合"用户内容进 untrusted 边界"
+            # 的纪律（从源头控制哪些字段能进 prompt）。
+            MEMORY_ALLOWED_FIELDS = {
+                "round_idx", "n_promoted", "n_coded", "n_failed",
+                "n_screened", "summary", "proposal_id", "content",
+                "skill", "source",
+            }
+
+            def _sanitize_memory_items(items) -> list:
+                cleaned = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    kept = {k: v for k, v in it.items()
+                            if k in MEMORY_ALLOWED_FIELDS}
+                    if kept:
+                        cleaned.append(kept)
+                return cleaned
+
             def _session_memory_provider(role: str) -> str:
                 sid = ctx.get("session_id", "")
                 if not sid:
@@ -537,8 +558,9 @@ class Orchestrator:
                 if key in memory_cache:
                     return memory_cache[key]
                 mctx = self.session_manager.get_memory_for_agent(sid, role)
-                items = (mctx.working_memory + mctx.session_memory
-                         + mctx.long_term_memory)
+                items = _sanitize_memory_items(
+                    mctx.working_memory + mctx.session_memory
+                    + mctx.long_term_memory)
                 if not items:
                     memory_cache[key] = ""
                     return ""
@@ -874,6 +896,9 @@ class Orchestrator:
                             "agent_role": role,
                             "session_id": ctx.get("session_id", ""),
                             "chars": len(text or ""),
+                        }, scope={
+                            "session_id": ctx.get("session_id", ""),
+                            "user_id": ctx.get("user_id", "system"),
                         })
                     ) if ctx.get("session_memory_provider") is not None else None,
                 )
@@ -1570,13 +1595,28 @@ class Orchestrator:
 
         # v5.5 增量3：三层记忆各有生产写入者——会话摘要落 session memory，
         # 已晋升 Learnings 落 long_term memory（均由事件流投影可重建）。
+        # v5.8 P0 补（P0-5）：工作记忆（working）此前只有定义没有生产写入者，
+        # 这里补上——每轮结束时按角色落本轮成果快照，带 round_idx 以便跨轮
+        # 复用只取"最新轮"的 scratch，不把上轮临时状态读回。
         sm = self.session_manager
         if sm is not None and ctx.get("session") is not None:
             sid = ctx["session"].session_id
+            round_idx = ctx.get("round_idx")
             sm.append_session_memory(sid, {
-                "round_idx": ctx.get("round_idx"),
+                "round_idx": round_idx,
                 "n_promoted": len(ctx.get("promoted", [])),
                 "n_coded": len(ctx.get("coded", [])),
+            })
+            # 工作记忆：编码员 + 分析师各写一条本轮成果快照。
+            sm.append_working_memory(sid, "codegen", {
+                "round_idx": round_idx,
+                "n_coded": len(ctx.get("coded", [])),
+                "n_failed": len(ctx.get("failed", [])),
+            })
+            sm.append_working_memory(sid, "analyst-technical", {
+                "round_idx": round_idx,
+                "n_screened": len(ctx.get("screened_narratives", [])),
+                "n_promoted": len(ctx.get("promoted", [])),
             })
             tracker = ctx.get("skill_state_tracker")
             if tracker is not None:
@@ -1584,9 +1624,14 @@ class Orchestrator:
                     for skill_name in ("codegen", "analyst-technical"):
                         for pid, content in tracker.get_active_learnings(
                                 skill_name)[:5]:
+                            # v5.8 P0 补（P2-1）：会话长期记忆是 Learnings 的
+                            # "快照"，不独立演化——加 source 标记，与 Learnings
+                            # 层自己的归档/冲突/scope 治理区分，避免两边漂移。
                             sm.append_long_term_memory(sid, {
                                 "proposal_id": pid, "content": content,
                                 "skill": skill_name,
+                                "round_idx": round_idx,
+                                "source": "learnings_snapshot",
                             })
                 except Exception:
                     pass

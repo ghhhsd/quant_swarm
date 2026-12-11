@@ -71,6 +71,7 @@ CONTEXT_COMPACTED = "context_compacted"
 MEMORY_RECORDED = "memory_recorded"
 PROJECTION_CHECKSUM_MISMATCH = "projection_checksum_mismatch"
 LEARNING_INJECTED = "learning_injected"
+MEMORY_MISSING_ROLE = "memory_missing_role"  # working memory 缺 agent_role 的告警（不静默兜底）
 
 # 内部审计事件（供各模块引用，保持单一来源）
 TRIAL_RECORDED = "trial_recorded"

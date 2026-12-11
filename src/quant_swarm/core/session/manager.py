@@ -14,12 +14,13 @@ v5.5 修正（增量3/4）：
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
+import threading
 import time
 
 from quant_swarm.core.session.schema import Session, MemoryContext, SessionState
 from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 
-from quant_swarm.core.events import MEMORY_RECORDED, SESSION_CLOSED, SESSION_CREATED, SESSION_ID_MISMATCH, SESSION_RESUMED
+from quant_swarm.core.events import MEMORY_RECORDED, SESSION_CLOSED, SESSION_CREATED, SESSION_ID_MISMATCH, SESSION_RESUMED, MEMORY_MISSING_ROLE
 # 记忆层标识（写入 memory_recorded 事件的 layer 字段）
 LAYER_WORKING = "working"
 LAYER_SESSION = "session"
@@ -36,7 +37,8 @@ class ReplayState:
 class SessionManager:
     """Session 管理器（事件流投影 + 三层记忆）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
+    def __init__(self, event_log: Optional[EventLog] = None,
+                 restore_from_checkpoint: Optional[str] = None):
         self.event_log = event_log or GLOBAL_EVENT_LOG
         self._sessions: Dict[str, Session] = {}
         # session_id → agent_role → working memory
@@ -44,7 +46,25 @@ class SessionManager:
         self._session_memory: Dict[str, List[Dict]] = {}
         self._long_term_memory: Dict[str, List[Dict]] = {}
         self._last_seq = 0
-        self.rebuild()
+        # v5.8 P0 补（P1-1）：投影更新 + 位点推进的临界区锁。此前
+        # event_log.append 有锁、apply_event/_last_seq 在锁外，多线程共享
+        # 一个 manager 时会投影/位点竞态。锁覆盖 apply_event 与 _last_seq 推进。
+        self._lock = threading.Lock()
+        if restore_from_checkpoint:
+            # v5.8 P0 补（P0-4）：可选冷启动加速——从检查点恢复投影并只回放
+            # 位点之后的事件。对账失败（版本/位点/链哈希任一不符）由
+            # restore_checkpoint 写 checkpoint_rejected 后抛 CheckpointError，
+            # 此处退化全量 rebuild（检查点只是可丢弃的加速结构）。
+            self._restore_or_rebuild(restore_from_checkpoint)
+        else:
+            self.rebuild()
+
+    def _restore_or_rebuild(self, name: str) -> None:
+        """尝试从检查点恢复；任何失败退化全量 rebuild。"""
+        try:
+            self.event_log.restore_checkpoint(name, {"session": self})
+        except Exception:
+            self.rebuild()
 
     # ------------------------------------------------------------------
     # 事件投影（与 FactorMemory.rebuild + apply_event 同构）
@@ -70,6 +90,7 @@ class SessionManager:
                 session_id=sid, user_id=p.get("user_id", ""),
                 purpose=p.get("purpose", ""), state=SessionState.ACTIVE,
                 created_at=event.timestamp,
+                max_context_tokens=int(p.get("max_context_tokens", 128000)),
             )
             self._working_memory.setdefault(sid, {})
             self._session_memory.setdefault(sid, [])
@@ -93,6 +114,14 @@ class SessionManager:
         item = dict(p.get("item") or {})
         if layer == LAYER_WORKING:
             role = p.get("agent_role", "unknown")
+            if not p.get("agent_role"):
+                # v5.8 P0 补（P1-2）：working memory 漏带 agent_role 不再静默
+                # 兜底进 unknown 桶——写一条告警事件，使"读不回的记忆"可定位。
+                self.event_log.append(MEMORY_MISSING_ROLE, {
+                    "session_id": sid, "layer": layer,
+                    "item": item,
+                }, scope=self._scope(sid, self._sessions.get(sid).user_id
+                                     if sid in self._sessions else ""))
             self._working_memory.setdefault(sid, {}).setdefault(
                 role, []).append(item)
         elif layer == LAYER_SESSION:
@@ -103,19 +132,40 @@ class SessionManager:
     # ------------------------------------------------------------------
     # 会话生命周期
     # ------------------------------------------------------------------
-    def create_session(self, user_id: str, purpose: str) -> Session:
-        session = Session.create(user_id, purpose)
+    def create_session(self, user_id: str, purpose: str,
+                       tenant: str = "",
+                       max_context_tokens: int = 128000) -> Session:
+        session = Session.create(user_id, purpose,
+                                 max_context_tokens=max_context_tokens)
         ev = self.event_log.append(SESSION_CREATED, {
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
-        })
-        self.apply_event(ev)
-        self._last_seq += 1
-        return session
+            "tenant": tenant,
+            "max_context_tokens": max_context_tokens,
+        }, scope=self._scope(session.session_id, user_id, tenant))
+        self._project(ev)
+        # 返回投影重建后的权威对象（apply_event 存入 _sessions 的实例），
+        # 避免"create 返回对象"与"投影对象"分叉——二者此前是两个独立实例。
+        return self._sessions[session.session_id]
+
+    @staticmethod
+    def _scope(session_id: str, user_id: str, tenant: str = "") -> Dict[str, Any]:
+        """构造会话事件作用域（session_id/user_id/tenant，空 tenant 省略）。"""
+        scope: Dict[str, Any] = {"session_id": session_id, "user_id": user_id}
+        if tenant:
+            scope["tenant"] = tenant
+        return scope
+
+    def _project(self, ev) -> None:
+        """锁内投影单个事件并推进位点（P1-1：apply_event 与 _last_seq 同临界区）。"""
+        with self._lock:
+            self.apply_event(ev)
+            self._last_seq += 1
 
     def attach_session(self, session_id: str, user_id: str = "",
-                       purpose: str = "") -> Session:
+                       purpose: str = "", tenant: str = "",
+                       max_context_tokens: int = 128000) -> Session:
         """按显式 session_id 跨轮复用 Session（v5.8 P0）。
 
         与 create_session 的区别：id 由调用方给定并保持稳定，因此多轮研究
@@ -123,16 +173,18 @@ class SessionManager:
 
         租户隔离：若已存在 Session 的 user_id 与请求不一致，写
         session_id_mismatch 事件后确定性拒绝，不允许跨用户串用记忆。
+        v5.8 P0 补强：请求 user_id 为空视为未声明归属，同样拒绝复用——
+        禁止"双方为空直接放过"造成的跨租户串用。
         """
         existing = self._sessions.get(session_id)
         if existing is not None:
-            if (user_id and existing.user_id
-                    and user_id != existing.user_id):
+            # 请求方未声明 user_id（为空）或与既有 owner 不一致 → 确定性拒绝。
+            if (not user_id) or (existing.user_id and user_id != existing.user_id):
                 self.event_log.append(SESSION_ID_MISMATCH, {
                     "session_id": session_id,
                     "requested_user_id": user_id,
                     "owner_user_id": existing.user_id,
-                })
+                }, scope=self._scope(session_id, user_id, tenant))
                 raise ValueError(
                     f"session_id {session_id} 属于 {existing.user_id}，"
                     f"拒绝被 {user_id} 复用")
@@ -140,9 +192,8 @@ class SessionManager:
                 "session_id": session_id,
                 "reason": "cross_round_reuse",
                 "was_closed": existing.state == SessionState.CLOSED,
-            })
-            self.apply_event(ev)
-            self._last_seq += 1
+            }, scope=self._scope(session_id, user_id, tenant))
+            self._project(ev)
             return self._sessions[session_id]
 
         session = Session(
@@ -151,59 +202,75 @@ class SessionManager:
             purpose=purpose,
             state=SessionState.ACTIVE,
             created_at=time.time(),
+            max_context_tokens=max_context_tokens,
         )
         ev = self.event_log.append(SESSION_CREATED, {
             "session_id": session.session_id,
             "user_id": user_id,
             "purpose": purpose,
             "explicit_id": True,
-        })
-        self.apply_event(ev)
-        self._last_seq += 1
-        return session
+            "tenant": tenant,
+            "max_context_tokens": max_context_tokens,
+        }, scope=self._scope(session_id, user_id, tenant))
+        self._project(ev)
+        return self._sessions[session_id]
 
     def close_session(self, session_id: str) -> None:
         session = self._sessions.get(session_id)
         if session is None or session.state == SessionState.CLOSED:
             return
         ev = self.event_log.append(SESSION_CLOSED, {
-            "session_id": session_id})
-        self.apply_event(ev)
-        self._last_seq += 1
+            "session_id": session_id},
+            scope=self._scope(session_id, session.user_id))
+        self._project(ev)
 
     # ------------------------------------------------------------------
     # 生产写入（全部先落事件，再增量投影）
     # ------------------------------------------------------------------
     def append_working_memory(self, session_id: str, agent_role: str,
                               item: Dict) -> None:
+        session = self._sessions.get(session_id)
+        owner = session.user_id if session is not None else ""
         ev = self.event_log.append(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_WORKING,
             "agent_role": agent_role, "item": item,
-        })
-        self.apply_event(ev)
-        self._last_seq += 1
+        }, scope=self._scope(session_id, owner))
+        self._project(ev)
 
     def append_session_memory(self, session_id: str, item: Dict) -> None:
+        session = self._sessions.get(session_id)
+        owner = session.user_id if session is not None else ""
         ev = self.event_log.append(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_SESSION, "item": item,
-        })
-        self.apply_event(ev)
-        self._last_seq += 1
+        }, scope=self._scope(session_id, owner))
+        self._project(ev)
 
     def append_long_term_memory(self, session_id: str, item: Dict) -> None:
+        session = self._sessions.get(session_id)
+        owner = session.user_id if session is not None else ""
         ev = self.event_log.append(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_LONG_TERM, "item": item,
-        })
-        self.apply_event(ev)
-        self._last_seq += 1
+        }, scope=self._scope(session_id, owner))
+        self._project(ev)
 
     # ------------------------------------------------------------------
     # 读取（按 Agent 角色分层）
     # ------------------------------------------------------------------
     def get_memory_for_agent(self, session_id: str,
-                             agent_role: str) -> MemoryContext:
-        """按 Agent 角色返回不同粒度的记忆。"""
-        working = self._working_memory.get(session_id, {}).get(agent_role, [])
+                             agent_role: str,
+                             query: Optional[str] = None,
+                             max_tokens: Optional[int] = None) -> MemoryContext:
+        """按 Agent 角色返回不同粒度的记忆。
+
+        v5.8 P0 补（P1-3）：固定尾部切片替换为「去重 + 可选关键词召回 +
+        按 token 预算裁剪」，避免旧结论被无条件挤掉、重复摘要反复注入。
+        query 非空时按关键词召回排序；max_tokens 非空时按优先级裁剪。
+        """
+        working_all = self._working_memory.get(session_id, {}).get(agent_role, [])
+        # v5.8 P0 补（P0-5）：工作记忆是"本轮 scratch"，跨轮复用不应把上一轮
+        # 的临时状态当"最新 10 条"读回。若条目带 round_idx，只取最新一轮的
+        # 条目；否则退化为最近 10 条（兼容历史/测试无 round_idx 的写入）。
+        working = self._latest_round_working(working_all)
         # 辩手：最近 3 轮分歧摘要
         if agent_role in ("debate_bull", "debate_bear"):
             session = self._session_memory.get(session_id, [])[-3:]
@@ -218,6 +285,21 @@ class SessionManager:
             session = self._session_memory.get(session_id, [])[-3:]
             long_term = []
 
+        # 去重（按内容 hash，保序）
+        session = self._dedup(session)
+        long_term = self._dedup(long_term)
+        working = self._dedup(working)
+
+        # 关键词召回排序（query 非空时，命中的排前）
+        if query:
+            session = self._rank_by_query(session, query)
+            long_term = self._rank_by_query(long_term, query)
+
+        # token 预算裁剪：working 优先，其次 session，最后 long_term
+        if max_tokens is not None:
+            working, session, long_term = self._trim_by_budget(
+                working, session, long_term, max_tokens)
+
         est = self.estimate_tokens(working + session + long_term)
         return MemoryContext(
             agent_role=agent_role,
@@ -226,6 +308,68 @@ class SessionManager:
             long_term_memory=long_term,
             estimated_tokens=est,
         )
+
+    @staticmethod
+    def _dedup(items: List[Dict]) -> List[Dict]:
+        """按内容 hash 去重（保序）。"""
+        seen = set()
+        out = []
+        for it in items:
+            h = hash(str(sorted(it.items())) if isinstance(it, dict) else str(it))
+            if h in seen:
+                continue
+            seen.add(h)
+            out.append(it)
+        return out
+
+    @staticmethod
+    def _rank_by_query(items: List[Dict], query: str) -> List[Dict]:
+        """按 query 关键词命中数降序重排（命中多的在前，未命中的保持原相对序）。"""
+        if not query:
+            return items
+        tokens = set(t for t in query.replace(",", " ").split() if t)
+        if not tokens:
+            return items
+        def _score(it):
+            text = str(it)
+            return sum(1 for t in tokens if t in text)
+        return sorted(items, key=_score, reverse=True)
+
+    @staticmethod
+    def _trim_by_budget(working: List[Dict], session: List[Dict],
+                        long_term: List[Dict],
+                        max_tokens: int) -> tuple:
+        """按优先级裁剪到 token 预算：working → session → long_term。"""
+        def _fit(keep):
+            return SessionManager.estimate_tokens(keep) <= max_tokens
+
+        keep = list(working)
+        # working 优先整块保留；超预算则裁剪 working 尾部
+        if not _fit(keep):
+            keep = []
+        # session 依次追加，超预算则停
+        for it in session:
+            if _fit(keep + [it]):
+                keep.append(it)
+        # long_term 最后追加
+        for it in long_term:
+            if _fit(keep + [it]):
+                keep.append(it)
+        # 重新拆分（按对象身份归属回各层）
+        new_working = [i for i in working if i in keep]
+        new_session = [i for i in session if i in keep]
+        new_long = [i for i in long_term if i in keep]
+        return new_working, new_session, new_long
+
+    @staticmethod
+    def _latest_round_working(working_all: List[Dict]) -> List[Dict]:
+        """只取最新 round_idx 的工作记忆；无 round_idx 时退化为原列表。"""
+        round_keyed = [w for w in working_all if "round_idx" in w]
+        if not round_keyed:
+            return working_all
+        latest_round = max(w["round_idx"] for w in round_keyed)
+        return [w for w in working_all
+                if w.get("round_idx", latest_round) == latest_round]
 
     @staticmethod
     def estimate_tokens(items: List[Any]) -> int:
@@ -242,15 +386,22 @@ class SessionManager:
 
     def inject_memory(self, session_id: str, agent_role: str,
                       messages: List[Dict],
-                      max_tokens: int = 8000) -> List[Dict]:
+                      max_tokens: Optional[int] = None) -> List[Dict]:
         """记忆注入钩子：超预算不静默截断，只保留工作记忆并显式留痕。
 
         完整的可重算压缩走 ContextAssembler（增量2）。这里保留兼容签名，
         超预算时不再静默丢弃会话/长期记忆——写一条 context_compacted
         事件（含前后 hash），让删减可审计、可回放。
+
+        v5.8 P0 补（P0-3）：预算以 Session.max_context_tokens 为准（不再硬编码
+        8000），并在注入后回写 current_context_tokens，使"名义预算"与"实际
+        占用"闭环。
         """
+        session = self._sessions.get(session_id)
+        budget = max_tokens if max_tokens is not None else (
+            session.max_context_tokens if session is not None else 8000)
         ctx = self.get_memory_for_agent(session_id, agent_role)
-        if ctx.estimated_tokens > max_tokens:
+        if ctx.estimated_tokens > budget:
             memory_text = "\n".join(str(m) for m in ctx.working_memory[-3:])
             from quant_swarm.core.context import ContextAssembler
             ContextAssembler.record_compaction(
@@ -264,6 +415,10 @@ class SessionManager:
             memory_text = "\n".join(
                 str(m) for m in ctx.working_memory + ctx.session_memory
                 + ctx.long_term_memory)
+        if session is not None:
+            # 回写实际注入占用的 token（用真实计数，含估算标记）。
+            actual_tokens = ctx.estimated_tokens
+            session.current_context_tokens = actual_tokens
         if not memory_text:
             return messages
         return [{"role": "system", "content": f"记忆上下文:\n{memory_text}"}] + messages

@@ -23,10 +23,16 @@ class SessionProjection:
                 created_at=event.timestamp,
             )
             self._sessions[session.session_id] = session
+        # 关闭与恢复语义对齐 SessionManager.apply_event（v5.8 P0 补）：
+        # 此前只认 closed，不认 resumed，导致"关闭→恢复"在双投影间状态分叉。
         for event in self.event_log.query("session_closed"):
             sid = event.payload["session_id"]
             if sid in self._sessions:
                 self._sessions[sid].state = SessionState.CLOSED
+        for event in self.event_log.query("session_resumed"):
+            sid = event.payload.get("session_id")
+            if sid in self._sessions:
+                self._sessions[sid].state = SessionState.ACTIVE
 
     def get(self, session_id: str) -> Optional[Session]:
         return self._sessions.get(session_id)

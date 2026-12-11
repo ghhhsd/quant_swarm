@@ -9,7 +9,6 @@ import uuid
 class SessionState(str, Enum):
     """Session 状态。"""
     ACTIVE = "active"
-    SUSPENDED = "suspended"
     CLOSED = "closed"
 
 

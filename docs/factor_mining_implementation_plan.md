@@ -2762,3 +2762,37 @@ skipped / 0 failed（889+25，零回归）。
 - 新增测试：test_tradable.py（9 项）、test_neutralize.py（8 项）、
   test_universe_source.py（12 项，含 filter_universe 幸存者偏差负向对照）。
 - 全量 pytest **933 + 29 = 962 passed / 2 skipped / 0 failed**（零回归）。
+
+---
+
+## §54 会话管理整改（v6.25 续，2026-12-11）
+
+### 54.1 背景与范围
+
+对 `core/session/`、`core/context/`、`orchestration/orchestrator.py`、`main_tier/l2_agents/base_agent.py` 逐行审查，识别 11 项会话管理缺口，归为 P0（声明未做 6 项）/ P1（正确性 3 项）/ P2（治理 2 项）。清单见 `docs/session_management_remediation.md`。
+
+### 54.2 关键结论
+
+- **会话管理不是骨架**：事件流投影、三层记忆、跨轮 `attach_session`、显式压缩留痕、租户冲突拒绝均已落地，本批为加固而非从零建设。
+- **两处顺带修复的既有 bug**：`_project()` 自递归死锁（锁内误调自身致无限递归）；`create_session` 返回对象与投影对象分叉（`apply_event` 重建新实例，与返回对象状态分叉）。
+- **口径定案**：会话长期记忆 = 只读快照、不独立演化（`source=learnings_snapshot` 标记），不复用 Learnings 的归档/冲突/scope 治理，避免"受治理结论进无治理缓存"。
+
+### 54.3 十一项整改
+
+| 项 | 结果 |
+|---|---|
+| P0-1 scope 统一 | 会话/记忆事件统一 `_scope()`；空 user_id 拒绝复用 |
+| P0-2 注入留痕 | 事件本有写入者，仅补 scope 一致性 |
+| P0-3 预算回写 | 预算以 session 为准 + 回写 `current_context_tokens` |
+| P0-4 checkpoint | `restore_from_checkpoint` opt-in，对账失败退化 rebuild |
+| P0-5 工作记忆生产者 | 轮末写快照（带 round_idx），读取取最新轮 |
+| P0-6 挂起语义 | 删死代码 `SUSPENDED`，投影补 `session_resumed` |
+| P1-1 加锁 | `_project()` 锁内投影 + 位点推进 |
+| P1-2 missing-role 告警 | 新增 `MEMORY_MISSING_ROLE` 事件 |
+| P1-3 召回检索化 | 去重 + 关键词召回 + token 裁剪（不引向量依赖） |
+| P2-1 对齐 Learnings | 长期记忆 `source=learnings_snapshot` 快照标记 |
+| P2-2 注入边界 | provider 字段级白名单 |
+
+### 54.4 测试基线
+
+- 全量 pytest **1044 passed / 2 skipped / 0 failed**（较 §53.7 的 962 增 82；2 skip 为可选 lightgbm 未安装）。
