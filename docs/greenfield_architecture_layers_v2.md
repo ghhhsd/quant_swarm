@@ -26,7 +26,7 @@
   属口径混用；本稿统一按「生产代码 / 测试代码」分开计。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- 当前基线 1122 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
+- CURRENT_BASELINE: 1122 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 
