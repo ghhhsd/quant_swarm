@@ -72,6 +72,36 @@ class FieldSpec:
 
 
 @dataclass(frozen=True)
+class CaliberField:
+    """口径字段（v2 §3 分歧 3）：决定一个值「是什么口径、什么时点、什么源」。
+
+    白纸设计（`greenfield_architecture_layers_v2.md` §3 分歧 3 深化）：
+    > 数据被识别成「某资产某日期的值」，但真正决定一个值「是什么」的，是
+    > 「什么口径、什么时点、什么源」。若主键只是 (asset, date)，则
+    > adjust_mode 一变，同一天就有两个「收盘价」，系统分不清。
+
+    因此口径字段必须**升为一等列，并且进数据面板主键**。本 dataclass 表达
+    单个口径维度（名 + 当前激活值）；「进主键」由 `DataContract.primary_key`
+    实现（口径字段与 time/asset 索引共同构成逻辑主键）。
+    """
+
+    name: str
+    value: str = ""
+    description: str = ""
+
+    def to_dict(self):
+        return {"name": self.name, "value": self.value,
+                "description": self.description}
+
+
+# 标准口径字段名（v2 §3 分歧 3 列出的口径维度）。
+CALIBER_ADJUST_MODE = "adjust_mode"   # 复权口径（qfq / bqfq / none）
+CALIBER_SOURCE_ID = "source_id"       # 数据源标识
+CALIBER_COVERAGE = "coverage"         # 覆盖度（截面宽度/标的数）
+CALIBER_PIT_DATE = "pit_date"         # 时点（PIT 基准日）
+
+
+@dataclass(frozen=True)
 class DataContract:
     """
     数据契约。
@@ -82,6 +112,12 @@ class DataContract:
     - asset_id_field：资产标识字段名
     - fields：字段列表（Tuple[FieldSpec, ...]）
     - alignment_rule：对齐规则（"time_asset" / "time_only"）
+    - caliber_fields：口径字段列表（Tuple[CaliberField, ...]，进主键）
+
+    口径进主键（v2 §3 分歧 3）：逻辑主键 = (time_index_field, asset_id_field)
+    + 全部 caliber_fields。任一口径字段的激活值变化（如切 hfq）→ 主键变化 →
+    content_hash 变化 → 数据版本漂移，系统不再把「不同口径的同一天」误认成
+    同一个值。切口径 = 换契约（换主键），而非重写主表。
     """
     contract_id: str
     version: str
@@ -90,6 +126,7 @@ class DataContract:
     fields: Tuple[FieldSpec, ...]
     alignment_rule: str = "time_asset"
     description: str = ""
+    caliber_fields: Tuple[CaliberField, ...] = ()
 
     def __post_init__(self):
         field_names = [f.name for f in self.fields]
@@ -105,6 +142,23 @@ class DataContract:
             raise ValueError("fields 中有重复字段名")
         if self.alignment_rule not in ("time_asset", "time_only"):
             raise ValueError(f"未知对齐规则: {self.alignment_rule}")
+        # 口径字段名不得重复（同一维度只能有一个激活值）。
+        caliber_names = [c.name for c in self.caliber_fields]
+        if len(caliber_names) != len(set(caliber_names)):
+            raise ValueError("caliber_fields 中有重复口径维度")
+
+    def primary_key(self) -> Tuple[str, ...]:
+        """逻辑主键：索引字段 + 口径字段（口径进主键，v2 §3 分歧 3）。"""
+        return (
+            (self.time_index_field, self.asset_id_field)
+            + tuple(c.name for c in self.caliber_fields)
+        )
+
+    def get_caliber(self, name: str) -> Optional[CaliberField]:
+        for c in self.caliber_fields:
+            if c.name == name:
+                return c
+        return None
 
     def get_field(self, name: str) -> Optional[FieldSpec]:
         for f in self.fields:
@@ -123,7 +177,7 @@ class DataContract:
         ]
 
     def content_hash(self) -> str:
-        """契约内容哈希（用于事件溯源锚定）。"""
+        """契约内容哈希（用于事件溯源锚定）。含口径字段，切口径即换哈希。"""
         payload = {
             "contract_id": self.contract_id,
             "version": self.version,
@@ -131,6 +185,7 @@ class DataContract:
             "asset_id_field": self.asset_id_field,
             "fields": [f.to_dict() for f in self.fields],
             "alignment_rule": self.alignment_rule,
+            "caliber_fields": [c.to_dict() for c in self.caliber_fields],
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
@@ -145,6 +200,7 @@ class DataContract:
             "fields": [f.to_dict() for f in self.fields],
             "alignment_rule": self.alignment_rule,
             "description": self.description,
+            "caliber_fields": [c.to_dict() for c in self.caliber_fields],
             "content_hash": self.content_hash(),
         }
 
