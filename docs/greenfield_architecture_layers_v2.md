@@ -30,7 +30,7 @@
   复现。此处按可复算的 233 钉死，不写「约」。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- CURRENT_BASELINE: 1207 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
+- CURRENT_BASELINE: 1214 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 
@@ -302,7 +302,7 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 | 1 地基：实验锚点 | ✅ 已落地 | `core/experiment_anchor.py`（`ExperimentAnchor.experiment_id`、`AnchoredScore` 无锚点拒收、跨锚点比较抛错） |
 | 1 地基：口径字段进主键 | ✅ 已落地 | `core/data/contract.py` 增 `CaliberField` + `DataContract.caliber_fields`/`primary_key()`/`content_hash`（含口径），切口径即换契约哈希 |
 | 1 地基：强类型契约 | 🔶 部分 | dtype 强制已有（`dtype_contract.py`）；口径进主键已落地，但 ETL 产出端到端接入「口径一等列」尚未全量铺开 |
-| 2 纯函数层 | ⏳ 已有 | `core/stats/` 已照搬（DSR/PBO/去噪/NW/FDR），「独立发包」未做 |
+| 2 纯函数层 | ✅ 已落地 | 纯函数内核抽至顶层 `quant_stats/`（DSR/BH-FDR/PBO/MP 去噪/NW/p 值），零 `quant_swarm` 依赖、自带 `pyproject.toml` 可单独 `pip wheel`；`core/stats/` 留薄 shim 转发，7 项独立性/同一性测试防漂移 |
 | 3 编排 + DSL→AST→沙箱 | ⏳ 已有 | `core/dsl/`（AST/semantic/contract 三层）+ `core/executor/`（Docker 强隔离）；双态显式切换待做 |
 | 4 四类假 LLM 桩 harness | 🔶 端到端约束已接 | `core/llm/fake_llm_stubs.py`（四类桩）+ 端到端约束拦截测试：越权桩→裁判不产分数/N 系统派生；未来函数桩→PITGuard 拦截；数据污染桩→口径进主键（改口径=换契约） |
 | 5 真机接入/调度/成本/观测 trace | ⬜ 未启动 | — |
