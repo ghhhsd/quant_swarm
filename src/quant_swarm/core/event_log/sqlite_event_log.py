@@ -12,17 +12,28 @@
 - **三张表**：events（事实源 append-only）、decisions / scores（派生投影，
   带 event_ref 外键，可全量重放重建，非事实源）。
 
-与既有 EventLog 的关系：这是**新组件**，不替换现有 EventLog（现 EventLog
-仍有 100+ 调用方与 JSONL 分段落盘）。本类只承担「SQLite 事实源」这一件
-白纸地基层的事，作为 v2 §7 阶段 ① 的最小可运行验证。
+与既有 EventLog 的关系：这是**接口对齐的新组件**——对外提供与 EventLog
+相同的语义（append / query / query_latest / verify_chain / size / get_events /
+get_last_hash / create_checkpoint / restore_checkpoint / install_auto_checkpoint /
+read_chain_head / type_index_stats / drop_type_index），复用同一套 Event 对象、
+EventQuery 过滤逻辑、ChainVerifier 哈希、checkpoint 模块。底层换成 SQLite 三张表。
+迁移策略（v2 §7 渐进路径）：接口对齐 → 等价证明 → 逐模块替换调用方。
 """
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from quant_swarm.core.event_log.event import Event
 from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+from quant_swarm.core.event_log.query import EventQuery
+from quant_swarm.core.event_log.checkpoint import (
+    Checkpoint, CheckpointStore, CheckpointError,
+    default_checkpoint_dir, verify_checkpoint, replay_from,
+    AutoCheckpoint,
+)
+from quant_swarm.core.events import CHECKPOINT_CREATED, CHECKPOINT_REJECTED, CHECKPOINT_RESTORED
 
 # 首条事件的 prev_hash 哨兵值（与既有 EventLog 的 "GENESIS" 一致）。
 SENTINEL_GENESIS = "GENESIS"
@@ -86,7 +97,17 @@ class SqliteEventLog:
         self._conn.executescript(_SCHEMA)
         self._conn.executescript(_TRIGGERS)
         self._conn.commit()
-        self.events: List[Event] = []  # 内存镜像（与 EventLog 兼容的查询面）
+        # 内存镜像（与 EventLog 兼容的查询面）：从 DB 加载，保证 append/query
+        # 语义与 EventLog 的 self.events 一致。链序=提交序（按 id）。
+        self.events: List[Event] = self._load_events()
+        self._memory_lock = threading.Lock()
+        # 倒排索引（P2-1 对齐 EventLog）：event_type -> List[Event] 可丢弃加速结构。
+        self._type_index: Dict[str, List[Event]] = {}
+        self._type_index_hits = 0
+        for e in self.events:
+            self._type_index.setdefault(e.event_type, []).append(e)
+        self._checkpoint_store: Optional[CheckpointStore] = None
+        self._auto_checkpoint: Optional[AutoCheckpoint] = None
 
     # ------------------------------------------------------------------
     # 写路径：唯一写口
@@ -137,6 +158,10 @@ class SqliteEventLog:
             raise
 
         self.events.append(event)
+        # 增量维护倒排索引（与 EventLog 同源，append 后立即可查）。
+        if self._type_index is None:
+            self._ensure_type_index()
+        self._type_index.setdefault(event.event_type, []).append(event)
         return event
 
     def last_insert_id(self) -> int:
@@ -180,6 +205,149 @@ class SqliteEventLog:
             "SELECT content_hash FROM events ORDER BY id DESC LIMIT 1"
         ).fetchone()
         return row[0] if row else SENTINEL_GENESIS
+
+    # ------------------------------------------------------------------
+    # 查询（对齐 EventLog.query 语义：五参 type/time/filter/scope）
+    # ------------------------------------------------------------------
+    def query(self, event_type: Optional[str] = None,
+              start_time: Optional[float] = None,
+              end_time: Optional[float] = None,
+              filter: Optional[Dict[str, Any]] = None,
+              scope: Optional[Dict[str, Any]] = None) -> List[Event]:
+        """按类型/时间/payload/作用域查询（与 EventLog.query 逐条一致）。"""
+        with self._memory_lock:
+            if event_type is not None and self._type_index is not None:
+                self._type_index_hits += 1
+                candidates = self._type_index.get(event_type, [])
+                return EventQuery.query(
+                    candidates, None, start_time, end_time, filter, scope,
+                )
+            return EventQuery.query(
+                self.events, event_type, start_time, end_time, filter, scope,
+            )
+
+    def query_latest(self, event_type: str) -> Optional[Event]:
+        with self._memory_lock:
+            if self._type_index is not None:
+                candidates = self._type_index.get(event_type)
+                if candidates is not None:
+                    return candidates[-1] if candidates else None
+            return EventQuery.query_latest(self.events, event_type)
+
+    def verify_chain_from_file(self) -> List[str]:
+        """验链别名（对齐 EventLog.verify_chain_from_file：SQLite 无文件，
+        直接返回内存验链结果）。"""
+        return self.verify_chain()
+
+    # ------------------------------------------------------------------
+    # P2-1 倒排索引（对齐 EventLog 的可丢弃加速结构语义）
+    # ------------------------------------------------------------------
+    def type_index_stats(self) -> Dict[str, Any]:
+        with self._memory_lock:
+            return {
+                "hits": self._type_index_hits,
+                "indexed_types": len(self._type_index) if self._type_index else 0,
+            }
+
+    def drop_type_index(self) -> None:
+        with self._memory_lock:
+            self._type_index = None
+
+    def _ensure_type_index(self) -> None:
+        if self._type_index is not None:
+            return
+        idx: Dict[str, List[Event]] = {}
+        for e in self.events:
+            idx.setdefault(e.event_type, []).append(e)
+        self._type_index = idx
+
+    # ------------------------------------------------------------------
+    # 链头（对齐 EventLog.read_chain_head：SQLite 下链头即内存链尾，
+    # 非事实源、可丢弃）
+    # ------------------------------------------------------------------
+    def read_chain_head(self) -> Optional[Dict[str, Any]]:
+        """返回链头快照（可丢弃加速结构）。SQLite 下无独立链头文件，
+        由内存镜像 + last_insert_id 派生，损坏/为空不影响事实源。"""
+        with self._memory_lock:
+            return {
+                "max_committed_seq": len(self.events),
+                "latest_event_hash": self.get_last_hash(),
+                "n_segments": 1,
+            }
+
+    # ------------------------------------------------------------------
+    # 检查点（对齐 EventLog：复用 checkpoint 模块同一套语义）
+    # ------------------------------------------------------------------
+    @property
+    def checkpoint_store(self) -> CheckpointStore:
+        if self._checkpoint_store is None:
+            self._checkpoint_store = CheckpointStore(
+                default_checkpoint_dir(str(self.path)))
+        return self._checkpoint_store
+
+    def install_auto_checkpoint(
+        self,
+        projections: Dict[str, Any],
+        interval: int = 100_000,
+        keep: int = 3,
+        prefix: str = "auto",
+    ) -> AutoCheckpoint:
+        self._auto_checkpoint = AutoCheckpoint(
+            event_log=self,
+            projections=projections,
+            interval=interval,
+            keep=keep,
+            prefix=prefix,
+        )
+        return self._auto_checkpoint
+
+    def create_checkpoint(self, name: str,
+                          projections: Dict[str, Any]) -> Checkpoint:
+        with self._memory_lock:
+            errors = self.verify_chain()
+            if errors:
+                raise CheckpointError(f"哈希链损坏，拒绝写检查点: {errors[:2]}")
+            tail_hash = self.get_last_hash()
+            cp = Checkpoint(
+                version=1,
+                last_seq=len(self.events),
+                last_hash=tail_hash,
+                created_at=__import__("time").time(),
+                projections={
+                    key: projection.export_state()
+                    for key, projection in projections.items()
+                },
+                source_path=str(self.path),
+            )
+            self.checkpoint_store.save(name, cp)
+        self.append(CHECKPOINT_CREATED, {
+            "name": name,
+            "last_seq": cp.last_seq,
+            "last_hash": cp.last_hash,
+            "projections": sorted(projections),
+        })
+        return cp
+
+    def restore_checkpoint(self, name: str,
+                           projections: Dict[str, Any]) -> Checkpoint:
+        try:
+            cp = self.checkpoint_store.load(name)
+            with self._memory_lock:
+                events = list(self.events)
+                verify_checkpoint(cp, events)
+                replayed = replay_from(cp, events, projections)
+        except CheckpointError as e:
+            self.append(CHECKPOINT_REJECTED, {
+                "name": name, "error": str(e),
+            })
+            raise
+        self.append(CHECKPOINT_RESTORED, {
+            "name": name,
+            "last_seq": cp.last_seq,
+            "replayed_events": replayed,
+            "projections": sorted(projections),
+        })
+        return cp
 
     # ------------------------------------------------------------------
     # 派生表（decisions / scores）：可重建，非事实源
