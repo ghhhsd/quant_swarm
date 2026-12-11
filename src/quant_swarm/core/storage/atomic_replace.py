@@ -229,23 +229,14 @@ class StagingContext:
         self._manifest_hash = manifest_hash
 
     def _commit(self) -> None:
-        """提交：原子 move 到正式目录 + 写提交标记。"""
-        # 1) 写 _SUCCESS 到 staging
-        marker = CommitMarker(
-            manifest_hash=self._manifest_hash,
-            files=self._files,
-            timestamp=time.time(),
-            batch_id=self.run_id,
-        )
-        marker_path = self.staging_path / "_SUCCESS"
-        marker_path.write_text(marker.to_json(), encoding="utf-8")
-        # 分区级提交标记必须与分区一起原子移动；否则正式目录里只有数据，
-        # is_partition_committed 永远返回 False。
-        for f in self._files:
-            partition_marker = self.staging_path / f.partition / "_SUCCESS"
-            partition_marker.write_text(marker.to_json(), encoding="utf-8")
+        """提交：原子 move 到正式目录 + 写提交标记。
 
-        # 2) 预检：一次性确认所有目标分区都不存在，再开始逐分区 move。
+        v6.24 修复 event_id 死字段：提交事件原先在 marker 之后才 append，
+        CommitMarker.event_id 永远拿不到触发事件。现改为先 append 提交事件、
+        用其 content_hash（哈希链内稳定唯一）作为 event_id 回填进 marker，
+        使 L1→L0 绑定双向成立——从 parquet 分区可反查到触发提交的事件。
+        """
+        # 1) 预检：一次性确认所有目标分区都不存在，再开始逐分区 move。
         #    v5.3 P1-1：原实现逐分区 `if dst.exists(): raise`，若第 N 个分区
         #    已存在，前 N-1 个已被 rename 进正式目录，留下部分提交中间态且
         #    无法回滚。改为先全量预检，任何冲突都在 move 前抛出，正式目录
@@ -257,19 +248,38 @@ class StagingContext:
                     f"分区 {f.partition} 已存在，禁止覆盖（分区级不可变）"
                 )
 
-        # 3) 逐分区原子 move（同文件系统）
-        for f in self._files:
-            src = self.staging_path / f.partition
-            dst = self.target_dir / f.partition
-            os.rename(src, dst)
-
-        # 4) 记录事件
+        # 2) 先记录提交事件，取其 content_hash 作 event_id（L1→L0 绑定）。
+        #    放在 move 之前：若后续 move 失败，事件已存在可反查失败现场，
+        #    且 __exit__ 会补写 TWO_PHASE_COMMIT_FAILED 留痕。
         ev = self.event_log.append(TWO_PHASE_COMMIT_COMPLETED, {
             "run_id": self.run_id,
             "n_files": len(self._files),
             "manifest_hash": self._manifest_hash,
             "partitions": [f.partition for f in self._files],
         })
+        event_id = ev.content_hash
+
+        # 3) 写 _SUCCESS 到 staging（携带 event_id）
+        marker = CommitMarker(
+            manifest_hash=self._manifest_hash,
+            files=self._files,
+            timestamp=time.time(),
+            batch_id=self.run_id,
+            event_id=event_id,
+        )
+        marker_path = self.staging_path / "_SUCCESS"
+        marker_path.write_text(marker.to_json(), encoding="utf-8")
+        # 分区级提交标记必须与分区一起原子移动；否则正式目录里只有数据，
+        # is_partition_committed 永远返回 False。
+        for f in self._files:
+            partition_marker = self.staging_path / f.partition / "_SUCCESS"
+            partition_marker.write_text(marker.to_json(), encoding="utf-8")
+
+        # 4) 逐分区原子 move（同文件系统）
+        for f in self._files:
+            src = self.staging_path / f.partition
+            dst = self.target_dir / f.partition
+            os.rename(src, dst)
 
         # 5) 清理 staging
         self._cleanup()

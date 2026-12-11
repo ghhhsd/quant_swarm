@@ -79,6 +79,11 @@ def test_commit_marker_loaded(tmp_path):
     assert marker is not None
     assert marker.manifest_hash == "abc123"
     assert len(marker.files) == 1
+    # v6.24：event_id 不再是死字段，能反查到触发提交的事件
+    assert marker.event_id
+    committed = committer.event_log.query("two_phase_commit_completed")
+    assert committed
+    assert any(ev.content_hash == marker.event_id for ev in committed)
 
 
 def test_no_2pc_label_in_module():

@@ -129,6 +129,7 @@ CHECKPOINT_REJECTED = "checkpoint_rejected"         # 位点/哈希对账失败�
 
 # v6.0：provider 血统治理（冻结路由 + 服务端版本 + 降级隔离）
 MODEL_CONFIG_CHANGED = "model_config_changed"       # 服务端实际版本变化 → 新评分段
+CHECKPOINT_DRIFT_SUSPECTED = "checkpoint_drift_suspected"  # 同段内评分漂移且无版本变更解释（检查点级漂移疑似，仅告警不切段）
 PROVIDER_SWITCHED = "provider_switched"             # 仅显式带审批的路由变更
 PROVIDER_FALLBACK_REJECTED = "provider_fallback_rejected"  # 熔断时拒绝静默切换
 PROVIDER_ROUTING_VIOLATION = "provider_routing_violation"  # 显式 provider 覆盖冻结表
@@ -152,6 +153,7 @@ DATA_APPENDED = "data_appended"
 DATA_BATCH_COMMITTED = "data_batch_committed"
 DATA_EXTRA_FIELDS = "data_extra_fields"
 DATA_RETIRED = "data_retired"
+FACTS_ARCHIVED = "facts_archived"  # L0 事实段归档（移动+留痕，永不删除）
 DATA_SOURCE_REGISTERED = "data_source_registered"
 APPEND_NOOP = "append_noop"
 INGEST_COMPLETED = "ingest_completed"
@@ -339,7 +341,7 @@ FLOW_EVENTS = (
     SAGA_COMPENSATION_N_PRESERVED, SAGA_COMPENSATION_N_VIOLATION,
     REFEREE_VOTE_CAST, REFEREE_SHORT_CIRCUIT, FACTOR_REFEREE_REJECTED,
     AGENT_HOP_STARTED, AGENT_HOP_COMPLETED,
-    MODEL_CONFIG_CHANGED, PROVIDER_SWITCHED,
+    MODEL_CONFIG_CHANGED, CHECKPOINT_DRIFT_SUSPECTED, PROVIDER_SWITCHED,
     PROVIDER_FALLBACK_REJECTED, PROVIDER_ROUTING_VIOLATION,
     DEGRADED_PRODUCT_QUARANTINED,
     TOOL_INVOKED, TOOL_COMPLETED, TOOL_REPLAY_SKIPPED, TOOL_REPLAY_REJECTED,

@@ -81,12 +81,26 @@
 
 | # | 现象 | 证据 | 性质 |
 |---|---|---|---|
-| A | 两套事件流实现并存，哈希算法不一致 | 主链路用 `EventLog`（单文件 `events.jsonl`，哈希覆盖 `{event_type,payload,timestamp,prev_hash}`）；`SegmentLog`（分段 + 链头，哈希覆盖含 `seq` 的整条 event dict）只在 `backup.py`/`observability.py` 引用 | 架构裂缝 |
+| A | 两套事件流实现并存，未收敛 | 主链路用 `EventLog`（单文件 `events.jsonl`，哈希覆盖 `{event_type,payload,timestamp,prev_hash}`）；`SegmentLog`（分段 + 链头）只在 `backup.py`/`observability.py` 引用。**哈希算法已于 v5.3 P1-3 统一**（`segment_log.py:121-134` 复用 `ChainVerifier.compute_hash`），但落盘格式、查询、验链、分段、检查点仍是两套——哈希一致不等于实现收敛 | 架构裂缝 |
 | B | DuckDB 写了设计、零实现 | `tier_contract.py:54` 与本文档 L2 行写 "DuckDB 索引"，但代码 `import duckdb` 零次、`pyproject.toml` 无依赖 | 承诺欠账 |
 | C | L1→L0 脱钩 | `ParquetDataSource` 走提交器写 Parquet，但提交事件不引用原始数据版本/契约/运行时指纹，L0 无法重建 L1 | 与 §1 的"可从 L0 重放"不符 |
 | D | 版本哈希内存炸弹 | `manifest.py:160-164`、`manifest_v2.py:165-168` 用 `df.write_json()` 全量序列化后哈希，真实数据量下 OOM | P0 bug |
 | E | 保留策略按 mtime 真删除 | `retention.py:85-95` 用 `item.stat().st_mtime` 判过期并 `shutil.rmtree`/`unlink`，绕过提交器、不留事件、不区分"历史数据"与"过期数据" | P0 bug |
 | F | 批量提交非原子 | `atomic_replace.py:238-247` 逐分区 `os.rename`，中途失败留下部分提交、`_SUCCESS` 与分区不同步 | P1 bug |
+
+#### 8.1.1 现象 A 定责记录（为什么会两套并存，2026-12-12）
+
+> 本条是收敛前的成因记录，非结论。动机是防止后续维护者看到「哈希已统一」后误判为「已收敛」，也避免收敛时无据可依。
+
+两套事件流并存不是一次设计分叉，而是**两条线在时间上先后、职责上重叠、从未交汇**的结果，三个成因（均由 git 历史佐证）：
+
+1. **时间错位 + 职责重叠。** `EventLog`（`core/event_log/event_log.py`）自 `5b2b71a first commit` 起就在主链路，`GLOBAL_EVENT_LOG` 被 orchestrator/ablation/candidate_tier/main_tier 等数十个生产模块引用。`SegmentLog`（`core/storage/segment_log.py`）首次出现于 `890127e v5.0`，为「分段 + 链头 + 深验」的长期存储需求而生。二者解决同一问题（事件溯源），但一个从「进程内要快」出发，一个从「长期要可切段可归档」出发，从未汇合。
+
+2. **收敛被排到了优先级之后，且从未进待办。** §8.1 把「两套并存」列为现象 A，§8.3 给了方案甲/乙，但 §8.4 待办表只排了 P0/P1（OOM、误删、原子提交、L1→L0 绑定、哈希统一），**收敛本身没有对应的待办项**，成了「大家都认可该做、却不在任何一批里」的悬空项。
+
+3. **哈希统一只做了一半，制造了虚假安全感。** `f63d8fc fix(v5.3)` 让 `SegmentLog` 复用 `ChainVerifier.compute_hash`（P1-3），两套写出的 `content_hash` 因此一致、可互相验。但这只统一了哈希这一个点——落盘格式、查询、验链、分段、检查点仍是两套。裂缝从「显眼的算法不一致」变成了「隐蔽的实现分叉」。
+
+**为什么长期未暴露**：当前只有 `EventLog` 真正在生产写数据；`SegmentLog` 仅被 `backup.py`/`observability.py` 引用（且作为「读取/备份」工具使用），生产链路从未往 `segment_*.jsonl` append。两条线从未在同一份数据上真正碰撞，故日常测试全绿。这也直接解释了 `backup.py` 的备份器按分段格式读取，而生产实际是单文件——备份器面对的是「空目录」。
 
 ### 8.2 目标态（增量完成后）
 
@@ -101,6 +115,12 @@
 - 方案乙：`SegmentLog` 补上检查点（复用 `checkpoint.py`）+ 文件锁（复用 `concurrency.FileLock`）后完全替代 `EventLog`。
 - 无论哪条，**必须先统一 `content_hash` 计算**：让两套都走 `ChainVerifier.compute_hash`，消除"互相验不了"。
 
+> **收敛方向裁定（2026-12-12，`event_log_convergence_plan.md`）**：采用方案甲，且进一步明确
+> **seq 作为派生量、不落盘**（方案 B 于该文档 §4）。依据：`test_segment_log.py:91-113` 已验证
+> seq 不参与 content_hash，即 seq 是「位置」而非「事实」；让它保持派生量，与「检查点/快照是
+> 可丢弃加速结构」纪律自洽，且不动 `Event.to_json()` 格式、主链路 100+ 调用方零回归。完整差异
+> 清单、调用方分布、实施边界见 `docs/event_log_convergence_plan.md`。
+
 **决策 2：DuckDB 的定位与边界（不可越界）。**
 - 只做 L2 派生层：索引、投影视图、报表、即席 SQL 交叉查询。
 - 遵循 §3 "只引用、不持有"纪律：DuckDB 里**不得**出现任何"结论/权威语义"，权威答案永远在事件流；DuckDB 文件 `rm` 后可从 L0/L1 全量重建，零风险。
@@ -110,10 +130,16 @@
 - 若仅需"读分区 Parquet 算因子"，Polars 的 `scan_parquet` 已足够，**不引入 DuckDB**。
 - 当出现以下任一需求时再引入：跨事件流与面板的即席 SQL join、持久化索引（建一次查多次）、内存外查询（数据 > 内存）、交互式探索 REPL。
 
+**决策 4：P2-1 事件索引用内存倒排索引，不用 DuckDB（2026-12-12 定案）。**
+- P2-1 的验收诉求是"按类型查询不随总量线性变慢"，而 `EventLog.query` 的 100+ 调用方几乎全是 `query(event_type)` 单参数按类型查询（`orchestrator.py`、`l7_agent_evolution/*`、`post_hoc.py` 等）。这是「单键等值过滤」问题，一个内存 `event_type -> List[Event]` 倒排索引即可把查询从 O(总事件数) 降到 O(该类型事件数)，无需进程内再挂一个 DuckDB 引擎。
+- 索引是 L2 派生层：不落盘、不进 content_hash、损坏即重建，唯一写入点是 append（与事件流同源），不存在"索引落后于事实源"的中间态。`drop_type_index()` 后查询退化为线性扫描、结果逐条一致，验证索引是纯加速结构。
+- 留待 DuckDB（P2-2）的真正触发条件仍按决策 3：只有出现「跨事件流与面板的即席 SQL join」「持久化索引（建一次、查多次、跨进程共享）」「内存外查询（数据 > 内存）」时才引入——当前项目事件流仍在进程内存内（`EventLog` 全量 `self.events`），单一键等值过滤用倒排索引即可，不满足决策 3 任一条件。
+
 ### 8.4 待办（按优先级）
 
 > **实现状态（2026-11-28）**：P0-1、P0-2、P1-1、P1-2、P1-3 已完成并提交；
-> P2-1（事件流索引）、P2-2（DuckDB L2 落地）仍待后续批次。已完成项在下方标注 ✅。
+> P2-0（事件流收敛）、P2-1（事件流索引）已完成（2026-12-12）；
+> P2-2（DuckDB L2 落地）仍待后续批次。已完成项在下方标注 ✅。
 
 | 优先级 | 待办 | 验收断言（可失败） | 状态 |
 |---|---|---|---|
@@ -122,7 +148,8 @@
 | P1-1 | `AtomicFileCommitter._commit` 在 rename 前**预检全部目标分区不存在**（一次性校验） | 构造"目标已存在"场景，断言 commit 前即失败、正式目录零污染 | ✅ 已实现 |
 | P1-2 | 补 L1→L0 绑定：Parquet 提交事件携带 `data_version_hash`/`contract_hash`/`runtime_fingerprint` | 从事件流可重建某批 Parquet 的版本指纹 | ✅ 已实现 |
 | P1-3 | 统一事件流哈希算法（`SegmentLog` 复用 `ChainVerifier.compute_hash`） | `SegmentLog` 写的事件能被 `ChainVerifier` 验出正确性 | ✅ 已实现 |
-| P2-1 | 事件流加索引，替换 `EventLog.query` / `SegmentLog.query` 全量线性扫描 | 事件量 10 万级时按类型查询不随总量线性变慢 | ⏳ 待实现 |
+| P2-0 | 收敛两套事件流（决策 1 方案甲 + seq 派生量裁定，见 `event_log_convergence_plan.md`） | 备份/观测/归档统一走 EventLog 单一读路径；删本地冷段后仍可全量重放 + 验链 + 检查点可证伪 | ✅ 已实现 |
+| P2-1 | 事件流加索引，替换 `EventLog.query` / `SegmentLog.query` 全量线性扫描 | 事件量 10 万级时按类型查询不随总量线性变慢 | ✅ 已实现（内存倒排索引，见 `event_log.py` `_type_index`） |
 | P2-2 | 引入 DuckDB(L2)（满足决策 3 触发条件时） | 从 L0/L1 重建 DuckDB 投影后与事件流一致 | ⏳ 待实现 |
 
 ### 8.6 行为变更记录（v5.3）

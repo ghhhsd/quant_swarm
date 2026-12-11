@@ -16,7 +16,29 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
-from quant_swarm.core.storage.segment_log import SegmentLog, ChainHead
+from quant_swarm.core.storage.segment_log import ChainHead
+
+
+def _detect_format(source_dir: Path) -> str:
+    """检测事件流源格式。
+
+    返回 "segment"（分段格式：segment_*.jsonl）或 "single"（单文件格式：
+    events.jsonl，主链路 EventLog 使用）。
+
+    v6.24 修复：旧实现只认 segment_*.jsonl，主链路 EventLog 是单文件
+    events.jsonl，导致备份器面对空目录、静默备份不到任何事件。现按
+    源目录实际内容自动识别。
+
+    v6.26 修正：链头 `_chain_head.json` 不再作为分段判据——收敛后 EventLog
+    （单文件）也写链头缓存，两种格式都可能有 `_chain_head.json`。判据改为：
+    有 segment_*.jsonl → 分段；否则有 events.jsonl → 单文件。
+    """
+    if list(source_dir.glob("segment_*.jsonl")):
+        return "segment"
+    if (source_dir / "events.jsonl").exists():
+        return "single"
+    # 都不存在：默认按分段处理（保持历史行为），backup 会得到空结果但不报错
+    return "segment"
 
 
 @dataclass
@@ -52,36 +74,54 @@ class BackupManager:
         self.config = config or BackupConfig()
 
     def backup(self, source_dir: str, backup_dir: str) -> BackupRecord:
-        """备份事件流。"""
+        """备份事件流（自动识别单文件/分段两种格式）。"""
         source = Path(source_dir)
         backup = Path(backup_dir)
         backup.mkdir(parents=True, exist_ok=True)
+        fmt = _detect_format(source)
 
-        # 1) 复制段文件
-        segments = sorted(source.glob("segment_*.jsonl"))
-        for seg in segments:
-            dst = backup / seg.name
-            if not dst.exists():
-                shutil.copy2(seg, dst)
+        n_segments = 0
+        max_seq = 0
+        latest_hash = "GENESIS"
 
-        # 2) 复制链头
-        head_src = source / "_chain_head.json"
-        if head_src.exists():
-            shutil.copy2(head_src, backup / "_chain_head.json")
+        if fmt == "segment":
+            # 1) 复制段文件
+            segments = sorted(source.glob("segment_*.jsonl"))
+            for seg in segments:
+                dst = backup / seg.name
+                if not dst.exists():
+                    shutil.copy2(seg, dst)
+            # 2) 复制链头
+            head_src = source / "_chain_head.json"
+            if head_src.exists():
+                shutil.copy2(head_src, backup / "_chain_head.json")
+            # 3) 从链头取位点
+            head = self._load_head(source)
+            n_segments = len(segments)
+            max_seq = head.max_committed_seq if head else 0
+            latest_hash = head.latest_event_hash if head else "GENESIS"
+        else:
+            # 单文件格式：复制 events.jsonl，位点从文件尾部回读
+            single = source / "events.jsonl"
+            if single.exists():
+                shutil.copy2(single, backup / "events.jsonl")
+            n_segments = 1 if single.exists() else 0
+            tail = _read_single_tail(single)
+            max_seq = tail[0]
+            latest_hash = tail[1]
 
-        # 3) 记录备份
-        head = self._load_head(source)
+        # 4) 记录备份
         record = BackupRecord(
             backup_id=f"backup_{int(time.time())}",
             source_dir=str(source),
             backup_dir=str(backup),
-            n_segments=len(segments),
-            max_committed_seq=head.max_committed_seq if head else 0,
-            latest_event_hash=head.latest_event_hash if head else "GENESIS",
+            n_segments=n_segments,
+            max_committed_seq=max_seq,
+            latest_event_hash=latest_hash,
             created_at=time.time(),
         )
 
-        # 4) 写备份记录
+        # 5) 写备份记录
         record_path = backup / "_backup_record.json"
         record_path.write_text(
             json.dumps({
@@ -92,6 +132,7 @@ class BackupManager:
                 "max_committed_seq": record.max_committed_seq,
                 "latest_event_hash": record.latest_event_hash,
                 "created_at": record.created_at,
+                "format": fmt,
             }, indent=2),
             encoding="utf-8",
         )
@@ -107,24 +148,38 @@ class BackupManager:
         backup = Path(backup_dir)
         restore = Path(restore_dir)
         restore.mkdir(parents=True, exist_ok=True)
+        fmt = _detect_format(backup)
 
-        # 1) 复制段文件
-        segments = sorted(backup.glob("segment_*.jsonl"))
-        for seg in segments:
-            shutil.copy2(seg, restore / seg.name)
-
-        # 2) 复制链头
-        head_src = backup / "_chain_head.json"
-        if head_src.exists():
-            shutil.copy2(head_src, restore / "_chain_head.json")
-
-        # 3) 验证链
-        log = SegmentLog(str(restore))
-        errors = log.verify_chain(deep=True)
+        if fmt == "segment":
+            # 1) 复制段文件
+            segments = sorted(backup.glob("segment_*.jsonl"))
+            for seg in segments:
+                shutil.copy2(seg, restore / seg.name)
+            # 2) 复制链头
+            head_src = backup / "_chain_head.json"
+            if head_src.exists():
+                shutil.copy2(head_src, restore / "_chain_head.json")
+            # 3) 验证链（阶段 3：统一走 EventLog 读路径）
+            #    v6.27 修复：EventLog 分段模式不落盘 seq（seq 是派生量），
+            #    而 SegmentLog._verify_deep 依赖落盘 seq 排序，会 KeyError。
+            #    改接 EventLog（按段文件名+行序读，不依赖 seq）。
+            from quant_swarm.core.event_log import EventLog
+            log = EventLog(str(restore / "events.jsonl"), segment_size=1)
+            errors = log.verify_chain()
+            n_segments = len(segments)
+        else:
+            # 单文件格式
+            single = backup / "events.jsonl"
+            n_segments = 0
+            if single.exists():
+                shutil.copy2(single, restore / "events.jsonl")
+                n_segments = 1
+            from quant_swarm.core.event_log.chain_verifier import ChainVerifier
+            errors = ChainVerifier.verify_from_file(str(restore / "events.jsonl"))
 
         return {
             "restored_dir": str(restore),
-            "n_segments": len(segments),
+            "n_segments": n_segments,
             "verify_errors": errors,
             "ok": len(errors) == 0,
         }
@@ -137,16 +192,19 @@ class BackupManager:
         """
         result = self.restore(backup_dir, restore_dir)
 
+        from quant_swarm.core.event_log import EventLog
+
         # 场景 1：链头丢失
         head_path = Path(restore_dir) / "_chain_head.json"
         head_existed = head_path.exists()
         if head_existed:
             head_path.unlink()
-            log = SegmentLog(str(restore_dir))
-            head_recovery = log.get_chain_head()
+            # 阶段 3：链头丢失后仍可读（链头是可丢弃加速结构）。
+            log = EventLog(str(Path(restore_dir) / "events.jsonl"),
+                           segment_size=1)
             result["head_lost_test"] = {
                 "head_existed": True,
-                "recovered_max_seq": head_recovery.max_committed_seq,
+                "recovered_n_events": log.size(),
             }
 
         # 场景 2：段文件被截断
@@ -156,8 +214,9 @@ class BackupManager:
             original_size = last_seg.stat().st_size
             with open(last_seg, "r+b") as f:
                 f.truncate(original_size // 2)
-            log = SegmentLog(str(restore_dir))
-            errors = log.verify_chain(deep=True)
+            log = EventLog(str(Path(restore_dir) / "events.jsonl"),
+                           segment_size=1)
+            errors = log.verify_chain()
             result["truncation_test"] = {
                 "errors_detected": len(errors) > 0,
                 "n_errors": len(errors),
@@ -173,3 +232,28 @@ class BackupManager:
             return None
         with open(head_path, "r", encoding="utf-8") as f:
             return ChainHead.from_dict(json.load(f))
+
+
+def _read_single_tail(events_file: Path) -> tuple:
+    """从单文件 events.jsonl 回读 (max_seq, latest_hash)。
+
+    位点以文件行数为 seq（EventLog 的 seq 即 append 顺序计数，从 1 起）。
+    若文件不存在或为空，返回 (0, "GENESIS")。
+    """
+    if not events_file.exists():
+        return (0, "GENESIS")
+    n_lines = 0
+    last_hash = "GENESIS"
+    with open(events_file, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            n_lines += 1
+            try:
+                obj = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(obj, dict) and obj.get("content_hash"):
+                last_hash = obj["content_hash"]
+    return (n_lines, last_hash)

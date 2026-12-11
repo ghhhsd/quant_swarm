@@ -77,11 +77,11 @@ class StorageObserver:
             total_size = sum(s.stat().st_size for s in segments)
             metrics.avg_segment_size_bytes = total_size / len(segments)
 
-        # 4) 验链耗时
-        from quant_swarm.core.storage.segment_log import SegmentLog
+        # 4) 验链耗时（阶段 3：统一走 EventLog 读路径，不依赖落盘 seq）
+        from quant_swarm.core.event_log import EventLog
         start = time.time()
-        log = SegmentLog(str(event_path))
-        log.verify_chain(deep=False)
+        log = EventLog(str(event_path / "events.jsonl"), segment_size=1)
+        log.verify_chain()
         metrics.verify_chain_latency_ms = (time.time() - start) * 1000
 
         return metrics

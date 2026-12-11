@@ -1,0 +1,8 @@
+{
+  "passed": 1116,
+  "skipped": 2,
+  "failed": 0,
+  "marker": "CURRENT_BASELINE:",
+  "description": "文档测试基线的单一真相源。只有带 CURRENT_BASELINE: 行内标记的声明参与一致性断言；不带标记的版本演进表、历史验收记录与编年史数字均为历史值，保留原样不篡改。断言实现见 src/quant_swarm/tests/core/test_doc_baseline.py。",
+  "update_rule": "每批实施后：1) 跑全量 pytest 得到 passed 数；2) 更新本文件 passed；3) 同步所有带 CURRENT_BASELINE: 标记的文档行。历史数字不动。"
+}

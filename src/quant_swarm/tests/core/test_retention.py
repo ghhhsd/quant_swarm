@@ -5,6 +5,7 @@ from pathlib import Path
 from quant_swarm.core.storage import (
     RetentionManager, StorageTier, RetentionPolicy, TIER_RETENTION,
 )
+from quant_swarm.core.event_log import EventLog
 
 
 def test_keep_forever():
@@ -45,3 +46,57 @@ def test_dry_run(tmp_path):
     deleted = manager.enforce(StorageTier.L2_DERIVED, str(tmp_path))
     assert len(deleted) >= 1
     assert old_file.exists()  # 未删除
+
+
+def test_l0_archive_never_deletes(tmp_path):
+    """L0 事实层归档：源文件保留、写入 facts_archived 事件、永不删除。"""
+    import os
+    facts_dir = tmp_path / "events"
+    facts_dir.mkdir()
+    old_seg = facts_dir / "segment_00000001_00001000.jsonl"
+    old_seg.write_text('{"event_type":"x","payload":{}}')
+    old_mtime = time.time() - 400 * 86400  # 超过 365 天
+    os.utime(old_seg, (old_mtime, old_mtime))
+
+    archive_dir = tmp_path / "archive"
+    # 用真实事件日志而非全局，避免污染
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    manager = RetentionManager(dry_run=False, event_log=log)
+    # 临时把 L0 的 archive_path 指向本地临时目录
+    import quant_swarm.core.storage.retention as retention_mod
+    original = retention_mod.TIER_RETENTION[StorageTier.L0_FACT]
+    try:
+        from dataclasses import replace
+        from quant_swarm.core.storage.retention import TierRetention
+        retention_mod.TIER_RETENTION[StorageTier.L0_FACT] = replace(
+            original, archive_path=str(archive_dir))
+        result = manager.enforce(StorageTier.L0_FACT, str(facts_dir))
+    finally:
+        retention_mod.TIER_RETENTION[StorageTier.L0_FACT] = original
+
+    # 源文件必须还在（永不删除）
+    assert old_seg.exists()
+    # 归档副本已生成
+    assert (archive_dir / old_seg.name).exists()
+    # 写入了 facts_archived 事件
+    archived = log.query("facts_archived")
+    assert len(archived) == 1
+    assert archived[0].payload["tier"] == "l0_fact"
+
+
+def test_l0_archive_dry_run_no_write(tmp_path):
+    """L0 归档 dry_run：只报告，不产生归档副本、不写事件。"""
+    import os
+    facts_dir = tmp_path / "events"
+    facts_dir.mkdir()
+    old_seg = facts_dir / "segment_00000001_00001000.jsonl"
+    old_seg.write_text("x")
+    old_mtime = time.time() - 400 * 86400
+    os.utime(old_seg, (old_mtime, old_mtime))
+
+    log = EventLog(str(tmp_path / "events.jsonl"))
+    manager = RetentionManager(dry_run=True, event_log=log)
+    result = manager.enforce(StorageTier.L0_FACT, str(facts_dir))
+    assert len(result) >= 1
+    assert old_seg.exists()
+    assert log.query("facts_archived") == []
