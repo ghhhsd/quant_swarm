@@ -175,6 +175,9 @@ TENCENT_HISTORY_FETCHED = "tencent_history_fetched"
 ZHITU_HISTORY_FETCHED = "zhitu_history_fetched"
 WUDAO_PARTIAL_FETCH = "wudao_partial_fetch"
 WUDAO_QUOTA_EXHAUSTED = "wudao_quota_exhausted"
+# 运行模式 / 运维门面（v2 §7 阶段 3/5）
+RUN_MODE_ENTERED = "run_mode_entered"          # 桩世界/真机世界显式进入（含模式指纹）
+RUN_CONTEXT_CLOSED = "run_context_closed"      # 一次运行的调度/成本/trace 摘要落地
 # LLM 调用 / provider 运维
 LLM_CALL_INITIATED = "llm_call_initiated"
 LLM_CALL_COMPLETED = "llm_call_completed"

@@ -54,6 +54,10 @@ from quant_swarm.core.llm.model_lineage import (
 from quant_swarm.core.llm.audited_client import (
     AuditedLLMClient, LLMResponse, create_llm_client,
 )
+from quant_swarm.core.runmode import (
+    RunMode, RuntimeMode, ModeViolationError,
+    assert_mode_consistent, enter_mode,
+)
 
 # ProviderCircuitBreaker 是 CircuitBreaker 的历史别名，保留以兼容旧引用。
 ProviderCircuitBreaker = CircuitBreaker
@@ -91,6 +95,9 @@ __all__ = [
     "probe_all_async",
     # client / factory
     "AuditedLLMClient", "LLMResponse", "create_llm_client",
+    # v2 阶段3 显式双态门控
+    "RunMode", "RuntimeMode", "ModeViolationError",
+    "assert_mode_consistent", "enter_mode",
     # v6.0 provider lineage
     "ROLE_PROFILE", "PROFILE_PROVIDER", "PROFILE_PROVIDER_ENV",
     "PROFILE_MODEL_ENV",

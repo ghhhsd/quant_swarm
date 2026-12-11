@@ -20,7 +20,10 @@ import asyncio
 import os
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
+
+if TYPE_CHECKING:
+    from quant_swarm.core.runmode import RuntimeMode
 
 from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
 from quant_swarm.core.llm.adapter import OpenAICompatibleAdapter
@@ -591,21 +594,60 @@ class AuditedLLMClient:
         }
 
 
+def _detect_real_deps_ready(providers: "FrozenSet[str]") -> bool:
+    """自动检测真机依赖就绪：httpx 可导入 + 每个声明 provider 有 key。
+
+    只在调用方未显式传 ``real_deps_ready`` 时使用；显式传入用于测试与
+    部署方自证（避免把"检测不到"误判为就绪）。
+    """
+    import importlib.util
+    if importlib.util.find_spec("httpx") is None:
+        return False
+    for p in providers:
+        try:
+            get_api_key(p)
+        except Exception:
+            return False
+    return True
+
+
 def create_llm_client(provider: Optional[str] = None,
                       event_log: Optional[EventLog] = None,
                       *,
                       enforce_role_routing: bool = True,
+                      mode: "Optional[RuntimeMode]" = None,
+                      real_deps_ready: Optional[bool] = None,
                       **kwargs) -> AuditedLLMClient:
     """构造统一审计客户端（取代旧的按厂商选路工厂）。
 
     v6.0：工厂默认开启冻结角色路由（enforce_role_routing=True），因为工厂
     是生产入口；需要旧行为的测试可显式传 enforce_role_routing=False。
     provider 参数只设置 default_provider（无 role 时的兜底），不再覆盖角色路由。
+
+    v2 阶段 3：显式双态门控。传 ``mode`` 时先做模式一致性校验（STUB 必须
+    有 stub_backend、REAL 必须无桩且依赖就绪），不一致抛 ModeViolationError；
+    通过后写 ``run_mode_entered`` 事件。不传 ``mode`` 时保持旧行为（隐式），
+    仅为向后兼容；新代码应显式声明模式，禁止静默混用桩/真机世界。
     """
     if provider is None:
         provider = os.environ.get("LLM_PROVIDER") or None
     if provider is not None:
         get_provider_config(provider)  # 未知 provider 显式报错
+
+    if mode is not None:
+        from quant_swarm.core.runmode import (
+            assert_mode_consistent, enter_mode,
+        )
+        has_stub = kwargs.get("stub_backend") is not None
+        ready = (
+            _detect_real_deps_ready(mode.providers)
+            if real_deps_ready is None else real_deps_ready
+        )
+        assert_mode_consistent(mode, has_stub_backend=has_stub,
+                               real_deps_ready=ready)
+        active_log = event_log or GLOBAL_EVENT_LOG
+        enter_mode(mode, active_log)
+
     return AuditedLLMClient(
         event_log=event_log, default_provider=provider,
         enforce_role_routing=enforce_role_routing, **kwargs)
