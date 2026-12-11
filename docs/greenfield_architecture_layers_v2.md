@@ -20,8 +20,10 @@
 
 **有据的规模证据**（用于说明「补丁堆积」这个事实，非用于论证技术选型）：
 - 83 次提交 / 35 天，演进到 v6.24。
-- 约 308 个源码文件、约 176 个测试文件（`test_*.py`）、`events.py` 约 235 个事件常量、
-  主设计文档 §58 章节。
+- 308 个源码文件（41,661 行）、157 个 `test_*.py`（176 个 `.py` / 18,609 行）、
+  `events.py` 233 个事件常量、`scripts/` 47 个脚本、主设计文档最新章节 §58。
+  （口径说明：上一轮把「不含测试的文件数 308」与「含测试的总行数 60,270」并列，
+  属口径混用；本稿统一按「生产代码 / 测试代码」分开计。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
 - 当前基线 1122 passed / 2 skipped（`README.md:228`、`docs/test_baseline.json`），
@@ -65,17 +67,26 @@
 3. `content_hash = H(event_type, payload, timestamp, prev_hash)` — 密码学链，保证内容
    不可篡改。
 
-**两条必须写死的约束（v1 未写）**：
-- `prev_id` **不参与** `content_hash` 计算（否则 `id` 依赖 `prev_id`、`content_hash` 又
-  依赖 `prev_id`，形成循环依赖，且「改内容」会连带「改 id」语义混乱）；
-- `prev_hash` 与 `prev_id` 是**两个字段**，不可合并：`prev_id` 是引擎顺序，`prev_hash`
-  是密码学链尾，一个保证「顺序对」，一个保证「内容没被改」。
+**三条必须写死的约束（v1 未写）**：
+- `prev_id` **不参与** `content_hash` 计算。理由不是「循环依赖」——`id` 由 AUTOINCREMENT
+  引擎派生、并不依赖 `prev_id`；真正的依据是**位置 / 事实分离**：
+  `storage_protocol.md:118-122` 已裁定 seq 是派生量、不进哈希（`test_segment_log.py:91-113`
+  亦验证 seq 不参与 content_hash），把引擎层的位置引用掺进密码学哈希会让「位置」与
+  「事实」耦合；
+- `prev_hash` 与 `prev_id` 是**两个字段**，不可合并：`prev_id` 是引擎顺序的引用，
+  `prev_hash` 是密码学链尾，一个保证「引用完整」，一个保证「内容没被改」；
+- 外键**不保证单调**：`prev_id` 合法地指向任何已存在行，需触发器约束
+  `prev_id = (SELECT MAX(id) FROM events)`，把「引用完整」补成「顺序正确」。
 
 **INSERT-only 的实现（修正 v1 的偷懒表述）**：SQLite 无 `GRANT`，不能只写一句「INSERT-only
-权限」。落地要三层：
-- `INSTEAD OF` 视图：生产代码只暴露视图，`INSTEAD OF UPDATE/DELETE` 直接 `RAISE(ABORT)`；
-- 触发器：`BEFORE UPDATE/DELETE` 触发器 `SELECT RAISE(ABORT, 'append-only')`；
-- 受限 DAO：应用层只暴露 `insert()`，物理上不提供 update/delete 方法。
+权限」。落地要四层：
+- **视图 + `INSTEAD OF` 触发器**：生产代码只暴露 `events_view`；必须同时提供
+  `INSTEAD OF INSERT`（转发到基表，否则视图根本不可写）与 `INSTEAD OF UPDATE/DELETE`
+  （`SELECT RAISE(ABORT, 'append-only')`）——只写后两者会让生产代码插不进事件；
+- **基表触发器**：`BEFORE UPDATE/DELETE` 上 `SELECT RAISE(ABORT, 'append-only')`，
+  挡住绕过视图直连基表的路径；
+- **受限 DAO**：应用层只暴露 `insert()`，物理上不提供 update/delete 方法；
+- **单调性触发器**：见上文第三条约束。
 
 这一层单点消解自研文件流的全部痛点：「两套事件流并存、从未交汇」（`storage_protocol.md:84,97`）、
 seq 落盘、链头丢弃、多进程哈希分叉、P2-1 倒排索引（换成 `WHERE event_type = ?`）。
@@ -121,8 +132,11 @@ v6.11 已在语义层做对（裁判不可进化、LLM 只产证据不产分数�
 - `volume/100×均价` 错误近似（README v6.4）；
 - DockerExecutor 丢结果只打印 EXEC_OK（`f9d0734`）。
 
-根因：Python 里 `None`/`0`/`""`/`False` 都是「假值」，缺失值在类型层无法与合法零区分，
-于是「缺失」静默变「零」，一路算下去不出错、最后给一个看似正常实则全错的结果。
+根因（更精确的归因）：不是 Python 的 truthiness——本项目数据面是 polars / numpy，缺失是
+`null` / `NaN`；真正的失效链是**「空结果或 NaN 被当作合法返回值继续参与计算，且没有覆盖度
+断言」**：`README.md:88` 的 `0*NaN=NaN` 经 `.sum()` 污染整条组合收益（后改 `np.nansum`）、
+`is_st` 今日快照被当作全历史真值、FTShare 空壳被当作成功返回。共同点是返回值类型里
+没有「缺失 / 不可用」这一态，调用方无从区分「合法零」与「没取到」。
 
 白纸让三态在类型层**不可错误表达**：
 
@@ -159,6 +173,10 @@ v1 说「ETL 输出即契约」，但「输出即契约」不够——契约必�
 - 物理上每个「口径组合」独立存，逻辑上通过「当前激活口径」的**视图**对外暴露；
 - 「切到 hfq」=「切换视图指向」，而非「重写主表 + `--promote --rebuild` 才覆盖」
   （v6.3 `unify_fused_hfq.py` 的返工就不会发生）。
+- **与 2.3 锚点的联动（不可省）**：视图指向属于「数据版本」的一部分，切换视图必须派生
+  新 `experiment_id` 并切评分段，且视图切换本身是显式事件、不是隐式环境状态。否则
+  「切 hfq 后分数变好」会被误读为进化信号，正是 `README.md:340` 要挡的「换脑子导致
+  分数跳变按 config 段切分」。
 
 ---
 
@@ -173,9 +191,15 @@ v1 把「发生了什么」都塞进一张 `events` 表（或 JSONL 流），但
 
 | 表 | 职责 | 关键列 |
 |---|---|---|
-| `events` | 事实流（真相源，append-only） | `id`/`prev_id`/`prev_hash`/`content_hash`/`event_type`/`payload`/`timestamp` |
-| `decisions` | 决策 trace（可解释性载体） | `decision_id`/`agent`/`input_snapshot`/`output_action`/`constraints_hit` |
-| `scores` | 评分（评估锚点落点） | `score_id`/`experiment_id`(FK)/`referee`/`N`/`value` |
+| `events` | 事实流（唯一真相源，append-only） | `id`/`prev_id`/`prev_hash`/`content_hash`/`event_type`/`payload`/`timestamp` |
+| `decisions` | 决策 trace（派生投影） | `decision_id`/`event_ref`(FK)/`agent`/`input_snapshot`/`output_action`/`constraints_hit` |
+| `scores` | 评分（派生投影，锚点落点） | `score_id`/`event_ref`(FK)/`experiment_id`(FK)/`referee`/`N`/`value` |
+
+**边界澄清（与 4.2 一致，不可造成第二真相源）**：三表中只有 `events` 是 append-only 事实源；
+`decisions` / `scores` 是**可重建的派生投影**，各自带 `event_ref`（FK → `events.id`），
+任何一条判定/分数都能追溯到产生它的那条事件，删掉这两张表可从 `events` 全量重放重建。
+若把它们当独立事实源写，就违背了 §4.2 自己刚确立的「图状态是投影」原则，也违背
+`README.md:331` 事实源唯一纪律。
 
 这样「一个分数在什么锚点下、裁判是谁、N 是多少」变成跨表外键 join，而非在扁平 event 的
 payload 里塞字段去猜。这是 2.3（锚点一等键）与 v1 F4（观测 trace）在**数据模型层**的落地。
@@ -189,9 +213,11 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 
 ---
 
-## 5. 完整图层清单（14 项，8 大类）
+## 5. 完整图层清单（18 个编号图层，8 大类）
 
-与 v1 一致，此处仅列清单（细节见 v1 或本稿 2/3/4 节）：
+层数口径修正：v1 标题与 §1 写「14 项」，但按 `A1…H1` 编号实为 **18 项 / 8 大类**
+（A2 + B2 + C3 + D2 + E1 + F4 + G3 + H1 = 18）。本稿按实测编号计数。
+清单与 v1 一致，此处仅列清单（细节见 v1 或本稿 2/3/4 节）：
 
 - **A 数据**：A1 数据 ETL（口径进主键）、A2 数据契约（强类型 + 静态校验）
 - **B 计算**：B1 统计/回测纯函数（照搬 `core/stats/`）、B2 列式因子计算（DuckDB）
@@ -213,7 +239,7 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 | C 存储（自研文件流/哈希链/索引） | ~90% | ~10% | 外包给 SQLite/DuckDB/pytest |
 | F 可信/评测（LLM 行为 harness） | ~10% | ~60% | 护城河，现几乎空白，四类桩是落点 |
 | B 计算（统计/回测纯函数） | 少量 | ~30% | 独立、可离线复现、可单独发包 |
-| 其余（数据/编排/安全/运维） | 分散 | 补齐 | 从「补丁」变「起点」 |
+| 其余（数据/编排/安全/运维） | 分散 | 不另计份额 | 三项白纸占比已合计 100%；此行指在上述层内补齐能力，非额外投入 |
 
 > 数值是定性估计，非实测；但方向有硬证据：当前 1122 passed 几乎全在测确定性代码，而测
 > 约束不变量的 LLM harness 仍空白。
