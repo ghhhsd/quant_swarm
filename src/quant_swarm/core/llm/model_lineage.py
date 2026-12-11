@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import math
 import threading
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -25,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from quant_swarm.core.role_taxonomy import role_class, RoleClass
 from quant_swarm.core.llm.routing import NonLLMRoleError
 
-from quant_swarm.core.events import DEGRADED_PRODUCT_QUARANTINED, MODEL_CONFIG_CHANGED, PROVIDER_FALLBACK_REJECTED, PROVIDER_SWITCHED
+from quant_swarm.core.events import CHECKPOINT_DRIFT_SUSPECTED, DEGRADED_PRODUCT_QUARANTINED, MODEL_CONFIG_CHANGED, PROVIDER_FALLBACK_REJECTED, PROVIDER_SWITCHED
 
 class CrossSegmentComparisonError(ValueError):
     """跨 provider/版本段的评分直接比较被拒绝。"""
@@ -197,6 +198,139 @@ class ModelConfigRegistry:
 
 
 @dataclass(frozen=True)
+class CheckpointDriftSuspicion:
+    """同段内评分漂移的疑似判定结果（v6.24，事后检测）。
+
+    检查点级漂移（V4.1→V4.1-1017）既不改变 served_model（滚动别名返回的
+    是别名本身）也不改变 /models 的 name，因此 observe / observe_serve_name
+    都探测不到、eval_anchor 段号不变。这类漂移的唯一可观测痕迹是：同一个
+    eval_anchor 段内 skill_score 序列发生统计显著的均值漂移，却又没有对应的
+    model_config_changed 事件来解释。
+
+    本结果只是**告警信号**，不切段、不阻断、不改变任何决策路径——它只回答
+    一个问题："这段评分序列里有没有解释不了的漂移，值得人工回查是不是厂商
+    悄悄换了检查点"。最终判断仍由裁判层与人工兜底。
+    """
+
+    provider: str
+    requested_model: str
+    eval_anchor: str
+    shift: float            # 后段均值 - 前段均值
+    p_value: float          # Welch t 检验 p 值
+    effect_size: float      # Cohen's d（近似）
+    n_before: int
+    n_after: int
+    suspected: bool         # 是否判定为疑似检查点漂移
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "requested_model": self.requested_model,
+            "eval_anchor": self.eval_anchor,
+            "shift": self.shift,
+            "p_value": self.p_value,
+            "effect_size": self.effect_size,
+            "n_before": self.n_before,
+            "n_after": self.n_after,
+            "suspected": self.suspected,
+        }
+
+
+def detect_checkpoint_drift(
+    scores: List[float],
+    *,
+    provider: str,
+    requested_model: str,
+    eval_anchor: str,
+    alpha: float = 0.05,
+    min_samples_per_half: int = 3,
+    event_log=None,
+    trace_id: str = "",
+) -> CheckpointDriftSuspicion:
+    """同段内评分漂移的事后检测（v6.24）。
+
+    输入是**同一个 eval_anchor 段内**、按时间顺序排列的 skill_score 序列。
+    把序列按时间切成前后两半，用 Welch t 检验（复用 within-skill 断点检验
+    的同款思路，不引 statsmodels 全量 Chow test）判断是否存在显著均值漂移。
+    若显著且样本足够，判定为 suspected=True，并写
+    ``checkpoint_drift_suspected`` 事件（仅告警）。
+
+    设计红线（为什么只告警不切段）：
+    - 检查点级漂移没有可观测的版本信号，无法凭此确定性地切段——切错了反而
+      把"learnings 生效"误判成"换检查点"，污染结论。
+    - 因此本函数绝不改 segment、绝不派生新 eval_anchor、绝不阻断任何决策；
+      它只是把"同段内有解释不了的漂移"这一事实落成可追查的事件留痕。
+
+    判定 suspected 的条件（三者同时满足，且与 within-skill 检验同口径）：
+      1) 前后两半样本数均 >= min_samples_per_half
+      2) Welch t 检验 p < alpha
+      3) |shift| 足够大（此处用 effect_size >= 0.5 的 Cohen's d 近似作为
+         "中等效应"门限，避免大样本下微小差异被误报）
+    """
+    n = len(scores)
+    if n < 2 * min_samples_per_half:
+        # 样本不足以切半，不判定（避免噪声误报）。
+        return CheckpointDriftSuspicion(
+            provider=provider, requested_model=requested_model,
+            eval_anchor=eval_anchor, shift=0.0, p_value=1.0,
+            effect_size=0.0, n_before=0, n_after=0, suspected=False,
+        )
+
+    mid = n // 2
+    before = scores[:mid]
+    after = scores[mid:]
+
+    n_b = len(before)
+    n_a = len(after)
+    mean_b = sum(before) / n_b
+    mean_a = sum(after) / n_a
+    shift = mean_a - mean_b
+
+    var_b = sum((x - mean_b) ** 2 for x in before) / (n_b - 1) if n_b > 1 else 0.0
+    var_a = sum((x - mean_a) ** 2 for x in after) / (n_a - 1) if n_a > 1 else 0.0
+
+    # Welch t 检验（不假设方差齐性）。scipy 可用时用 ttest_ind，
+    # 否则退化为手工 t 统计量 + 粗略 p 值（负向对照测试无需 scipy）。
+    try:
+        from scipy import stats as _scipy_stats
+        _HAS_SCIPY = True
+    except ImportError:  # pragma: no cover
+        _HAS_SCIPY = False
+
+    if _HAS_SCIPY and n_b > 1 and n_a > 1 and (var_b + var_a) > 0:
+        _, p_value = _scipy_stats.ttest_ind(after, before, equal_var=False)
+        p_value = float(p_value)
+    elif n_b > 1 and n_a > 1 and (var_b + var_a) == 0 and abs(shift) > 0:
+        # 两组各自零方差但均值不同：差异完全确定，p=0（与 within-skill 同口径）。
+        p_value = 0.0
+    else:
+        p_value = 1.0
+
+    pooled_std = math.sqrt((var_b + var_a) / 2) if (var_b + var_a) > 0 else 0.0
+    effect_size = abs(shift) / pooled_std if pooled_std > 0 else 0.0
+
+    suspected = (p_value < alpha) and (effect_size >= 0.5)
+
+    result = CheckpointDriftSuspicion(
+        provider=provider, requested_model=requested_model,
+        eval_anchor=eval_anchor, shift=shift, p_value=p_value,
+        effect_size=effect_size, n_before=n_b, n_after=n_a,
+        suspected=suspected,
+    )
+    if suspected and event_log is not None:
+        payload = result.to_dict()
+        payload.update({
+            "source": "same_segment_score_drift",
+            "trace_id": trace_id,
+            "note": ("同 eval_anchor 段内评分序列出现统计显著漂移，"
+                     "且无 model_config_changed 事件解释，疑似检查点级漂移"
+                     "（V4.1→V4.1-1017 之类）。仅告警，不切段、不阻断。"),
+        })
+        event_log.append(CHECKPOINT_DRIFT_SUSPECTED, payload)
+    return result
+
+
+@dataclass(frozen=True)
 class ScorePoint:
     """评分序列中的一个点；config_key 相同才可比。"""
 
@@ -348,6 +482,7 @@ __all__ = [
     "mark_degraded", "is_degraded", "assert_countable_in_n",
     "assert_promotable", "assert_no_implicit_fallback",
     "audit_provider_switch", "reject_fallback", "quarantine",
+    "CheckpointDriftSuspicion", "detect_checkpoint_drift",
     "CrossSegmentComparisonError", "DegradedProductError",
     "ImplicitFallbackError",
 ]

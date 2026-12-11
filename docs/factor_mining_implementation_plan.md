@@ -2817,3 +2817,78 @@ skipped / 0 failed（889+25，零回归）。
 - **`Orchestrator._reconcile_rolling_aliases_on_cold_start()`**：在 `_ensure_defaults` 构造 `self.llm` 后调用，仅当存在「rolling_alias 且已配密钥」的 provider 时才触发对账——无密钥（测试/未配置）环境跳过，避免空发 HTTP；对账失败静默吞掉（增强治理、非冷启动硬前提，探活与真实调用各自兜底）。
 
 新增测试：冷启动对账守卫无密钥跳过、配密钥触发（mock http）、首次观测不误报漂移，共 4 项。**全量 pytest 1053 passed / 2 skipped / 0 failed**（较 §54.5 增 4）。
+
+## §55 纪律补充：治理机制可达性静态扫描（纪律 A，v6.25 续，2026-12-12）
+
+### 55.1 背景
+
+对 README 核心纪律（11 条）与历次「未接入/零调用」记录交叉核对，确认核心失败模式不是「纪律不够多」，而是**「写了没人调用」**——设计文档中 7 次同类事故（`learnings_provider` 零传入 :155、`max_context_tokens` 定义后从未检查 :169、`validator/risk_guard/position_reviewer` 死配置 :795、`FeatureBuilder` 未接入 :983、`RetryPolicy` 未接入 :1786、`segment_scores` 未接入 L7 :2502、`probe_serve_names` 生产零调用 :2812），跨度 v5.5→v6.24，是结构性惯性。据此制定四条纪律补充（元层 + 边界层），全文见 `docs/discipline_supplement_proposal.md`。
+
+### 55.2 纪律 A：治理机制必须可达
+
+**陈述**：任何治理机制（守卫、探针、对账、门控、策略）落地时，必须在**生产默认路径**有调用点；「仅测试驱动」或「opt-in 不默认启用」的机制必须显式标注并列入待接线清单，且清单可被静态扫描核对。加严点：只查「有无调用者」抓不住「opt-in 假接线」，须查「默认路径是否经过」。
+
+### 55.3 实现
+
+- **注册表** `docs/governance_reachability_registry.json`：单一真相源，每项记录 `symbol`（入口符号）+ `module` + `mode`（`default_path` / `opt_in_pending`）+ `expected_caller_modules`（期望调用者，防接错路径）+ `note`（待接线理由）。
+- **扫描器** `core/observability/reachability.py`：`find_non_test_callers()`（ast 静态扫描，符号名级）+ `scan_registry()`（逐项判定）。「生产调用者」判定 = 调用点文件不在 `tests/` 目录且文件名不以 `test_` 开头。
+- **测试** `tests/core/test_governance_reachability.py`：正向断言（所有 default_path 可达、opt_in 显式登记、已知待接线机制不得静默删除）+ 3 项负向对照（零调用必检出 / 接错路径必检出 / test-only 不算生产）。
+
+首批登记 7 项：6 项 `default_path`（`reconcile_rolling_aliases_sync`、`observe_serve_name`、`detect_checkpoint_drift`、`within_skill_intercept_shift`、`assert_series_same_segment`、`RetryPolicy`，均已有生产调用者）+ 1 项 `opt_in_pending`（`build_prompt_with_learnings`，历史事故 #1 残留——learnings 注入改变 LLM 输出分布须计入 N，接线非纯工程，待 N 口径设计定案）。
+
+### 55.4 测试基线
+
+新增 7 项测试。**全量 pytest 1070 passed / 2 skipped / 0 failed**（较 §54.6 的 1053 增 17；含本批 7 项 + 检查点漂移事后检测 5 项 + 其它 5 项的历史累计）。
+
+## §56 纪律补充：护栏自身不可削弱（纪律 B，v6.25 续，2026-12-12）
+
+### 56.1 背景
+
+项目反复强调「可失败断言 + 负向对照」（README:387/388/392/393），但断言本身没有防护——把某个 `assert` 改成 `skip`、删掉负向对照、或加上 `xfail`，全量测试照样全绿。纪律 B 把「负向对照只增不减 + 删/跳/xfail 必留痕」固化为可失败断言。
+
+### 56.2 实现
+
+- **单一真相源** `docs/negative_control_baseline.json`：`negative_control_count` 字段固化当前负向对照总数（53）。
+- **扫描器** `core/observability/guardrail.py`：
+  - `count_negative_controls()`：统计测试树中「负向对照测试」数量（函数名含 `negative_control` 或 docstring 含「负向对照」）。
+  - `find_naked_skips()`：找出无理由的 `pytest.skip()/xfail()`（含装饰器形式），理由须为内联字符串字面量或 f-string。
+- **测试** `tests/core/test_guardrail_integrity.py`（6 项）：正向 2（数量只增不减、无裸 skip/xfail）+ 负向对照 4（删负向对照必检出 / 裸 skip 必检出 / 带理由 skip 不误报 / 标记判定本身有效）。
+
+### 56.3 关键设计决策
+
+**采用「数量基线 + 结构性启发式」而非「逐条登记清单」**：负向对照散布在 25+ 文件、50+ 条，逐条人工维护清单本身会变成新的漂移源。用命名约定 + docstring 标记作为稳定信号，数量只增不减即可守住「不得削弱」底线；精准追踪单条对照靠 git 留痕，不靠扫描器。
+
+**现状核查**：全项目 5 处 `pytest.skip()`（lightgbm 未安装 ×2、合成失败 f-string ×1、本机无 fused 数据 ×2）全部带理由，是环境性 skip，零处「裸 skip/xfail」——纪律 B 在现状下零违例，护栏是预防性的。
+
+### 56.4 测试基线
+
+新增 6 项测试。**全量 pytest 1082 passed / 2 skipped / 0 failed**（junit 权威实测；较 §55.4 的 1070 增 12，含本批护栏完整性 6 项 + 工作树中既有未提交批次 storage/backup/retention 等测试的累计，逐批归因见对应提交记录）。
+
+---
+
+## §57 纪律补充：版本号单一事实源（纪律 C，v6.25 续，2026-12-12）
+
+### 57.1 背景
+
+项目版本口径曾三分开：README 设计版本 v6.24 / 主设计最新 §53 v6.23 / 包版本 6.24.0（README:6-10 自认是不同口径）。更严重的是**引用滞后**——README 头部引用主设计文档「§53 / v6.23」时，主设计文档实际已推进到 §56，中间 3 个章节无人同步。纪律 C 把「包版本唯一真相源 + 设计文档引用不滞后」固化为可失败断言。
+
+### 57.2 实现
+
+- **单一真相源** `docs/version_truth.json`：三个互相引用的口径字段——`package_version`（6.24.0，由 `pyproject.toml` 派生）、`latest_section`（56，主设计最大章节号）、`design_version`（v6.24，README 标题，与包版本大版本对齐）。
+- **扫描器** `core/observability/version_truth.py`：
+  - `read_pyproject_version()`：从 `pyproject.toml` 读包版本（唯一真相源，禁止代码内硬编码）。
+  - `latest_section()`：提取主设计文档最大章节号（`## §N`）。
+  - `find_marked_version_decls()`：扫所有 `.md` 里带 `CURRENT_VERSION:` 标记的声明。
+  - `check_package_version_consistency()` / `check_design_version_alignment()` / `check_marked_decls_match_truth()` 三个断言。
+- **标记机制**：README 头部「设计版本」「最新章节」打 `CURRENT_VERSION:` 标记，断言标记值与真相源任一字段归一化后一致；不带标记的历史版本号（版本演进表、编年史）一律豁免。
+- **测试** `tests/core/test_version_truth.py`（8 项）：正向 4（包版本一致 / 设计版本对齐 / 标记一致 / latest_section 真实）+ 负向对照 4（漂移版本必检出 / 历史版本必豁免 / 滞后章节号必检出 / 漏标记逃逸面识别）。
+
+### 57.3 关键设计决策
+
+**版本号保留「两个不可合并的口径」，而非强行统一成一个数字**：包版本（管理发布节奏）与设计版本/章节号（管理文档演进）语义不同。纪律 C 的价值不是「合并」，而是「互相引用且不偏离真相源」——用 `version_truth.json` 单文件管理三口径，用归一化匹配允许不同位置声明不同口径，但任何口径都不得偏离真相源。
+
+**即时修复**：本批同步修正了 README 头部的滞后引用（§53→§56、v6.23→v6.24），这是纪律 C 抓住的第一个真实违例。
+
+### 57.4 测试基线
+
+新增 8 项测试。**全量 pytest 1105 passed / 2 skipped / 0 failed**（较 §56.4 的 1097 增 8，含本批版本号单一事实源 8 项）。

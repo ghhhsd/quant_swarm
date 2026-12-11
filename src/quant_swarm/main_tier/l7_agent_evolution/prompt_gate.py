@@ -34,8 +34,6 @@ from .skill_state_tracker import (
 )
 from .within_skill_test import within_skill_intercept_shift
 from .mde_provider import MdeProvider
-
-
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -345,6 +343,13 @@ class PromptGate:
             self._serialization.release(skill, proposal_id)
             return decision
 
+        # v6.24：检查点级漂移事后检测。跨 provider 段断点检验已通过（上面
+        # cross_segment is None），说明 before/after 落在同一个 eval_anchor 段
+        # 内——若此时 skill_score 仍发生统计显著漂移且无 model_config_changed
+        # 解释，则疑似厂商检查点级漂移（V4.1→V4.1-1017）。仅告警留痕，
+        # 不切段、不阻断后续 within-skill 截距检验。
+        self._detect_checkpoint_drift(before, after, skill)
+
         result = within_skill_intercept_shift(
             before_scores=[g.payload.get("skill_score", 0.0) for g in before],
             after_scores=[g.payload.get("skill_score", 0.0) for g in after],
@@ -413,6 +418,51 @@ class PromptGate:
                 return (f"{label} 段跨 provider 模型段（含多个 eval_anchor），"
                         f"拒绝 within-skill 截距检验: {e}")
         return None
+
+    def _detect_checkpoint_drift(self, before, after, skill: str) -> None:
+        """检查点级漂移事后检测（v6.24，仅告警不切段）。
+
+        调用前提：_assert_same_provider_segment 已返回 None（即 before/after
+        落在同一 eval_anchor 段内）。此时若合并后的 skill_score 序列按时间
+        排序后仍出现统计显著漂移，且没有 model_config_changed 事件解释，则
+        疑似厂商检查点级漂移——写 checkpoint_drift_suspected 事件留痕。
+
+        为什么是「事后」且「仅告警」：
+        - 检查点级漂移（V4.1→V4.1-1017）无任何可观测版本信号，无法据此
+          确定性地切段；切错了反而把 learnings 生效误判成换检查点。
+        - 因此这里不改 segment、不派生新 eval_anchor、不影响后续截距检验
+          的判定，只把「同段内有解释不了的漂移」落成可追查的告警。
+        """
+        from quant_swarm.core.llm.model_lineage import detect_checkpoint_drift
+
+        # 合并前后段，按时间排序，取 eval_anchor 与 skill_score。
+        merged = sorted(
+            list(before) + list(after), key=lambda g: g.timestamp)
+        scores: list = [g.payload.get("skill_score", 0.0) for g in merged]
+        anchors = [g.payload.get("eval_anchor", "") for g in merged
+                   if (g.payload.get("eval_anchor") or "").strip()]
+
+        # 无任何非空 eval_anchor（全是 v6.19 之前的历史事件）或样本不足时，
+        # 检测函数自身会因样本不足返回 suspected=False，无需在此提前拦截。
+        provider = ""
+        requested_model = ""
+        eval_anchor = anchors[0] if anchors else ""
+        # 从 anchor 字符串解析 provider / requested_model（形如
+        # "provider@requested_model@served@segN"），仅用于事件留痕定位。
+        if eval_anchor:
+            parts = eval_anchor.split("@")
+            if len(parts) >= 2:
+                provider = parts[0]
+                requested_model = parts[1]
+
+        detect_checkpoint_drift(
+            scores,
+            provider=provider,
+            requested_model=requested_model,
+            eval_anchor=eval_anchor,
+            event_log=self._event_log,
+            trace_id="",
+        )
 
     def _derive_counted_in_n(self, proposal_id: str, skill: str) -> bool:
         """由 SearchBatchCounter 派生 counted_in_n（禁止生产者自报）。

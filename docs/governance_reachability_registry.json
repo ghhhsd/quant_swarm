@@ -1,0 +1,61 @@
+{
+  "update_rule": "新增治理机制（守卫/探针/对账/门控/策略）落地时，必须在本清单登记一项：default_path 表示生产默认路径必须可达；opt_in_pending 表示机制存在但尚未接入生产默认路径，须显式标注并给出待接线理由。由 tests/core/test_governance_reachability.py 断言防漂移。",
+  "governance_mechanisms": [
+    {
+      "symbol": "reconcile_rolling_aliases_sync",
+      "module": "quant_swarm.core.llm.audited_client",
+      "kind": "对账",
+      "mode": "default_path",
+      "expected_caller_modules": ["quant_swarm.orchestration.orchestrator"],
+      "note": "滚动别名换脑治理（第3批）。此前 probe_serve_names 仅测试驱动，生产冷启动零调用，导致大版本漂移探测悬空。"
+    },
+    {
+      "symbol": "observe_serve_name",
+      "module": "quant_swarm.core.llm.model_lineage",
+      "kind": "对账",
+      "mode": "default_path",
+      "expected_caller_modules": ["quant_swarm.core.llm.audited_client"],
+      "note": "serve_name 对账（v6.13）。大版本漂移探测核心，必须被 probe_serve_names 生产链路驱动。"
+    },
+    {
+      "symbol": "detect_checkpoint_drift",
+      "module": "quant_swarm.core.llm.model_lineage",
+      "kind": "探针",
+      "mode": "default_path",
+      "expected_caller_modules": ["quant_swarm.main_tier.l7_agent_evolution.prompt_gate"],
+      "note": "检查点级漂移事后检测（v6.24）。必须挂在 L7 within-skill 复核前，否则告警永远不触发。"
+    },
+    {
+      "symbol": "within_skill_intercept_shift",
+      "module": "quant_swarm.main_tier.l7_agent_evolution.within_skill_test",
+      "kind": "门控",
+      "mode": "default_path",
+      "expected_caller_modules": ["quant_swarm.main_tier.l7_agent_evolution.prompt_gate"],
+      "note": "within-skill 截距检验（v6.19）。learnings 是否生效的判定核心，必须被 prompt_gate 调用。"
+    },
+    {
+      "symbol": "assert_series_same_segment",
+      "module": "quant_swarm.core.llm.model_lineage",
+      "kind": "守卫",
+      "mode": "default_path",
+      "expected_caller_modules": ["quant_swarm.main_tier.l7_agent_evolution.prompt_gate"],
+      "note": "跨段比较拒绝（v6.13）。历史事故 #6：segment_scores 从未接入 L7，此守卫必须被 prompt_gate 调用。"
+    },
+    {
+      "symbol": "RetryPolicy",
+      "module": "quant_swarm.core.llm.retry_policy",
+      "kind": "策略",
+      "mode": "default_path",
+      "expected_caller_modules": ["quant_swarm.core.llm.audited_client"],
+      "note": "显式重试策略（v6.6）。历史事故 #5：RetryPolicy 定义后从未接入内核，现已由 _call_with_retry 复用语义。"
+    },
+    {
+      "symbol": "build_prompt_with_learnings",
+      "module": "quant_swarm.main_tier.l2_agents.prompt_builder",
+      "kind": "门控",
+      "mode": "opt_in_pending",
+      "expected_caller_modules": [],
+      "note": "历史事故 #1：L7 已晋升 learnings 进不了主干 prompt，本函数仅测试驱动、生产零调用。接线非纯工程——learnings 注入改变 LLM 输出分布，须计入 N（见设计文档 :155）。待 N 口径设计定案后接线，本项不得静默删除。"
+    }
+  ]
+}

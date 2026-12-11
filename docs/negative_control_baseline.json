@@ -1,0 +1,5 @@
+{
+  "negative_control_count": 53,
+  "update_rule": "纪律 B（护栏自身不可削弱）：负向对照数量只增不减。新增负向对照测试后，跑 tests/core/test_guardrail_integrity.py 得到当前数量，更新本文件 count（只允许增加）；删除/削弱负向对照（改名、改为普通断言、skip/xfail）会导致 count 下降或裸 skip 被检出，测试即红。本文件由 test_guardrail_integrity.py 断言防漂移。",
+  "detection_rule": "负向对照测试判定 = 函数名含 'negative_control' 或 docstring 含 '负向对照'；skip/xfail 判定 = pytest.skip()/pytest.xfail()/装饰器，且必须带非空字符串理由。"
+}

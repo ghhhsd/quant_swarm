@@ -406,7 +406,7 @@ lp = load_panel_from_parquet('market_daily', start_date='2026-11-01', end_date='
 # → 21 天 x 5,578 标的
 ```
 
-测试基线：962 → **981 passed / 2 skipped**。
+历史验收（v6.24 当时）：962 → **981 passed / 2 skipped**。本文件不声明现行测试基线，以 `docs/test_baseline.json` 为单一真相源。
 
 ### 9.6 每日增量：一条命令
 
