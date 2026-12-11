@@ -414,3 +414,34 @@ def _verify_chain_no_timestamp(events: List[Event]) -> List[str]:
 # v2 §7 第 3 步「只新增不替换」：现有 EventLog 单例与其 90+ 调用方
 # 保持不变，本单例作为 SQLite 后端的独立入口。
 GLOBAL_SQLITE_EVENT_LOG = SqliteEventLog("events.db")
+
+
+class LazySqliteEventLog:
+    """惰性 SQLite 事实源单例（v2 §7 第 3b 步替换 GLOBAL_EVENT_LOG）。
+
+    与模块级 `SqliteEventLog("events.db")` 的区别：本类**首次访问才实例化**
+    底层的 SqliteEventLog，从而避免「import 即建库」的副作用——即 import
+    `quant_swarm.core.event_log` 这个包时，不会在当前工作目录立即创建
+    `events.db` 文件（GLOBAL_SQLITE_EVENT_LOG 是立即实例化，会建库）。
+
+    `__getattr__` 把一切属性访问（append/query/size/verify_chain/...）委托给
+    惰性实例化的 SqliteEventLog，对调用方完全透明。
+    """
+
+    def __init__(self, path: str = "events.db"):
+        self._path = path
+        self._instance: Optional[SqliteEventLog] = None
+        self._lock = threading.Lock()
+
+    def _get(self) -> SqliteEventLog:
+        if self._instance is None:
+            with self._lock:
+                if self._instance is None:
+                    self._instance = SqliteEventLog(self._path)
+        return self._instance
+
+    def __getattr__(self, name: str):
+        return getattr(self._get(), name)
+
+    def __repr__(self) -> str:
+        return f"<LazySqliteEventLog path={self._path} instantiated={self._instance is not None}>"

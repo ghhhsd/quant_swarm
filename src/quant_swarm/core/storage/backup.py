@@ -33,6 +33,10 @@ def _detect_format(source_dir: Path) -> str:
     （单文件）也写链头缓存，两种格式都可能有 `_chain_head.json`。判据改为：
     有 segment_*.jsonl → 分段；否则有 events.jsonl → 单文件。
     """
+    # v6.28：SQLite 事实源（.db）优先识别——白纸重构后主链路事实源是
+    # events.db，这是生产主路径；segment/single 是历史 JSONL 骨架（只读兼容）。
+    if list(source_dir.glob("*.db")):
+        return "sqlite"
     if list(source_dir.glob("segment_*.jsonl")):
         return "segment"
     if (source_dir / "events.jsonl").exists():
@@ -84,7 +88,21 @@ class BackupManager:
         max_seq = 0
         latest_hash = "GENESIS"
 
-        if fmt == "segment":
+        if fmt == "sqlite":
+            # SQLite 事实源：复制整个 .db 文件（WAL 下需先 checkpoint 保证
+            # 一致性快照），位点用 SqliteEventLog.get_last_hash + size 取。
+            db_files = sorted(source.glob("*.db"))
+            from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+            for db in db_files:
+                # 先 checkpoint 把 WAL 合入主库，再复制出一致性快照。
+                _checkpoint_db(db)
+                shutil.copy2(db, backup / db.name)
+            if db_files:
+                log = SqliteEventLog(str(db_files[-1]))
+                n_segments = len(db_files)
+                max_seq = log.size()
+                latest_hash = log.get_last_hash()
+        elif fmt == "segment":
             # 1) 复制段文件
             segments = sorted(source.glob("segment_*.jsonl"))
             for seg in segments:
@@ -150,7 +168,18 @@ class BackupManager:
         restore.mkdir(parents=True, exist_ok=True)
         fmt = _detect_format(backup)
 
-        if fmt == "segment":
+        if fmt == "sqlite":
+            # SQLite 事实源：复制 .db 文件，用 SqliteEventLog 验链。
+            db_files = sorted(backup.glob("*.db"))
+            for db in db_files:
+                shutil.copy2(db, restore / db.name)
+            from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+            n_segments = len(db_files)
+            errors = []
+            for db in db_files:
+                log = SqliteEventLog(str(restore / db.name))
+                errors.extend(log.verify_chain())
+        elif fmt == "segment":
             # 1) 复制段文件
             segments = sorted(backup.glob("segment_*.jsonl"))
             for seg in segments:
@@ -193,6 +222,28 @@ class BackupManager:
         result = self.restore(backup_dir, restore_dir)
 
         from quant_swarm.core.event_log import EventLog
+
+        # 场景 0：SQLite 事实源（.db）的故障注入——篡改中间事件内容，验链检出。
+        # 这是「段截断/篡改检测」在 SQLite 下的等价物（负向对照）：篡改任意
+        # 一条的 content_hash，会使其后继事件的 prev_hash 不匹配，验链必检出。
+        db_files = sorted(Path(restore_dir).glob("*.db"))
+        if db_files:
+            import sqlite3
+            from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+            db = db_files[-1]
+            conn = sqlite3.connect(str(db))
+            conn.execute("DROP TRIGGER IF EXISTS events_no_update")
+            # 篡改中间一条（id=2 若存在）的 content_hash
+            conn.execute(
+                "UPDATE events SET content_hash='deadbeef' WHERE id=2")
+            conn.commit()
+            conn.close()
+            log = SqliteEventLog(str(db))
+            errors = log.verify_chain()
+            result["tamper_test"] = {
+                "errors_detected": len(errors) > 0,
+                "n_errors": len(errors),
+            }
 
         # 场景 1：链头丢失
         head_path = Path(restore_dir) / "_chain_head.json"
@@ -257,3 +308,17 @@ def _read_single_tail(events_file: Path) -> tuple:
             if isinstance(obj, dict) and obj.get("content_hash"):
                 last_hash = obj["content_hash"]
     return (n_lines, last_hash)
+
+
+def _checkpoint_db(db_path: Path) -> None:
+    """把 SQLite 的 WAL 合入主库，产出可安全复制的、自洽的一致性快照。
+
+    备份 .db 前必须做这一步：否则直接 copy 主库文件会漏掉 WAL 里尚未
+    checkpoint 的已提交事务，导致复制出的快照丢事件。
+    """
+    import sqlite3
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()

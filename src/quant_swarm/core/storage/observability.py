@@ -70,8 +70,23 @@ class StorageObserver:
                     1 for _ in staging_path.iterdir() if _.is_dir()
                 )
 
-        # 3) 段大小
+        # 3) 段大小 / SQLite 页数（v6.28：SQLite 事实源下「段数」映射为
+        #    「数据库文件数」，「平均段大小」映射为「文件大小」；segment_*.jsonl
+        #    历史骨架仍按段文件统计）
         segments = sorted(event_path.glob("segment_*.jsonl"))
+        db_files = sorted(event_path.glob("*.db"))
+        if db_files:
+            metrics.n_segments = len(db_files)
+            total_size = sum(s.stat().st_size for s in db_files)
+            metrics.avg_segment_size_bytes = (
+                total_size / len(db_files) if db_files else 0.0)
+            # 验链（SQLite 事实源）
+            from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+            start = time.time()
+            for db in db_files:
+                SqliteEventLog(str(db)).verify_chain()
+            metrics.verify_chain_latency_ms = (time.time() - start) * 1000
+            return metrics
         metrics.n_segments = len(segments)
         if segments:
             total_size = sum(s.stat().st_size for s in segments)

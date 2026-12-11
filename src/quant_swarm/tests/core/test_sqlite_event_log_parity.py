@@ -145,16 +145,21 @@ def test_checkpoint_roundtrip_parity(log):
 
 
 # ---------------------------------------------------------------------------
-# 7. 全局单例：GLOBAL_SQLITE_EVENT_LOG 与 GLOBAL_EVENT_LOG 并存，互不替换
+# 7. 全局单例：3b 后 GLOBAL_EVENT_LOG 已替换为惰性 SQLite 后端
 # ---------------------------------------------------------------------------
 def test_global_singletons_coexist():
-    """新增 SQLite 单例，不替换现有 EventLog 单例（v2 §7 第 3 步「只新增不替换」）。"""
+    """3b 后：GLOBAL_EVENT_LOG 是惰性 SQLite 后端，GLOBAL_SQLITE_EVENT_LOG
+    仍保留为立即实例化的 SQLite 单例（二者底层同源，都是 events.db）。"""
     from quant_swarm.core.event_log import GLOBAL_SQLITE_EVENT_LOG, GLOBAL_EVENT_LOG
-    assert isinstance(GLOBAL_EVENT_LOG, EventLog)
+    from quant_swarm.core.event_log.sqlite_event_log import (
+        LazySqliteEventLog, SqliteEventLog,
+    )
+    # 3b：GLOBAL_EVENT_LOG 已是惰性 SQLite 后端（不再是 EventLog）
+    assert isinstance(GLOBAL_EVENT_LOG, LazySqliteEventLog)
     assert isinstance(GLOBAL_SQLITE_EVENT_LOG, SqliteEventLog)
-    # 两者是不同对象、不同后端（文件 vs DB）
+    # 两者是不同对象，但底层后端同源（都指向 events.db）
     assert GLOBAL_EVENT_LOG is not GLOBAL_SQLITE_EVENT_LOG
-    assert GLOBAL_EVENT_LOG.path.name == "events.jsonl"
+    assert GLOBAL_EVENT_LOG._path == "events.db"
     assert GLOBAL_SQLITE_EVENT_LOG.path.name == "events.db"
 
 

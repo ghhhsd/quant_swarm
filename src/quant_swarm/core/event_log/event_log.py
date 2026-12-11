@@ -486,4 +486,11 @@ class EventLog:
         return cp
 
 
-GLOBAL_EVENT_LOG = EventLog()
+# v2 §7 第 3b 步：GLOBAL_EVENT_LOG 从自研 JSONL 单文件后端，替换为惰性
+# SQLite 事实源后端（events.db）。惰性避免「import 即建库」的副作用。
+# 对外接口（append/query/size/verify_chain/get_last_hash/检查点等）与 EventLog
+# 逐条等价（见 test_sqlite_event_log_parity.py），90+ 调用方无需改动。
+# 历史 events.jsonl 数据不自动迁移（留在原地，可后续单独补迁移脚本）。
+from quant_swarm.core.event_log.sqlite_event_log import LazySqliteEventLog
+
+GLOBAL_EVENT_LOG = LazySqliteEventLog("events.db")

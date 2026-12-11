@@ -27,10 +27,12 @@ class InvariantRegistry:
                  core: Optional[dict] = None,
                  event_log: Optional[EventLog] = None):
         # 兼容调用方 InvariantRegistry(event_log) 的单参数用法：
-        # 若首个参数是 EventLog 实例，视为 event_log（而非 core dict，
-        # 后者 deepcopy 会因线程锁失败）。
-        from quant_swarm.core.event_log import EventLog as _EventLog
-        if isinstance(core, _EventLog) and event_log is None:
+        # 若首个参数是事件日志对象（而非 core dict），视为 event_log。
+        # v6.28：事件日志后端已从单一 EventLog 扩展为 EventLog / SqliteEventLog
+        # / LazySqliteEventLog 三者，故不再用 isinstance(core, EventLog) 窄判，
+        # 改为鸭子类型——有 append 方法且非 dict 即视为事件日志（dict 走 core）。
+        if event_log is None and not isinstance(core, dict) \
+                and hasattr(core, "append"):
             event_log = core
             core = None
         self._core = copy.deepcopy(core or INVARIANT_CORE)
