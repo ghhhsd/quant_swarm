@@ -463,10 +463,25 @@
 - **可补但须拍板**：给结果事件统一加 `scope=identity.scope()`（改哈希链 payload，行为变更）或在 `mark_completed(..., progress=<结果摘要>)` 挂摘要（较小改动）。两者都改行为，Q49 教训不擅自动。
 - **出处**：用户 07:51 提问；逐行核查 `run_lifecycle.py:206-234`、`run_full.py:81,91,101`、`minimal_kernel.py:143`、`run_shadow.py:126-130`、`falsifiable_baseline.py:83-84`、`ablation/orchestrator.py:165`、`research_policy_ablation.py:58-63`、`shadow_output.py:60-65`、`event.py:31-47`、`sqlite_event_log.py:218-227`；实测脚本工作树外（内存 `-c`，未落盘）。
 
+### Q53 业界有成熟方案，为什么重构完还要自制、治理精力花在这值不值？ — `PARTIAL`（中层结论：治理内核必须自建，编排调度层可用框架；是否重选待用户拍板）
+- **用户 07:58 质疑**：「无语了，这个流程业界都有成熟方案，为什么我们重构完还是需要自制，为什么要花治理精力在这？」。
+- **代码事实：项目当前零编排框架**。 `pyproject.toml:16-21` 运行时依赖只有 polars/numpy/scipy，无 LangGraph/Airflow/Prefect/Temporal；`scripts/run_research.py` 手写组合根、`run_lifecycle.py` 手写 5 阶段 FSM + 恢复点、`run_full.py` 手写阶段调度。
+- **不是历史无知，是白纸评审后的反向决策链（要讲清，否则显得像固执）**：
+  - v1 白纸（`greenfield_architecture_layers.md:87-89,138-139`）**明确选** LangGraph 做编排、APScheduler/Airflow/Prefect 做调度；「不手写 Orchestrator 状态机」。
+  - v2 评审（`greenfield_architecture_layers_v2.md:182-188,245-250`）把 D1 收敛为「图框架只做控制流；checkpoint 必须落 C 层事实源，图状态只是投影」——理由：框架 state 当真相源会造第二真相源，违背事实源唯一。
+  - v5.6（`factor_mining_implementation_plan.md:304-308`）定为「自研最小内核」，理由：框架的隐式默认行为（自动重试/截断/注入记忆）与「无隐式行为」公理冲突；**框架升级改默认行为 = 改生成分布 = 需重做消融**。
+  - 面试问答 `docs/agent_interview_qa.md:21-30` 同口径：LangChain/AutoGen/CrewAI 抽象掉的正是要控制的（消息传递/状态/重试/prompt 顺序）；静态 DAG 表达不了三票串行短路这类运行期剪枝。
+- **分层结论（不是一刀切「全自建」或「全用框架」）**：
+  - **必须自建、框架替不了**：事实源（append-only 哈希链事件流）、N 系统派生、双态门控、裁判冻结、provider 指纹、PIT/holdout 不变量、跨 config 不可比——这些是**统计可复现/防自欺语义**，成熟编排框架（Airflow/Prefect/Temporal/Dagster）不提供，且它们的隐式行为正是要防的对象。Q52 的 scope 缺口属于这层的实现不完整，不是「用框架就没了」。
+  - **可以用框架、当前是自研的中层**：DAG 阶段调度、崩溃恢复点、定时触发、失败重试/告警、run 身份与结果关联——v1 白纸本已选框架，v2 只要求「checkpoint 落事实源、图状态是投影」，该约束**允许**框架做控制流；当前 `run_lifecycle.py` 300 行 FSM + Q50/Q51/Q52 三连问暴露的正是「中层自己实现、细节不全」。
+  - **代价现实**：Q50–Q52 连续三个问题（run_id 参数、恢复怎么跑、结果怎么查）全在补中层自研的语义债；但换框架也要改事件流边界（框架 checkpoint 必须投影化）、重写组合根、重做消融基线，**不是零成本**。
+- **待拍板**：是否把「编排调度/恢复/结果关联」中层改回框架（保留事实源与治理内核自建）？三条路：① 维持自研（现状，补 Q52 scope/progress）；② 引入框架仅做控制流、checkpoint 仍落事件流（合 v2 裁定）；③ 全量换框架（与 v5.6 冲突，需重做消融）。用户没拍板前不擅自动。
+- **出处**：用户 07:58 质疑；逐行核查 `pyproject.toml:16-21`、`scripts/run_research.py:135-176`、`run_full.py:19-115`、`run_lifecycle.py:1-308`、`greenfield_architecture_layers.md:87-139`、`greenfield_architecture_layers_v2.md:182-188,245-250`、`factor_mining_implementation_plan.md:304-308`、`agent_interview_qa.md:21-30`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51（51 项）
-- `PARTIAL`：Q52（结果事件无 run_id scope，给出时间窗查法；补 scope/progress 待用户拍板）
+- `PARTIAL`：Q52（结果事件无 run_id scope，给出时间窗查法；补 scope/progress 待用户拍板）、Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）
 - `TODO`：无
