@@ -383,10 +383,23 @@
 - **共同结论**：两条坏处描述的**底层事实都还在**（Event 无 event_id、事件进哈希链不可改），但**作为 Q40 方案代价都不再成立**——消解方式一致：Q40 引入顶层 run_id 作为稳定引用（绕过②）、把声明字段在写入前一次装配齐（绕过⑤），均为"改信息装配位置"而非"改事件结构/哈希链"。无需新增 event_id、无需更正事件机制。
 - **出处**：用户 02:42 追问；逐行核查 `event.py:14-40`、`event_log.py:145-156`、`sqlite_event_log.py:5-18,52-61`、`chain_verifier.py:20`、`run_identity.py:67-79,116`、`research_mode.py:79-88`、`run_research.py:91-93,132-139`；Q40 坏处②⑤。
 
+### Q45 契约面系统排查：还有没有违背契约的问题？ — `PARTIAL`（发现 1 处真实漂移 + 1 处命名同义冲突，均非行为错误）
+- **用户 02:48 追问**：系统排查是否还有违背契约的问题。按契约各面逐一核查（非假设）。
+- **契约层文件（SKILL.md/spec.yaml/golden_cases.yaml/工具白名单）**：`git log 6280d75..HEAD -- skills/**` 零命中——本批 A′/Q39/Q40 均未改契约层；历史仅 `a50b462`（skill优化）、`694a18a`（v5.3）两次。**未发现 Agent 自行修改契约层**。
+- **六条纪律 + 架构边界**：`test_invariant.py`/`test_referee_isolate.py`/`test_trial_counter_v2.py`/`context/`/`tool/` 守卫齐备；A1–A3 静态依赖守卫（`test_data_research_boundary.py`）绿；全量 1386 passed。**未发现行为违背**。
+- **发现 1（真实漂移，已修）**：`orchestrator.py:57-59` 的 `resolve_data_version_hash` docstring 仍写旧产物层五字段派生公式 `(name, caliber, content_hash, builder_version, provenance)`——该公式随 `artifact_store.py` 物理删除已作废（Q36/Q47 值统一为 fused 指纹），属代码注释与实现不符。已改为「窗口内 fused 分区 checksum 单值指纹」（出处：`fused_panel.py:178`）。纯注释，无行为变化。
+- **发现 2（命名同义冲突，待拍板）**：`data_version_hash` 同名承载两个不同口径——
+  - 生产侧 `DATA_BATCH_COMMITTED.payload`（`parquet_source.py:179`、`manifest.py:217`）= `compute_version_hash_v2(manifest, df)` = hash(manifest.content_hash + df 内容哈希)（`:186-195`），是**批次内容哈希**；
+  - 研究侧 `BACKTESTED.payload`（`orchestrator.py:1135`）= `resolve_data_version_hash(ctx)` → `panel.artifact_id` = **窗口内 fused 分区 checksum 指纹**（Q36/Q47）。
+  - 两者同名字段、不同算法、不同覆盖范围；**当前无代码混用**（生产侧事件只写入、研究侧只读 ctx，无交叉消费），故非行为错误；但正是 Q40 坏处④预警的"同名不同义混淆"实体化。改名/加前缀需同步六处（`parquet_source.py:179,249`、`contract.py:33`、`orchestrator.py:54,1135`、生产事件消费者、README、主设计文档），故未在 A′ 批动。**是否统一命名待用户拍板**。
+- **台账未结项（非契约违背，仅记录）**：Q3（`design_for_review.md` 去向未核）、Q12（JSONL 是否下线 TODO）、Q13（白纸 v2 §2.1「单写者假设」与代码多写者 `BEGIN IMMEDIATE` 口径漂移待回写——本轮确认 `sqlite_event_log.py:5-18` 与 `test_sqlite_event_log.py:15` 已改多写者口径，**仅设计文档 v2 §2.1 未回写**，属文档漂移非代码问题）。
+- **结论**：契约层无违背、六条纪律与解耦边界无行为违背；真实问题是 1 处过时注释（已修）+ 1 处 `data_version_hash` 同名不同义（无混用、待拍板）+ Q13 文档口径漂移（已定位到具体章节）。
+- **出处**：用户 02:48 追问；本轮 `git log`、grep 全仓 `data_version_hash`、逐行核查 `parquet_source.py:165-184`、`manifest_v2.py:186-195`、`manifest.py:217`、`orchestrator.py:54-74,1135`、`contract.py:33`、`docs/greenfield_architecture_layers_v2.md:83-97`、`test_sqlite_event_log.py:1-15`；Q40 坏处④、Q13。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44（41 项）
-- `PARTIAL`：Q3、Q13（2 项）
+- `PARTIAL`：Q3、Q13、Q45（3 项）
 - `TODO`：Q12（1 项）
