@@ -14,6 +14,9 @@ from quant_swarm.core.stats.pvalue import (
     sharpe_to_pvalue, sharpes_to_pvalues, validate_pvalues,
 )
 from quant_swarm.core.stats.pbo import compute_pbo
+from quant_swarm.core.stats.trial_recorder import (
+    TrialRecorder, read_only_connection,
+)
 from quant_swarm.core.stats.denoise import (
     denoise_covariance, denoise_correlation, mp_threshold, orthogonalize,
 )
@@ -26,6 +29,7 @@ __all__ = [
     "bh_fdr", "bh_fdr_from_records",
     "sharpe_to_pvalue", "sharpes_to_pvalues", "validate_pvalues",
     "compute_pbo",
+    "TrialRecorder", "read_only_connection",
     "denoise_covariance", "denoise_correlation", "mp_threshold",
     "orthogonalize",
 ]

@@ -2920,3 +2920,36 @@ skipped / 0 failed（889+25，零回归）。
 ### 58.4 测试基线
 
 新增 6 项测试。**全量 pytest 1122 passed / 2 skipped / 0 failed**（较 §57.4 增 17，含本批投影可证伪与原子性 6 项 + 工作树中既有未提交批次事件索引 11 项）。
+
+---
+
+## §59 事实源结构收口：prev_id 外键 + 视图层 + trials 受限写口（v6.25 续，2026-12-12）
+
+### 59.1 背景
+
+`docs/greenfield_architecture_layers_v2.md` §2.1/§2.2 把「纪律沉进结构」定成三类独立机制——`prev_id` 外键自引用（引用完整）、`content_hash` 密码学链（内容不可篡改）、`events_view` + `INSTEAD OF` 触发器（INSERT-only 权限），并要求 N 的「唯一写口」落到**权限层**（`trials` 表只经 `TrialRecorder` 受限 DAO 写入、进化侧只拿只读连接）。审计发现此前只落地了哈希链与基表触发器，三处缺位：
+
+- `events` 无 `prev_id` 外键、无 `events_view` / `INSTEAD OF` 触发器（`test_sqlite_event_log.py` 仍写「INSTEAD OF 视图」但代码无视图）；
+- `decisions`/`scores` 缺 v2 §4.1 的 `input_snapshot`/`score_id`/`referee`/`verdict`/`n` 字段；
+- 无 `trials` 表与受限 DAO——N 仍靠 `SearchBatchCounter` 内存记账 + `TRIAL_RECORDED` 事件，L7 schema 仍暴露 `counted_in_n`（只是系统派生，契约层仍可表达）。
+
+### 59.2 实现
+
+- **`prev_id` 外键**（`sqlite_event_log.py`）：`events` 加 `prev_id INTEGER REFERENCES events(id)`；`append()` 在写事务内回读权威链尾的 `(id, content_hash)`，`prev_id` 指向上一已提交行、`prev_hash` 取链尾哈希。`prev_id` **不参与** `content_hash`（位置/事实分离，v2 §2.1 已裁定）。
+- **视图层**：新增 `events_view` + `INSTEAD OF INSERT`（转发基表）/ `INSTEAD OF UPDATE`/`INSTEAD OF DELETE`（`RAISE(ABORT)`）；生产写口改经 `INSERT INTO events_view`，基表 `BEFORE UPDATE/DELETE` 触发器保留作第二重拒绝。
+- **增量迁移** `_migrate_schema()`：`CREATE TABLE IF NOT EXISTS` 不给已存在表加列，故按 `_MIGRATIONS` 逐列 `PRAGMA table_info` 检查后 `ALTER TABLE ADD COLUMN`，并在触发器安装前回填 `prev_id`（取该行之前已提交最大 id，与 append 的「回读权威链尾」一致）。回填不改 `content_hash`。
+- **派生投影字段补齐**：`decisions` 加 `input_snapshot`/`score_id`/`referee`/`verdict`（裁判判定是一类 decision，带 `score_id` FK 引用被判定的分数）；`scores` 加 `n INTEGER NOT NULL DEFAULT 0`。`record_decision`/`record_score`/`record_anchored_score` 签名同步扩展。
+- **`trials` 表与 `TrialRecorder`**（`core/stats/trial_recorder.py`）：`trials` 表落 `batch_id`/`hid`/`screening_level`/`mode`/`counted_in_n`/`effective_n`/`narrative_hash`/`policy_hash`/`cluster_id`/`provenance`/`timestamp`；`TrialRecorder` 只暴露 `record()`（无 update/delete 方法），`read_only_connection()` 生成 `PRAGMA query_only=ON` 连接，进化侧物理拿不到 INSERT 入口。N 口径从「生产者不得自报」升级为「写不进 / 拿不到写口」。
+- **`last_insert_id()` 修正**：INSERT 经 `INSTEAD OF` 触发器转发到基表后，`last_insert_rowid()` 会回退到触发前的值，改为在写事务内直接回读刚提交行 id 并缓存。
+
+### 59.3 关键设计决策
+
+**外键≠哈希链，三机制各司其职（v2 §2.1）**：`prev_id` 保证「指向的行真实存在、未被删」，不保证「内容未被篡改」；哈希链保证「内容不可篡改」；视图 + 触发器保证「只能 append」。三者并存而非互相替代，位置/事实分离是 `prev_id` 不进哈希的依据。
+
+**单调性不靠触发器**：`prev_id` 合法指向任何已存在行，「顺序正确」由单写者假设 + 写事务内回读权威链尾保证（等价 v5.9 锁内回读），不设 `prev_id = MAX(id)` 触发器。
+
+**迁移而非重建**：老库 `ALTER TABLE` 增量补列 + 回填，避免历史 `events.db` 需要重建；回填值可由 append 语义重建，不进哈希故不破坏验链。
+
+### 59.4 测试基线
+
+新增 3 项测试（`test_sqlite_event_log.py`：`test_prev_id_chain_and_view_append_only`（prev_id 链 + 视图层 UPDATE/DELETE 拒绝）、`test_projection_tables_have_full_v2_columns`（派生投影字段补齐）、`test_trial_recorder_write_only_and_read_only_connection`（TrialRecorder 受限写口 + 只读连接拒写）；含结构层/权限层负向对照）。本批与后续「多进程写入数据链」批次合并全量回归，统一基线见 README `CURRENT_BASELINE:` 标记。

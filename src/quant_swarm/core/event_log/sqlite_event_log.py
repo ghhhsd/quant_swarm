@@ -8,10 +8,14 @@
 - **多写者**：`BEGIN IMMEDIATE` 写事务内回读权威链尾定 prev_hash。SQLite
   写事务串行化即同步点，等价 v5.9「文件锁 + 锁内回读」，跨连接/跨进程无需
   手工锁；同一实例被多线程共用一条连接时，另由进程内写锁串行化。
-- **INSERT-only**：SQLite 无 GRANT，用基表触发器 `BEFORE UPDATE/DELETE`
-  `RAISE(ABORT)` 拒绝篡改/删除。生产代码只经本类的 `append()` 写口。
-- **三张表**：events（事实源 append-only）、decisions / scores（派生投影，
-  带 event_ref 外键，可全量重放重建，非事实源）。
+- **INSERT-only**：SQLite 无 GRANT，用 `events_view` + `INSTEAD OF` 触发器
+  （生产写口走视图）与基表触发器 `BEFORE UPDATE/DELETE` `RAISE(ABORT)`
+  双重拒绝篡改/删除。生产代码只经本类的 `append()` 写口。
+- **引用完整性**：`prev_id INTEGER REFERENCES events(id)` 指向上一条已提交
+  事件。`prev_id` 是引擎层位置引用，**不参与** content_hash（位置/事实分离）。
+- **四张表**：events（事实源 append-only）、decisions / scores（派生投影，
+  带 event_ref 外键，可全量重放重建，非事实源）、trials（N 的受限写口表，
+  只经 `TrialRecorder` 写入）。
 
 白纸化后：本类是**唯一生产事实源**，生产组件直接依赖本类（无协议层、
 无缺参哨兵、无全局单例）。对外方法面为 append / query / query_latest /
@@ -51,6 +55,7 @@ CREATE TABLE IF NOT EXISTS events (
     event_type  TEXT NOT NULL,
     payload     TEXT NOT NULL,          -- JSON 序列化
     timestamp   REAL NOT NULL,
+    prev_id     INTEGER REFERENCES events(id),  -- 位置引用，不进 content_hash
     prev_hash   TEXT NOT NULL,
     content_hash TEXT NOT NULL
 );
@@ -60,7 +65,11 @@ CREATE TABLE IF NOT EXISTS decisions (
     event_ref     INTEGER NOT NULL REFERENCES events(id),
     agent         TEXT,
     action        TEXT,
-    constraints_hit TEXT               -- JSON 数组
+    input_snapshot TEXT,                -- JSON：agent 当时的输入快照
+    constraints_hit TEXT,               -- JSON 数组
+    score_id      INTEGER REFERENCES scores(score_id),
+    referee       TEXT,                 -- 裁判角色（判定行）
+    verdict       TEXT                  -- 判定结论（admitted/rejected + reason）
 );
 
 CREATE TABLE IF NOT EXISTS scores (
@@ -68,12 +77,56 @@ CREATE TABLE IF NOT EXISTS scores (
     event_ref     INTEGER NOT NULL REFERENCES events(id),
     experiment_id TEXT NOT NULL,
     producer      TEXT NOT NULL,        -- 产分数者（进化/评估 Agent），非裁判
+    n             INTEGER NOT NULL DEFAULT 0,
     value         REAL
+);
+
+CREATE TABLE IF NOT EXISTS trials (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_ref       INTEGER REFERENCES events(id),
+    batch_id        TEXT NOT NULL,
+    hid             TEXT NOT NULL,
+    screening_level TEXT NOT NULL,
+    mode            TEXT NOT NULL,
+    counted_in_n    INTEGER NOT NULL,
+    effective_n     REAL NOT NULL,
+    narrative_hash  TEXT,
+    policy_hash     TEXT,
+    cluster_id      TEXT,
+    provenance      TEXT,
+    timestamp       REAL
 );
 """
 
-# INSERT-only 触发器：拒绝 UPDATE / DELETE（直连基表的越权路径）。
+# INSERT-only：生产写口只暴露视图，INSTEAD OF INSERT 转发到基表；
+# UPDATE/DELETE 在视图层与基表层双重拒绝。单调性由写事务内的
+# 「回读权威链尾 + AUTOINCREMENT」保证，不另设 MAX(id) 触发器。
 _TRIGGERS = """
+CREATE VIEW IF NOT EXISTS events_view AS
+SELECT id, event_type, payload, timestamp, prev_id, prev_hash, content_hash
+FROM events;
+
+CREATE TRIGGER IF NOT EXISTS events_view_insert
+INSTEAD OF INSERT ON events_view
+BEGIN
+    INSERT INTO events(event_type, payload, timestamp, prev_id,
+                       prev_hash, content_hash)
+    VALUES (NEW.event_type, NEW.payload, NEW.timestamp, NEW.prev_id,
+            NEW.prev_hash, NEW.content_hash);
+END;
+
+CREATE TRIGGER IF NOT EXISTS events_view_no_update
+INSTEAD OF UPDATE ON events_view
+BEGIN
+    SELECT RAISE(ABORT, 'append-only: events_view 禁止 UPDATE');
+END;
+
+CREATE TRIGGER IF NOT EXISTS events_view_no_delete
+INSTEAD OF DELETE ON events_view
+BEGIN
+    SELECT RAISE(ABORT, 'append-only: events_view 禁止 DELETE');
+END;
+
 CREATE TRIGGER IF NOT EXISTS events_no_update
 BEFORE UPDATE ON events
 BEGIN
@@ -86,6 +139,16 @@ BEGIN
     SELECT RAISE(ABORT, 'append-only: events 禁止 DELETE');
 END;
 """
+
+# 增量迁移：老库缺列时补齐，再回填 prev_id（必须在触发器安装之前）。
+_MIGRATIONS = (
+    ("events", "prev_id", "INTEGER REFERENCES events(id)"),
+    ("decisions", "input_snapshot", "TEXT"),
+    ("decisions", "score_id", "INTEGER"),
+    ("decisions", "referee", "TEXT"),
+    ("decisions", "verdict", "TEXT"),
+    ("scores", "n", "INTEGER NOT NULL DEFAULT 0"),
+)
 
 
 class SqliteEventLog:
@@ -106,6 +169,7 @@ class SqliteEventLog:
             self._conn.execute("PRAGMA foreign_keys = ON")
             self._conn.execute("PRAGMA busy_timeout = 5000")
             self._conn.executescript(_SCHEMA)
+            self._migrate_schema()
             self._conn.executescript(_TRIGGERS)
             self._conn.commit()
         # 内存镜像（与 EventLog 兼容的查询面）：从 DB 加载，保证 append/query
@@ -122,6 +186,31 @@ class SqliteEventLog:
             self._type_index.setdefault(e.event_type, []).append(e)
         self._checkpoint_store: Optional[CheckpointStore] = None
         self._auto_checkpoint: Optional[AutoCheckpoint] = None
+        self._last_inserted_id: Optional[int] = None
+
+    def _migrate_schema(self) -> None:
+        """老库增量补列：在触发器安装前补列并回填 prev_id。
+
+        `CREATE TABLE IF NOT EXISTS` 不会给已存在的表加列，因此这里按
+        `_MIGRATIONS` 逐列检查。prev_id 回填取该行之前已提交的最大 id，
+        与 append 的「回读权威链尾」一致；回填不改 content_hash（位置
+        不进哈希）。
+        """
+        for table, column, definition in _MIGRATIONS:
+            cols = {row[1] for row in self._conn.execute(
+                f"PRAGMA table_info({table})"
+            )}
+            if column in cols:
+                continue
+            self._conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            if table == "events" and column == "prev_id":
+                self._conn.execute(
+                    "UPDATE events SET prev_id = ("
+                    "  SELECT e2.id FROM events e2"
+                    "  WHERE e2.id < events.id ORDER BY e2.id DESC LIMIT 1"
+                    ") WHERE prev_id IS NULL"
+                )
 
     # ------------------------------------------------------------------
     # 写路径：唯一写口
@@ -144,9 +233,10 @@ class SqliteEventLog:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
-                    "SELECT content_hash FROM events ORDER BY id DESC LIMIT 1"
+                    "SELECT id, content_hash FROM events ORDER BY id DESC LIMIT 1"
                 ).fetchone()
-                prev_hash = row[0] if row else SENTINEL_GENESIS
+                prev_id = row[0] if row else None
+                prev_hash = row[1] if row else SENTINEL_GENESIS
 
                 import time
                 timestamp = time.time()
@@ -160,13 +250,19 @@ class SqliteEventLog:
                 content_hash = ChainVerifier.compute_hash(event)
                 object.__setattr__(event, "content_hash", content_hash)
 
+                # 生产写口只经视图；INSTEAD OF INSERT 触发器转发到基表。
                 conn.execute(
-                    "INSERT INTO events(event_type, payload, timestamp, prev_hash, content_hash) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO events_view(event_type, payload, timestamp, "
+                    "prev_id, prev_hash, content_hash) VALUES (?, ?, ?, ?, ?, ?)",
                     (event.event_type,
                      json.dumps(event.payload, ensure_ascii=False, sort_keys=True),
-                     event.timestamp, event.prev_hash, event.content_hash),
+                     event.timestamp, prev_id, event.prev_hash, event.content_hash),
                 )
+                # 不在触发器完成后依赖 last_insert_rowid()（触发器内插入会把
+                # 它改回触发前的值），在写事务内直接回读本事务刚提交的行 id。
+                self._last_inserted_id = conn.execute(
+                    "SELECT id FROM events ORDER BY id DESC LIMIT 1"
+                ).fetchone()[0]
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -189,8 +285,16 @@ class SqliteEventLog:
         return event
 
     def last_insert_id(self) -> int:
-        """返回最近一次 append 落库的 events.id（供派生表建外键用）。"""
-        return self._conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        """返回本实例最近一次 append 落库的 events.id（供派生表建外键用）。
+
+        不读 `last_insert_rowid()`：INSERT 经 INSTEAD OF 触发器转发到基表，
+        触发器结束后该值会回退；append 已在写事务内回读并缓存真实 id。
+        """
+        if self._last_inserted_id is not None:
+            return self._last_inserted_id
+        row = self._conn.execute(
+            "SELECT id FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        return row[0] if row else 0
 
     # ------------------------------------------------------------------
     # 读路径 / 验链
@@ -377,28 +481,38 @@ class SqliteEventLog:
     # 派生表（decisions / scores）：可重建，非事实源
     # ------------------------------------------------------------------
     def record_decision(self, event_ref: int, agent: str, action: str,
-                        constraints_hit: Optional[List[str]] = None) -> None:
+                        constraints_hit: Optional[List[str]] = None,
+                        *, input_snapshot: Optional[Dict[str, Any]] = None,
+                        score_id: Optional[int] = None,
+                        referee: Optional[str] = None,
+                        verdict: Optional[str] = None) -> None:
+        """写决策投影行。裁判判定是一类 decision（带 score_id/referee/verdict）。"""
         with self._write_lock:
             self._conn.execute(
-                "INSERT INTO decisions(event_ref, agent, action, constraints_hit) "
-                "VALUES (?, ?, ?, ?)",
+                "INSERT INTO decisions(event_ref, agent, action, "
+                "input_snapshot, constraints_hit, score_id, referee, verdict) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (event_ref, agent, action,
-                 json.dumps(constraints_hit or [])),
+                 json.dumps(input_snapshot, ensure_ascii=False, sort_keys=True)
+                 if input_snapshot is not None else None,
+                 json.dumps(constraints_hit or []), score_id, referee, verdict),
             )
             self._conn.commit()
 
     def record_score(self, event_ref: int, experiment_id: str,
-                     producer: str, value: float) -> None:
+                     producer: str, value: float, *, n: int = 0) -> None:
+        """写分数投影行。N 由系统传入，不接受 producer 自报。"""
         with self._write_lock:
             self._conn.execute(
-                "INSERT INTO scores(event_ref, experiment_id, producer, value) "
-                "VALUES (?, ?, ?, ?)",
-                (event_ref, experiment_id, producer, value),
+                "INSERT INTO scores(event_ref, experiment_id, producer, n, value) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (event_ref, experiment_id, producer, int(n), value),
             )
             self._conn.commit()
 
     def record_anchored_score(self, event_ref: int,
-                              anchor, producer: str, value: float) -> None:
+                              anchor, producer: str, value: float,
+                              *, n: int = 0) -> None:
         """按实验锚点落分（v2 §2.3）：experiment_id 由锚点派生，非手填字符串。
 
         与 `record_score`（收裸 experiment_id 字符串，向后兼容）的区别：
@@ -411,6 +525,7 @@ class SqliteEventLog:
             experiment_id=anchor.experiment_id,
             producer=producer,
             value=value,
+            n=n,
         )
 
     def _count(self, table: str) -> int:

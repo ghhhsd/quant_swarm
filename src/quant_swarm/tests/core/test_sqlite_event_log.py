@@ -224,3 +224,97 @@ def test_record_anchored_score_derives_experiment_id(tmp_path):
     assert row[0] == anchor.experiment_id
     assert row[1] == "eval"
     assert row[2] == 0.42
+
+
+# ---------------------------------------------------------------------------
+# 9. 白纸 v2 §2.1：prev_id 外键 + events_view 的 INSTEAD OF INSERT-only
+# ---------------------------------------------------------------------------
+def test_prev_id_chain_and_view_append_only(tmp_path):
+    path = str(tmp_path / "prev_id.db")
+    log = SqliteEventLog(path)
+    for i in range(3):
+        log.append("chain", {"i": i})
+
+    conn = sqlite3.connect(path)
+    rows = conn.execute("SELECT id, prev_id FROM events ORDER BY id").fetchall()
+    assert rows[0][1] is None
+    assert rows[1][1] == rows[0][0]
+    assert rows[2][1] == rows[1][0]
+    # prev_id 是位置引用，不进 content_hash——验链仍只验 prev_hash/content_hash
+    assert log.verify_chain() == []
+
+    # 负向对照：视图层 UPDATE/DELETE 同样被 INSTEAD OF 触发器拒绝
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE events_view SET payload = '{}' WHERE id = 1")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM events_view WHERE id = 1")
+    conn.close()
+    assert log.size() == 3
+
+
+# ---------------------------------------------------------------------------
+# 10. 白纸 v2 §4.1：派生投影字段补齐（N / 裁判判定 / 输入快照）
+# ---------------------------------------------------------------------------
+def test_projection_tables_have_full_v2_columns(tmp_path):
+    log = SqliteEventLog(str(tmp_path / "full_projection.db"))
+    log.append("factor_proposed", {"factor_id": "f1"})
+    eid = log.last_insert_id()
+
+    decision_cols = {r[1] for r in log._conn.execute(
+        "PRAGMA table_info(decisions)")}
+    score_cols = {r[1] for r in log._conn.execute(
+        "PRAGMA table_info(scores)")}
+    assert {"input_snapshot", "score_id", "referee", "verdict"} <= decision_cols
+    assert "n" in score_cols
+
+    log.record_score(event_ref=eid, experiment_id="exp_1",
+                     producer="eval", value=0.42, n=7)
+    sid = log._conn.execute("SELECT score_id FROM scores").fetchone()[0]
+    log.record_decision(event_ref=eid, agent="eval", action="score",
+                        input_snapshot={"factor_id": "f1"}, score_id=sid,
+                        referee="validator", verdict="admitted")
+
+    row = log._conn.execute(
+        "SELECT n, value FROM scores WHERE score_id = ?", (sid,)
+    ).fetchone()
+    assert row == (7, 0.42)
+    drow = log._conn.execute(
+        "SELECT input_snapshot, score_id, referee, verdict FROM decisions"
+    ).fetchone()
+    assert json.loads(drow[0]) == {"factor_id": "f1"}
+    assert drow[1:] == (sid, "validator", "admitted")
+
+
+# ---------------------------------------------------------------------------
+# 11. 白纸 v2 §2.2：trials 只有受限写口，进化侧只读连接物理拒写
+# ---------------------------------------------------------------------------
+def test_trial_recorder_write_only_and_read_only_connection(tmp_path):
+    from quant_swarm.core.stats import TrialRecorder, read_only_connection
+    from quant_swarm.core.stats.trial_counter import (
+        TrialRecord, ScreeningLevel,
+    )
+
+    path = str(tmp_path / "trials.db")
+    log = SqliteEventLog(path)
+    recorder = TrialRecorder(log)
+    rec = TrialRecord(batch_id="b1", hid="h1",
+                      screening_level=ScreeningLevel.L2_ENCODED,
+                      counted_in_n=True, effective_n=1.0, timestamp=1.0)
+    tid = recorder.record(rec)
+    assert tid > 0
+    assert recorder.count("b1") == 1
+
+    # 结构层负向对照：DAO 上没有 update/delete 入口
+    assert not hasattr(recorder, "update")
+    assert not hasattr(recorder, "delete")
+
+    # 权限层负向对照：只读连接 INSERT 被 PRAGMA query_only 物理拒绝
+    ro = read_only_connection(path)
+    with pytest.raises(sqlite3.OperationalError):
+        ro.execute(
+            "INSERT INTO trials(batch_id, hid, screening_level, mode, "
+            "counted_in_n, effective_n) VALUES ('b2','h2','proposed',"
+            "'production',1,1.0)"
+        )
+    ro.close()
+    assert recorder.count() == 1
