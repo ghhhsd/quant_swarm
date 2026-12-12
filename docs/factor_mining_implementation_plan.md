@@ -3140,3 +3140,28 @@ v2 F1 把「测 LLM」从「测精确值」改为「测约束不变量」——�
 ### 66.4 测试基线
 
 新增 11 项测试（`tests/core/test_cost_benefit_feedback.py`：suspend/deweight/continue 判定 / 高产出吸收成本 / 阈值可配置 / evaluate 落事件 / 未知 agent 继续 / 负产出拒绝 / 反馈不越权负向对照）。基线待全量回归后统一回填。
+
+## §67 裁判物理隔离（白纸 §2.4，v6.25 续，2026-12-12）
+
+### 67.1 背景
+
+白纸 v2 §2.4：*「裁判进程与进化进程不同进程、不同权限、不共享 import；裁判的输入是证据（回测结果、统计量），输出是判定，它自己不产分数」*。审计发现：语义层（v6.11 裁判不可进化、v6.9 裁判血统、v5.9 G4 三票编排）已做对，但缺**部署边界**——`InvariantRefereePanel.voters` 仍是进化进程内的 Python 函数，裁判与进化 Agent 共享 import 空间，「不可进化」停留在代码里一道 if 检查。
+
+### 67.2 实现
+
+- **`core/invariant/referee_isolate.py`**：
+  - `RefereeEvidence`：裁判输入「证据」的哈希化封装（回测结果/统计量），`evidence_hash` 确定性可对账，裁判只消费证据不接触进化侧符号；
+  - `RefereeVerdict`：纯判定类型，**类型上不含分数/价值字段**（仅 role/admitted/reason/evidence_hash）——结构层保证「裁判不产分数」（对齐「`referee` 不该出现在 scores 表」红线）；
+  - `IsolatedReferee`：证据进、判定出；`judge()` 三票判定（validator/risk_guard/position_reviewer，复用 `referee_panel.conservative_vote` 语义），`run_in_subprocess()` 提供子进程部署边界（`subprocess` + `meta_path` blocker，复用 quant_stats 独立发包同款判据）。
+
+### 67.3 关键设计决策
+
+**结构层 + 进程层双重隔离互为印证**：结构层用类型系统让裁判「无法产分数」（比 if 检查更硬），进程层用 `run_in_subprocess` 提供「不同进程」部署形态。无论进程内还是子进程，裁判都只见 `RefereeEvidence`、只产 `RefereeVerdict`。
+
+**判定只引用证据哈希，不携带分数值**：「一个分数由谁产出、被哪个裁判判定、N 是多少」仍由 events/decisions/scores 三表外键 join 承载（对齐白纸 §2.3 锚点一等键），本类不造第二真相源。
+
+**不重造三票编排**：复用 `referee_panel` 的裁判判定语义（conservative_vote 的三票规则），只把「判定」从进程内函数下沉为独立类型 + 可子进程化的边界。
+
+### 67.4 测试基线
+
+新增 8 项测试（`tests/core/test_referee_isolate.py`：判定无分数字段 / 判定只引用证据哈希 / 证据哈希确定性 / 证据不含判定 / 隔离裁判产判定不产分数 / 拒绝禁用表达式 / 裁判子进程屏蔽进化侧符号负向对照 / 子进程端到端往返）。基线待全量回归后统一回填。
