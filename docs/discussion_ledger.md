@@ -138,6 +138,14 @@
 - **对收敛方案的约束**：ST 过滤迁到 `load_fused_panel` 时必须保留这个逐日语义，不能简化成"全局 ST 股票列表"过滤——否则要么过度剔除（摘帽后历史仍被删）、要么引入前视（把 end_date 之后的 ST 倒灌进窗口）。
 - **出处**：本轮对 `cninfo_source.py:311-336`、`universe_source.py:422-441` 的逐行核查（2026-12-12）。
 
+### Q23 ST 过滤能否下推到 parquet 读取时？ — `CONCLUDED`
+- **问题**：用户问「parquet 读取的时候不能加过滤吗？」——既然读 parquet 能加日期过滤，ST 过滤为何不行。
+- **结论**：日期过滤已在读取时做，ST 过滤做不到，原因是过滤性质不同：
+  - **日期过滤能下推**：`ParquetDataSource.load_lazy`（`parquet_source.py:51-90`）用 `pl.scan_parquet(pattern, hive_partitioning=True)` + `filter(partition_key >= start / <= end)`；数据按 `date=*` 分区存储，polars 做分区裁剪**，跳过整个分区文件**，是真下推。
+  - **ST 过滤下推不了**：① 它是价格网格 `anti join` ST 区间表（跨表 join），不是"列 op 常量"谓词，scan 的 predicate pushdown 下推不了 join；② 物理布局按 `date` 分区、不按 asset，同一天分区文件内 ST 股与正常股混排，reader 无法按行跳过；③ ST 区间在各个日期上都有，不能按整段日期分区跳过；④ 掩码生成依赖当前窗口实际网格（`filter_universe.py:425-441`，避免造笛卡尔积撑爆内存），必须先读入。
+  - **想让 ST 也能读取时过滤**：唯一路是把 `is_st` 物化进 fused 成一列（即评审问题②"ST 过滤放到 fused 构建阶段"），届时 `scan_parquet().filter(~is_st)` 可下推；代价是 fused 带上口径、且 is_st 逐日变化需逐日写。
+- **出处**：本轮对 `ingest.py:210-221`、`parquet_source.py:51-90`、`panel_artifact.py:48-81`、`universe_source.py:422-441` 的逐行核查（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -161,6 +169,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22（16 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23（17 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
