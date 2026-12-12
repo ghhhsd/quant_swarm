@@ -1,6 +1,6 @@
 # quant_ingest 收敛设计评审稿
 
-> 状态：**方案稿（未实施）**，供第三方评审。对应讨论台账 Q10（`docs/discussion_ledger.md`）。
+> 状态：**A′ 切主链路仍为方案稿（未实施）；§9.7 顶层 run 身份重构已实施（2026-12-13）**。供第三方评审。对应讨论台账 Q10/Q40（`docs/discussion_ledger.md`）。
 > 用户诉求原文：「为什么 quant_ingest 要做这么复杂？我们只需要多个数据源按照可信度和数据丰富度来填充最终需要的 fused 表，quant_swarm 的数据来源就是 fused 表」。
 > 本稿从白板前提出发，给出目标态、删除清单、待评审的关键张力与候选方案。所有"现状"均标代码出处，评审人可逐条核验。
 
@@ -228,7 +228,7 @@ def load_fused_panel(
 1. 新建 `load_fused_panel`（fused parquet → Panel，`start_date`/`end_date` **必填**、拒 None（Q35），`drop_st` 可选参数走逐日掩码 `filter_universe`）。
 2. 新增 `quant_panel/errors.py::DataChangedError`（PanelError 子类，payload `expected_fingerprint`/`actual_fingerprint`/`window`；`window` 由基线 payload 的 `window_start`/`window_end` 填充）。
 3. **不发数据变更事件**（Q9 裁决）：`quant_ingest/events.py` 不新增常量，组合根不做 append；审计痕迹由第 2 步的 `DataChangedError` 报错承担。
-4. `run_research.py` 的 `--start-date/--end-date` 改为必填（Q35 选 a，拒 None）；`resolve_data_version_hash` 改由窗口内 `fused_fingerprint`（读 `RESEARCH_MODE_ENTERED` payload）+ `builder_version` 派生：`enter_research_mode` 的 payload 新增 `fused_fingerprint` + `builder_version` + `window_start`/`window_end`（Q35），`resolve_data_version_hash` 从指纹字段读取派生（保留"裸 Panel 返回空串"负向语义）；重放端从 payload 的窗口字段自动重算指纹。Q32 定稿：单值指纹、不存清单。
+4. `run_research.py` 的 `--start-date/--end-date` 改为必填（Q35 选 a，拒 None）；`resolve_data_version_hash` 改由窗口内 `fused_fingerprint`（读 `RESEARCH_MODE_ENTERED` payload）+ `builder_version` 派生：`enter_research_mode` 的 payload 新增 `fused_fingerprint` + `builder_version` + `window_start`/`window_end`（Q35），`resolve_data_version_hash` **保持纯函数、只读 ctx**（Q37 解法 1）：由组合根从 §9.7 的 `RunIdentity` 声明读窗口/指纹后显式注入 ctx 的 `data_version_hash`，走现有 `explicit` 分支（保留"裸 Panel 返回空串"负向语义）；不再写"纯函数读 payload"。重放端从声明的窗口字段自动重算指纹。Q32 定稿：单值指纹、不存清单。
 5. 切换 `run_research.py` 主链路到薄适配；删除 `artifact_store.py` / `panel_artifact.py` / `catalog.py`（`manifest_v2`/`atomic_replace`/`file_lock` 保留——服务 fused 写入链）。
 6. 改写测试：Q15/Q16 断言从 artifact_id/write-once 迁到窗口内 `fused_fingerprint`（`RESEARCH_MODE_ENTERED.payload`）+ `DataChangedError` 错误路径；保留负向对照（裸 Panel 返回空串、每日新增不误报、窗口外改写边界）。全量回归、基线同步、文档同步。
 
@@ -240,4 +240,17 @@ def load_fused_panel(
 2. **Q36（待拍板）身份字段体系未定**：`RESEARCH_MODE_ENTERED.payload` 现有 `artifact_id`（`core/research_mode.py:47`）+ ResearchRun 自带的 `fingerprint`（mode+note 配置指纹，`quant_panel/research_mode.py:42-46`）；Q32/Q35 又要新增 `fused_fingerprint`（数据指纹）；`BACKTESTED` 另带 `data_version_hash`（`orchestrator.py:1135`）。若 `artifact_id` = `fused_fingerprint`，同一 payload 存两份同值字段；三者派生关系未定，`fingerprint` 与 `fused_fingerprint` 名字近、语义异。**待拍板**：单一数据身份字段名、三者派生关系、payload 是否去重。
 3. **Q37（待拍板）`resolve_data_version_hash` 读不到事件 payload**：§9.5 第 4 步写"从 `RESEARCH_MODE_ENTERED` payload 读指纹派生"，但 `resolve_data_version_hash(ctx)`（`orchestrator.py:54`）是**纯函数、签名只有 ctx**，无 event_log；基线事件由 `run_min_kernel.py:43` 在入口写，调用点在 `orchestrator.py:372` 的批处理阶段。解法 (1) 组合根读事件显式注入 ctx（走现有 `explicit` 分支、不改纯函数，倾向）；(2) 改函数签名接收 event_log（破坏纯函数、需改测试）。**待拍板**。
 
-> 状态：**可实施规格；§9.1-§9.5 全部定稿，§9.6 三处冲突中 Q38 已修正、Q36/Q37 待用户拍板**。相关决策：Q6-Q11/Q14-Q35/Q38（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。
+### 9.7 顶层 run 身份重构（Q40 第一步，2026-12-13 已实施）
+
+用户裁决「先做顶层 run 身份重构」：在 A′ 切主链路之前，先把"一次顶层运行"做成一等公民，解决 §9.6 指出的致命前提错误（一次 full run 写三条 `RESEARCH_MODE_ENTERED`，`query_latest` 取到的是最后一次 kernel 声明）。
+
+**已落地代码**：
+
+- `core/run_identity.py::RunIdentity`（冻结）：uuid4 hex `run_id` + mode/note + 窗口 + `data_fingerprint` + `builder_version` + `drop_st`/universe；`provenance` 由 mode 派生（Q39②）；`identity_fingerprint` 与 `ResearchRun.fingerprint` 区分命名（Q36 命名冲突缓解）。`run_id` 复用 `Event.SCOPE_FIELDS` 已保留的字段与 `append(scope=)`/`query(scope=)`（既有模式见 `core/runmode.py:121-136`），**不改 Event 结构、不改哈希链**——直接规避 Q40 坏处②。
+- `enter_research_mode` 按 `query(RESEARCH_MODE_ENTERED, scope=run_id)` 幂等：同一顶层 run 三次 kernel 入口只写一条声明，mode 混用显式 `ResearchModeViolation`；不传 identity 保持旧行为（向后兼容既有调用与测试）。
+- `run_full`/`run_min_kernel`/`run_shadow`/`run_ablation` 全程下传 identity；`scripts/run_research.py` 创建并打印 run_id；`run_full` 返回 run_id。
+- 测试 `tests/core/test_run_identity.py` 13 项（含空 run_id、裸串 mode、mode 混用、旧路径兼容 4 项负向对照）；全量 **1382 passed / 7 skipped / 0 failed**（1369+13）。
+
+**未落地 / 不在本批范围**：`fused_fingerprint` 仍零实现；`resolve_data_version_hash` 仍是只读 ctx 的纯函数（Q37 解法 1 的 ctx 注入留 A′ 批次）；`data_version_hash` 字段名/语义/六处消费者未动（Q40 坏处④）；`artifact_id` 与 `data_fingerprint` 同值共存的去重留 Q36。因此 §9.5 第 4 步在 A′ 切主链路时须改为"从 `RunIdentity` 声明取窗口/指纹经组合根显式注入 ctx"，不再写"纯函数读 payload"。
+
+> 状态：**§9.1-§9.5 为 A′ 可实施规格（未切主链路）；§9.6 三处冲突中 Q38 已修正、Q36/Q37 仍 PARTIAL；§9.7 顶层 run 身份第一步已实施**。相关决策：Q6-Q11/Q14-Q35/Q38/Q40（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1382。A′ 切主链路会推翻 Q15/Q16 的产物锚点，仍需用户明确"开始实施"后再动代码。

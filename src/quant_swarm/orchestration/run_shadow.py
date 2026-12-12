@@ -21,10 +21,12 @@ from quant_swarm.candidate_tier.c6_slow_loop import (
     SlowLoop, ForwardTester, DualBlindAuditor, ApprovalProtocol,
 )
 from quant_swarm.core.event_log import SqliteEventLog
+from quant_swarm.core.run_identity import RunIdentity
 
 
 def run_shadow(panel: Panel, *, mode: ResearchMode,
-               event_log: SqliteEventLog) -> dict:
+               event_log: SqliteEventLog,
+               identity: RunIdentity | None = None) -> dict:
     """候选层 shadow 汇总（只接受钉版本打开的产物面板）。
 
     mode：探索态放行（只观察，不产基线、不晋升）；正式态照常。
@@ -33,7 +35,7 @@ def run_shadow(panel: Panel, *, mode: ResearchMode,
 
     print("=== 1. 最小内核跑通 ===")
     kernel_result = run_min_kernel(panel, verbose=False, mode=mode,
-                                   event_log=event_log)
+                                   event_log=event_log, identity=identity)
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
     candidates = list(kernel_result.get("candidates", []))

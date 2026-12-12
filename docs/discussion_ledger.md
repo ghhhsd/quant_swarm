@@ -287,6 +287,7 @@
   - **`ResearchRun.fingerprint`**（现状，配置指纹）：`quant_panel/research_mode.py:42-46` = sha256(`{mode, note}`)[:16]，16 字符短 hash。作用：冻结"模式声明"进事件，防"同样配置不同解释"；`research_mode.py:44-49` 展开进 RESEARCH_MODE_ENTERED.payload。**与数据无关**，仅描述运行模式配置。
 - **`derive_version` 五字段逐项构成（用户 00:40 查询，逐行核查）**：`quant_panel/artifact.py:102-119` 把五字段组成 payload（caliber 排序、provenance 取 value），`json.dumps(sort_keys=True)` 后 sha256 取前 16 字符，前缀 `v-`。① **`name`**：产物逻辑名，`build_panel_artifact(name=...)` 传入，主链路 `run_research.py:46` 默认 `panel_main`，仅作目录/身份前缀，不含内容语义。② **`caliber`**：口径字典，`panel_artifact.py:83-94` 填 `base_source_id`（默认 `fused`）、`aux_source_ids`、`st_filter`、`universe_filter`，显式窗口时加 `window_start`/`window_end`；`artifact_store.py:69` 转 `tuple(sorted((k,v)))`；写进身份是为了"同源不同过滤必不同版本"。③ **`content_hash`**：`compute_version_hash_v2(manifest, df)`（`manifest_v2.py:186-195`）= sha256(`manifest.content_hash()` + `"|"` + `_stream_df_hash(df)`)，即**数据内容哈希**——manifest 侧含 fields/dtypes/partition_key/runtime_fingerprint（`:77-82`），df 侧是逐行内容流哈希；这是五字段里唯一随数据字节变化的一项。④ **`builder_version`**：构建器版本常量，`panel_artifact.py:18` 写死 `BUILDER_VERSION = "panel-artifact-1"`；代码变换逻辑变了应手改此值，使"同数据不同构建代码"版本不同（A′ 下 Q27 把它单列进重放校验）。⑤ **`provenance`**：`quant_panel/artifact.py:14-18` 的 `Provenance` 枚举，`PUBLISHED="published"` / `EXPLORATORY="exploratory"`；进身份使探索态与正式态永不共享版本号、无法原地转正（Q17 门控的数据侧锚）。
 - **用户理解确认（2026-12-13 00:37，待其拍板）**：用户理解「A′ 删掉 `artifact_id` 依赖的产物层 → `artifact_id` 被 `fused_fingerprint` 取代 → `data_version_hash = fused_fingerprint`」。逐句核查：①「删产物层」=已定（§9.5 第 5 步删 `artifact_store.py`/`panel_artifact.py`/`catalog.py`）；②「取代」在**值来源**上成立（评审稿 §5.2:120、§6:174 均写 `artifact_id` 改由 fused 指纹派生），但**字段名层面未定**——Q36①③：是保留 `artifact_id` 字段装新值，还是删字段只留 `fused_fingerprint` 并去重 payload；③ `data_version_hash` 值派生自 fused 指纹成立，但**还含 `builder_version`**（§9.5 第 4 步、Q27），且**派生路径未定**（Q37 纯函数读不到 payload，须组合根注入或改签名）。若用户确认此理解，等于选 Q36①=改名 `fused_fingerprint`、②=派生、③=去掉 `artifact_id`，仍需补 `builder_version` 与 Q37 解法。
+- **本批进展（Q40 第一步，2026-12-13）**：`RunIdentity` 引入 `data_fingerprint`（当前填 `panel.artifact_id`，A′ 后填 fused 指纹）与 `identity_fingerprint`（整条运行声明的指纹，与 `ResearchRun.fingerprint` 区分命名）；`RESEARCH_MODE_ENTERED` 同时保留 `artifact_id` 与 `data_fingerprint`（同值），**去重仍未做**——本批不触碰 `data_version_hash` 语义，避免坏处④的六面爆炸半径。
 - **待拍板**：① 单一数据身份字段名（保留 `artifact_id` 还是改名 `fused_fingerprint`）；② 三者派生关系（谁 equals 谁、谁从谁派生）；③ payload 是否去掉重复的 `artifact_id`。
 - **出处**：用户 00:11「继续评审」+ 00:29 四字段查询；本轮对 `research_mode.py:44-49`、`orchestrator.py:54-74,1128-1136`、`quant_panel/research_mode.py:42-46`、`artifact_store.py:64-71,194`、`quant_panel/artifact.py:102-119` 的逐行核查；Q15/Q32。
 
@@ -294,6 +295,7 @@
 - **代码事实（先于假设）**：`resolve_data_version_hash(ctx)`（`orchestrator.py:54`）是**纯函数，签名只有 ctx**，无 `event_log` 参数；调用点在 `orchestrator.py:372` 的批处理阶段；而基线 `RESEARCH_MODE_ENTERED` 由 `run_min_kernel.py:43` 在运行入口写入。
 - **矛盾（文档 vs 代码）**：评审稿 §9.5 第 4 步写"`resolve_data_version_hash` 从 RESEARCH_MODE_ENTERED payload 的指纹字段读取派生"——纯函数拿不到 event_log，此路在架构上不成立。
 - **两个解法**：(1) 组合根 `run_research.py` 读事件拿指纹后**显式注入 ctx**，走现有 `explicit` 分支（不改纯函数签名、保留 Q15 负向语义，倾向）；(2) 改函数签名接收 event_log / 基线参数（破坏纯函数，需同步改测试）。
+- **本批进展（Q40 第一步，2026-12-13）**：方案 (1) 的前置条件已具备——顶层 `RunIdentity` 由组合根创建并下传，`query(scope=run_id)` 可按声明定位；但 `resolve_data_version_hash` **仍保持纯函数原样、未从 payload 读指纹**，组合根注入 ctx 的接线留 A′ 切主链路批次，§9.5 第 4 步措辞届时同步。
 - **待拍板**：选 (1) 还是 (2)；无论哪种，§9.5 第 4 步措辞需改成实际可行路径。
 - **出处**：用户 00:11「继续评审」+ 本轮对 `orchestrator.py:54-74,372`、`run_min_kernel.py:43`、`sqlite_event_log.py:340-357`（`query`/`query_latest` 可用）的核查；Q15/Q32/Q35。
 
@@ -309,10 +311,11 @@
   - §5.2 只交代了 `window`（→ 基线存 `window_start`/`window_end`，Q35）与 `provenance`（→ `mode` 承担，Q17 行）；`base_source_id` 固定 `fused` 无需另存；**`st_filter`/`universe_filter` 在 §9 基线 payload `{fused_fingerprint, builder_version, window_start, window_end}` 中无落点**。
   - `drop_st` 是 `load_fused_panel` 可选参数（§6:162，默认 True），会改变 Panel 内容；但 `fused_fingerprint` 只覆盖窗口内 fused 分区 checksum（Q32），**不含过滤口径** → 同窗口、不同 `drop_st` 的两次运行指纹相同，重放校验发现不了口径不一致（与 Q35"不能靠人工重传窗口"同类问题）。
   - `core/research_mode.py:47` 当前把 `provenance` 写进 `RESEARCH_MODE_ENTERED.payload`；删产物层后 `panel.provenance` 消失，该字段从哪取未定（§5.2 只说门控改读 `mode`，未说 payload 字段的填法）。
+- **本批进展（Q40 第一步，2026-12-13）**：② 已落地——`RunIdentity.provenance` 由 mode 派生，`enter_research_mode` 的 identity 路径不再读 `panel.provenance`（无 identity 的旧路径仍读，保证向后兼容）；① 的**载体已备好**（`RunIdentity` 含 `drop_st`/`universe` 并写进 `RESEARCH_MODE_ENTERED`），但 fused 指纹校验尚未实施，故"同窗不同过滤可区分"要等 A′ 切主链路后由校验端消费这两个字段才真正成立。
 - **待拍板**：① 基线 payload 是否补存 `drop_st` / universe 口径（否则同窗不同过滤不可区分）；② `provenance` 字段是删除还是改由 `ResearchRun.mode` 派生填入。
 - **出处**：用户 00:44 提问 + 本轮对 §5.2:117-122、§6:162、§9.4:220-222、`panel_artifact.py:38-39,83-94` 的逐行核查；Q17/Q32/Q35/Q38。
 
-### Q40 顶层收敛：一次运行 = 一条身份声明，替代逐字段找载体 — `PARTIAL`
+### Q40 顶层收敛：一次运行 = 一条身份声明，替代逐字段找载体 — `CONCLUDED`（第一步已实施；下游引用留 A′ 切主链路）
 - **用户诉求（00:50）**：「回到顶部，我们是做什么需要这些字段，从顶层出发可以怎么做」——停止逐字段（Q36/Q37/Q39）打补丁。
 - **代码事实（先于假设）**：`RESEARCH_MODE_ENTERED`（`core/events.py:163`）已是每 run 一条的事件，`enter_research_mode`（`core/research_mode.py:40-49`）已写 `mode`/`note`/`fingerprint`/`artifact_id`/`provenance`；`ResearchRun`（`quant_panel/research_mode.py:28-53`）只有 mode+note+fingerprint，**无稳定 run_id**；`resolve_data_version_hash(ctx)`（`orchestrator.py:54-74`）纯函数只读 ctx，不可读事件；事件流有 `query`/`query_latest`（`sqlite_event_log.py:340,357`）可回读。
 - **顶层目标 → 两个必答问题**：目标=统计结论可信（防瞎撞被当进步，Q17）。① 这次算不算数（N 计数 / 探索态挡门 / 晋升）——已有 mode 双态门控，**这套不随 A′ 改**；② 结果基于什么输入（窗口 / 数据指纹 / 变换版本）——A′ 正在重构的部分。
@@ -325,13 +328,20 @@
   - **④ 改 `data_version_hash` 语义的爆炸半径**：`data_version_hash` 现出现在 `BACKTESTED.payload`（`orchestrator.py:1135`）、契约键白名单（`contract.py:33`）、生产侧 fused 提交事件（`parquet_source.py:179,249`）、Q15 测试（`test_replay_version_anchor.py`）、README:331、主设计文档:3186。改名/改语义要同步六个面，且生产侧同名不同义会制造混淆。
   - **⑤ 声明写死后不可追加**：事件进哈希链（`event.py:22-23`），payload 改一个字段就得新写一条更正事件、不能原地改；Q39 的过滤口径若事后补，只能追加、下游要处理多版本声明。
   - **净评估**：坏处①是前提性错误（方案在现状代码上不可直接成立），②③④⑤是实现代价。该方案仍需用户拍板；若采纳，必须先解决"顶层 run 边界与 run_id 下传"（即①），否则 Q36/Q37/Q39 不会自动消解，只是换个地方复发。
-- **待拍板**：① 是否改轨到此方案（与 §9.5 现有 6 步有出入）；② 先解决"每 run 一条"前提（顶层 run_id + 事件粒度）；③ run 引用用 content_hash 还是新增 run_id 字段；④ `data_version_hash` 语义改名/保留的爆炸半径如何取舍。
-- **出处**：用户 00:50 提问 + 00:56 追问坏处 + 本轮核查；Q17/Q32/Q35/Q36/Q37/Q39。
+- **用户裁决（2026-12-13 00:59）**：「先做"顶层 run 身份"重构」——采纳改轨，先实施第一步（顶层 run 边界 + run_id 下传 + 一条声明），下游引用与 A′ 切主链路留后续批次。
+- **已实施（本批，2026-12-13）**：
+  - 新增 `src/quant_swarm/core/run_identity.py::RunIdentity`（冻结）：uuid4 hex `run_id`（**不新增 Event 字段、不改哈希链**——复用 `Event.SCOPE_FIELDS` 已有的 run_id 与 `append(scope=)`/`query(scope=)`，见 `core/runmode.py:121-136` 既有模式）；字段含 mode/note/窗口/`data_fingerprint`（当前取 `panel.artifact_id`）/builder_version/drop_st/universe；`provenance` 由 mode 派生（Q39②落地）；`identity_fingerprint` 与 `ResearchRun.fingerprint` 区分命名（Q36 命名冲突缓解）。
+  - `enter_research_mode`（`core/research_mode.py`）按 `query(RESEARCH_MODE_ENTERED, scope=run_id)` **幂等去重**：同一顶层 run 三次 kernel 入口只写一条声明；mode 混用显式 `ResearchModeViolation`；identity=None 保留旧行为（不传 identity 的调用方与测试零回归）。
+  - `run_full`/`run_min_kernel`/`run_shadow`/`run_ablation` 全程下传 identity；`scripts/run_research.py` 创建并打印 run_id；`run_full` 返回 run_id。
+  - **未改**：`resolve_data_version_hash` 仍是只读 ctx 的纯函数（Q37 解法 1 尚未接入）；`data_version_hash` 字段名/语义/六处消费者全部不动（避开坏处④）；`fused_fingerprint` 仍零实现（A′ 后填进 `data_fingerprint`）。
+  - 测试：`tests/core/test_run_identity.py` 13 项（含空 run_id、裸串 mode、mode 混用、旧路径兼容 4 项负向对照）；全量 **1382 passed / 7 skipped / 0 failed**（1369+13）。
+- **仍属后续批次**：Q36 字段去重/派生关系、Q37 组合根注入 ctx、A′ 切主链路后 `data_fingerprint` 改 fused 指纹。
+- **出处**：用户 00:50 提问 + 00:56 追问坏处 + 00:59 裁决「先做顶层 run 身份重构」；本批代码与全量回归；Q17/Q32/Q35/Q36/Q37/Q39。
 
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q38（32 项）
-- `PARTIAL`：Q3、Q10、Q13、Q36、Q37、Q39、Q40（7 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q38、Q40（33 项）
+- `PARTIAL`：Q3、Q10、Q13、Q36、Q37、Q39（6 项）
 - `TODO`：Q12（1 项）

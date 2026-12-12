@@ -36,6 +36,7 @@ from quant_ingest import (  # noqa: E402
     DEFAULT_BASE_SOURCE_ID, SyntheticDataGenerator, SyntheticDataConfig,
 )
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
+from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
 from quant_swarm.orchestration import (  # noqa: E402
     run_full, run_min_kernel, run_shadow,
 )
@@ -99,15 +100,29 @@ def main() -> None:
     print(f"产物: {args.name}@{panel.artifact_id} "
           f"provenance={panel.provenance.value} shape={panel.shape()}")
 
-    if panel.provenance is Provenance.EXPLORATORY:
+    # 顶层 run 身份（Q40）：一次顶层运行创建一个 run_id，下传所有入口，
+    # RESEARCH_MODE_ENTERED 只写一条；窗口/数据指纹进声明供重放核对。
+    mode = (ResearchMode.EXPLORATORY
+            if panel.provenance is Provenance.EXPLORATORY
+            else ResearchMode.FORMAL)
+    identity = RunIdentity.create(
+        mode=mode,
+        window_start=args.start_date or "",
+        window_end=args.end_date or "",
+        data_fingerprint=panel.artifact_id,
+        # builder_version 当前未暴露到 panel，留空；A′ 切主链路时由组合根填。
+    )
+    print(f"run_id: {identity.run_id}")
+
+    if mode is ResearchMode.EXPLORATORY:
         # 探索态产物：只能走 EXPLORATORY 研究模式（可跑、不计 N、不进基线/晋升），
         # 消融与完整流程产出可证伪基线与晋升决策，探索态硬拒。
-        mode = ResearchMode.EXPLORATORY
         print("探索态产物：跑最小内核 + shadow（不计 N、不进基线/晋升）")
-        run_min_kernel(panel, mode=mode, event_log=event_log)
-        run_shadow(panel, mode=mode, event_log=event_log)
+        run_min_kernel(panel, mode=mode, event_log=event_log,
+                       identity=identity)
+        run_shadow(panel, mode=mode, event_log=event_log, identity=identity)
     else:
-        run_full(panel, mode=ResearchMode.FORMAL, event_log=event_log)
+        run_full(panel, mode=mode, event_log=event_log, identity=identity)
 
 
 if __name__ == "__main__":

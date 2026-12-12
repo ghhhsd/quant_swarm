@@ -15,10 +15,12 @@ from quant_swarm.ablation import (
 )
 from quant_swarm.ablation.regime_split import classify_market_regimes
 from quant_swarm.core.event_log import SqliteEventLog
+from quant_swarm.core.run_identity import RunIdentity
 
 
 def run_ablation(panel: Panel, *, mode: ResearchMode,
-                 event_log: SqliteEventLog) -> dict:
+                 event_log: SqliteEventLog,
+                 identity: RunIdentity | None = None) -> dict:
     """消融（含功效预算）。只接受钉版本打开的产物面板。
 
     mode：消融产出可证伪基线与晋升决策，探索态**硬拒**（`assert_formal`）。
@@ -27,7 +29,7 @@ def run_ablation(panel: Panel, *, mode: ResearchMode,
 
     print("=== 1. 准备环境 ===")
     kernel_result = run_min_kernel(panel, verbose=False, mode=mode,
-                                   event_log=event_log)
+                                   event_log=event_log, identity=identity)
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
 

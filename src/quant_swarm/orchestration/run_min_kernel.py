@@ -13,6 +13,7 @@ from quant_swarm.core.backtest import ensure_tradable_mask
 from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.research_mode import enter_research_mode
+from quant_swarm.core.run_identity import RunIdentity
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l5_vag import VaGGate
 
@@ -28,7 +29,8 @@ def _assert_panel_has_returns(panel: Panel) -> None:
 
 
 def run_min_kernel(panel: Panel, verbose: bool = True, *,
-                   mode: ResearchMode, event_log: SqliteEventLog) -> dict:
+                   mode: ResearchMode, event_log: SqliteEventLog,
+                   identity: RunIdentity | None = None) -> dict:
     """
     最小内核 + 组合层 PnL。
 
@@ -38,9 +40,12 @@ def run_min_kernel(panel: Panel, verbose: bool = True, *,
     panel 必须由 `PanelReader.open(name, version)` 钉版本打开：
     无产物身份的面板在任何模式下都被拒（边界不可绕过）。
     可交易性掩码是研究侧的撮合假设，由本入口按需推导，产物不固化。
+    identity：顶层 run 身份（可选）。传入时与顶层声明共用同一 run_id，
+    重复进入写事件幂等；不传保持旧行为（每次入口一条声明）。
     """
     assert_mode_consistent(mode, panel)
-    enter_research_mode(mode, panel, event_log, "run_min_kernel")
+    enter_research_mode(mode, panel, event_log, "run_min_kernel",
+                        identity=identity)
     # v6.25 续·任务 4：三态覆盖度守卫——returns 缺失/空壳即显式拒绝，
     # 空结果不得静默参与组合计算（v2 §2.5 静默失效链）。
     _assert_panel_has_returns(panel)
