@@ -226,10 +226,17 @@
 - **代码事实**：当前工作树没有 checksum 校验、没有 `DataChangedError`、没有数据变更事件（2026-12-12 grep 复核）；以上均为 §9 规划，不是已运行行为。
 - **出处**：用户 23:36「改回只存重放窗口内分区的 checksum 子集」+ 23:38「算了，全量和子集差距不大，还是全量把」；Q26 结论 + Q9 裁决 + 评审稿 §9.1/§9.4。
 
+### Q32 checksum 清单存在哪里？ — `PARTIAL`
+- **问题（用户 23:38）**：「checksum 清单存在哪里啊？」——§9 只写「实验记录里存」，未落到具体字段 / 表 / 文件。
+- **代码事实（先于假设）**：当前工作树**没有任何 checksum 清单**，也没有 checksum 校验 / `DataChangedError`。事实源是 `events.db`：`events.payload` 为 JSON 文本（`sqlite_event_log.py:53-61`），且 payload 进哈希链（`chain_verifier.py:16-23`）。现有 `BACKTESTED` payload 只有一个字符串 `data_version_hash`（`orchestrator.py:1128-1136`），没有清单字段；`RESEARCH_MODE_ENTERED` payload 每次运行写一次，带 `artifact_id` / `provenance`（`research_mode.py:44-49`）。
+- **建议落点（未拍板）**：挂在 **run 级事件的 `events.payload`**（建议 `RESEARCH_MODE_ENTERED`，新增 `checksums` 排序清单 + `builder_version`），不放 `BACKTESTED`——后者每因子一条，190KB × N 会重复膨胀；事件 payload 本身进哈希链，符合「事件流是事实源」。
+- **待决**：用户确认落点 / 字段名后，回填评审稿 §9.5 第 4 步（`resolve_data_version_hash` 从该字段读清单 + builder_version）。
+- **出处**：用户提问（2026-12-12 23:38）+ 本轮对 `sqlite_event_log.py` / `chain_verifier.py` / `orchestrator.py` / `research_mode.py` 的逐行核查；评审稿 §9.1/§9.4/§9.5。
+
 ---
 
 ## 统计（截至 2026-12-12）
 
 - `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31（27 项）
-- `PARTIAL`：Q3、Q10、Q13（3 项）
+- `PARTIAL`：Q3、Q10、Q13、Q32（4 项）
 - `TODO`：Q12（1 项）
