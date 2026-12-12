@@ -12,8 +12,9 @@ from quant_swarm.core.config import (
     assert_invariant_agent_prompts_unchanged,
     ConfigVersion, ConfigVersionManager,
 )
+# Q12：JSONL EventLog 仅由 core.event_log 导出供旧备份读取，不在 core 顶层再导出
 from quant_swarm.core.event_log import (
-    Event, EventLog, SqliteEventLog,
+    Event, SqliteEventLog,
 )
 from quant_swarm.core.invariant import (
     InvariantRegistry, InvariantViolation,
@@ -41,7 +42,7 @@ __all__ = [
     "assert_invariant_agent_prompts_unchanged",
     "ConfigVersion", "ConfigVersionManager",
     # event_log
-    "Event", "EventLog", "SqliteEventLog",
+    "Event", "SqliteEventLog",
     # invariant
     "InvariantRegistry", "InvariantViolation",
     "compute_hash", "canonicalize", "canonical_json",

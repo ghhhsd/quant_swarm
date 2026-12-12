@@ -31,10 +31,11 @@
 - **出处**：用户提问「先给出本项目tool的设计评价，再参考第三方评价给出最终评价和修改方案，最后按方案修改代码」（会话摘要）；结论见 MEMORY.md「工具纪律（v6.1）」与 README.md v6.1。
 - **落地**：已实现（v6.1）。
 
-### Q3 给第三方评审的设计文档及其附录 — `PARTIAL`
+### Q3 给第三方评审的设计文档及其附录 — `CONCLUDED`（文件从未提交；职能已被现有文档承接）
 - **已做**：产出详尽设计评审文档 + 一页附录（三方评价整合），结论是治理纪律严密、可进入实施（会话摘要）。
-- **待核**：当前工作树中 **不存在** `docs/design_for_review.md`，`git log --all -- '*design_for_review*'` 亦无记录——该文件的实际去向 / 是否被改名或从未提交，需下一会话核实，不要凭摘要断定它仍在。
-- **出处**：会话摘要「整理成一页附录接进 design_for_review.md」；本轮 `find`/`git log` 核实结果。
+- **核查结论（2026-12-13 03:22）**：`docs/design_for_review.md` **从未提交过，不是"丢失/改名"**——`git log --all --name-only` 全历史只出现 `docs/data_research_decoupling_design.md` 与 `docs/quant_ingest_convergence_review.md` 两份设计评审类文档，`.workbuddy/memory/2026-11-*.md` 至 `2026-12-12.md` 日志亦无任何 `design_for_review`/「一页附录」落盘记录。会话摘要里的"接进 design_for_review.md"是当时的意图表述，实际产物未写入仓库。
+- **职能承接（代码事实）**：第三方评审正文由 `docs/data_research_decoupling_design.md`（设计正文，commit `8273f65` 起持续维护）与 `docs/quant_ingest_convergence_review.md`（收敛评审 + 一页附录式结论，Q10 批次产出）承接；三方评价的纪律结论已沉淀为 `MEMORY.md`「六条纪律 / provider 纪律 / 工具纪律」与 README v6.1，`docs/discussion_ledger.md` Q1/Q2 保留出处。无内容遗失，不需要补造该文件或回填历史提交。
+- **出处**：用户「给出项目设计方案供第三方详尽评审」「整理成一页附录接进 design_for_review.md」（会话摘要）；2026-12-13 `git log --all --name-only --pretty=format:`、全仓 grep `design_for_review`、`.workbuddy/memory/2026-12-12.md:475` 核查。
 
 ### Q4 阶段 3 范围如何界定？ — `CONCLUDED`
 - **结论**：范围为「探索态 provenance 接双态门控 + N 计数守卫」与「产物 catalog + 保留/回收」。
@@ -81,14 +82,18 @@
 - **后续收口**：Q9 已决定**不发事件**（2026-12-12 23:29），无需事件名/字段/落点；「历史指纹」口径由 Q26 定为全量分区 checksum 清单（重放校验窗口声明的分区）；`DataChangedError` 落点由 Q28 定为 `quant_panel/errors.py`（PanelError 子类）。三者均为 §9 规划，当前代码未落地；Q26 全量存储的理由因 Q9 取消事件需重估，见 Q31。
 - **出处**：用户「历史数据不变，支持重放，变了，直接返回类似数据变了的错误就行」+ 本轮 Q8 对两类 hash 的核查 + 用户 23:29「Q9不需要发…」（2026-12-12）。
 
-### Q12 JSONL `event_log.py` 是否下线？ — `TODO`
-- **待决**：`core/event_log/event_log.py`（JSONL）目前仅服务 backup/observability 旧备份读取，是否下线待定；历史 `events.jsonl` 不迁移。
-- **出处**：`.workbuddy/memory/2026-12-12.md` 阶段 3 续接摘要。
+### Q12 JSONL `event_log.py` 是否下线？ — `CONCLUDED`（不下线；定为旧备份兼容层并加守卫）
+- **裁决（2026-12-13 03:22）**：**保留，不下线**。代码事实——生产装配唯一入口 `core/event_log/bootstrap.py:11` 只创建 `SqliteEventLog`；全部业务模块（grep 20+ 处）只 import `SqliteEventLog`；JSONL `EventLog` 的真实消费者只有 `core/storage/backup.py:195-268`（旧备份恢复/验链）、`core/storage/observability.py:96-98`（旧段文件指标）和 `core/event_log/__init__.py:9`（包入口导出）。历史 `events.jsonl` 不迁移，删类会直接破坏旧备份恢复路径。
+- **落地**：`core/__init__.py` 移除无消费者的顶层 `EventLog` 再导出（类保留在 `core.event_log`）；新增架构守卫 `tests/architecture/test_data_research_boundary.py::test_jsonl_event_log_is_compatibility_only`——静态扫描生产模块不得 import JSONL `EventLog`（四个白名单：实现自身/包入口/backup/observability），含负向对照（构造违规源码验证扫描器有效）+ 运行时断言 `create_event_log()` 返回 `SqliteEventLog`。
+- **出处**：`.workbuddy/memory/2026-12-12.md` 阶段 3 续接摘要；本轮逐行核查 `bootstrap.py:1-18`、`event_log/__init__.py:1-28`、`backup.py:195-268`、`observability.py:87-98`、`core/__init__.py:15-45`；定向测试 15 passed。
 
-### Q13 白纸 v1/v2 审计发现的问题是否全部闭环？ — `PARTIAL`
+### Q13 白纸 v1/v2 审计发现的问题是否全部闭环？ — `CONCLUDED`（三项漂移均回写，2026-12-13）
 - **已闭环**：10 项改动清单（事实源收口→锚点接入→口径一等列→三态推广→假桩 harness→DuckDB→run 生命周期→成本反馈→裁判隔离→ADR）已全部完成，commit `58ef87a` … `a95e140`，基线 1360。
-- **待复核**：审计曾记录文档漂移（如 v2 §9「单写者假设」与代码「多写者 BEGIN IMMEDIATE」口径不一致、`test_sqlite_event_log.py:15` 注释与实现不符、v2 §0/§6 基线数字冲突），需确认是否已在后续文档同步中回写。
-- **出处**：`.workbuddy/memory/2026-12-12.md`「白纸 v1/v2 未作项核查」与「白纸 10 项改动清单推进」段落。
+- **三项漂移逐项结案**：
+  1. `test_sqlite_event_log.py:15` 注释 — 早前批次已改多写者口径，本轮复核一致（代码 `sqlite_event_log.py:5-18` 明确 `BEGIN IMMEDIATE` + 事务内回读链尾）。
+  2. `greenfield_architecture_layers_v2.md:82-98` — 仍写「单写者假设 / 若将来必须多写者二选一」，与代码矛盾；本批回写为「多写者 + 写事务内回读权威链尾（已实现）」，保留 v5.9 缺口与触发器方案的留痕说明，但不留「将来才支持多写者」的过时前提。
+  3. `greenfield_architecture_layers_v2.md:282` — 「当前 1122 passed」与文首 `CURRENT_BASELINE` 冲突；改为「写作当时 1122 passed（历史快照）」并指向文首标记与 `docs/test_baseline.json`。文首标记本身此前已随各批同步至最新数字。
+- **出处**：`.workbuddy/memory/2026-12-12.md`「白纸 v1/v2 未作项核查」与「白纸 10 项改动清单推进」段落；本轮逐行核查 `sqlite_event_log.py:5-18`、`test_sqlite_event_log.py:1-15`、`greenfield_architecture_layers_v2.md:68-98,273-283`；Q45 排查记录（`discussion_ledger.md:395`）。
 
 ---
 
@@ -387,12 +392,12 @@
 - **用户 02:48 追问**：系统排查是否还有违背契约的问题。按契约各面逐一核查（非假设）。
 - **契约层文件（SKILL.md/spec.yaml/golden_cases.yaml/工具白名单）**：`git log 6280d75..HEAD -- skills/**` 零命中——本批 A′/Q39/Q40 均未改契约层；历史仅 `a50b462`（skill优化）、`694a18a`（v5.3）两次。**未发现 Agent 自行修改契约层**。
 - **六条纪律 + 架构边界**：`test_invariant.py`/`test_referee_isolate.py`/`test_trial_counter_v2.py`/`context/`/`tool/` 守卫齐备；A1–A3 静态依赖守卫（`test_data_research_boundary.py`）绿；全量 1383 passed。**未发现行为违背**。
-- **发现 1（真实漂移，已修）**：`orchestrator.py:57-59` 的 `resolve_data_version_hash` docstring 仍写旧产物层五字段派生公式 `(name, caliber, content_hash, builder_version, provenance)`——该公式随 `artifact_store.py` 物理删除已作废（Q36/Q47 值统一为 fused 指纹），属代码注释与实现不符。已改为「窗口内 fused 分区 checksum 单值指纹」（出处：`fused_panel.py:178`）。纯注释，无行为变化。
+- **发现 1（真实漂移，已修）**：`orchestrator.py:57-59` 的 `resolve_data_version_hash` docstring 仍写旧产物层五字段派生公式 `(name, caliber, content_hash, builder_version, provenance)`——该公式随 `artifact_store.py` 物理删除已作废（Q36/Q39 值统一为 fused 指纹），属代码注释与实现不符。已改为「窗口内 fused 分区 checksum 单值指纹」（出处：`fused_panel.py:178`）。纯注释，无行为变化。
 - **发现 2（命名同义冲突，待拍板）**：`data_version_hash` 同名承载两个不同口径——
   - 生产侧 `DATA_BATCH_COMMITTED.payload`（`parquet_source.py:179`、`manifest.py:217`）= `compute_version_hash_v2(manifest, df)` = hash(manifest.content_hash + df 内容哈希)（`:186-195`），是**批次内容哈希**；
-  - 研究侧 `BACKTESTED.payload`（`orchestrator.py:1135`）= `resolve_data_version_hash(ctx)` → `panel.artifact_id` = **窗口内 fused 分区 checksum 指纹**（Q36/Q47）。
+  - 研究侧 `BACKTESTED.payload`（`orchestrator.py:1135`）= `resolve_data_version_hash(ctx)` → `panel.artifact_id` = **窗口内 fused 分区 checksum 指纹**（Q36/Q39）。
   - 两者同名字段、不同算法、不同覆盖范围；**当前无代码混用**（生产侧事件只写入、研究侧只读 ctx，无交叉消费），故非行为错误；但正是 Q40 坏处④预警的"同名不同义混淆"实体化。改名/加前缀需同步六处（`parquet_source.py:179,249`、`contract.py:33`、`orchestrator.py:54,1135`、生产事件消费者、README、主设计文档），故未在 A′ 批动。**是否统一命名待用户拍板**。
-- **台账未结项（非契约违背，仅记录）**：Q3（`design_for_review.md` 去向未核）、Q12（JSONL 是否下线 TODO）、Q13（白纸 v2 §2.1「单写者假设」与代码多写者 `BEGIN IMMEDIATE` 口径漂移待回写——本轮确认 `sqlite_event_log.py:5-18` 与 `test_sqlite_event_log.py:15` 已改多写者口径，**仅设计文档 v2 §2.1 未回写**，属文档漂移非代码问题）。
+- **台账未结项（非契约违背，仅记录；2026-12-13 03:22 三项均已结案）**：Q3（`design_for_review.md` 去向未核）、Q12（JSONL 是否下线 TODO）、Q13（白纸 v2 §2.1「单写者假设」与代码多写者 `BEGIN IMMEDIATE` 口径漂移待回写——本轮确认 `sqlite_event_log.py:5-18` 与 `test_sqlite_event_log.py:15` 已改多写者口径，**仅设计文档 v2 §2.1 未回写**，属文档漂移非代码问题）。
 - **结论**：契约层无违背、六条纪律与解耦边界无行为违背；真实问题是 1 处过时注释（已修）+ 1 处 `data_version_hash` 同名不同义（无混用、待拍板）+ Q13 文档口径漂移（已定位到具体章节）。
 - **发现 2 已消解（Q46 补批，2026-12-13 03:02）**：用户拍板删除 `manifest_v2.py` 与四处调用点后，生产侧 `DATA_BATCH_COMMITTED` / `DATA_APPENDED` 不再携带 `data_version_hash`；研究侧 `BACKTESTED.data_version_hash`（窗口内 fused 指纹）成为唯一消费者字段，同名不同义不再存在。负向对照断言两处事件字段不得复活（`test_data_source.py`）。Q45 结案。
 - **出处**：用户 02:48 追问；本轮 `git log`、grep 全仓 `data_version_hash`、逐行核查 `parquet_source.py:165-184`、`manifest_v2.py:186-195`、`manifest.py:217`、`orchestrator.py:54-74,1135`、`contract.py:33`、`docs/greenfield_architecture_layers_v2.md:83-97`、`test_sqlite_event_log.py:1-15`；Q40 坏处④、Q13、Q46。
@@ -408,10 +413,18 @@
 - **实施结果（03:02 批次）**：物理删除 `manifest_v2.py` 与专属测试 `test_manifest_v2.py`（3 项）；`compute_version_hash._stream_df_hash` 内联到 `manifest.py`（v1 `get_version_hash` 是 DataSource 抽象方法，不能删）；`parquet_source.py` 四处 v2 调用点清零，改 `ManifestBuilder(event_log=...)`：`DATA_BATCH_COMMITTED` / `DATA_APPENDED` 去掉 `data_version_hash` / `runtime_fingerprint`，`DATA_LOADED` 与 `get_version_hash` 走 v1 入口。隐藏依赖一并清理：独立包 `pyproject.toml` 去 scipy、`test_v53_storage_p0.py` 四个哈希测试改走 v1、架构守卫 `EXTRA_MODULES` 去 `manifest_v2` 并断言 scipy 不得复活。`test_data_source.py` 加两处事件字段不得复活负向对照。全量 **1383 passed / 7 skipped / 0 failed**（1386 → 1383，差值即已删 3 项专属测试）。
 - **出处**：用户 02:59 追问 + 03:02 拍板；逐行核查 `manifest_v2.py:175-195`、`parquet_source.py:100-139,144-184,225-253`、`storage_protocol.md:80-89,140-149`、`test_data_source.py:96-118`、全仓 `DATA_BATCH_COMMITTED`/`version_hash` grep；Q45 发现 2。
 
+### Q47 为什么还需要 `atomic_replace` / `file_lock`（"服务 fused 写入链"）？ — `CONCLUDED`（两者是 A′ 指纹与历史不可变性的实现基础，非产物层遗留）
+- **用户 03:22 追问**：产物层已删、manifest_v2 也已删，为什么这两个还要保留？
+- **代码事实 ①（`atomic_replace` 是 A′ 指纹的真相源）**：`AtomicFileCommitter`（别名 `TwoPhaseCommitter`）被 `ParquetDataSource.write_partitioned`（`parquet_source.py:154`）与 `append_partitioned`（`:224`）调用；`stage()` 在 `.staging/<batch_id>` 写 parquet，`_commit()` 原子 rename 到 `date=*` 分区并写 `_SUCCESS`（`CommitMarker.files[].checksum = sha256(parquet 文件字节)`，`atomic_replace.py:256-266`）。`fused_panel.compute_fused_fingerprint`（`fused_panel.py:47-104`）**直接读这些 `_SUCCESS` 的 `files` 条目**，按 `partition == 本分区` 取 checksum 组成窗口指纹；缺 `_SUCCESS` 视为半提交直接拒收。删掉它就没有任何指纹可算，Q7/Q32/Q35 的重放语义整体失效。
+- **代码事实 ②（`file_lock` 保证写入链原子性）**：`dir_lock` 被 `AtomicFileCommitter.lock()`（`atomic_replace.py:111-130`）包住"预检目标分区不存在 → stage 写入 → rename 提交"整段临界区；`RLock` + `_lock_depth` 支持 `append_partitioned` 外层持锁、`_commit` 内层复用而不自锁死。这套底座让 `write_partitioned` 拒绝覆盖历史分区、`append_partitioned` 跳过已存在分区 → **历史分区不可变**（Q7/Q11 的"历史不变可重放"前提）。D1/D5 并发断言（`test_multiprocess_write_chain.py`）实测验证：有锁恰好一个提交、去锁多进程失败。删锁则并发下可同时判"分区不存在"并覆盖历史数据，指纹虽仍能算但对应被改写的内容，重放校验变成事后才发现错误。
+- **与 Q46 删除 `manifest_v2` 的本质区别**：`compute_version_hash_v2` 四个调用点全部只写不读、生产零消费者（纯留痕），可删；`_SUCCESS`/checksum 被 `compute_fused_fingerprint` **实际读取**，`dir_lock` 被提交路径**实际持有**，两者都有具名消费者与可失败断言。不是同类对象，不能按同一标准处理。
+- **边界**：`artifact_store.write` 那个加锁点随产物层已在 A′ 批删除；现存的 `file_lock` 只服务 fused parquet 写入链（D1–D5 中 D3/D4 已随产物层移除，D1/D2/D5 保留）。
+- **出处**：用户 03:22 提问；逐行核查 `atomic_replace.py:96-158,184-194,256-266`、`fused_panel.py:47-104`、`parquet_source.py:141-160,180-224`、`test_multiprocess_write_chain.py:1-15,105-158,190-224`、Q33/Q41/Q46 条目。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46（43 项）
-- `PARTIAL`：Q3、Q13（2 项）
-- `TODO`：Q12（1 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47（47 项）
+- `PARTIAL`：无
+- `TODO`：无

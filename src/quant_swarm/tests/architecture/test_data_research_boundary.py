@@ -327,3 +327,50 @@ def test_research_entry_runs_on_fused_panel(tmp_path, tmp_event_log):
     assert result["panel"] is panel
     assert result["kernel_result"].n_tested >= 0
     assert len(panel.artifact_id) == 64  # fused 指纹身份
+
+
+# --------------------------------------------------------------------------
+# Q12（2026-12-13）：JSONL EventLog 只做旧备份兼容，不进生产装配
+# --------------------------------------------------------------------------
+def _jsonl_event_log_imports(source: str) -> list:
+    """静态扫描源码里的 JSONL EventLog 导入（不 import 被测模块）。"""
+    hits = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "EventLog":
+                    hits.append((node.module or "", alias.name))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "EventLog" or alias.name.endswith(".EventLog"):
+                    hits.append((alias.name, alias.name))
+    return hits
+
+
+def test_jsonl_event_log_is_compatibility_only(tmp_path):
+    """生产装配只用 SqliteEventLog；JSONL 读取器限于旧备份兼容路径。"""
+    # 四个白名单：JSONL 实现自身、包入口导出、旧备份恢复、旧格式观测。
+    allowed = {
+        PKG / "core" / "event_log" / "event_log.py",
+        PKG / "core" / "event_log" / "__init__.py",
+        PKG / "core" / "storage" / "backup.py",
+        PKG / "core" / "storage" / "observability.py",
+    }
+    violations = []
+    for path in _iter_py(PKG):
+        if TESTS_DIR in path.parents or path in allowed:
+            continue
+        if _jsonl_event_log_imports(path.read_text(encoding="utf-8")):
+            violations.append(str(path.relative_to(ROOT)))
+    assert violations == []  # 业务模块一律不得使用 JSONL 事实源
+
+    # 负向对照：扫描器确实能识别违规源码（防止守卫变成恒真断言）
+    bad = "from quant_swarm.core.event_log import EventLog\n"
+    assert _jsonl_event_log_imports(bad) == [
+        ("quant_swarm.core.event_log", "EventLog")
+    ]
+
+    # 运行时：组合根工厂只生产 SQLite 事实源
+    from quant_swarm.core.event_log import SqliteEventLog, create_event_log
+    assert isinstance(create_event_log(str(tmp_path / "events.db")),
+                      SqliteEventLog)
