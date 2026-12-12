@@ -1,6 +1,10 @@
 """L7.2 NightlyGrader：每日评分，realized_sharpe 先 regime-adjusted。
 
 v5.3 P0-3：skill_graded 事件写入 skill_score 字段（供 within-skill 复核消费）。
+v6.25 续（任务 2）：评分同时落派生投影表 scores / decisions（锚点与决策接入
+真实评分链）。`anchor` 可选——传入 `ExperimentAnchor` 时经 `record_anchored_score`
+落 `scores` 表（experiment_id 只能从锚点派生，无锚点分数写不进），并写一条
+`decisions` 判定行；不传则保持纯事件流（向后兼容 JSONL/FakeLog）。
 """
 from __future__ import annotations
 
@@ -61,6 +65,7 @@ class NightlyGrader:
             regime: str,
             root_cause: Optional[str] = None,
             eval_anchor: str = "",
+            anchor=None,
     ) -> NightlyGrade:
         """执行单次评分并写入事件流。
 
@@ -69,6 +74,11 @@ class NightlyGrader:
         eval_anchor（v6.19）：本次评分所用 provider 模型段锚点。非空时写入
         skill_graded 事件，供 within-skill 复核做跨 provider 段断点检验——
         新旧模型的评分不得混在同一段内比较。缺省空串（向后兼容）。
+        anchor（v6.25 续）：实验锚点 `ExperimentAnchor`。非空时，评分除写
+        skill_graded 事件外，还落派生投影表——`record_anchored_score` 写
+        scores（experiment_id 只能从锚点派生）+ `record_decision` 写一条
+        grading 判定行。仅当 event_log 是 SqliteEventLog（有这些方法）时
+        生效，FakeLog/JSONL 下静默跳过（保持向后兼容）。
         """
         debate_quality = compute_debate_quality(debate_divergence)
         codegen_quality = 1.0 if codegen_admitted else 0.0
@@ -86,10 +96,16 @@ class NightlyGrader:
         # 【v5.3 P0-3】写入 skill_score
         payload = grade.to_dict()
         payload["target_skill"] = target_skill
-        payload["skill_score"] = compute_skill_score(grade)
+        skill_score = compute_skill_score(grade)
+        payload["skill_score"] = skill_score
         # 【v6.19】评分分段落点：provider 模型段锚点进事件，供跨段断点检验
         payload["eval_anchor"] = eval_anchor
         event = self._event_log.append(SKILL_GRADED, payload)
+
+        # 【v6.25 续·任务 2】锚点与决策接入真实评分链：落 scores / decisions。
+        if anchor is not None:
+            self._project_score(event, anchor, target_skill, skill_score)
+
         return NightlyGrade(
             date=grade.date, fid=grade.fid,
             debate_quality=grade.debate_quality,
@@ -99,6 +115,46 @@ class NightlyGrader:
             regime=grade.regime, root_cause=grade.root_cause,
             event_log_ref=getattr(event, "content_hash", ""),
         )
+
+    def _project_score(self, event, anchor, target_skill: str,
+                       skill_score: float) -> None:
+        """把评分投影到 scores / decisions（派生表，非事实源）。
+
+        防御式：event_log 必须是 SqliteEventLog（有 record_anchored_score /
+        record_decision / last_insert_id），否则静默跳过——FakeLog / JSONL
+        EventLog 只承载事件流，无派生投影表。锚点缺位时用裸 record_score
+        兜底（experiment_id 仍由锚点派生，只是不强制 AnchoredScore 构造）。
+        """
+        record_anchored = getattr(self._event_log, "record_anchored_score", None)
+        record_decision = getattr(self._event_log, "record_decision", None)
+        if record_anchored is None and record_decision is None:
+            return
+        last_id = getattr(self._event_log, "last_insert_id", None)
+        event_ref = last_id() if last_id is not None else 0
+        producer = "nightly_grader"
+
+        score_id = None
+        if record_anchored is not None:
+            record_anchored(
+                event_ref=event_ref, anchor=anchor,
+                producer=producer, value=skill_score,
+            )
+            # 回读刚落的 score_id 供 decision 建立 FK（可选，失败不阻断）。
+            try:
+                score_id = self._event_log._conn.execute(
+                    "SELECT score_id FROM scores ORDER BY score_id DESC LIMIT 1"
+                ).fetchone()[0]
+            except Exception:  # noqa: BLE001 - 投影 FK 是尽力而为，非事实源
+                score_id = None
+        if record_decision is not None:
+            record_decision(
+                event_ref=event_ref, agent=producer, action="grade",
+                input_snapshot={
+                    "target_skill": target_skill,
+                    "experiment_id": anchor.experiment_id,
+                },
+                score_id=score_id, verdict="graded",
+            )
 
 # TODO(v5.4): skill_graded 的 target_skill 目前由调用方传入；
 #   若 NightlyGrade 需长期携带 target_skill，应加进 dataclass 而非仅事件 payload。

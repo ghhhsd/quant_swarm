@@ -2953,3 +2953,30 @@ skipped / 0 failed（889+25，零回归）。
 ### 59.4 测试基线
 
 新增 3 项测试（`test_sqlite_event_log.py`：`test_prev_id_chain_and_view_append_only`（prev_id 链 + 视图层 UPDATE/DELETE 拒绝）、`test_projection_tables_have_full_v2_columns`（派生投影字段补齐）、`test_trial_recorder_write_only_and_read_only_connection`（TrialRecorder 受限写口 + 只读连接拒写）；含结构层/权限层负向对照）。本批与后续「多进程写入数据链」批次合并全量回归，统一基线见 README `CURRENT_BASELINE:` 标记。
+
+---
+
+## §60 锚点与决策接入真实评分链（v6.25 续，2026-12-12）
+
+### 60.1 背景
+
+§59 收口了事实源结构（`scores`/`decisions`/`trials` 表与受限写口），但派生投影表在生产评分路径仍是**空**的——`record_score`/`record_decision`/`record_anchored_score` 只在测试里被调用，`NightlyGrader.grade` 只写 `skill_graded` 事件、不落 `scores`/`decisions`；`SearchBatchCounter.record` 只在内存记账 + 写 `TRIAL_RECORDED` 事件、不落 `trials` 表。`ExperimentAnchor`/`AnchoredScore`（v2 §2.3）也只存在于类型层，未接入真实评分。
+
+结果是：v2 §2.3「任何分数不带锚点即拒收」「跨锚点比较抛异常」两条硬约束在生产路径**不生效**——「分数变好」仍可能被误读为进化信号。
+
+### 60.2 实现
+
+- **`NightlyGrader.grade` 落派生投影**：新增可选 `anchor: Optional[ExperimentAnchor]` 参数。非空时，除写 `skill_graded` 事件外，经 `_project_score` 落两行——`record_anchored_score`（`experiment_id` 只能从锚点派生，`producer="nightly_grader"`，`n=0` 不自报）写 `scores`，`record_decision`（`action="grade"`，`verdict="graded"`，`score_id` FK 回填）写 `decisions`。防御式 `getattr` 检查方法存在性——FakeLog / JSONL `EventLog` 无派生投影表，静默跳过，保持向后兼容；不传 `anchor` 时只写事件不落投影（纯事件流路径不变）。
+- **`SearchBatchCounter.record` 落 `trials`**：新增 `_persist_trial()`，在派生 `counted_in_n`/`effective_n` 并写 `TRIAL_RECORDED` 事件后，经 `TrialRecorder` 把已派生的 `TrialRecord` 落 `trials` 表。延迟 import 避免 `trial_counter ↔ trial_recorder` 模块级循环；`hasattr(event_log, "_conn")` 防御（非 SqliteEventLog 跳过）；落库失败不阻断 N 内存记账（trials 是投影）。
+
+### 60.3 关键设计决策
+
+**锚点是 `eval_anchor` 的超集，二者并存不替换**：v6.19 的 `eval_anchor` 字符串只覆盖「provider 模型段」一个维度，`ExperimentAnchor` 覆盖数据/代码/provider/模型/prompt/阈值/seed 全维度。`grade` 保留 `eval_anchor`（provider 段断点检验继续用），新增 `anchor`（结构化全维度锚点落 `scores`），两者语义不同、互不取代。
+
+**落投影是「尽力而为」，不阻断事实源**：`scores`/`decisions`/`trials` 是可重建的派生投影（v2 §4.1），落库失败不应阻断评分/记账主链路——事件流才是真相源。故 `_project_score`/`_persist_trial` 都用防御式检查 + 异常吞掉，保证「投影坏了可从事件重建」而非「投影坏了主链路崩」。
+
+**N 的「写不进」落在 `TrialRecorder` 唯一写口**：`SearchBatchCounter` 派生 N 后只经 `TrialRecorder.record` 落库，`TrialRecorder` 类上无 update/delete，进化侧只拿 `query_only=ON` 只读连接——N 从「不得自报」升级为「写不进 / 拿不到写口」。
+
+### 60.4 测试基线
+
+新增 6 项测试：`tests/main_tier/l7_agent_evolution/test_grader_projection.py` 4 项（grade 落 scores+decisions / 无锚点只写事件 / FakeLog 静默跳过 / 跨锚点比较守卫在真实投影数据上抛 `CrossAnchorComparisonError`）+ `tests/core/stats/test_trial_persist.py` 2 项（counter 落 trials / 只读连接拒写）。基线待全量回归后统一回填。

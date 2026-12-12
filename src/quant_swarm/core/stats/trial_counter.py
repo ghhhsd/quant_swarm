@@ -178,7 +178,22 @@ class SearchBatchCounter:
                     and screening_level != ScreeningLevel.PROPOSED:
                 self._acceptance_hids.setdefault(batch_id, set()).add(hid)
             self.event_log.append(flow_events.TRIAL_RECORDED, record.to_dict())
+            # v6.25 续·任务 2：N 经 TrialRecorder 落 trials 表（受限写口）。
+            # 延迟 import 避免 trial_recorder ↔ trial_counter 模块级循环；
+            # 防御式检查 event_log 是 SqliteEventLog（有 _conn）才落库，
+            # FakeLog 下静默跳过。
+            self._persist_trial(record)
             return record
+
+    def _persist_trial(self, record: "TrialRecord") -> None:
+        """把已派生的 TrialRecord 落 trials 表（唯一写口经 TrialRecorder）。"""
+        if not hasattr(self.event_log, "_conn"):
+            return
+        try:
+            from quant_swarm.core.stats.trial_recorder import TrialRecorder
+            TrialRecorder(self.event_log).record(record)
+        except Exception:  # noqa: BLE001 - trials 是投影，落库失败不阻断 N 记账
+            pass
 
     def get_n(self, batch_id: str) -> int:
         """获取该批次的生产 N（被统计筛过且非 post_hoc，去重）。"""
