@@ -371,10 +371,22 @@
 - **可推广的判据**：以后遇到「某层需要另一层的事实」，先在顶层问三句——①这个事实的真相源在哪层？②有没有中立包字段承载它？③消费方是读载体还是回源计算？只有①=生产侧、②=有、③=读载体三者成立，才算守住解耦；任一不成立就是新的坏处③。
 - **出处**：用户 02:38 追问；`docs/data_research_decoupling_design.md:11-18,20-28,132-141`；本轮 Q43 代码核查。
 
+### Q44 Q40 坏处②「事件无稳定 id」与坏处⑤「声明写死不可追加」是否仍存在？ — `CONCLUDED`（按用户 02:42 追问核查）
+- **② 事件无稳定 id——事实仍在，但已被绕过，不再是问题**：
+  - **代码事实**：`Event`（`event.py:25-29`）仍只有 event_type/payload/timestamp/prev_hash/content_hash，**无 event_id**；SQLite 层有 `id INTEGER PRIMARY KEY AUTOINCREMENT`（`sqlite_event_log.py:54`），注释明确 `prev_id` 是引擎层位置引用、**不参与 content_hash**（`:14-15`）——即位置引用与事实哈希分离的设计。
+  - **为什么不再是问题**：Q40 重构后 run 的稳定引用是 `RunIdentity.run_id`（uuid4 hex，`run_identity.py:116`），通过 `scope={"run_id":...}` 写入 payload 的 `_scope` 键（`event_log.py:151-156`），**天然进 content_hash 哈希链**（`:148-149`），`query(scope=)` 可按 run_id 定位全部事件。**Q40 原方案要"用事件 id 当 run 引用"，改轨后用自洽的 run_id 引用，不再依赖事件 id**——`Event` 不加字段、哈希链不变。
+  - **边界**：单条事件本身仍无稳定 id；若将来出现"引用某一条事件"的需求，SQLite 的 `id` 可用（引擎层引用，不进哈希），但**不能当事实身份跨重放复用**（重放重建后 id 会变）。当前无此需求。
+- **⑤ 声明写死后不可追加——事实仍在，但已不需要追加**：
+  - **代码事实**：`Event` frozen（`event.py:14`），content_hash 覆盖 payload（`chain_verifier.py:20`），事件**确实不可原地改**；全仓 `core/` 无 CORRECTION/AMEND 更正事件机制（grep 零命中）。
+  - **为什么不再是问题**：Q40/Q39/A′ 把声明的**全部字段在写入前一次装配齐**——`RunIdentity`（窗口/指纹/builder/过滤口径/provenance，`run_identity.py:67-79`）由组合根创建后下传，`enter_research_mode` 按 run_id 幂等写一条（`research_mode.py:79-88`）。Q39 的过滤口径不再"事后补"，而是在组合根算好、随 identity 一次写入（`run_research.py:91-93,132-139`）。既然字段不事后补，就不需要更正事件、下游也不用处理多版本声明。
+  - **边界**：若将来出现"声明发出后字段才已知"的新维度，仍只能追加事件（哈希链不可原地改），这一物理约束不变；但当前所有声明维度都在入口前已知，约束未被触发。
+- **共同结论**：两条坏处描述的**底层事实都还在**（Event 无 event_id、事件进哈希链不可改），但**作为 Q40 方案代价都不再成立**——消解方式一致：Q40 引入顶层 run_id 作为稳定引用（绕过②）、把声明字段在写入前一次装配齐（绕过⑤），均为"改信息装配位置"而非"改事件结构/哈希链"。无需新增 event_id、无需更正事件机制。
+- **出处**：用户 02:42 追问；逐行核查 `event.py:14-40`、`event_log.py:145-156`、`sqlite_event_log.py:5-18,52-61`、`chain_verifier.py:20`、`run_identity.py:67-79,116`、`research_mode.py:79-88`、`run_research.py:91-93,132-139`；Q40 坏处②⑤。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43（40 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44（41 项）
 - `PARTIAL`：Q3、Q13（2 项）
 - `TODO`：Q12（1 项）
