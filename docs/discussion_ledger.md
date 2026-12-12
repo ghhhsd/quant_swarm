@@ -396,10 +396,20 @@
 - **结论**：契约层无违背、六条纪律与解耦边界无行为违背；真实问题是 1 处过时注释（已修）+ 1 处 `data_version_hash` 同名不同义（无混用、待拍板）+ Q13 文档口径漂移（已定位到具体章节）。
 - **出处**：用户 02:48 追问；本轮 `git log`、grep 全仓 `data_version_hash`、逐行核查 `parquet_source.py:165-184`、`manifest_v2.py:186-195`、`manifest.py:217`、`orchestrator.py:54-74,1135`、`contract.py:33`、`docs/greenfield_architecture_layers_v2.md:83-97`、`test_sqlite_event_log.py:1-15`；Q40 坏处④、Q13。
 
+### Q46 生产侧为什么需要 `data_version_hash = compute_version_hash_v2`？ — `CONCLUDED`（历史必要性成立；A′ 后生产者与消费者均已不在主链路）
+- **用户 02:59 追问**：生产侧这个哈希算法的用途。先查代码事实再判断必要性。
+- **算法本身**（`manifest_v2.py:186-195`）：`sha256(manifest.content_hash() + "|" + _stream_df_hash(df))`——manifest 侧含 fields/dtypes/partition_key/runtime_fingerprint/row_count/date_range，df 侧是逐行流式内容哈希。**覆盖整批数据全量字节**，任一行/字段/日期范围变化即变。v5.3 前用 `df.write_json()` 全量序列化（`storage_protocol.md:87` 现象 D，OOM），v2 改为流式分块（`:175-183`）——**算法存在的原始理由之一是修 OOM**。
+- **历史设计目的**（`storage_protocol.md:86,149`，v5.3 P1-2）：修"L1→L0 脱钩"——Parquet 提交事件原本不携带原始数据版本/契约/运行时指纹，L0 无法从事件流重建 L1。P1-2 让 `DATA_BATCH_COMMITTED` 事件携带 `data_version_hash`/`contract_hash`/`runtime_fingerprint`，承诺"从事件流可重建某批 Parquet 的版本指纹"。测试 `test_data_source.py:96-118` 断言该锚点非空。
+- **四个调用点现状**（`grep version_hash parquet_source.py`）：`:112` load 写 `DataVersion` + `DATA_LOADED` 事件；`:132-139` `get_version_hash(df)` 公共接口；`:174` → `DATA_BATCH_COMMITTED`；`:237` → `DATA_APPENDED`。**全部是写入事件/内存对象，无一处做校验**（无 compare/assert/raise）。
+- **消费者核查**：`DATA_BATCH_COMMITTED` 全仓引用只有生产侧写入（`parquet_source.py:176`、`manifest.py:217`）与测试断言（`test_data_source.py:110-117`、`test_quant_ingest_extraction.py:272`）；**生产代码零消费者**。`DATA_LOADED` 的 `version_hash` 同样只写不读。`get_version_hash` 仅测试调用。
+- **A′ 后的结论**：历史必要性成立（修 OOM + 补 L1→L0 锚点，当时产物层是主线、事件流需要能重建 L1）。但 A′ 切主链路后真相源改为「fused 分区 `_SUCCESS` checksum + 窗口」（Q32/Q35），研究侧重放读 `panel.artifact_id`，不再读这批事件；生产侧事件只写不读，该哈希退化为**无消费者的留痕字段**。这解释 Q45 发现 2 的同名不同义为何不触发行为错误：两个 hash 各有各的写入路径，但都没有跨侧消费者。
+- **是否删除/改名**：不擅自动。删除会碰 `manifest_v2.py` API + 4 个调用点 + 3 处事件 payload + 测试；改名触及 Q40 坏处④六面爆炸半径。可作为后续"清理无消费者留痕"批次单独评估。若删，注意 `get_version_hash` 是 DataSource 契约公共接口的一部分。
+- **出处**：用户 02:59 追问；逐行核查 `manifest_v2.py:175-195`、`parquet_source.py:100-139,144-184,225-253`、`storage_protocol.md:80-89,140-149`、`test_data_source.py:96-118`、全仓 `DATA_BATCH_COMMITTED`/`version_hash` grep；Q45 发现 2。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44（41 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q46（42 项）
 - `PARTIAL`：Q3、Q13、Q45（3 项）
 - `TODO`：Q12（1 项）
