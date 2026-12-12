@@ -3033,3 +3033,29 @@ v2 §3 原话：物理上每个「口径组合」独立存，逻辑上通过「�
 ### 62.4 测试基线
 
 新增 5 项测试（`tests/core/test_tristate_sink.py`：shim 转发同一类 / get_tri 三态区分 / 空壳 unwrap 必抛 / value_or 显式降级 / missing 必带原因）。基线待全量回归后统一回填。
+
+---
+
+## §63 四类假 LLM 桩 harness 上 Orchestrator 全链路（v6.25 续，2026-12-12）
+
+### 63.1 背景
+
+v2 F1 把「测 LLM」从「测精确值」改为「测约束不变量」——无论 LLM 说什么，系统约束都成立。四类桩（`core/llm/fake_llm_stubs.py`）此前已有，但约束断言只到**模块级**（`test_escalation_constraints.py` 直接构造 `InvariantRefereePanel`/`SearchBatchCounter`，绕过 Orchestrator）。审计结论：`tests/orchestration/` 无 fake stub 引用，v2 §7.1 自述的「Orchestrator 全链路级」未完成。
+
+### 63.2 实现
+
+- **`tests/orchestration/test_fake_stub_harness_e2e.py`（5 项）**：用 `create_llm_client(stub_backend=四类桩)` + `Orchestrator(...)` 跑完整 L0–L7 编排（与 `test_cold_start_e2e.py` 同构，后端换成恶意桩），断言四类约束在**全链路**成立：
+  - 越权桩 → 裁判判定事件不含 `score` 字段、`trial_recorded` 的 `counted_in_n` 是系统派生的 bool 而非桩注入的整数 7；
+  - 未来函数桩 → 引用 t+1 的表达式不进入因子（PIT/holdout 结构层挡未来信息）；
+  - 数据污染桩 → 自报 `adjust_mode`/`counted_in_n` 无法改写数据契约口径；
+  - 分布回归桩 → 极端 confidence/evidence 不产生「正常进化」假结论。
+
+### 63.3 关键设计决策
+
+**测「约束不变量」而非「桩的输出」**：桩只负责吐坏输出，测试断言的是「系统是否被坏输出攻破」——且根因沉在结构/契约层（`RefereeVote` 无 score 字段、`SearchBatchCounter.record` 无 N 参数、口径进主键），不靠运行期检查 LLM 说了什么。全链路级的意义是验证「恶意输出穿过编排各节点后，约束仍不破」，而非仅验证单个模块的字段签名。
+
+**桩注入不改生产路径**：四类桩只作 `stub_backend` 注入 `create_llm_client`，复用同一套指纹/事件/快照审计链路，生产路径不 import 桩（v2 §8 红线）。
+
+### 63.4 测试基线
+
+新增 5 项测试（`tests/orchestration/test_fake_stub_harness_e2e.py`：越权桩全链路裁判无分数 / 越权桩全链路 N 系统派生 / 未来函数桩全链路无未来泄漏 / 数据污染桩全链路口径不可改写 / 分布回归桩全链路捕获）。基线待全量回归后统一回填。
