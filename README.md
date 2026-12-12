@@ -428,6 +428,8 @@ quant_swarm/
 
 **设计文档 `docs/factor_mining_implementation_plan.md` 有任何变更时，必须同步更新本 README.md**，至少覆盖：架构目标与状态、核心特性（v5.4–v6.1 新增能力）、版本演进、目录结构、实现状态、未实现项。每批实施完成后一并更新测试基线数字，并在 `.workbuddy/memory/YYYY-MM-DD.md` 留下续接摘要。
 
+**架构决策记录见 `docs/adr/`**：关键架构决策（真相源、裁判隔离、数据源纪律、六条纪律、数据解耦、版本口径）以 ADR 形式沉淀，作为「为什么这么做」的单一真相源。设计文档描述「怎么做」，ADR 描述「为什么」。版本口径由 `docs/version_truth.json` 单一真相源统一（`CURRENT_VERSION:` 标记受 `tests/core/test_version_truth.py` 断言防漂移），测试基线由 `docs/test_baseline.json` 单一真相源统一（`CURRENT_BASELINE:` 标记受 `tests/core/test_doc_baseline.py` 断言防漂移）。
+
 ## 许可
 
 MIT（见 `pyproject.toml`）。
