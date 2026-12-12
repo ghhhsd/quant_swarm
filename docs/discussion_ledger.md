@@ -434,10 +434,19 @@
 - **出处**：用户 03:48「验证一下断点恢复」；Q48 跨进程演练 `[resume] 无续跑入口` 实测输出；全仓 grep `RunCheckpoint|RunRecovery|resume_from` 仅命中模块与测试。
 - **实施结果（2026-12-13 03:53，用户拍板「把这两个缺口都闭合」）**：阶段映射由用户拍板选「组合根+run_full 分工」——组合根标 COLD_START/INGEST、run_full 标 MINE/GRADE/PROMOTE，REFLECT 留 L7。① `RunCheckpoint.resume(recovered, stages=...)`：复用原 run_id、从第一个未完成阶段起、不重放已完成阶段、不重复写 STARTED、写一条 `RUN_PHASE_RESUMED` 留痕；`RecoveredRun`/`RunRecovery` 增 `stages` 参数支持子集；新增 `PRODUCTION_STAGES` / `FULL_RUN_STAGES`。② 生产接线：`run_full` 增可选 `checkpoint` 参数（阶段完成落 `RUN_PHASE_COMPLETED`，`_pending()` 跳过已完成阶段——shadow/ablation 内部各自重跑 kernel 故跳过安全，校验 run_id 一致 + stages 白名单），`scripts/run_research.py` 正式态装配 checkpoint + `--resume-run-id`，探索态不建恢复点。事件 `RUN_PHASE_RESUMED` 加入 events.py（ALL_EVENTS 自动收集）。跨进程演练（进程 A 崩在 MINE 后 → 进程 B resume_from=grade，只推 GRADE/PROMOTE，每阶段 COMPLETED 恰好 1 条、STARTED 1 条、RESUMED 1 条、哈希链完整）。新增 7 项断言（resume 续跑/重放拒绝/全完成拒绝/stages 子集/run_full 阶段落流/续跑跳过/run_id 错配），基线 1384 → **1391 passed / 7 skipped / 0 failed**。
 
+### Q50 run_id 为什么不能自己生成？为什么要多一个 `--resume-run-id` 参数？ — `CONCLUDED`（纯答疑，未改代码）
+- **用户 07:42 提问**：「run_id 为什么不能自己生成？为什么要搞这么复杂，多一个参数」。
+- **代码事实 1：run_id 本来就自己生成**。 `RunIdentity.create()`（`run_identity.py:100-125`）里 `run_id=str(run_id or uuid.uuid4().hex)`：调用方不传就是 uuid4 自动生成。组合根（`run_research.py:138-147`）传的是 `run_id=args.resume_run_id`，其 default=None（`:87`），所以**首次运行无需也不该手工造 run_id**，「不能自己生成」的前提在当前代码上不成立。
+- **代码事实 2：这个参数携带的是「恢复哪一个 run / 这次是恢复而非新开」，不是「run_id 是什么」**。 `run_research.py:160` 的 `if args.resume_run_id:` 是两条路径的开关：不传→`RunIdentity.create` 生成新 uuid4 + `RunCheckpoint(...).start()` 从 COLD_START 全新起（`:170-174`）；传了→复用旧 id + `RunRecovery(...).recover(identity.run_id)`（`:161-162`）+ `RunCheckpoint.resume()` 从断点起（`:163-164`）。删掉参数就无法表达「复用旧 run」这个意图，只能每次新开。
+- **代码事实 3：系统不自动挑恢复目标，是当前查询面决定的**。 `RunRecovery.recover(run_id)` 只做 `event_log.query(scope={"run_id": run_id})`（`run_lifecycle.py:261`）；事件流对外方法面只有 `append/query/query_latest`（`sqlite_event_log.py:21,340-363`），`query_latest` 按 event_type 取最新一条，**没有「列出所有 run_id」「找最近一个未完成 run」的入口**。
+- **为什么不该自动猜**：① 组合根每次启动都生成新 uuid4，事件流天然多条 run，「挑最近未完成」需要新增一套聚合与挑选策略；② `RUN_PHASE_RESUMED`/`RUN_PHASE_COMPLETED` 进 append-only 哈希链，猜错不可撤销，污染审计链；③ 身份声明（窗口/fused 指纹/过滤口径）绑在 `RunIdentity` 上，而 `RunCheckpoint.resume` 只校验阶段属于本次 stages（`run_lifecycle.py:178-181`），不校验身份一致——自动挑错会把窗口 A/指纹 a 的断点接到窗口 B/指纹 b 的声明上，静默串线；④ 参数不是新增负担：组合根本就要求窗口/指纹/过滤口径显式传（重放校验，`run_research.py:96-133`），run_id 同属「显式钉死口径」一套。
+- **可简化但须拍板**：若要去掉该参数，需加 `--resume` 布尔 + 自动挑「最近未完成 FORMAL run」并补身份一致性守卫，属行为变更（Q49 教训：不擅自动）。未授权前保持现状。
+- **出处**：用户 07:42 提问；逐行核查 `run_identity.py:100-125`、`run_lifecycle.py:159-187,248-296`、`run_research.py:87,96-176`、`event_log.py:268-297`、`sqlite_event_log.py:21,340-363`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49（49 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50（50 项）
 - `PARTIAL`：无
 - `TODO`：无
