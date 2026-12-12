@@ -3114,3 +3114,29 @@ v2 F1 把「测 LLM」从「测精确值」改为「测约束不变量」——�
 ### 65.4 测试基线
 
 新增 14 项测试（`tests/core/test_run_lifecycle.py`：阶段枚举有序 / 阶段完成落事件流 / 恢复点非独立文件 / 未 start 拒标记 / 重建已完成阶段 / 断点续跑非从头 / 中断点之后阶段不误判已完成 / run_id 错配拒 / 空 run 拒 / 进度快照恢复 / 非法跳阶段拒 / 已关闭 run 拒新阶段 / 重复 start 拒）。基线待全量回归后统一回填。
+
+## §66 成本→收益反馈（G2，v6.25 续，2026-12-12）
+
+### 66.1 背景
+
+白纸 v2 §G2 决策：*「token 归因（哪个 agent/阶段烧了多少钱）+ 成本→收益反馈：反复试错不产出因子的 agent 被经济性机制降权/暂停，而非无限烧钱」*。审计发现这一半缺失——`CostTracker.record(provider, input, output)` 只按 provider 累计成本、**不归因到 agent**，`cost_budget_exceeded` 只做「每日总额熔断」，无「哪个 agent 烧钱低效」的反馈。
+
+### 66.2 实现
+
+- **`core/ops/cost_benefit_feedback.py`**：
+  - `decide(cost_cny, n_factors, thresholds)`：纯函数判定内核，成本超 suspend 阈值且零产出 → `SUSPEND`；成本超 deweight 阈值且单因子成本超阈值 → `DEWEIGHT`；否则 `CONTINUE`。无副作用、可独立测试；
+  - `FeedbackThresholds`：判定阈值可配置（非硬编码真相，对齐 cost_tracker 定价表纪律）；
+  - `CostBenefitFeedback`：有状态归因账（`record_cost`/`record_yield` 累计各 agent 成本与收益），`evaluate()` 产出 `FeedbackDecision` 并写 `COST_BENEFIT_FEEDBACK` 事件；
+- **事件常量**：`core/events.py` 新增 `COST_BENEFIT_FEEDBACK`（`ALL_EVENTS` 自动收集）。
+
+### 66.3 关键设计决策
+
+**反馈是一等公民，但不越权**：本模块只产出**建议**（`CONTINUE`/`DEWEIGHT`/`SUSPEND`），**不自己改权重、不自己暂停**——权重修改/暂停执行归上层（编排/招募），避免反馈器越权改契约层。测试含负向对照「evaluate 之后无任何权重修改/暂停执行类副作用事件」。
+
+**成本归因是运维维度，不进指纹/N 口径/评分分段**（对齐 cost_tracker 纪律）：价格波动不被误读成信号变化。
+
+**纯函数判定内核 + 有状态归因账分离**：`decide` 无副作用可单元测试，`CostBenefitFeedback` 只做账本累计与事件留痕，两者边界清晰。
+
+### 66.4 测试基线
+
+新增 11 项测试（`tests/core/test_cost_benefit_feedback.py`：suspend/deweight/continue 判定 / 高产出吸收成本 / 阈值可配置 / evaluate 落事件 / 未知 agent 继续 / 负产出拒绝 / 反馈不越权负向对照）。基线待全量回归后统一回填。

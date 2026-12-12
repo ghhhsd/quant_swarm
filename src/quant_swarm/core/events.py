@@ -157,6 +157,8 @@ RUN_CONTEXT_CLOSED = "run_context_closed"      # 一次运行的调度/成本/tr
 # run 级生命周期与恢复点（G1：长任务的中断恢复点，run 级而非仅事件流级）
 RUN_PHASE_STARTED = "run_phase_started"        # 一次运行的阶段启动（run 生命周期起点）
 RUN_PHASE_COMPLETED = "run_phase_completed"    # 一次运行的阶段完成（恢复点落事件流）
+# 成本→收益反馈（G2：反复试错不产出因子的 agent 被经济性机制降权/暂停）
+COST_BENEFIT_FEEDBACK = "cost_benefit_feedback"  # 成本归因 + 收益联动的降权/暂停建议
 # 研究模式双态门控（数据解耦阶段 3：正式态 / 探索态，含模式指纹与产物身份）
 RESEARCH_MODE_ENTERED = "research_mode_entered"
 # LLM 调用 / provider 运维

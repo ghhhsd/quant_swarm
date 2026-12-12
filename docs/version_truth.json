@@ -1,6 +1,6 @@
 {
   "package_version": "6.24.0",
-  "latest_section": 65,
+  "latest_section": 66,
   "design_version": "v6.24",
   "update_rule": "版本号单一事实源。package_version 是唯一包版本真相源，由 pyproject.toml 的 version 字段派生；latest_section 是 docs/factor_mining_implementation_plan.md 的最大章节号；design_version 是 README 标题的设计版本，须与 package_version 大版本对齐。README 头部引用主设计文档的章节号/版本时，必须与 latest_section/design_version 一致。本文件由 tests/core/test_version_truth.py 断言防漂移，任何版本变更必须同步本文件与 README 头部标记。"
 }
