@@ -58,16 +58,14 @@
 - **结论**：取决于算哪一种 hash，两者口径不同：
   - **整表内容 hash**（`compute_version_hash_v2` / `artifact_store.write`）：会变。它把整张传入 df 逐行流式哈希，manifest 还含 `row_count`、`date_range`（`manifest_v2.py:69-71, 158-195`），新增一天 → 行数、日期范围、内容全变 → hash 必变。
   - **增量批次 hash**（`append_partitioned` 的 `DATA_APPENDED`）：不会因历史分区改写而变。它只对本次写入的 `to_write` 分区 concat 后算 hash（`parquet_source.py:237-245`），已存在的历史分区被跳过、不进哈希（`218-221`），全跳过时发 `APPEND_NOOP`（`223-229`）。
-  - **推论**：若 `DATA_VERSION_CHANGED` 绑在整表 hash 上，每日正常增量都会误报「不可复现」；判据应换成「是否改写了历史分区」。
+  - **推论**：任何数据变更检测（原拟 `DATA_VERSION_CHANGED`，Q9 已决定不发）若绑在整表 hash 上，每日正常增量都会误报「不可复现」；判据应换成「是否改写了历史分区」。
 - **出处**：本轮对 `manifest_v2.py`、`parquet_source.py`、`artifact_store.py` 的逐行核查与回答（2026-12-12）。
 
-### Q9 数据变更事件显式发一条，发在哪里？ — `PARTIAL`
-- **已讨论的落点**：事件落 `events.db` 的 `events` 表；事件名登记在 `src/quant_swarm/core/events.py`；由组合根 `scripts/run_research.py` 检测 fused hash 变化后 append；建议 payload 含 `source_id` / `previous_hash` / `current_hash` / `detected_at`。
-- **落点修正（Q28，2026-12-12）**：事件名应登记在 **`quant_ingest/events.py`**（生产侧事件名真相源），不是 `core/events.py`——后者是研究侧事件，架构测试断言两侧无交集。事件名 `DATA_VERSION_CHANGED`，payload 含 `source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`；判据绑分区 checksum 改变（Q11 已定）。仍未落地（未改代码）。
-- **未定 / 未落地**：
-  - 两侧 `events.py` 当前均**没有** `DATA_VERSION_CHANGED` 常量（本轮 grep 确认），事件名尚未写入。
-  - payload 字段已由 Q28 提议，待实施。
-- **出处**：会话摘要「显式发一条，发在哪里？」及 AI 建议；本轮 grep 核实。
+### Q9 数据变更事件显式发一条，发在哪里？ — `CONCLUDED`
+- **结论（用户 2026-12-12 23:29）**：**不发**。不新增 `DATA_VERSION_CHANGED` 事件常量，也不往 `events.db` append 数据变更事件；数据口径变更的审计痕迹由**重放时的 `DataChangedError` 报错**承担（§9 规划：`load_fused_panel` 校验 checksum 清单失败即抛错）。理由：Q30 已核实该信号无消费者；单独发事件既无下游动作，又与重放报错重复。
+- **代码事实（先于假设）**：当前工作树没有 checksum 校验、没有 `DataChangedError`、两侧 `events.py` 均无 `DATA_VERSION_CHANGED`（2026-12-12 grep 复核）；"从重放报错看出"指 §9 待实施的错误路径，**不是当前已运行的行为**。
+- **历史方案（已被取代，留痕）**：曾提议事件落 `events.db`，事件名先拟 `core/events.py`、Q28 修正为 `quant_ingest/events.py`，payload 为 `source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`；该方案随本次裁决作废。
+- **出处**：用户「Q9不需要发，留审计痕迹这个从重放报错也能看出来」（2026-12-12 23:29）；Q30 消费者核查。
 
 ### Q10 quant_ingest 是否过度设计、能否收敛？ — `PARTIAL`（评审稿已产出，待第三方评审）
 - **现状**：用户质疑复杂度，主张链路收敛为「数据源 → fused → quant_swarm」。讨论出的收敛方向：保留填 fused 的能力（九个源适配器、`fuse_sources.py`、`build_fused_all.py`、`append_partitioned`），删除产物治理层（`artifact_store` / `catalog` / `manifest_v2` / `atomic_replace` / `file_lock` / 双态门控 / 回收），新增 `fused parquet → Panel` 只读薄适配（形如 `load_fused_panel(root, version_hash=None)`）。
@@ -77,10 +75,10 @@
 - **未定**：实现细节待第三方评审；本阶段不改代码。
 - **出处**：会话摘要用户质疑 + 用户「quant_ingest 收敛走评审」+「我觉得变了能取回也没有意义…没变的话，就能从 fuse 表重新取出来，依旧能复现」（2026-12-12）；核查证据：生产侧仅 `run_research.py` import 产物层，其余引用均在测试；fused 由 `fuse_sources.py`/`build_fused_all.py` 分区写入。
 
-### Q11 哪些动作算「口径变更」的边界？ — `PARTIAL`（判据已定，事件实现待定）
+### Q11 哪些动作算「口径变更」的边界？ — `CONCLUDED`
 - **判据（用户裁决 2026-12-12 21:54 + Q8 推论）**：正常增量（`append_partitioned` 新交易日追加）**不算**口径变更——不改写历史分区、历史指纹不变、重放仍成立；改写历史分区（全量重建 / 历史修复脚本）**才算** → 历史指纹变 → 返回 `DataChangedError`。判据绑「历史分区是否被改写」，不绑整表 hash（否则每日增量误报）。
-- **待决**：Q9 的 `DATA_VERSION_CHANGED` 事件名/字段/落点尚未定稿；「历史指纹」的具体口径（全历史分区 hash vs 重放窗口 hash）待第三方评审 Q10 后定；`DataChangedError` 的定义位置待定。
-- **出处**：用户「历史数据不变，支持重放，变了，直接返回类似数据变了的错误就行」+ 本轮 Q8 对两类 hash 的核查（2026-12-12）。
+- **后续收口**：Q9 已决定**不发事件**（2026-12-12 23:29），无需事件名/字段/落点；「历史指纹」口径由 Q26 定为全量分区 checksum 清单（重放校验窗口声明的分区）；`DataChangedError` 落点由 Q28 定为 `quant_panel/errors.py`（PanelError 子类）。三者均为 §9 规划，当前代码未落地；Q26 全量存储的理由因 Q9 取消事件需重估，见 Q31。
+- **出处**：用户「历史数据不变，支持重放，变了，直接返回类似数据变了的错误就行」+ 本轮 Q8 对两类 hash 的核查 + 用户 23:29「Q9不需要发…」（2026-12-12）。
 
 ### Q12 JSONL `event_log.py` 是否下线？ — `TODO`
 - **待决**：`core/event_log/event_log.py`（JSONL）目前仅服务 backup/observability 旧备份读取，是否下线待定；历史 `events.jsonl` 不迁移。
@@ -109,7 +107,7 @@
 
 ### Q19 方案 A′ 已裁决后，还剩哪些需要第三方评审？ — `CONCLUDED`
 - **问题**：用户问「还要评审什么？」——方案取舍已收口为 A′，需明确剩余评审范围，避免评审稿前后要求矛盾（§0/§8 原还挂着裁决前问法「A′ 是否成立」「方案选择 A/B/C」「是否保留产物层」）。
-- **结论**：只剩 4 项实现细节，不再评审方案是否成立：① **指纹口径**（全历史分区 hash vs 重放窗口 hash，决定窗口外历史改写能否检出）；② **ETL 搬家与口径对齐**（`panel_artifact.py:46-94` 的 join/网格/ST 过滤/标准化搬进薄适配还是确认 fused 已分析就绪，最大隐藏成本）；③ **删除清单逐项确认 + 隐性代价拍板**（真冗余 vs 被 Q14/Q15/Q16 暗用的伪冗余；是否接受 `builder_version` 代码变更保护丢失）；④ **接口与事件实现**（`load_fused_panel` 签名、`DataChangedError` 落点与 payload、Q9 事件名字段、测试保留/改写/删除）。
+- **结论**：只剩 4 项实现细节，不再评审方案是否成立：① **指纹口径**（全历史分区 hash vs 重放窗口 hash，决定窗口外历史改写能否检出）；② **ETL 搬家与口径对齐**（`panel_artifact.py:46-94` 的 join/网格/ST 过滤/标准化搬进薄适配还是确认 fused 已分析就绪，最大隐藏成本）；③ **删除清单逐项确认 + 隐性代价拍板**（真冗余 vs 被 Q14/Q15/Q16 暗用的伪冗余；是否接受 `builder_version` 代码变更保护丢失）；④ **接口与错误实现**（`load_fused_panel` 签名、`DataChangedError` 落点与 payload、测试保留/改写/删除；Q9 事件已取消）。
 - **落地**：评审稿 §0 三件事→四件事、§8 输出要求同步收口；此前"方案 A 影响分析"只在讨论层的 ETL 搬家/代码变更隐性代价正式入稿。
 - **出处**：本轮对评审稿 §0/§5.2/§8 一致性核查 + 上一轮方案 A 影响分析（2026-12-12）。
 
@@ -168,6 +166,7 @@
 - **澄清（用户追问 23:11，修正上轮偏重表述）**：窗口外改写**不影响单次重放结果**——`load_parquet(source, start_date, end_date)` 只读 `[start,end]` 内分区（`panel_artifact.py:48`、`parquet_source.py:78-90`），窗口外数据不进计算，两种粒度下重放一致性都成立。"沉默"只限**审计层**：子集粒度下窗口外改写不发 `DATA_VERSION_CHANGED`，除非将来某次重放窗口碰巧覆盖它。取舍是审计完整性 vs 190KB 存储，不是结果正确性。
 - **结论（2026-12-12 23:11）**：**存全量**。窗口子集下窗口外改写不发事件，与 Q7"数据变了要能知道"冲突；190KB 可忽略。窗口只决定校验哪些分区，不改变存储口径。
 - **出处**：用户「checksum 清单是做什么的，存哪有什么具体区别？」+「请继续完成未完成的任务」（2026-12-12）；结合 Q7 口径与两轮推荐的定稿，评审稿 §9.4。用户未逐项选择但指示继续，如不认可可直接推翻。
+- **Q9 取消事件后的影响（2026-12-12 23:29）**：本条「存全量」结论保留，但原理由「窗口外改写不发 `DATA_VERSION_CHANGED`」因 Q9 不发事件而失效；无事件消费者后，全量清单是否仍比窗口子集有价值另立 Q31 跟踪，本条不再以「发事件」作依据。
 
 ### Q27 builder_version 是否纳入重放校验？ — `CONCLUDED`
 - **背景**：方案 A′ 只校验数据指纹，代码变更但数据不变时重算会通过校验、结果可能与旧结果不同（Q19③隐性代价）。
@@ -180,7 +179,7 @@
 - **落地**：`.workbuddy/memory/MEMORY.md` 新增「讨论纪律」章节。
 - **出处**：用户「新增项目规则：不要假设场景，要先明确代码实现，再提出假设」（2026-12-12）。
 
-### Q30 窗口子集漏检改由将来重放发现，够不够？ — `PARTIAL`
+### Q30 窗口子集漏检改由将来重放发现，够不够？ — `CONCLUDED`（存储粒度转 Q31）
 - **问题（用户 23:20）**："将来某次重放窗口碰巧覆盖它，不就会发现数据不一致、报错处理，有什么问题吗？"——质疑 Q26 定稿选全量的必要性。
 - **已明确的代码事实（先于假设）**：当前工作树**没有任何 checksum 校验 / `DataChangedError` / `DATA_VERSION_CHANGED`**（grep 确认）。`run_research.py:73-74` 重放走 `store.open(version)` 取回 write-once 产物；`:88-97` 重建走 `build_panel_artifact` + write-once（`ArtifactImmutable`）；`resolve_data_version_hash`（`orchestrator.py:54-72`）仅从 `panel.artifact_id` 派生。用户描述的"重放发现不一致报错"是 §9 规划，尚未落地。
 - **用户观点（23:25-23:27）**：已晋升结果无需事后"知道数据变了"——"等待晋升后的规则淘汰即可"。追问："知道数据变了，能直接淘汰晋升规则吗？"
@@ -190,15 +189,16 @@
   - `DATA_VERSION_CHANGED` 不存在，即便实现也**无消费者**——没有代码把"数据变了"转成对晋升规则的降级/退场。
   - 淘汰本来就依赖"用新数据算出的 oos_sharpe/oos_ic"，不认"变更信号"本身。
 - **结论**：**不能**根据"知道数据变了"直接淘汰晋升规则；且淘汰判据不消费该信号。推翻 AI 上轮"靠淘汰兜底 → Q26 改回子集合理"的推理（前提"淘汰被数据变更触发"不成立）。用户观点"知道无意义"成立，但理由应是"事件无消费者"，不是"淘汰会兜底"。
-- **未决（不预设）**：Q9 的 `DATA_VERSION_CHANGED` 事件既然无消费者，是否还要发？Q26/Q27 定稿是否整体重估？待用户拍板。
-- **出处**：用户本轮质疑 + 本轮 grep 核查（2026-12-12）。
+- **后续裁决（2026-12-12 23:29）**：Q9 **不发事件**——用户「留审计痕迹这个从重放报错也能看出来」；审计载体改为 §9 规划的重放 `DataChangedError` 报错。Q27（builder_version 纳入校验）不受影响；Q26 的「发事件」理由失效，转 Q31 跟踪。本条结论「不能根据知道数据变了直接淘汰晋升规则」不变。
+- **出处**：用户本轮质疑 + 本轮 grep 核查 + 用户 23:29 裁决（2026-12-12）。
 
 ### Q28 三项剩余评审结论 — `CONCLUDED`
 - **结论**（用户 22:58「继续评审直到可实施」，本轮自主核查代码后给出，评审稿新增 §9）：
   - **①指纹口径**：复用分区 `_SUCCESS` 的 `checksum`（`atomic_replace.py:256-259`，实测 fused 2915 文件），存"分区名→checksum"清单，重放时逐个校验实验声明的分区——窗口外改写可检出，Q19①二选一被化解。存全量/窗口子集待 Q26。
   - **②删除清单修正**：`manifest_v2`/`atomic_replace`/`file_lock` **不能删**（服务 fused 写入链 `parquet_source.py:23-25,112,139,174,237` + 阶段 4 多进程安全），真可删仅 `artifact_store`/`panel_artifact`/`catalog`；builder_version 代价用"纳入校验"找回，待 Q27。
   - **③事件与异常落点**：`DataChangedError` 归 `quant_panel/errors.py`（PanelError 子类）；`DATA_VERSION_CHANGED` 归 `quant_ingest/events.py`（生产侧真相源，修正 Q9 此前"落 core/events.py"的记录——两侧事件名不得交集）；判据绑分区 checksum 改变，与错误成对出现。
-- **落地**：评审稿 §9（达到可实施规格），本阶段未改代码；Q26/Q27 待用户拍板。
+  - **后续修正（23:29）**：③中的 `DATA_VERSION_CHANGED` 事件按 Q9 裁决取消；`DataChangedError` 归 `quant_panel/errors.py` 与判据绑 checksum 仍成立。
+- **落地**：评审稿 §9（达到可实施规格），本阶段未改代码；Q26/Q27 已于 23:11 定稿，Q26 的事件理由于 23:29 失效转 Q31。
 - **出处**：本轮对 `manifest_v2.py:155-205`、`atomic_replace.py:48-78,155-165,256-259`、`parquet_source.py:23-25,112,139,174,237`、`quant_panel/errors.py`、`quant_ingest/events.py`、`quant_swarm/core/events.py` 的核查（2026-12-12）。
 
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
@@ -220,10 +220,16 @@
 - **护栏**：`tests/architecture/test_exploratory_gate_and_catalog.py:145-218`（探索态 counted_in_n=False / get_trial_n==0、冲突 mode 抛错、探索态不得建基线或晋升）+ 负向对照（FORMAL 放行）。
 - **出处**：本轮对 `core/research_mode.py`、`core/stats/trial_counter.py`、`main_tier/l0_governance/governance.py`、`ablation/promotion.py` 与门控测试的逐行核查（2026-12-12）。
 
+### Q31 Q9 取消事件后，全量 checksum 清单是否仍必要？ — `TODO`
+- **问题**：Q26 定稿「存全量（190KB/实验）」的理由是「窗口外改写不发 `DATA_VERSION_CHANGED`」，但 Q9（23:29）决定不发该事件；且评审稿 §9.1 明确「窗口只决定校验哪些分区，不改变存储口径」，因此全量清单在当前规格下没有消费者。
+- **待决**：若重放只校验窗口分区，全量存储是否仍保留（作为完整历史审计材料）？还是改回窗口子集？若要求「任意历史改写下次重放都报错」，则需改为重放时校验全量分区，与现有「窗口决定校验范围」口径冲突，须一并拍板。
+- **代码事实**：当前工作树没有 checksum 校验、没有 `DataChangedError`、没有数据变更事件（2026-12-12 grep 复核）；以上均为 §9 规划，不是已运行行为。
+- **出处**：Q26 结论 + Q9 裁决 + 评审稿 §9.1/§9.4（2026-12-12）。
+
 ---
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29（23 项）
-- `PARTIAL`：Q3、Q9、Q10、Q11、Q13、Q30（6 项）
-- `TODO`：Q12（1 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30（26 项）
+- `PARTIAL`：Q3、Q10、Q13（3 项）
+- `TODO`：Q12、Q31（2 项）

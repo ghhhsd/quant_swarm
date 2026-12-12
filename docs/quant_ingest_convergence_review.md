@@ -16,7 +16,7 @@
 1. **指纹口径** — fused 历史指纹是"全部历史分区 hash 组合"还是"重放窗口内分区 hash"？该口径直接决定 Q16 窗口级重放的粒度，以及"窗口外历史被改写能否被检出"。
 2. **ST/股票池过滤的保留方式** — 核查（Q20）确认：`panel_artifact.py:46-94` 四步中，**多源 join / 网格补全 / 标准化在 fused 构建阶段（`fuse_sources.py::fuse`、`build_fused_all.py:180`）已做**，artifact 层是重复劳动，删即可、不需搬；唯一 fused 不做、且属口径纪律（消除幸存者偏差）的是 **ST/股票池过滤**（`universe_source.py:363`，ST 表实测 1765 行、主链路 `has_st=True` 生效）。评审点收窄为：这个纯函数挂到 `load_fused_panel` 可选参数是否足够，还是应在 fused 阶段统一做掉？**此前「ETL 搬家是最大隐藏成本」的判断已撤回（Q20）。**
 3. **删除清单逐项确认 + 隐性代价拍板** — 第 4 节清单里哪些是"真冗余"、哪些是被 Q14/Q15/Q16 暗用的伪冗余；并拍板是否接受 `builder_version` 钉入身份的"代码变更保护"丢失（方案 A′ 只校验数据指纹，代码变了但数据没变时会重算通过，可能与旧结果不同）。
-4. **接口与事件实现** — 第 6 节 `load_fused_panel` 签名是否足够；`DataChangedError` 定义位置与 payload；Q9 的数据变更事件名与字段定稿；以及既有测试哪些保留 / 改写 / 删除。
+4. **接口与错误实现** — 第 6 节 `load_fused_panel` 签名是否足够；`DataChangedError` 定义位置与 payload；既有测试哪些保留 / 改写 / 删除。Q9 数据变更事件已裁决**不发**（23:29），不再评审事件名字段。
 
 ## 1. 白板前提（不依赖现状，先定应然）
 
@@ -64,11 +64,11 @@
 ```
 外部数据源 ──填──> fused 单表(append-only) ──只读薄适配──> Panel ──> quant_swarm 因子挖掘
                         │
-                        └─ 数据口径变更 → events.db 显式事件(Q9/Q11)
+                        └─ 数据口径变更 → 重放校验失败抛 DataChangedError(Q9/Q11，§9 规划)
 ```
 
 - **fused → Panel 薄适配**：新增 `load_fused_panel(root, version_hash=None) -> Panel`（或等价接口），只做：读 fused parquet → 转成 Panel 矩阵 → 填 `artifact_id` / `provenance`。不写盘、不做 join、不做过滤（这些已在 fused 构建时完成）。
-- **数据变更事件**：口径变更（改历史分区）时显式发 `DATA_VERSION_CHANGED` 到 `events.db`（Q9 落点已定、事件名/字段未定）；正常每日新增（`append_partitioned`）不发。判据见 Q11：绑"是否改写历史分区"，不绑整表 hash（否则每日增量误报，Q8 已证）。
+- **数据变更审计**：口径变更（改历史分区）**不发独立事件**（Q9 裁决）；审计痕迹是重放时 checksum 校验失败抛出的 `DataChangedError`（§9 规划，当前未落地）。正常每日新增（`append_partitioned`）不改历史分区，校验通过。判据见 Q11：绑"是否改写历史分区"，不绑整表 hash（否则每日增量误报，Q8 已证）。
 - **`version_hash` 的语义收缩**：仅作"当前 fused 是否等于实验记录所声明版本"的校验信号，**不声称能取回老数据**（Q6 用户已拍：口径变更后旧结果不需复现）。
 
 ## 4. 删除清单与影响
@@ -121,7 +121,7 @@
 | Q16 历史窗口重建 | 窗口进 `caliber → version`，命中 write-once | 窗口内历史数据指纹进实验记录；同窗指纹相同则可重放，不同则 `DataChangedError` |
 | Q17 provenance | `panel.provenance`（产物打标） | 运行参数 `mode` 承担（门控本身已在研究侧，见 `core/research_mode.py`） |
 
-**新增错误语义**：`DataChangedError`（建议登记在 `quant_panel` 或 `core/events.py` 对应异常区）——携带 `expected_hash` / `actual_hash` / `changed_partitions`，在 `load_fused_panel` 校验 `version_hash` 不匹配时抛出。证据链落 `events.db`（对应 Q9 的事件落点）。
+**新增错误语义**：`DataChangedError`（落点 Q28 定为 `quant_panel/errors.py`，PanelError 子类）——携带 `expected_checksum` / `actual_checksum` / `changed_partitions`，在 `load_fused_panel` 校验 checksum 清单不匹配时抛出。Q9 裁决后**不再另发 `DATA_VERSION_CHANGED` 事件**；这次报错本身就是审计痕迹（§9 规划，当前未落地）。
 
 **用户已裁决方案（2026-12-12 22:26）**：
 
@@ -171,7 +171,7 @@ def load_fused_panel(
 ## 7. 明确不做（无论哪个方案）
 
 - fused 仍是唯一真相源；不恢复"六源不可变可溯源"旧纪律（用户 2026-11-29 已废）。
-- 不维护历史快照以复现旧结果（Q7）——"不可复现"用事件标记，不用快照兜底。
+- 不维护历史快照以复现旧结果（Q7）——"不可复现"用重放报错（`DataChangedError`）标记，不用快照兜底，也不发独立数据变更事件（Q9）。
 - **历史数据变了不试图复现，直接返回 `DataChangedError`**（用户裁决 2026-12-12 21:54）——重放只在历史指纹一致时成立。
 - 不把外部数据溯源责任揽进项目（用户决策：溯源责任在用户）。
 - 多进程写入安全保留（`file_lock` / `atomic_replace` 的分区提交部分不动）。
@@ -200,28 +200,28 @@ def load_fused_panel(
   - 真正可删：`artifact_store.py`、`panel_artifact.py`、`catalog.py`（生产侧仅 `run_research.py` + `__init__` import）；`manifest_v2` 中只服务产物的 `compute_version_hash_v2` 保留给 fused。
 - **builder_version 隐性代价**：方案 A′ 只校验数据指纹，代码变更（builder 逻辑改了）但数据不变时，重算会通过校验、结果却可能与旧结果不同。处理办法：**把 `builder_version` 作为独立字段写进实验记录并参与比对**——指纹一致 + builder_version 一致才算可重放；builder 变了即使数据没变也报 `DataChangedError`（语义扩展为"输入或变换逻辑变了"）。这样不需要快照，也找回代码变更保护。待用户拍板是否接受这个语义扩展（见 9.4）。
 
-### 9.3 评审③：DataChangedError 与 Q9 事件落点 — **结论：异常归 quant_panel，事件归 quant_ingest，判据绑分区 checksum**
+### 9.3 评审③：DataChangedError 落点与判据 — **结论：异常归 quant_panel，不发事件，判据绑分区 checksum**
 
 - **`DataChangedError` 位置**：`quant_panel/errors.py`（`PanelError` 子类）。理由：它是 `load_fused_panel` 校验失败时抛给研究侧的错误，与 `ArtifactNotFound` / `CaliberMismatch` 同类；payload 带 `partition` / `expected_checksum` / `actual_checksum`。
-- **Q9 数据变更事件**：登记在 `quant_ingest/events.py`（**生产侧事件名真相源**，Q9 此前"落 `core/events.py`"的记录需修正——该文件是研究侧事件，两侧不得重复登记同一事件名，架构测试断言无交集）。事件名 `DATA_VERSION_CHANGED`，payload：`source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`。
-- **判据**：与 Q11 一致，绑"历史分区 checksum 是否改变"，不绑整表 hash。正常 `append_partitioned` 加新分区不改旧 checksum → 不发事件；改写历史分区 → checksum 变 → 发事件。触发点：组合根检测到校验失败时 append（与 `DataChangedError` 同一处，错误和事件成对出现）。
+- **Q9 数据变更事件**：**取消**（用户 23:29）。不登记 `DATA_VERSION_CHANGED`，不往 `events.db` append；原拟 `quant_ingest/events.py` 落点与 payload（`source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`）作废，仅留痕。审计痕迹由下面的 `DataChangedError` 报错承担。
+- **判据**：与 Q11 一致，绑"历史分区 checksum 是否改变"，不绑整表 hash。正常 `append_partitioned` 加新分区不改旧 checksum → 重放校验通过；改写历史分区 → checksum 变 → `load_fused_panel` 抛 `DataChangedError`。**无事件 append**，错误即审计痕迹（§9 规划，当前未落地）。
 
 ### 9.4 两项拍板定稿（2026-12-12 23:11）
 
-用户在 AskUserQuestion 中未逐项选择，而是追问 Q26 的"沉默"含义；澄清后用户指示"继续完成未完成的任务"。结合 Q7 口径（数据变了要能知道）与两轮一致的推荐，按以下定稿（用户如不认可可直接推翻）：
+用户在 AskUserQuestion 中未逐项选择，而是追问 Q26 的"沉默"含义；澄清后用户指示"继续完成未完成的任务"。结合 Q7 口径（数据变了要能知道）与两轮一致的推荐，按以下定稿（用户如不认可可直接推翻；23:29 Q9 取消事件后，第 1 条的理由需重估，见 Q31）：
 
-1. **checksum 清单：存全量**（190KB/实验）。理由：窗口子集下窗口外改写不发 `DATA_VERSION_CHANGED`，与 Q7"变了要知道"直接冲突；190KB 相对 parquet 数据可忽略。窗口只决定**校验哪些分区**，不改变存储口径。
+1. **checksum 清单：存全量**（190KB/实验）。原理由：窗口子集下窗口外改写不发 `DATA_VERSION_CHANGED`，与 Q7"变了要知道"直接冲突；190KB 相对 parquet 数据可忽略。**23:29 Q9 取消事件后，该"发事件"理由已失效**，存储口径是否维持全量转 Q31 跟踪；窗口只决定**校验哪些分区**，不改变存储口径。
 2. **builder_version：纳入校验**。理由：找回 Q19③的代码变更保护——代码改了即使数据没变也报 `DataChangedError`（语义扩为"输入或变换变了"），无需快照。
 
-**至此 §9 为最终实施规格**，实现顺序见 §9.5。
+**至此 §9 为可实施规格**（Q31 存储粒度待拍板，不阻塞其余步骤），实现顺序见 §9.5。
 
 ### 9.5 实施顺序（A′ 收敛，待执行）
 
 1. 新建 `load_fused_panel`（fused parquet → Panel，`--start/--end` 读取窗口 + `drop_st` 可选参数走逐日掩码 `filter_universe`）。
 2. 新增 `quant_panel/errors.py::DataChangedError`（PanelError 子类，payload `partition`/`expected_checksum`/`actual_checksum`）。
-3. `quant_ingest/events.py` 新增 `DATA_VERSION_CHANGED` 常量，组合根校验失败时 append（与错误成对出现）。
+3. **不发数据变更事件**（Q9 裁决）：`quant_ingest/events.py` 不新增常量，组合根不做 append；审计痕迹由第 2 步的 `DataChangedError` 报错承担。
 4. `resolve_data_version_hash` 改由 fused 分区 checksum 清单 + builder_version 派生（保留"裸 Panel 返回空串"负向语义）。
 5. 切换 `run_research.py` 主链路到薄适配；删除 `artifact_store.py` / `panel_artifact.py` / `catalog.py`（`manifest_v2`/`atomic_replace`/`file_lock` 保留——服务 fused 写入链）。
 6. 改写测试：Q15/Q16 断言从 artifact_id/write-once 迁到 checksum 清单 + `DataChangedError` 错误路径；保留负向对照。全量回归、基线同步、文档同步。
 
-> 状态：**可实施规格（§9 全部定稿）**。相关决策：Q6/Q7/Q8/Q14/Q15/Q16/Q17/Q19-Q28（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。
+> 状态：**可实施规格（§9 定稿；Q9 事件取消已同步，Q31 存储粒度待拍板）**。相关决策：Q6-Q11/Q14-Q30（台账；Q31 除外）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。
