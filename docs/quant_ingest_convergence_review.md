@@ -156,19 +156,20 @@
 def load_fused_panel(
     root: str | Path,
     *,
-    start_date: str | None = None,
-    end_date: str | None = None,
+    start_date: str,   # 正式 run 必填(Q35)：钉死的历史起点，拒 None
+    end_date: str,     # 正式 run 必填(Q35)：钉死的历史终点，拒 None/滚动值
     version_hash: str | None = None,   # 校验用：当前 fused 是否等于实验声明版本
     mode: ResearchMode = ResearchMode.FORMAL,  # provenance 由运行参数承担(Q17)
 ) -> Panel:
     """读 fused parquet → Panel。不写盘、不 join、不过滤。
     version_hash 只校验历史指纹，不取回老数据(Q6/Q7)。
-    历史指纹不匹配 → 抛 DataChangedError(用户裁决 2026-12-12 21:54)。"""
+    历史指纹不匹配 → 抛 DataChangedError(用户裁决 2026-12-12 21:54)。
+    start/end 必填(Q35)：无窗口=全历史指纹会随每日新增误报，故拒 None。"""
 ```
 
 评审点（裁决后收敛为一个）：`artifact_id` 由 **fused 历史分区指纹** 派生（方案 A′/C），产物层不再写它。指纹口径已由 Q32 定为**实验声明窗口内的单值 hash**。
 
-**窗口边界与落地缺口（Q35，`PARTIAL`）**：设 W=[start,end]，指纹只覆盖 W 内分区。① d&lt;s 或 d&gt;e 的改写→不进指纹、不进计算→检不到但结果不变（纯审计盲区，Q30 已接受）；② W 内改写或补分区→指纹变→`DataChangedError`；③ 每日新增 d&gt;e→不进窗口→不误报（设计目的）。前提 e 是钉死的历史日期，滚动 end 使基线不可比。两个未落地的缺口：`run_research.py:50-53` 默认不传窗口（默认路径无 W，全历史指纹会随每日新增误报），且 Q32 基线 payload 没存窗口字段、重放端无法自动重算——待用户拍板（强制声明窗口 / 基线存分区名集合 / 无窗口免校验；是否补存 window 字段）。
+**窗口边界与落地口径（Q35 定稿，2026-12-13）**：设 W=[start,end]，指纹只覆盖 W 内分区。① d&lt;s 或 d&gt;e 的改写→不进指纹、不进计算→检不到但结果不变（纯审计盲区，Q30 已接受）；② W 内改写或补分区→指纹变→`DataChangedError`；③ 每日新增 d&gt;e→不进窗口→不误报（设计目的）。前提 e 是钉死的历史日期，滚动 end 使基线不可比。两个缺口已闭合：**① `run_research.py` 的 `--start-date/--end-date` 改为正式 run 必填、拒 None**（消除"无窗口→全历史指纹随每日新增误报"路径；不采纳"存分区名集合"与"无窗口免校验"两案，Q35 选 a）；**② 基线 payload 补存 `window_start`/`window_end`**，重放端从 `RESEARCH_MODE_ENTERED.payload` 自动读 W 重算，不再依赖人工重传。
 
 ## 7. 明确不做（无论哪个方案）
 
@@ -191,7 +192,7 @@ def load_fused_panel(
 - **发现（2026-12-12 23:38 实测复核）**：`ParquetDataSource` 每个分区提交时已在 `_SUCCESS` 写 `FileManifest.checksum = sha256(parquet 文件字节)`（`atomic_replace.py:256-259`）。`D:/quant_data/parquet/fused` 共 2925 个 `date=*` 分区，**全部**有 `_SUCCESS` 且都含本分区 `data.parquet` 的 checksum（own-partition 命中 2925/2925）；抽样 `date=2026-12-11` 的 checksum 与实际文件字节重算一致。注意：其中 2915 个 `_SUCCESS` 写的是**全量 2915 条文件清单**（约 513KB/个，合计约 1.46GB），10 个增量分区只含 1~2 条；「清单已存在磁盘」与「实验记录里另存一份」是两件事。
 - **口径（Q32 定稿，23:57）**：`fused_fingerprint = sha256(排序后的 (分区名, checksum) 列表)`，**只对实验声明窗口内的分区计算**（窗口来自 Q16 `--start-date/--end-date`），不覆盖全部历史。理由：全历史单值指纹会随每日新增变化 → 重放必误报，与 Q8「每日新增不改历史」冲突；单值 hash 也无法"比对子集"（原 §9.1 自相矛盾，已收死）。窗口外改写检不到是 Q30 已接受的边界。重放时按同窗口重算指纹与实验记录基线比对，不同即抛 `DataChangedError`。
 - **解决 Q19①的张力（Q32 定稿）**：存**单值 `fused_fingerprint`**（排序后的 `(分区名, checksum)` 列表取 hash），不存分区级清单。Q34 已判「全量 vs 子集」为伪问题；Q32 进一步定"存单值、不存清单"。重放时按同窗口重算指纹比对，不同即报错；窗口外改写检不到（Q30 边界）。
-- **落点（Q32 定稿）**：指纹 + `builder_version` 写进 **run 级事件 `RESEARCH_MODE_ENTERED` 的 payload**（`core/events.py:163`，每 run 一条，由 `enter_research_mode` 写入），不放 `BACKTESTED`（每因子一条会重复膨胀）。payload 进哈希链，符合「事件流是事实源」。当前树无 `fused_fingerprint` 实现、该事件也不收指纹参数，属 §9 待实施。
+- **落点（Q32 定稿，Q35 补窗口字段）**：指纹 + `builder_version` + **`window_start`/`window_end`**（Q35）写进 **run 级事件 `RESEARCH_MODE_ENTERED` 的 payload**（`core/events.py:163`，每 run 一条，由 `enter_research_mode` 写入），不放 `BACKTESTED`（每因子一条会重复膨胀）。窗口必填拒 None（Q35 选 a），重放端从 payload 自动读 W 重算指纹，不依赖人工重传。payload 进哈希链，符合「事件流是事实源」。当前树无 `fused_fingerprint` 实现、该事件也不收指纹/窗口参数，属 §9 待实施。
 - **澄清（用户追问 23:11；按 Q9/Q31 更新）**：窗口外改写**不影响单次重放一致性**——`build_panel_artifact` 用 `load_parquet(source, start_date, end_date)` 只读 `[start, end]` 内分区（`panel_artifact.py:48`；`parquet_source.py:78-90`），窗口外数据不进这次因子计算。两种粒度下"重放结果一致"都成立。"沉默"仅指**审计层**：Q9 已取消 `DATA_VERSION_CHANGED`，窗口外改写不发事件；重放按声明窗口重算窗口内单值指纹比对（见 9.4，Q32 定稿），所以窗口外改写不会在本次重放触发 `DataChangedError`，除非将来重放窗口覆盖它。取舍是审计材料完整性 vs 存储节省，不是结果正确性。上轮"永久沉默"混淆两层，特此更正。
 
 ### 9.2 评审②：删除清单修正 + builder_version 隐性代价 — **结论：清单需修正两处；隐性代价接受且需显式记账**
@@ -200,7 +201,7 @@ def load_fused_panel(
   - `manifest_v2.py` **不能删**——`parquet_source.py:23-25,112,139,174,237` 用它算 fused 写入的 version_hash，是 fused 写入链的一部分，非产物层专属。
   - `atomic_replace.py` / `file_lock.py` **不能删**——服务 `append_partitioned` 的跨进程串行化（阶段 4 成果），与产物层无关。
   - 真正可删：`artifact_store.py`、`panel_artifact.py`、`catalog.py`（生产侧仅 `run_research.py` + `__init__` import）；`manifest_v2` 中只服务产物的 `compute_version_hash_v2` 保留给 fused。
-- **builder_version 隐性代价**：方案 A′ 只校验数据指纹，代码变更（builder 逻辑改了）但数据不变时，重算会通过校验、结果却可能与旧结果不同。处理办法：**把 `builder_version` 作为独立字段写进实验记录并参与比对**——指纹一致 + builder_version 一致才算可重放；builder 变了即使数据没变也报 `DataChangedError`（语义扩展为"输入或变换逻辑变了"）。这样不需要快照，也找回代码变更保护。待用户拍板是否接受这个语义扩展（见 9.4）。
+- **builder_version 隐性代价**：方案 A′ 只校验数据指纹，代码变更（builder 逻辑改了）但数据不变时，重算会通过校验、结果却可能与旧结果不同。处理办法：**把 `builder_version` 作为独立字段写进实验记录并参与比对**——指纹一致 + builder_version 一致才算可重放；builder 变了即使数据没变也报 `DataChangedError`（语义扩展为"输入或变换逻辑变了"）。这样不需要快照，也找回代码变更保护。**已定稿接受该语义扩展**（Q27，见 9.4 第 2 条）。
 
 ### 9.3 评审③：DataChangedError 落点与判据 — **结论：异常归 quant_panel，不发事件，判据绑分区 checksum**
 
@@ -214,16 +215,17 @@ def load_fused_panel(
 
 1. **重放基线：单值 `fused_fingerprint`，挂 `RESEARCH_MODE_ENTERED`（Q32 定稿）**。Q34 判「全量 vs 子集」为伪问题（磁盘 `_SUCCESS` 已有 checksum、Q9 取消事件、单值无清单粒度）；Q32 定稿为**单值指纹**（按声明窗口内分区计算，避免每日新增误报）+ `builder_version`，写在 run 级 `RESEARCH_MODE_ENTERED.payload`。不放 `BACKTESTED`（每因子一条重复膨胀）。当前树未实现，属 §9 待实施。
 2. **builder_version：纳入校验**。理由：找回 Q19③的代码变更保护——代码改了即使数据没变也报 `DataChangedError`（语义扩为"输入或变换变了"），无需快照。
+3. **窗口必填 + 基线存窗口（Q35 定稿，2026-12-13）**：`--start-date/--end-date` 改为正式 run 必填、拒 None（选 a，不采纳"存分区名集合"与"无窗口免校验"）；基线 payload 在同字段补存 `window_start`/`window_end`，重放端自动读 W 重算。闭合 Q32"按窗口算指纹"的两个落地缺口。
 
-**至此 §9 各项结论全部定稿**——Q31 判伪、Q32 定稿单值指纹挂 `RESEARCH_MODE_ENTERED`，实现顺序见 §9.5；代码尚未实施，需用户明确"开始实施"。
+**至此 §9 各项结论全部定稿**——Q31 判伪、Q32 定稿单值指纹挂 `RESEARCH_MODE_ENTERED`、Q35 闭合窗口落地缺口，实现顺序见 §9.5；代码尚未实施，需用户明确"开始实施"。
 
 ### 9.5 实施顺序（A′ 收敛，待执行）
 
-1. 新建 `load_fused_panel`（fused parquet → Panel，`--start/--end` 读取窗口 + `drop_st` 可选参数走逐日掩码 `filter_universe`）。
-2. 新增 `quant_panel/errors.py::DataChangedError`（PanelError 子类，payload `expected_fingerprint`/`actual_fingerprint`/`window`）。
+1. 新建 `load_fused_panel`（fused parquet → Panel，`start_date`/`end_date` **必填**、拒 None（Q35），`drop_st` 可选参数走逐日掩码 `filter_universe`）。
+2. 新增 `quant_panel/errors.py::DataChangedError`（PanelError 子类，payload `expected_fingerprint`/`actual_fingerprint`/`window`；`window` 由基线 payload 的 `window_start`/`window_end` 填充）。
 3. **不发数据变更事件**（Q9 裁决）：`quant_ingest/events.py` 不新增常量，组合根不做 append；审计痕迹由第 2 步的 `DataChangedError` 报错承担。
-4. `resolve_data_version_hash` 改由窗口内 `fused_fingerprint`（读 `RESEARCH_MODE_ENTERED` payload）+ `builder_version` 派生：单值指纹写进 `enter_research_mode` 的 payload（新增指纹字段 + builder_version），`resolve_data_version_hash` 从该字段读取派生（保留"裸 Panel 返回空串"负向语义）。Q32 定稿：单值指纹、不存清单。
+4. `run_research.py` 的 `--start-date/--end-date` 改为必填（Q35 选 a，拒 None）；`resolve_data_version_hash` 改由窗口内 `fused_fingerprint`（读 `RESEARCH_MODE_ENTERED` payload）+ `builder_version` 派生：`enter_research_mode` 的 payload 新增 `fused_fingerprint` + `builder_version` + `window_start`/`window_end`（Q35），`resolve_data_version_hash` 从指纹字段读取派生（保留"裸 Panel 返回空串"负向语义）；重放端从 payload 的窗口字段自动重算指纹。Q32 定稿：单值指纹、不存清单。
 5. 切换 `run_research.py` 主链路到薄适配；删除 `artifact_store.py` / `panel_artifact.py` / `catalog.py`（`manifest_v2`/`atomic_replace`/`file_lock` 保留——服务 fused 写入链）。
 6. 改写测试：Q15/Q16 断言从 artifact_id/write-once 迁到窗口内 `fused_fingerprint`（`RESEARCH_MODE_ENTERED.payload`）+ `DataChangedError` 错误路径；保留负向对照（裸 Panel 返回空串、每日新增不误报、窗口外改写边界）。全量回归、基线同步、文档同步。
 
-> 状态：**可实施规格（§9 全部定稿；Q9 事件取消、Q31 判伪、Q32 单值指纹挂 RESEARCH_MODE_ENTERED）**。相关决策：Q6-Q11/Q14-Q34（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。
+> 状态：**可实施规格（§9 全部定稿；Q9 事件取消、Q31 判伪、Q32 单值指纹挂 RESEARCH_MODE_ENTERED、Q35 窗口必填+基线存窗口）**。相关决策：Q6-Q11/Q14-Q35（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。

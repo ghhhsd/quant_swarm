@@ -260,20 +260,22 @@
 - **剩下的真问题是 Q32**：重放报错要拿"实验当时基线"对比"当前 checksum"；若实验记录什么都不存，重放读到的就是当前值、无法检测改写。Q32 待定的是存单值指纹还是 `(分区,checksum)` 清单，不是"存多少"；§9.1「单一 hash vs 清单」的内部矛盾需与 Q32 一并消解。
 - **出处**：用户提问（2026-12-12 23:50）+ 本轮对 `atomic_replace.py:297-302,315-329`、`parquet_source.py:218-221`、`orchestrator.py:1128-1136` 的核查 + Q33 实测。
 
-### Q35 单值指纹的窗口落地缺口 — `PARTIAL`
+### Q35 单值指纹的窗口落地缺口 — `CONCLUDED`
 - **问题（用户 2026-12-13 00:01「窗口口径再确认下，窗口外改写的边界再讲细点」）**：核查中发现 Q32「按窗口算单值指纹」有两个落地缺口，不解决无法实施。
 - **代码事实（先于假设）**：
   - `run_research.py:50-53` 的 `--start-date/--end-date` 默认 `None`；`panel_artifact.py:91-94` 只在显式传窗口时写 `window_start/window_end` 进 caliber → **默认路径没有"实验声明窗口"**。
   - `load_parquet`（`parquet_source.py:68-88`）无窗口时读全部分区；若指纹覆盖全部历史，每日新增加分区 → 重算指纹变 → 重放必误报（§9.1 原"指纹随增长而变"与 Q8 冲突）。
   - Q32 定稿基线只有 `fused_fingerprint` + `builder_version`，**没有窗口字段**；A′ 删产物层后 caliber 载体也没了 → 重放端无法自动用"同一窗口"重算，只能靠人重传 `--start/--end`。
 - **窗口外改写边界（已确认，不需拍板）**：设 W=[s,e]。d&lt;s 或 d&gt;e 的改写 → 不进指纹、不进计算 → 检不到但结果不变（纯审计盲区，Q30 已接受）；s&lt;=d&lt;=e 的改写或在窗口内补分区（`append_partitioned` 允许写任何不存在日期）→ 进指纹 → `DataChangedError` 检出。前提：e 必须是**钉死的历史日期**，滚动 end 会让基线不可比。
-- **待拍板（两个缺口）**：① 无窗口默认路径口径——(a) 正式 run 强制声明钉死窗口、拒 None；(b) 基线存分区名集合+指纹、重放按名单取（则非纯单值，需重估 Q32）；(c) 无窗口 run 不做指纹校验（承认不可重放验证）。② 基线是否补存 `window_start`/`window_end` 字段供重放端自动重算。
-- **出处**：用户提问（2026-12-13 00:01）+ 本轮对 `run_research.py:50-53`、`panel_artifact.py:91-94`、`parquet_source.py:68-88`、评审稿 §6 的核查；Q8/Q16/Q30/Q32/Q34。
+- **裁决（用户 2026-12-13 00:07）**：① **选 (a)**——`--start-date/--end-date` 从可选改为**正式 run 必填**，拒绝 None；正式 run 必须声明钉死的历史窗口，不再走"无窗口 → 全历史指纹"路径（该路径本会随每日新增误报，与 Q8 冲突）。② 基线 payload **补存 `window_start`/`window_end`**，与 `fused_fingerprint` + `builder_version` 一起写进 `RESEARCH_MODE_ENTERED.payload`；重放端从事件自动读 W 重算，不再依赖人工重传参数。
+- **未选方案的记录**：(b) 基线存分区名集合（非纯单值、需重估 Q32）与 (c) 无窗口 run 免校验（承认不可重放验证）均不采纳。
+- **实施含义**：Q32 单值指纹口径不变；基线 payload 从 `{fused_fingerprint, builder_version}` 扩为 `{fused_fingerprint, builder_version, window_start, window_end}`；`run_research.py` CLI 与 `load_fused_panel` 接口都须强制窗口，`DataChangedError.payload.window` 由事件字段填充。
+- **出处**：用户 2026-12-13 00:06「窗口口径再确认下」+ 00:07 裁决「强制钉死窗口、基线补存 window_start/window_end」；代码事实见上方 Q35 核查。
 
 ---
 
-## 统计（截至 2026-12-12）
+## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34（30 项）
-- `PARTIAL`：Q3、Q10、Q13、Q35（4 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35（31 项）
+- `PARTIAL`：Q3、Q10、Q13（3 项）
 - `TODO`：Q12（1 项）
