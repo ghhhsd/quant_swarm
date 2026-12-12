@@ -280,8 +280,13 @@
   - `orchestrator.py:54-74`：`resolve_data_version_hash` 从 ctx 显式值或 `panel.artifact_id` 读。
   - 评审稿 §6:170：A′ 下 `artifact_id` 由 fused 指纹派生；Q32/Q35 又要求 payload 新增 `fused_fingerprint`。
 - **矛盾（文档内部，非假设）**：若 `artifact_id` = `fused_fingerprint`，则同一 payload 存两份同值字段；`data_version_hash` 到底从哪个字段派生未定；payload 里 ResearchRun 的 `fingerprint`（配置指纹）与 `fused_fingerprint`（数据指纹）名字相近、语义不同，易混。
+- **四字段作用与构成（用户 00:29 查询，逐行核查）**：
+  - **`artifact_id`**（现状，产物身份）：`artifact_store.py:70-71,194` 由 `version` 填入，即 `derive_version(name, caliber, content_hash, builder_version, provenance)` = `v-` + sha256(五字段 JSON)[:16]（`quant_panel/artifact.py:102-119`）；`content_hash` = `compute_version_hash_v2(manifest, df)`（数据内容哈希）。作用：`panel.artifact_id` 是"研究侧计数必须有产物身份"的锚（`panel.py:23`、`quant_panel/research_mode.py:63` 空则拒入），也是 `data_version_hash` 的默认来源、RESEARCH_MODE_ENTERED 的关联键。
+  - **`fused_fingerprint`**（§9 规划，**全项目零实现**，grep=0）：Q32 定稿为 `sha256(排序((分区名, _SUCCESS.checksum) 列表))`，按窗口内分区算。作用：A′ 删产物层后替代 artifact_id 作数据身份基线，写进 `RESEARCH_MODE_ENTERED.payload`，重放时重算比对、不一致抛 `DataChangedError`。
+  - **`data_version_hash`**（现状，进回测指纹）：`orchestrator.py:54-74` 由 `resolve_data_version_hash(ctx)` 派生——ctx 显式值优先，否则取 `panel.artifact_id`，裸 Panel 返回空串。写入 `BACKTESTED.payload`（`:1135`），作用：让同契约不同批次数据在回测指纹里可区分（v5.7）。
+  - **`ResearchRun.fingerprint`**（现状，配置指纹）：`quant_panel/research_mode.py:42-46` = sha256(`{mode, note}`)[:16]，16 字符短 hash。作用：冻结"模式声明"进事件，防"同样配置不同解释"；`research_mode.py:44-49` 展开进 RESEARCH_MODE_ENTERED.payload。**与数据无关**，仅描述运行模式配置。
 - **待拍板**：① 单一数据身份字段名（保留 `artifact_id` 还是改名 `fused_fingerprint`）；② 三者派生关系（谁 equals 谁、谁从谁派生）；③ payload 是否去掉重复的 `artifact_id`。
-- **出处**：用户 00:11「继续评审」+ 本轮对 `research_mode.py:44-49`、`orchestrator.py:54-74,1128-1136`、`quant_panel/research_mode.py:42-46` 的逐行核查；Q15/Q32。
+- **出处**：用户 00:11「继续评审」+ 00:29 四字段查询；本轮对 `research_mode.py:44-49`、`orchestrator.py:54-74,1128-1136`、`quant_panel/research_mode.py:42-46`、`artifact_store.py:64-71,194`、`quant_panel/artifact.py:102-119` 的逐行核查；Q15/Q32。
 
 ### Q37 `resolve_data_version_hash` 无法从事件 payload 读指纹（纯函数签名冲突） — `PARTIAL`
 - **代码事实（先于假设）**：`resolve_data_version_hash(ctx)`（`orchestrator.py:54`）是**纯函数，签名只有 ctx**，无 `event_log` 参数；调用点在 `orchestrator.py:372` 的批处理阶段；而基线 `RESEARCH_MODE_ENTERED` 由 `run_min_kernel.py:43` 在运行入口写入。
