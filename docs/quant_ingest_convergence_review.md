@@ -67,7 +67,7 @@
                         └─ 数据口径变更 → 重放校验失败抛 DataChangedError(Q9/Q11，§9 规划)
 ```
 
-- **fused → Panel 薄适配**：新增 `load_fused_panel(root, version_hash=None) -> Panel`（或等价接口），只做：读 fused parquet → 转成 Panel 矩阵 → 填 `artifact_id` / `provenance`。不写盘、不做 join、不做过滤（这些已在 fused 构建时完成）。
+- **fused → Panel 薄适配**：新增 `load_fused_panel(root, start_date, end_date, version_hash=None, drop_st=True) -> Panel`（或等价接口），只做：读 fused parquet → 转成 Panel 矩阵 → 填 `artifact_id` / `provenance`。不写盘、不做 join / 网格 / 标准化（这些已在 fused 构建时完成）；**但 ST/股票池过滤保留为 `drop_st` 可选参数**（Q25/Q31：唯一非冗余、消除幸存者偏差，数据来自专门 ST 表 `parquet/st_intervals/data.parquet` 与可选 universe 表，不是 fused 单表——Q25 已接受的例外，见 Q38）。
 - **数据变更审计**：口径变更（改历史分区）**不发独立事件**（Q9 裁决）；审计痕迹是重放时 checksum 校验失败抛出的 `DataChangedError`（§9 规划，当前未落地）。正常每日新增（`append_partitioned`）不改历史分区，校验通过。判据见 Q11：绑"是否改写历史分区"，不绑整表 hash（否则每日增量误报，Q8 已证）。
 - **`version_hash` 的语义收缩**：仅作"当前 fused 是否等于实验记录所声明版本"的校验信号，**不声称能取回老数据**（Q6 用户已拍：口径变更后旧结果不需复现）。
 
@@ -159,9 +159,13 @@ def load_fused_panel(
     start_date: str,   # 正式 run 必填(Q35)：钉死的历史起点，拒 None
     end_date: str,     # 正式 run 必填(Q35)：钉死的历史终点，拒 None/滚动值
     version_hash: str | None = None,   # 校验用：当前 fused 是否等于实验声明版本
+    drop_st: bool = True,   # Q25/Q31/Q38：ST/股票池过滤，唯一非冗余变换
+    st_intervals: pl.DataFrame | None = None,  # 来源 parquet/st_intervals/data.parquet
+    universe_df: pl.DataFrame | None = None,   # 可选股票池元数据
     mode: ResearchMode = ResearchMode.FORMAL,  # provenance 由运行参数承担(Q17)
 ) -> Panel:
-    """读 fused parquet → Panel。不写盘、不 join、不过滤。
+    """读 fused parquet → Panel。不写盘、不 join、不网格、不标准化(fused 已做)。
+    ST/股票池过滤走 filter_universe 逐日掩码(drop_st，Q38 修正"不过滤"旧文字)。
     version_hash 只校验历史指纹，不取回老数据(Q6/Q7)。
     历史指纹不匹配 → 抛 DataChangedError(用户裁决 2026-12-12 21:54)。
     start/end 必填(Q35)：无窗口=全历史指纹会随每日新增误报，故拒 None。"""
@@ -228,4 +232,12 @@ def load_fused_panel(
 5. 切换 `run_research.py` 主链路到薄适配；删除 `artifact_store.py` / `panel_artifact.py` / `catalog.py`（`manifest_v2`/`atomic_replace`/`file_lock` 保留——服务 fused 写入链）。
 6. 改写测试：Q15/Q16 断言从 artifact_id/write-once 迁到窗口内 `fused_fingerprint`（`RESEARCH_MODE_ENTERED.payload`）+ `DataChangedError` 错误路径；保留负向对照（裸 Panel 返回空串、每日新增不误报、窗口外改写边界）。全量回归、基线同步、文档同步。
 
-> 状态：**可实施规格（§9 全部定稿；Q9 事件取消、Q31 判伪、Q32 单值指纹挂 RESEARCH_MODE_ENTERED、Q35 窗口必填+基线存窗口）**。相关决策：Q6-Q11/Q14-Q35（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。
+### 9.6 继续评审发现的三处冲突（2026-12-13，逐行核查代码后）
+
+前五节定稿后继续核查，发现三处文档与代码的实质矛盾（均为代码事实，非假设场景）：
+
+1. **Q38（已收口）"不做过滤"残留旧文字**：§3/§6 原写 `load_fused_panel` "不做过滤"，但 Q25/Q31 已裁决 ST/股票池过滤挂 `load_fused_panel`（唯一非冗余、消除幸存者偏差）。已修正 §3/§6 措辞与签名为 `drop_st` 可选参数；ST 数据来自 `parquet/st_intervals/data.parquet`（`st_intervals.py:13-19`）与可选 universe 表，非 fused 单表——Q25 已接受的例外。
+2. **Q36（待拍板）身份字段体系未定**：`RESEARCH_MODE_ENTERED.payload` 现有 `artifact_id`（`core/research_mode.py:47`）+ ResearchRun 自带的 `fingerprint`（mode+note 配置指纹，`quant_panel/research_mode.py:42-46`）；Q32/Q35 又要新增 `fused_fingerprint`（数据指纹）；`BACKTESTED` 另带 `data_version_hash`（`orchestrator.py:1135`）。若 `artifact_id` = `fused_fingerprint`，同一 payload 存两份同值字段；三者派生关系未定，`fingerprint` 与 `fused_fingerprint` 名字近、语义异。**待拍板**：单一数据身份字段名、三者派生关系、payload 是否去重。
+3. **Q37（待拍板）`resolve_data_version_hash` 读不到事件 payload**：§9.5 第 4 步写"从 `RESEARCH_MODE_ENTERED` payload 读指纹派生"，但 `resolve_data_version_hash(ctx)`（`orchestrator.py:54`）是**纯函数、签名只有 ctx**，无 event_log；基线事件由 `run_min_kernel.py:43` 在入口写，调用点在 `orchestrator.py:372` 的批处理阶段。解法 (1) 组合根读事件显式注入 ctx（走现有 `explicit` 分支、不改纯函数，倾向）；(2) 改函数签名接收 event_log（破坏纯函数、需改测试）。**待拍板**。
+
+> 状态：**可实施规格；§9.1-§9.5 全部定稿，§9.6 三处冲突中 Q38 已修正、Q36/Q37 待用户拍板**。相关决策：Q6-Q11/Q14-Q35/Q38（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。

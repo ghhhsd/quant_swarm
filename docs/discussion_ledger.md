@@ -272,10 +272,32 @@
 - **实施含义**：Q32 单值指纹口径不变；基线 payload 从 `{fused_fingerprint, builder_version}` 扩为 `{fused_fingerprint, builder_version, window_start, window_end}`；`run_research.py` CLI 与 `load_fused_panel` 接口都须强制窗口，`DataChangedError.payload.window` 由事件字段填充。
 - **出处**：用户 2026-12-13 00:06「窗口口径再确认下」+ 00:07 裁决「强制钉死窗口、基线补存 window_start/window_end」；代码事实见上方 Q35 核查。
 
+### Q36 数据身份字段体系（artifact_id / fused_fingerprint / data_version_hash）关系未定 — `PARTIAL`
+- **代码事实（先于假设）**：
+  - `core/research_mode.py:44-49`：`RESEARCH_MODE_ENTERED.payload` 现有 `artifact_id`（取 `panel.artifact_id`）+ `provenance`，且 ResearchRun 自带 `fingerprint`（`quant_panel/research_mode.py:42-46`，由 mode+note 派生，非数据指纹）。
+  - `orchestration/orchestrator.py:1128-1136`：`BACKTESTED.payload` 带 `data_version_hash`（来自 ctx，由 `resolve_data_version_hash` 派生）。
+  - `orchestrator.py:54-74`：`resolve_data_version_hash` 从 ctx 显式值或 `panel.artifact_id` 读。
+  - 评审稿 §6:170：A′ 下 `artifact_id` 由 fused 指纹派生；Q32/Q35 又要求 payload 新增 `fused_fingerprint`。
+- **矛盾（文档内部，非假设）**：若 `artifact_id` = `fused_fingerprint`，则同一 payload 存两份同值字段；`data_version_hash` 到底从哪个字段派生未定；payload 里 ResearchRun 的 `fingerprint`（配置指纹）与 `fused_fingerprint`（数据指纹）名字相近、语义不同，易混。
+- **待拍板**：① 单一数据身份字段名（保留 `artifact_id` 还是改名 `fused_fingerprint`）；② 三者派生关系（谁 equals 谁、谁从谁派生）；③ payload 是否去掉重复的 `artifact_id`。
+- **出处**：用户 00:11「继续评审」+ 本轮对 `research_mode.py:44-49`、`orchestrator.py:54-74,1128-1136`、`quant_panel/research_mode.py:42-46` 的逐行核查；Q15/Q32。
+
+### Q37 `resolve_data_version_hash` 无法从事件 payload 读指纹（纯函数签名冲突） — `PARTIAL`
+- **代码事实（先于假设）**：`resolve_data_version_hash(ctx)`（`orchestrator.py:54`）是**纯函数，签名只有 ctx**，无 `event_log` 参数；调用点在 `orchestrator.py:372` 的批处理阶段；而基线 `RESEARCH_MODE_ENTERED` 由 `run_min_kernel.py:43` 在运行入口写入。
+- **矛盾（文档 vs 代码）**：评审稿 §9.5 第 4 步写"`resolve_data_version_hash` 从 RESEARCH_MODE_ENTERED payload 的指纹字段读取派生"——纯函数拿不到 event_log，此路在架构上不成立。
+- **两个解法**：(1) 组合根 `run_research.py` 读事件拿指纹后**显式注入 ctx**，走现有 `explicit` 分支（不改纯函数签名、保留 Q15 负向语义，倾向）；(2) 改函数签名接收 event_log / 基线参数（破坏纯函数，需同步改测试）。
+- **待拍板**：选 (1) 还是 (2)；无论哪种，§9.5 第 4 步措辞需改成实际可行路径。
+- **出处**：用户 00:11「继续评审」+ 本轮对 `orchestrator.py:54-74,372`、`run_min_kernel.py:43`、`sqlite_event_log.py:340-357`（`query`/`query_latest` 可用）的核查；Q15/Q32/Q35。
+
+### Q38 §3/§6 接口草案"不做过滤"与 ST 过滤裁决冲突 — `CONCLUDED`
+- **代码事实（先于假设）**：评审稿 §3:70、§6:164-167 写 `load_fused_panel` "不写盘、不做 join、不做过滤（这些已在 fused 构建时完成）"；但 Q20/Q25/Q31 已裁决 ST/股票池过滤是唯一非冗余、须挂 `load_fused_panel`；§9.5 第 1 步也带 `drop_st` 参数。`filter_universe`（`universe_source.py:363-370`）需 `st_intervals`（`load_st_intervals` 从 `parquet/st_intervals/data.parquet` 读，非 fused 表）与可选 `universe_df`；§6 签名未含这两个来源参数。
+- **结论**：§3/§6 "不做过滤"是 Q25 之前的残留旧文字，与已裁决口径冲突，须改为"不做 join / 网格 / 标准化（fused 构建已做），ST/股票池过滤由 `drop_st` 可选参数承担"；§6 签名补 `st_intervals` / `universe_df` 来源说明（ST 数据来自专门 ST 表，不是"只读 fused 单表"，此为 Q25 已接受的例外）。
+- **出处**：用户 00:11「继续评审」+ 本轮对 §3:70、§6:156-167、`universe_source.py:363-437`、`st_intervals.py:13-19` 的核查；Q20/Q25/Q31。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35（31 项）
-- `PARTIAL`：Q3、Q10、Q13（3 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q38（32 项）
+- `PARTIAL`：Q3、Q10、Q13、Q36、Q37（5 项）
 - `TODO`：Q12（1 项）
