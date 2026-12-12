@@ -158,13 +158,38 @@ def compute_version_hash(manifest: DataManifest,
     这样"换契约列宽都没变"也能检测到——因为 manifest 变了。
 
     v5.3 P0-1：df 内容哈希改为流式分块，避免 write_json() 全量序列化的
-    内存峰值。复用 core.storage.manifest_v2 的同一实现，保证两套 manifest
-    的内容哈希算法一致。
+    内存峰值。实现内联在本模块（manifest_v2 已随 Q46 清理批次删除）。
     """
-    from quant_ingest.manifest_v2 import _stream_df_hash
     df_hash = _stream_df_hash(df)
     combined = manifest.content_hash() + "|" + df_hash
     return hashlib.sha256(combined.encode()).hexdigest()
+
+
+def _stream_df_hash(df: pl.DataFrame, chunk_rows: int = 100_000) -> str:
+    """流式计算 DataFrame 内容哈希，避免全量 write_json() 的内存峰值。
+
+    v5.3 P0-1：原实现 `hashlib.sha256(df.write_json().encode())` 会把整张表
+    序列化成单一 JSON 字符串（真实数据数百万行时是数百 MB~GB 级内存），
+    直接 OOM。改为逐 chunk 迭代：每批用 row_group 的 JSON 编码喂给增量
+    hasher，内存占用与 chunk_rows 成正比，与总行数无关。
+
+    确定性约束：相同内容（含列顺序、行顺序、dtype）→ 相同哈希；
+    列顺序变化 → 哈希变化（列是内容的一部分）。
+    """
+    hasher = hashlib.sha256()
+    schema_sig = json.dumps(
+        [(name, str(dtype)) for name, dtype in df.schema.items()],
+        sort_keys=False, ensure_ascii=False,
+    )
+    hasher.update(schema_sig.encode("utf-8"))
+    hasher.update(b"\n")
+
+    n = df.height
+    for start in range(0, n, chunk_rows):
+        chunk = df.slice(start, chunk_rows)
+        hasher.update(chunk.write_json().encode("utf-8"))
+        hasher.update(b"\n")
+    return hasher.hexdigest()
 
 
 @dataclass

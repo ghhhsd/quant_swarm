@@ -143,10 +143,10 @@
 
 | 优先级 | 待办 | 验收断言（可失败） | 状态 |
 |---|---|---|---|
-| P0-1 | `compute_version_hash` / `compute_version_hash_v2` 改为分块/流式哈希，去掉 `df.write_json()` | 大 DataFrame 哈希时峰值内存显著低于全量 JSON 序列化；哈希值对相同内容稳定 | ✅ 已实现 |
+| P0-1 | `compute_version_hash` 改为分块/流式哈希，去掉 `df.write_json()` | 大 DataFrame 哈希时峰值内存显著低于全量 JSON 序列化；哈希值对相同内容稳定 | ✅ 已实现（Q46 后 `compute_version_hash_v2` 与 `manifest_v2.py` 已删，v1 内联 `_stream_df_hash`） |
 | P0-2 | `RetentionManager.enforce` 改为：默认 `dry_run=True` + 删除走 `data_retired` 事件留痕 | `dry_run` 下不产生实际删除；真实删除写事件可审计 | ✅ 已实现 |
 | P1-1 | `AtomicFileCommitter._commit` 在 rename 前**预检全部目标分区不存在**（一次性校验） | 构造"目标已存在"场景，断言 commit 前即失败、正式目录零污染 | ✅ 已实现 |
-| P1-2 | 补 L1→L0 绑定：Parquet 提交事件携带 `data_version_hash`/`contract_hash`/`runtime_fingerprint` | 从事件流可重建某批 Parquet 的版本指纹 | ✅ 已实现 |
+| P1-2 | 补 L1→L0 绑定：Parquet 提交事件携带 `data_version_hash`/`contract_hash`/`runtime_fingerprint` | 从事件流可重建某批 Parquet 的版本指纹 | 历史已实现；**Q46（2026-12-13）收敛**：`data_version_hash`/`runtime_fingerprint` 无生产消费者已移除，保留 `contract_hash`/`manifest_hash`/`n_partitions` |
 | P1-3 | 统一事件流哈希算法（`SegmentLog` 复用 `ChainVerifier.compute_hash`） | `SegmentLog` 写的事件能被 `ChainVerifier` 验出正确性 | ✅ 已实现 |
 | P2-0 | 收敛两套事件流（决策 1 方案甲 + seq 派生量裁定，见 `event_log_convergence_plan.md`） | 备份/观测/归档统一走 EventLog 单一读路径；删本地冷段后仍可全量重放 + 验链 + 检查点可证伪 | ✅ 已实现 |
 | P2-1 | 事件流加索引，替换 `EventLog.query` / `SegmentLog.query` 全量线性扫描 | 事件量 10 万级时按类型查询不随总量线性变慢 | ✅ 已实现（内存倒排索引，见 `event_log.py` `_type_index`） |

@@ -12,7 +12,6 @@ import polars as pl
 import pytest
 
 from quant_ingest import ManifestBuilder, compute_version_hash
-from quant_ingest.manifest_v2 import ManifestBuilderV2, compute_version_hash_v2
 from quant_swarm.core.storage import RetentionManager
 from quant_swarm.core.storage.retention import StorageTier
 from quant_swarm.core.event_log import SqliteEventLog
@@ -31,60 +30,57 @@ def _make_big_df(n: int) -> pl.DataFrame:
     })
 
 
-def test_stream_hash_deterministic():
+def test_stream_hash_deterministic(tmp_event_log, ):
     """流式哈希：相同内容 → 相同哈希。"""
     df = _make_big_df(10_000)
-    builder = ManifestBuilderV2()
-    m = builder.build(df, "abc")
-    assert compute_version_hash_v2(m, df) == compute_version_hash_v2(m, df)
+    builder = ManifestBuilder(event_log=tmp_event_log)
+    m = builder.build(df, "abc", partition_key="date")
+    assert compute_version_hash(m, df) == compute_version_hash(m, df)
 
 
-def test_stream_hash_schema_sensitive():
+def test_stream_hash_schema_sensitive(tmp_event_log, ):
     """流式哈希：schema（列）变化 → 哈希变化。"""
     df1 = _make_big_df(5_000)
-    builder = ManifestBuilderV2()
-    m1 = builder.build(df1, "abc")
-    h1 = compute_version_hash_v2(m1, df1)
+    builder = ManifestBuilder(event_log=tmp_event_log)
+    m1 = builder.build(df1, "abc", partition_key="date")
+    h1 = compute_version_hash(m1, df1)
 
     df2 = df1.with_columns(pl.lit(0.0).alias("extra_col"))
-    m2 = builder.build(df2, "abc")
-    h2 = compute_version_hash_v2(m2, df2)
+    m2 = builder.build(df2, "abc", partition_key="date")
+    h2 = compute_version_hash(m2, df2)
 
     assert h1 != h2
 
 
-def test_stream_hash_content_sensitive():
+def test_stream_hash_content_sensitive(tmp_event_log, ):
     """流式哈希：数据内容变化 → 哈希变化。"""
     df1 = _make_big_df(5_000)
-    builder = ManifestBuilderV2()
-    m1 = builder.build(df1, "abc")
-    h1 = compute_version_hash_v2(m1, df1)
+    builder = ManifestBuilder(event_log=tmp_event_log)
+    m1 = builder.build(df1, "abc", partition_key="date")
+    h1 = compute_version_hash(m1, df1)
 
     df2 = df1.with_columns(pl.col("close") + 1.0)
-    m2 = builder.build(df2, "abc")
-    h2 = compute_version_hash_v2(m2, df2)
+    m2 = builder.build(df2, "abc", partition_key="date")
+    h2 = compute_version_hash(m2, df2)
 
     assert h1 != h2
 
 
 def test_stream_hash_matches_legacy_on_small_df(tmp_event_log, ):
-    """流式哈希在小数据上与旧 write_json 语义等价（都是确定性函数）。
+    """流式哈希在小数据上仍自洽（不硬编码具体值）。
 
-    不硬编码具体值，只断言 v1 与 v2 两个入口对同一 df 各自自洽，
+    Q46 清理：manifest_v2 已删除，v1 是唯一入口。断言相同 df 哈希稳定，
     且列顺序不同会改变哈希。
     """
     df = _make_big_df(100)
-    b1 = ManifestBuilder(event_log=tmp_event_log)
-    b2 = ManifestBuilderV2()
-    m1 = b1.build(df, "abc", partition_key="date")
-    m2 = b2.build(df, "abc", partition_key="date")
+    builder = ManifestBuilder(event_log=tmp_event_log)
+    m = builder.build(df, "abc", partition_key="date")
 
-    assert compute_version_hash(m1, df) == compute_version_hash(m1, df)
-    assert compute_version_hash_v2(m2, df) == compute_version_hash_v2(m2, df)
+    assert compute_version_hash(m, df) == compute_version_hash(m, df)
 
     # 列顺序变化 → 哈希变化（列是内容的一部分）
     df_reordered = df.select(["asset", "date", "returns", "close"])
-    assert compute_version_hash(m1, df) != compute_version_hash(m1, df_reordered)
+    assert compute_version_hash(m, df) != compute_version_hash(m, df_reordered)
 
 
 # =============================================================================

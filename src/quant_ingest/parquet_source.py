@@ -3,10 +3,9 @@ Parquet 数据源（v4.0：走提交器）。
 
 关键变更：
 1. write_partitioned 改为走 TwoPhaseCommitter，不再直接 write_parquet。
-2. manifest 用 ManifestBuilderV2（含 runtime_fingerprint）。
-3. 版本哈希用 compute_version_hash_v2。
+2. manifest 用 v3.9 ManifestBuilder（Q46 清理：manifest_v2 已删除）。
+3. 批次提交事件不再携带无消费者的 data_version_hash / runtime_fingerprint。
 """
-import hashlib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -20,9 +19,7 @@ from quant_ingest.dtype_contract import DTypeValidator
 from quant_ingest.version import DataVersion
 from quant_ingest.event_sink import EventSink
 from quant_ingest.atomic_replace import TwoPhaseCommitter
-from quant_ingest.manifest_v2 import (
-    ManifestBuilderV2, DataManifestV2, compute_version_hash_v2,
-)
+from quant_ingest.manifest import ManifestBuilder, compute_version_hash
 from quant_ingest.events import APPEND_NOOP, DATA_APPENDED, DATA_BATCH_COMMITTED, DATA_LOADED
 
 
@@ -39,7 +36,7 @@ class ParquetDataSource(DataSource):
         self.partition_key = partition_key
         self.row_group_size = row_group_size
         self._dtype_validator = DTypeValidator()
-        self._manifest_builder = ManifestBuilderV2()
+        self._manifest_builder = ManifestBuilder(event_log=event_log)
         self._committer = TwoPhaseCommitter(
             target_dir=str(self.path),
             event_log=event_log,
@@ -109,7 +106,7 @@ class ParquetDataSource(DataSource):
             partition_key=self.partition_key,
             row_group_size=self.row_group_size,
         )
-        version_hash = compute_version_hash_v2(manifest, df)
+        version_hash = compute_version_hash(manifest, df)
 
         import time
         self._last_version = DataVersion(
@@ -136,7 +133,7 @@ class ParquetDataSource(DataSource):
             partition_key=self.partition_key,
             row_group_size=self.row_group_size,
         )
-        return compute_version_hash_v2(manifest, df)
+        return compute_version_hash(manifest, df)
 
     def source_id(self) -> str:
         return "parquet"
@@ -145,9 +142,9 @@ class ParquetDataSource(DataSource):
                           batch_id: str = "batch_001") -> None:
         """按分区写入（v4.0：走两阶段提交器）。
 
-        v5.3 P1-2：提交后追加 data_batch_committed 事件，携带数据版本
-        （version_hash / contract_hash / runtime_fingerprint），兑现
-        "L1 物化可从 L0 事件流重建版本锚点"的协议承诺。
+        提交后追加 data_batch_committed 事件，携带 contract_hash /
+        manifest_hash / n_partitions。Q46 清理：原 data_version_hash 与
+        runtime_fingerprint 无生产消费者，已从事件移除。
         """
         if self.partition_key not in df.columns:
             raise ValueError(f"DataFrame 缺少分区键 {self.partition_key}")
@@ -169,17 +166,13 @@ class ParquetDataSource(DataSource):
             )
             staging.set_manifest_hash(manifest.content_hash())
 
-        # v5.3 P1-2：L1→L0 绑定。提交完成后，把数据版本引用写进事件流，
-        # 使 L0 能追溯"这批 Parquet 由哪个数据版本/契约/运行时生成"。
-        version_hash = compute_version_hash_v2(manifest, df)
-        from quant_ingest.manifest_v2 import capture_runtime_fingerprint
+        # L1→L0 绑定：提交完成后把契约与 manifest 引用写进事件流，
+        # 使 L0 能追溯"这批 Parquet 由哪个契约/清单生成"。
         self.event_log.append(DATA_BATCH_COMMITTED, {
             "batch_id": batch_id,
             "source_id": self.source_id(),
-            "data_version_hash": version_hash,
             "contract_hash": contract_hash,
             "manifest_hash": manifest.content_hash(),
-            "runtime_fingerprint": capture_runtime_fingerprint().to_dict(),
             "n_partitions": len(partitions),
         })
 
@@ -234,19 +227,9 @@ class ParquetDataSource(DataSource):
                         f"{self.partition_key}={date_str}", part_df,
                     )
 
-        version_hash = compute_version_hash_v2(
-            self._manifest_builder.build(
-                pl.concat(list(to_write.values()), how="vertical"),
-                self.contract.content_hash(),
-                partition_key=self.partition_key,
-                row_group_size=self.row_group_size,
-            ),
-            pl.concat(list(to_write.values()), how="vertical"),
-        )
         self.event_log.append(DATA_APPENDED, {
             "batch_id": batch_id,
             "source_id": self.source_id(),
-            "data_version_hash": version_hash,
             "n_written": len(to_write),
             "n_skipped": len(skipped),
             "skipped_dates": skipped,

@@ -68,7 +68,7 @@
 - **出处**：用户「Q9不需要发，留审计痕迹这个从重放报错也能看出来」（2026-12-12 23:29）；Q30 消费者核查。
 
 ### Q10 quant_ingest 是否过度设计、能否收敛？ — `CONCLUDED`（A′ 主链路已落地）
-- **A′ 落地结论（2026-12-13）**：用户裁决 A′ 并授权切主链路后，`quant_ingest/fused_panel.py` 成为生产侧唯一数据入口，产物层 `artifact_store.py`/`panel_artifact.py`/`catalog.py` 物理删除，13 项新断言 + 全量 1385 绿。删除清单按 §9.2 修正：`manifest_v2`/`atomic_replace`/`file_lock` 保留（服务 fused 写入链与跨进程串行化）。出处：用户「开始实施 A′ 切主链路」；评审稿 §9.5/§9.8；本批代码与全量回归。
+- **A′ 落地结论（2026-12-13）**：用户裁决 A′ 并授权切主链路后，`quant_ingest/fused_panel.py` 成为生产侧唯一数据入口，产物层 `artifact_store.py`/`panel_artifact.py`/`catalog.py` 物理删除，13 项新断言 + 全量 1385 绿。删除清单按 §9.2 修正：`manifest_v2`/`atomic_replace`/`file_lock` 保留（服务 fused 写入链与跨进程串行化）。**后续修订（Q46，2026-12-13 03:02）**：用户追加拍板删除 `manifest_v2.py`；`atomic_replace`/`file_lock` 仍保留。出处：用户「开始实施 A′ 切主链路」；评审稿 §9.5/§9.8；本批代码与全量回归；Q46。
 - **现状**：用户质疑复杂度，主张链路收敛为「数据源 → fused → quant_swarm」。讨论出的收敛方向：保留填 fused 的能力（九个源适配器、`fuse_sources.py`、`build_fused_all.py`、`append_partitioned`），删除产物治理层（`artifact_store` / `catalog` / `manifest_v2` / `atomic_replace` / `file_lock` / 双态门控 / 回收），新增 `fused parquet → Panel` 只读薄适配（形如 `load_fused_panel(root, version_hash=None)`）。
 - **用户决策（2026-12-12）**：走评审路线（先写完整收敛设计文档评审，不直接动手）。
 - **已产出**：`docs/quant_ingest_convergence_review.md`（方案稿）。含白板前提、A/B 类模块盘点（33 个模块二分）、目标架构、删除清单与影响、**核心张力**（Q7 删产物层 vs Q14/Q15/Q16/Q17 依赖产物层的 artifact_id/provenance）、三候选方案（A 彻底删 B / B 保留最小产物身份层并移出 quant_ingest〔AI 倾向〕/ C fused 分区即快照）、接口草案与评审问题清单。
@@ -319,7 +319,7 @@
 - **出处**：用户 00:44 提问 + 本轮对 §5.2:117-122、§6:162、§9.4:220-222、`panel_artifact.py:38-39,83-94` 的逐行核查；Q17/Q32/Q35/Q38。
 - **A′ 落地进展（2026-12-13）**：② provenance 已由 `RunIdentity.provenance` 从 mode 派生并进 `RESEARCH_MODE_ENTERED`；① `drop_st`/`universe` 已进同一声明（`run_identity.py:67-95`）与 `identity_fingerprint`。**剩余边界**：`load_fused_panel` 重放校验只比对 fused 指纹 + builder_version（`fused_panel.py:157-175`），不消费声明里的过滤口径 → 同窗不同 `drop_st` 的数据指纹相同（声明指纹不同，但数据侧校验不拦）。待拍板：重放校验是否把 `drop_st`/universe 纳入 `DataChangedError` 判据。
 - **用户拍板（2026-12-13 02:21）**：用户回「消费过滤口径」。因用户 02:20 新增的未提交测试恰好断言"数据指纹层同窗不同过滤同值、由声明层区分"（与纳入判据方向相反），先澄清；用户明确选择**「重放校验消费（改写新测试）」**。
-- **结论（补批落地）**：新增 `compute_filter_fingerprint(drop_st, universe)`（16 字符短 hash）；`load_fused_panel` 增 `universe_label` / `expected_filter_fingerprint`，基线非空且不符 → `DataChangedError`（message 标"过滤口径已变更"）；组合根增 `--drop-st` / `--universe` / `--expected-filter-fingerprint`，本次口径填进 `RunIdentity` 声明并打印指纹供下次钉基线；原测试改写为 6 段断言（数据指纹同值 / 不传基线不拦截 / 基线一致通过 / drop_st 不符抛错 / universe 不符抛错 / 声明层可区分）。**64 字符 fused 数据指纹口径不变**：数据层答"输入变没变"，过滤口径层答"这次跑的是哪种口径"。全量 1386 passed / 7 skipped / 0 failed。
+- **结论（补批落地）**：新增 `compute_filter_fingerprint(drop_st, universe)`（16 字符短 hash）；`load_fused_panel` 增 `universe_label` / `expected_filter_fingerprint`，基线非空且不符 → `DataChangedError`（message 标"过滤口径已变更"）；组合根增 `--drop-st` / `--universe` / `--expected-filter-fingerprint`，本次口径填进 `RunIdentity` 声明并打印指纹供下次钉基线；原测试改写为 6 段断言（数据指纹同值 / 不传基线不拦截 / 基线一致通过 / drop_st 不符抛错 / universe 不符抛错 / 声明层可区分）。**64 字符 fused 数据指纹口径不变**：数据层答"输入变没变"，过滤口径层答"这次跑的是哪种口径"。全量 1383 passed / 7 skipped / 0 failed。
 - **出处**：用户 02:21 拍板（AskUserQuestion 选项「重放校验消费」）+ `fused_panel.py` 过滤校验段、`scripts/run_research.py` CLI 与打印段、`tests/core/test_fused_panel.py::test_filter_baseline_replay_rejects_different_filters`。
 
 ### Q40 顶层收敛：一次运行 = 一条身份声明，替代逐字段找载体 — `CONCLUDED`（第一步已实施；下游引用留 A′ 切主链路）
@@ -383,10 +383,10 @@
 - **共同结论**：两条坏处描述的**底层事实都还在**（Event 无 event_id、事件进哈希链不可改），但**作为 Q40 方案代价都不再成立**——消解方式一致：Q40 引入顶层 run_id 作为稳定引用（绕过②）、把声明字段在写入前一次装配齐（绕过⑤），均为"改信息装配位置"而非"改事件结构/哈希链"。无需新增 event_id、无需更正事件机制。
 - **出处**：用户 02:42 追问；逐行核查 `event.py:14-40`、`event_log.py:145-156`、`sqlite_event_log.py:5-18,52-61`、`chain_verifier.py:20`、`run_identity.py:67-79,116`、`research_mode.py:79-88`、`run_research.py:91-93,132-139`；Q40 坏处②⑤。
 
-### Q45 契约面系统排查：还有没有违背契约的问题？ — `PARTIAL`（发现 1 处真实漂移 + 1 处命名同义冲突，均非行为错误）
+### Q45 契约面系统排查：还有没有违背契约的问题？ — `CONCLUDED`（1 处注释漂移已修；命名同义冲突经 Q46 删除生产侧字段消解）
 - **用户 02:48 追问**：系统排查是否还有违背契约的问题。按契约各面逐一核查（非假设）。
 - **契约层文件（SKILL.md/spec.yaml/golden_cases.yaml/工具白名单）**：`git log 6280d75..HEAD -- skills/**` 零命中——本批 A′/Q39/Q40 均未改契约层；历史仅 `a50b462`（skill优化）、`694a18a`（v5.3）两次。**未发现 Agent 自行修改契约层**。
-- **六条纪律 + 架构边界**：`test_invariant.py`/`test_referee_isolate.py`/`test_trial_counter_v2.py`/`context/`/`tool/` 守卫齐备；A1–A3 静态依赖守卫（`test_data_research_boundary.py`）绿；全量 1386 passed。**未发现行为违背**。
+- **六条纪律 + 架构边界**：`test_invariant.py`/`test_referee_isolate.py`/`test_trial_counter_v2.py`/`context/`/`tool/` 守卫齐备；A1–A3 静态依赖守卫（`test_data_research_boundary.py`）绿；全量 1383 passed。**未发现行为违背**。
 - **发现 1（真实漂移，已修）**：`orchestrator.py:57-59` 的 `resolve_data_version_hash` docstring 仍写旧产物层五字段派生公式 `(name, caliber, content_hash, builder_version, provenance)`——该公式随 `artifact_store.py` 物理删除已作废（Q36/Q47 值统一为 fused 指纹），属代码注释与实现不符。已改为「窗口内 fused 分区 checksum 单值指纹」（出处：`fused_panel.py:178`）。纯注释，无行为变化。
 - **发现 2（命名同义冲突，待拍板）**：`data_version_hash` 同名承载两个不同口径——
   - 生产侧 `DATA_BATCH_COMMITTED.payload`（`parquet_source.py:179`、`manifest.py:217`）= `compute_version_hash_v2(manifest, df)` = hash(manifest.content_hash + df 内容哈希)（`:186-195`），是**批次内容哈希**；
@@ -394,22 +394,24 @@
   - 两者同名字段、不同算法、不同覆盖范围；**当前无代码混用**（生产侧事件只写入、研究侧只读 ctx，无交叉消费），故非行为错误；但正是 Q40 坏处④预警的"同名不同义混淆"实体化。改名/加前缀需同步六处（`parquet_source.py:179,249`、`contract.py:33`、`orchestrator.py:54,1135`、生产事件消费者、README、主设计文档），故未在 A′ 批动。**是否统一命名待用户拍板**。
 - **台账未结项（非契约违背，仅记录）**：Q3（`design_for_review.md` 去向未核）、Q12（JSONL 是否下线 TODO）、Q13（白纸 v2 §2.1「单写者假设」与代码多写者 `BEGIN IMMEDIATE` 口径漂移待回写——本轮确认 `sqlite_event_log.py:5-18` 与 `test_sqlite_event_log.py:15` 已改多写者口径，**仅设计文档 v2 §2.1 未回写**，属文档漂移非代码问题）。
 - **结论**：契约层无违背、六条纪律与解耦边界无行为违背；真实问题是 1 处过时注释（已修）+ 1 处 `data_version_hash` 同名不同义（无混用、待拍板）+ Q13 文档口径漂移（已定位到具体章节）。
-- **出处**：用户 02:48 追问；本轮 `git log`、grep 全仓 `data_version_hash`、逐行核查 `parquet_source.py:165-184`、`manifest_v2.py:186-195`、`manifest.py:217`、`orchestrator.py:54-74,1135`、`contract.py:33`、`docs/greenfield_architecture_layers_v2.md:83-97`、`test_sqlite_event_log.py:1-15`；Q40 坏处④、Q13。
+- **发现 2 已消解（Q46 补批，2026-12-13 03:02）**：用户拍板删除 `manifest_v2.py` 与四处调用点后，生产侧 `DATA_BATCH_COMMITTED` / `DATA_APPENDED` 不再携带 `data_version_hash`；研究侧 `BACKTESTED.data_version_hash`（窗口内 fused 指纹）成为唯一消费者字段，同名不同义不再存在。负向对照断言两处事件字段不得复活（`test_data_source.py`）。Q45 结案。
+- **出处**：用户 02:48 追问；本轮 `git log`、grep 全仓 `data_version_hash`、逐行核查 `parquet_source.py:165-184`、`manifest_v2.py:186-195`、`manifest.py:217`、`orchestrator.py:54-74,1135`、`contract.py:33`、`docs/greenfield_architecture_layers_v2.md:83-97`、`test_sqlite_event_log.py:1-15`；Q40 坏处④、Q13、Q46。
 
-### Q46 生产侧为什么需要 `data_version_hash = compute_version_hash_v2`？ — `CONCLUDED`（历史必要性成立；A′ 后生产者与消费者均已不在主链路）
+### Q46 生产侧为什么需要 `data_version_hash = compute_version_hash_v2`？ — `CONCLUDED`（历史必要性成立；A′ 后已按用户授权物理删除）
 - **用户 02:59 追问**：生产侧这个哈希算法的用途。先查代码事实再判断必要性。
 - **算法本身**（`manifest_v2.py:186-195`）：`sha256(manifest.content_hash() + "|" + _stream_df_hash(df))`——manifest 侧含 fields/dtypes/partition_key/runtime_fingerprint/row_count/date_range，df 侧是逐行流式内容哈希。**覆盖整批数据全量字节**，任一行/字段/日期范围变化即变。v5.3 前用 `df.write_json()` 全量序列化（`storage_protocol.md:87` 现象 D，OOM），v2 改为流式分块（`:175-183`）——**算法存在的原始理由之一是修 OOM**。
 - **历史设计目的**（`storage_protocol.md:86,149`，v5.3 P1-2）：修"L1→L0 脱钩"——Parquet 提交事件原本不携带原始数据版本/契约/运行时指纹，L0 无法从事件流重建 L1。P1-2 让 `DATA_BATCH_COMMITTED` 事件携带 `data_version_hash`/`contract_hash`/`runtime_fingerprint`，承诺"从事件流可重建某批 Parquet 的版本指纹"。测试 `test_data_source.py:96-118` 断言该锚点非空。
 - **四个调用点现状**（`grep version_hash parquet_source.py`）：`:112` load 写 `DataVersion` + `DATA_LOADED` 事件；`:132-139` `get_version_hash(df)` 公共接口；`:174` → `DATA_BATCH_COMMITTED`；`:237` → `DATA_APPENDED`。**全部是写入事件/内存对象，无一处做校验**（无 compare/assert/raise）。
 - **消费者核查**：`DATA_BATCH_COMMITTED` 全仓引用只有生产侧写入（`parquet_source.py:176`、`manifest.py:217`）与测试断言（`test_data_source.py:110-117`、`test_quant_ingest_extraction.py:272`）；**生产代码零消费者**。`DATA_LOADED` 的 `version_hash` 同样只写不读。`get_version_hash` 仅测试调用。
 - **A′ 后的结论**：历史必要性成立（修 OOM + 补 L1→L0 锚点，当时产物层是主线、事件流需要能重建 L1）。但 A′ 切主链路后真相源改为「fused 分区 `_SUCCESS` checksum + 窗口」（Q32/Q35），研究侧重放读 `panel.artifact_id`，不再读这批事件；生产侧事件只写不读，该哈希退化为**无消费者的留痕字段**。这解释 Q45 发现 2 的同名不同义为何不触发行为错误：两个 hash 各有各的写入路径，但都没有跨侧消费者。
-- **是否删除/改名**：不擅自动。删除会碰 `manifest_v2.py` API + 4 个调用点 + 3 处事件 payload + 测试；改名触及 Q40 坏处④六面爆炸半径。可作为后续"清理无消费者留痕"批次单独评估。若删，注意 `get_version_hash` 是 DataSource 契约公共接口的一部分。
-- **出处**：用户 02:59 追问；逐行核查 `manifest_v2.py:175-195`、`parquet_source.py:100-139,144-184,225-253`、`storage_protocol.md:80-89,140-149`、`test_data_source.py:96-118`、全仓 `DATA_BATCH_COMMITTED`/`version_hash` grep；Q45 发现 2。
+- **是否删除/改名**：原结论"不擅自动，留后续批次"。**用户 2026-12-13 03:02 拍板「按这个批次删掉 manifest_v2.py 和那 4 个调用点」**，已实施。
+- **实施结果（03:02 批次）**：物理删除 `manifest_v2.py` 与专属测试 `test_manifest_v2.py`（3 项）；`compute_version_hash._stream_df_hash` 内联到 `manifest.py`（v1 `get_version_hash` 是 DataSource 抽象方法，不能删）；`parquet_source.py` 四处 v2 调用点清零，改 `ManifestBuilder(event_log=...)`：`DATA_BATCH_COMMITTED` / `DATA_APPENDED` 去掉 `data_version_hash` / `runtime_fingerprint`，`DATA_LOADED` 与 `get_version_hash` 走 v1 入口。隐藏依赖一并清理：独立包 `pyproject.toml` 去 scipy、`test_v53_storage_p0.py` 四个哈希测试改走 v1、架构守卫 `EXTRA_MODULES` 去 `manifest_v2` 并断言 scipy 不得复活。`test_data_source.py` 加两处事件字段不得复活负向对照。全量 **1383 passed / 7 skipped / 0 failed**（1386 → 1383，差值即已删 3 项专属测试）。
+- **出处**：用户 02:59 追问 + 03:02 拍板；逐行核查 `manifest_v2.py:175-195`、`parquet_source.py:100-139,144-184,225-253`、`storage_protocol.md:80-89,140-149`、`test_data_source.py:96-118`、全仓 `DATA_BATCH_COMMITTED`/`version_hash` grep；Q45 发现 2。
 
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q46（42 项）
-- `PARTIAL`：Q3、Q13、Q45（3 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46（43 项）
+- `PARTIAL`：Q3、Q13（2 项）
 - `TODO`：Q12（1 项）

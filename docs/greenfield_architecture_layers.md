@@ -122,6 +122,8 @@
 - 职责：数据版本 + 代码版本 + 模型版本 + 随机种子 + prompt + 契约 → 一个实验 ID 精确复现。
 - 白纸决策：把现有 `data_version_hash`/`contract_hash`/`runtime_fingerprint`（P1-2）从
   「存储绑定字段」提升为「端到端一等公民」。
+  现状修订（Q46，2026-12-13）：生产侧 `data_version_hash`/`runtime_fingerprint` 已删，
+  端到端数据身份由研究侧窗口内 fused 指纹承担（`RunIdentity.data_fingerprint`）。
 
 **F4 观测/可解释（决策 trace）**
 - 职责：每个 Agent 决策可回答「它为什么这么决定」——读了哪些状态、走哪条路由、N 是多少、

@@ -37,7 +37,7 @@ MOVED_MODULES = {
 }
 # 从 core/storage 迁出的两个存储原语 + 阶段 2 / A′ 新增模块
 EXTRA_MODULES = {
-    "manifest_v2", "atomic_replace", "events", "event_sink", "fused_panel",
+    "atomic_replace", "events", "event_sink", "fused_panel",
 }
 
 # 生产侧对外构造中必须显式注入事件日志的入口（缺注入即 TypeError）
@@ -293,8 +293,10 @@ def test_ingest_standalone_packaging_manifest():
     text = pyproject.read_text(encoding="utf-8")
     assert 'name = "quant-ingest"' in text
     assert "quant-swarm" not in text.lower(), "独立包不得依赖 quant-swarm"
-    for dep in ("quant-panel", "polars", "numpy", "scipy"):
+    for dep in ("quant-panel", "polars", "numpy"):
         assert dep in text, f"独立包依赖清单缺 {dep}"
+    # Q46：manifest_v2 已删除，scipy 只服务其 RuntimeFingerprint，依赖须清除
+    assert "scipy" not in text, "独立包仍声明已删模块的专属依赖 scipy"
 
     names = {p.stem for p in INGEST_DIR.glob("*.py")}
     missing = (MOVED_MODULES | EXTRA_MODULES | {"__init__"}) - names

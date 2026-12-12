@@ -225,6 +225,8 @@ src/quant_swarm/    研究侧 + 组合根（tests / scripts）
 - `quant_ingest` 自带 `pyproject.toml` + `README.md`（镜像 `quant_stats` /
   `quant_panel`）：`pip wheel ./src/quant_ingest` 可脱离主项目构建，依赖清单只有
   `quant-panel` / `polars` / `numpy` / `scipy`（`manifest_v2` 的运行时指纹用 scipy）。
+  **现状修订（Q46，2026-12-13）**：`manifest_v2` 已删除、scipy 唯一消费者消失，
+  独立包依赖清单现为 `quant-panel` / `polars` / `numpy`。
 - 依赖方向：`quant_ingest → quant_panel`、`quant_swarm → quant_panel`；
   **两个方向都不存在** `quant_swarm ↔ quant_ingest` 的 import。同时接触两侧的只有
   组合根（scripts 与 tests），它们负责构造 `EventSink` 实现并显式注入。
@@ -237,7 +239,7 @@ src/quant_swarm/    研究侧 + 组合根（tests / scripts）
 | `core/data/**` 25 个模块 | `quant_ingest/<同名>.py` | `git mv` 保历史；模块内 import 改 `quant_ingest.*` |
 | `core/data/contract.py`（薄 shim） | 删除 | 生产侧直接 `from quant_panel import ...`，不留 shim |
 | `core/data/compat.py`（零引用者） | 删除 | 死代码 |
-| `core/storage/manifest_v2.py` | `quant_ingest/manifest_v2.py` | 消费者只有 core/data + 测试 |
+| `core/storage/manifest_v2.py` | `quant_ingest/manifest_v2.py` | 当时消费者只有 core/data + 测试；**Q46（2026-12-13）已物理删除** |
 | `core/storage/atomic_replace.py` | `quant_ingest/atomic_replace.py` | 事件依赖改 `quant_ingest.events` + `EventSink` |
 | 新增 `quant_ingest/events.py` | 数据侧事件名常量 + `ALL_EVENTS` | 从 `quant_swarm.core.events` 迁出，**原常量删除** |
 | 新增 `quant_ingest/event_sink.py` | `EventSink` Protocol | 见 §10.5 |

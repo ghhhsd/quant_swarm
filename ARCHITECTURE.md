@@ -264,9 +264,10 @@ events.jsonl（append-only 哈希链）
 | `adjust.py` | 复权因子推导（前复权/后复权自己算，不依赖数据源口径） |
 | `*_source.py` ×10 | 各数据源适配器：`baostock` `cninfo`(巨潮) `tencent` `ftshare` `zhitu` `wudao` `eastmoney_flow` 等 |
 | `ingest.py` / `parquet_source.py` | 离线导入管线 + Parquet 读取（走提交器，不裸写） |
-| `manifest.py` / `manifest_v2.py` | 数据版本清单与内容级哈希，schema 变了能追溯 |
+| `manifest.py` | 数据版本清单与内容级哈希（流式分块），schema 变了能追溯；v2 已随 Q46 清理删除 |
+| `fused_panel.py` | fused 窗口只读薄适配：窗口内 checksum 指纹 + 重放校验（A′ 后研究侧唯一数据入口） |
 | `atomic_replace.py` | 两阶段提交的原子替换（落盘原子性） |
-| `panel_builder.py` / `artifact_store.py` / `panel_artifact.py` | long→wide pivot、write-once 产物存储、产物构建（解耦边界） |
+| `panel_builder.py` | long→wide pivot（产物层 artifact_store / panel_artifact 已随 A′ 删除） |
 | `synthetic.py` | 合成数据生成器（生产侧的一种 producer，不碰真实数据） |
 | `events.py` / `event_sink.py` | 数据侧事件名真相源 / 事件日志注入协议（组合根显式注入） |
 

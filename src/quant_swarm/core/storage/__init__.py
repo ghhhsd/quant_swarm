@@ -14,8 +14,8 @@ from quant_swarm.core.storage.backup import (
 )
 from quant_swarm.core.storage.observability import StorageMetrics, StorageObserver
 
-# 阶段 2：落盘原子替换（atomic_replace）与数据版本清单（manifest_v2）已随
-# 生产侧迁入独立包 quant_ingest，本包不再导出。
+# 阶段 2：落盘原子替换（atomic_replace）已迁入独立包 quant_ingest；
+# 数据版本清单 v2 已随 Q46 清理删除，本包均不再导出。
 
 __all__ = [
     "StorageTier", "TierContract", "TIER_CONTRACTS", "get_tier_contract",

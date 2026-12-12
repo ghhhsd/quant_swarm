@@ -1,4 +1,5 @@
 """真实数据源接口桩测试。"""
+import polars as pl
 import pytest
 
 from quant_ingest import (
@@ -94,10 +95,12 @@ def test_api_load_with_fetcher(tmp_event_log, ):
 
 
 def test_parquet_write_binds_l0(tmp_path):
-    """v5.3 P1-2：Parquet 提交后，事件流里有 data_batch_committed 版本锚点。
+    """Q46 清理：L1→L0 锚点保留契约/清单，不再写无消费者的版本哈希。
 
-    验证 L1→L0 绑定：提交事件携带 data_version_hash / contract_hash /
-    runtime_fingerprint，使 L0 能追溯这批物化数据的版本。
+    正向：data_batch_committed 携带 contract_hash / manifest_hash /
+    n_partitions，L0 仍可追溯物化批次。
+    负向：data_version_hash / runtime_fingerprint 不得复活（旧字段若被
+    重新写入，这条断言立刻变红）。
     """
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     df = generate_synthetic_data(120, 10, seed=3)
@@ -106,13 +109,22 @@ def test_parquet_write_binds_l0(tmp_path):
     source = ParquetDataSource(str(parquet_dir), event_log=log)
     source.write_partitioned(df, batch_id="batch_l1_l0")
 
-    # 事件流里应有 data_batch_committed，且携带版本引用
     commits = log.query("data_batch_committed")
     assert len(commits) == 1
     payload = commits[0].payload
     assert payload["batch_id"] == "batch_l1_l0"
-    assert payload["data_version_hash"]
     assert payload["contract_hash"]
     assert payload["manifest_hash"]
-    assert "runtime_fingerprint" in payload
     assert payload["n_partitions"] > 0
+    # 负向对照：无消费者的留痕字段已从事件中移除
+    assert "data_version_hash" not in payload
+    assert "runtime_fingerprint" not in payload
+
+    # append_partitioned 同样不得复活该字段（第二个事件面）
+    later = df.with_columns(
+        pl.col("date").dt.offset_by("1d").alias("date")
+    )
+    source.append_partitioned(later, batch_id="batch_append_q46")
+    appends = log.query("data_appended")
+    assert len(appends) == 1
+    assert "data_version_hash" not in appends[0].payload
