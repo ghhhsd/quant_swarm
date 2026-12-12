@@ -302,10 +302,20 @@
 - **结论**：§3/§6 "不做过滤"是 Q25 之前的残留旧文字，与已裁决口径冲突，须改为"不做 join / 网格 / 标准化（fused 构建已做），ST/股票池过滤由 `drop_st` 可选参数承担"；§6 签名补 `st_intervals` / `universe_df` 来源说明（ST 数据来自专门 ST 表，不是"只读 fused 单表"，此为 Q25 已接受的例外）。
 - **出处**：用户 00:11「继续评审」+ 本轮对 §3:70、§6:156-167、`universe_source.py:363-437`、`st_intervals.py:13-19` 的核查；Q20/Q25/Q31。
 
+### Q39 A′ 删产物层后，caliber 过滤字段与 provenance 的载体未落地 — `PARTIAL`
+- **问题**：用户 00:44「A′ 删产物层后，这五个输入还能获取吗？」——逐项对照 `derive_version` 五字段与 §5.2 换载体表，发现两处缺口。
+- **代码事实（先于假设）**：
+  - 当前 `caliber`（`panel_artifact.py:83-94`）含 `base_source_id`/`aux_source_ids`/`st_filter`/`universe_filter`/`window_start`/`window_end` 六项，进 version 身份的意图是"同源不同过滤必不同版本"（`panel_artifact.py:38-39`）。
+  - §5.2 只交代了 `window`（→ 基线存 `window_start`/`window_end`，Q35）与 `provenance`（→ `mode` 承担，Q17 行）；`base_source_id` 固定 `fused` 无需另存；**`st_filter`/`universe_filter` 在 §9 基线 payload `{fused_fingerprint, builder_version, window_start, window_end}` 中无落点**。
+  - `drop_st` 是 `load_fused_panel` 可选参数（§6:162，默认 True），会改变 Panel 内容；但 `fused_fingerprint` 只覆盖窗口内 fused 分区 checksum（Q32），**不含过滤口径** → 同窗口、不同 `drop_st` 的两次运行指纹相同，重放校验发现不了口径不一致（与 Q35"不能靠人工重传窗口"同类问题）。
+  - `core/research_mode.py:47` 当前把 `provenance` 写进 `RESEARCH_MODE_ENTERED.payload`；删产物层后 `panel.provenance` 消失，该字段从哪取未定（§5.2 只说门控改读 `mode`，未说 payload 字段的填法）。
+- **待拍板**：① 基线 payload 是否补存 `drop_st` / universe 口径（否则同窗不同过滤不可区分）；② `provenance` 字段是删除还是改由 `ResearchRun.mode` 派生填入。
+- **出处**：用户 00:44 提问 + 本轮对 §5.2:117-122、§6:162、§9.4:220-222、`panel_artifact.py:38-39,83-94` 的逐行核查；Q17/Q32/Q35/Q38。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q38（32 项）
-- `PARTIAL`：Q3、Q10、Q13、Q36、Q37（5 项）
+- `PARTIAL`：Q3、Q10、Q13、Q36、Q37、Q39（6 项）
 - `TODO`：Q12（1 项）
