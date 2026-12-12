@@ -121,7 +121,7 @@
 | Q16 历史窗口重建 | 窗口进 `caliber → version`，命中 write-once | 窗口内历史数据指纹进实验记录；同窗指纹相同则可重放，不同则 `DataChangedError` |
 | Q17 provenance | `panel.provenance`（产物打标） | 运行参数 `mode` 承担（门控本身已在研究侧，见 `core/research_mode.py`） |
 
-**新增错误语义**：`DataChangedError`（落点 Q28 定为 `quant_panel/errors.py`，PanelError 子类）——携带 `expected_checksum` / `actual_checksum` / `changed_partitions`，在 `load_fused_panel` 校验 checksum 清单不匹配时抛出。Q9 裁决后**不再另发 `DATA_VERSION_CHANGED` 事件**；这次报错本身就是审计痕迹（§9 规划，当前未落地）。
+**新增错误语义**：`DataChangedError`（落点 Q28 定为 `quant_panel/errors.py`，PanelError 子类）——Q32 定稿单值指纹后 payload 调整为 `expected_fingerprint` / `actual_fingerprint` / `window`（单值口径无 `changed_partitions`，不再有分区级定位）；在 `load_fused_panel` 校验 `fused_fingerprint` 不匹配时抛出。Q9 裁决后**不再另发 `DATA_VERSION_CHANGED` 事件**；这次报错本身就是审计痕迹（§9 规划，当前未落地）。
 
 **用户已裁决方案（2026-12-12 22:26）**：
 
@@ -187,10 +187,10 @@ def load_fused_panel(
 ### 9.1 评审①：fused 历史指纹口径 — **结论：复用分区 `_SUCCESS` checksum，不做整表 hash**
 
 - **发现（2026-12-12 23:38 实测复核）**：`ParquetDataSource` 每个分区提交时已在 `_SUCCESS` 写 `FileManifest.checksum = sha256(parquet 文件字节)`（`atomic_replace.py:256-259`）。`D:/quant_data/parquet/fused` 共 2925 个 `date=*` 分区，**全部**有 `_SUCCESS` 且都含本分区 `data.parquet` 的 checksum（own-partition 命中 2925/2925）；抽样 `date=2026-12-11` 的 checksum 与实际文件字节重算一致。注意：其中 2915 个 `_SUCCESS` 写的是**全量 2915 条文件清单**（约 513KB/个，合计约 1.46GB），10 个增量分区只含 1~2 条；「清单已存在磁盘」与「实验记录里另存一份」是两件事。
-- **口径**：`fused_fingerprint = sha256(排序后的 (分区名, checksum) 列表)`。覆盖**全部历史分区**——正常每日新增只加新分区、不改旧分区 checksum，故指纹随增长而变；重放时比对的是"实验记录里的历史分区子集"是否仍与当前对应分区 checksum 一致。
-- **解决 Q19①的张力**：不是二选一。基线可存**每个历史分区的 checksum 清单**，也可存上行的**单值 `fused_fingerprint`**——两者取舍正是 Q32（Q34 判「全量 vs 子集」为伪问题后，真问题从"存多少"上移为"存单值还是清单、存哪里"）。重放时按声明窗口校验对应分区；窗口外改写是否检出取决于校验范围（按 9.4），窗口内新增分区不影响已有分区校验。⊥ 上行"覆盖全部历史分区的指纹随增长而变"与下行"存清单逐分区校验"是两种基线口径，Q32 拍板前并存、不混用。
-- **存储口径（Q34，23:50 修正）**：磁盘每个分区 `_SUCCESS` 已带 checksum、重放可直接读盘；Q31 纠结的「实验记录复制全量 190KB vs 窗口子集几 KB」是**伪问题**——复制动作本身未必发生，单值 `fused_fingerprint` 更无清单粒度。真正待定的是 **Q32**：重放基线到底存单值指纹还是 `(分区,checksum)` 清单（什么都不存则检测不到改写）。本节同时写「fused_fingerprint 单值 hash」与「存清单而非单一 hash」属口径冲突，由 Q32 一并消解。
-- **澄清（用户追问 23:11；按 Q9/Q31 更新）**：窗口外改写**不影响单次重放一致性**——`build_panel_artifact` 用 `load_parquet(source, start_date, end_date)` 只读 `[start, end]` 内分区（`panel_artifact.py:48`；`parquet_source.py:78-90`），窗口外数据不进这次因子计算。两种粒度下"重放结果一致"都成立。"沉默"仅指**审计层**：Q9 已取消 `DATA_VERSION_CHANGED`，窗口外改写不发事件；重放按声明窗口校验分区（见 9.4，基线形态待 Q32 拍板），所以窗口外改写不会在本次重放触发 `DataChangedError`，除非将来重放窗口覆盖它。取舍是审计材料完整性 vs 存储节省，不是结果正确性。上轮"永久沉默"混淆两层，特此更正。
+- **口径（Q32 定稿，23:57）**：`fused_fingerprint = sha256(排序后的 (分区名, checksum) 列表)`，**只对实验声明窗口内的分区计算**（窗口来自 Q16 `--start-date/--end-date`），不覆盖全部历史。理由：全历史单值指纹会随每日新增变化 → 重放必误报，与 Q8「每日新增不改历史」冲突；单值 hash 也无法"比对子集"（原 §9.1 自相矛盾，已收死）。窗口外改写检不到是 Q30 已接受的边界。重放时按同窗口重算指纹与实验记录基线比对，不同即抛 `DataChangedError`。
+- **解决 Q19①的张力（Q32 定稿）**：存**单值 `fused_fingerprint`**（排序后的 `(分区名, checksum)` 列表取 hash），不存分区级清单。Q34 已判「全量 vs 子集」为伪问题；Q32 进一步定"存单值、不存清单"。重放时按同窗口重算指纹比对，不同即报错；窗口外改写检不到（Q30 边界）。
+- **落点（Q32 定稿）**：指纹 + `builder_version` 写进 **run 级事件 `RESEARCH_MODE_ENTERED` 的 payload**（`core/events.py:163`，每 run 一条，由 `enter_research_mode` 写入），不放 `BACKTESTED`（每因子一条会重复膨胀）。payload 进哈希链，符合「事件流是事实源」。当前树无 `fused_fingerprint` 实现、该事件也不收指纹参数，属 §9 待实施。
+- **澄清（用户追问 23:11；按 Q9/Q31 更新）**：窗口外改写**不影响单次重放一致性**——`build_panel_artifact` 用 `load_parquet(source, start_date, end_date)` 只读 `[start, end]` 内分区（`panel_artifact.py:48`；`parquet_source.py:78-90`），窗口外数据不进这次因子计算。两种粒度下"重放结果一致"都成立。"沉默"仅指**审计层**：Q9 已取消 `DATA_VERSION_CHANGED`，窗口外改写不发事件；重放按声明窗口重算窗口内单值指纹比对（见 9.4，Q32 定稿），所以窗口外改写不会在本次重放触发 `DataChangedError`，除非将来重放窗口覆盖它。取舍是审计材料完整性 vs 存储节省，不是结果正确性。上轮"永久沉默"混淆两层，特此更正。
 
 ### 9.2 评审②：删除清单修正 + builder_version 隐性代价 — **结论：清单需修正两处；隐性代价接受且需显式记账**
 
@@ -202,26 +202,26 @@ def load_fused_panel(
 
 ### 9.3 评审③：DataChangedError 落点与判据 — **结论：异常归 quant_panel，不发事件，判据绑分区 checksum**
 
-- **`DataChangedError` 位置**：`quant_panel/errors.py`（`PanelError` 子类）。理由：它是 `load_fused_panel` 校验失败时抛给研究侧的错误，与 `ArtifactNotFound` / `CaliberMismatch` 同类；payload 带 `partition` / `expected_checksum` / `actual_checksum`。
+- **`DataChangedError` 位置**：`quant_panel/errors.py`（`PanelError` 子类）。理由：它是 `load_fused_panel` 校验失败时抛给研究侧的错误，与 `ArtifactNotFound` / `CaliberMismatch` 同类；payload 按 Q32 单值口径带 `expected_fingerprint` / `actual_fingerprint` / `window`（原分区级 `partition`/`checksum` 字段作废）。
 - **Q9 数据变更事件**：**取消**（用户 23:29）。不登记 `DATA_VERSION_CHANGED`，不往 `events.db` append；原拟 `quant_ingest/events.py` 落点与 payload（`source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`）作废，仅留痕。审计痕迹由下面的 `DataChangedError` 报错承担。
 - **判据**：与 Q11 一致，绑"历史分区 checksum 是否改变"，不绑整表 hash。正常 `append_partitioned` 加新分区不改旧 checksum → 重放校验通过；改写历史分区 → checksum 变 → `load_fused_panel` 抛 `DataChangedError`。**无事件 append**，错误即审计痕迹（§9 规划，当前未落地）。
 
 ### 9.4 两项拍板定稿（2026-12-12 23:11）
 
-用户在 AskUserQuestion 中未逐项选择，而是追问 Q26 的"沉默"含义；澄清后用户指示"继续完成未完成的任务"。结合 Q7 口径（数据变了要能知道）与两轮一致的推荐，按以下定稿（用户如不认可可直接推翻；23:29 Q9 取消事件后第 1 条「发事件」理由失效，但 Q31 于 23:38 回退定稿：维持存全量）：
+用户在 AskUserQuestion 中未逐项选择，而是追问 Q26 的"沉默"含义；澄清后用户指示"继续完成未完成的任务"。结合 Q7 口径（数据变了要能知道）与两轮一致的推荐形成定稿（后续裁决：23:29 Q9 取消事件 → 第 1 条「发事件」理由失效；23:50 Q31 判「全量 vs 子集」为伪问题；23:57 Q32 定稿单值指纹挂 `RESEARCH_MODE_ENTERED`）：
 
-1. **checksum 清单：「全量 vs 子集」是伪问题（Q34）——基线落点转 Q32**。原「存全量 190KB」的三段理由逐一失效：①「窗口外改写不发 `DATA_VERSION_CHANGED`」——Q9 已取消事件；②「190KB 可忽略」——Q33 实测磁盘每个 `_SUCCESS` 已有 checksum、重放可直接读盘，不存在必须复制 190KB 的前提；③「全量 vs 子集差距不大」——单值 `fused_fingerprint` 无清单粒度，Q31 的二选一不成立。**待 Q32 拍板**：重放基线存单值指纹还是分区级清单，以及存哪个 run 级事件字段；「窗口只决定校验哪些分区」继续成立。
+1. **重放基线：单值 `fused_fingerprint`，挂 `RESEARCH_MODE_ENTERED`（Q32 定稿）**。Q34 判「全量 vs 子集」为伪问题（磁盘 `_SUCCESS` 已有 checksum、Q9 取消事件、单值无清单粒度）；Q32 定稿为**单值指纹**（按声明窗口内分区计算，避免每日新增误报）+ `builder_version`，写在 run 级 `RESEARCH_MODE_ENTERED.payload`。不放 `BACKTESTED`（每因子一条重复膨胀）。当前树未实现，属 §9 待实施。
 2. **builder_version：纳入校验**。理由：找回 Q19③的代码变更保护——代码改了即使数据没变也报 `DataChangedError`（语义扩为"输入或变换变了"），无需快照。
 
-**至此 §9 各项结论已定，仅 Q32（重放基线落点）待拍板**——Q31 已判为伪问题并入 Q32，实现顺序见 §9.5。
+**至此 §9 各项结论全部定稿**——Q31 判伪、Q32 定稿单值指纹挂 `RESEARCH_MODE_ENTERED`，实现顺序见 §9.5；代码尚未实施，需用户明确"开始实施"。
 
 ### 9.5 实施顺序（A′ 收敛，待执行）
 
 1. 新建 `load_fused_panel`（fused parquet → Panel，`--start/--end` 读取窗口 + `drop_st` 可选参数走逐日掩码 `filter_universe`）。
-2. 新增 `quant_panel/errors.py::DataChangedError`（PanelError 子类，payload `partition`/`expected_checksum`/`actual_checksum`）。
+2. 新增 `quant_panel/errors.py::DataChangedError`（PanelError 子类，payload `expected_fingerprint`/`actual_fingerprint`/`window`）。
 3. **不发数据变更事件**（Q9 裁决）：`quant_ingest/events.py` 不新增常量，组合根不做 append；审计痕迹由第 2 步的 `DataChangedError` 报错承担。
-4. `resolve_data_version_hash` 改由 fused 分区 checksum 清单 + builder_version 派生（保留"裸 Panel 返回空串"负向语义）。
+4. `resolve_data_version_hash` 改由窗口内 `fused_fingerprint`（读 `RESEARCH_MODE_ENTERED` payload）+ `builder_version` 派生：单值指纹写进 `enter_research_mode` 的 payload（新增指纹字段 + builder_version），`resolve_data_version_hash` 从该字段读取派生（保留"裸 Panel 返回空串"负向语义）。Q32 定稿：单值指纹、不存清单。
 5. 切换 `run_research.py` 主链路到薄适配；删除 `artifact_store.py` / `panel_artifact.py` / `catalog.py`（`manifest_v2`/`atomic_replace`/`file_lock` 保留——服务 fused 写入链）。
-6. 改写测试：Q15/Q16 断言从 artifact_id/write-once 迁到 checksum 清单 + `DataChangedError` 错误路径；保留负向对照。全量回归、基线同步、文档同步。
+6. 改写测试：Q15/Q16 断言从 artifact_id/write-once 迁到窗口内 `fused_fingerprint`（`RESEARCH_MODE_ENTERED.payload`）+ `DataChangedError` 错误路径；保留负向对照（裸 Panel 返回空串、每日新增不误报、窗口外改写边界）。全量回归、基线同步、文档同步。
 
-> 状态：**可实施规格（§9 结论已定；Q9 事件取消、Q31 判伪并入 Q32，仅 Q32 基线落点待拍板）**。相关决策：Q6-Q11/Q14-Q34（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。
+> 状态：**可实施规格（§9 全部定稿；Q9 事件取消、Q31 判伪、Q32 单值指纹挂 RESEARCH_MODE_ENTERED）**。相关决策：Q6-Q11/Q14-Q34（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。本阶段未改代码；实施切主链路会推翻 Q15/Q16 的产物锚点，需用户明确"开始实施"后再动代码。

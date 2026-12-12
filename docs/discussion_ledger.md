@@ -227,13 +227,18 @@
 - **出处**：用户 23:36「改回只存重放窗口内分区的 checksum 子集」+ 23:38「算了，全量和子集差距不大，还是全量把」；Q26 结论 + Q9 裁决 + 评审稿 §9.1/§9.4。
 - **后续定性（Q34，23:50）**：本问题作为「复制 190KB 全量清单 vs 复制几 KB 子集」的**存储取舍**被判定为伪问题——Q33 已证磁盘 `_SUCCESS` 现成全量 checksum，Q9 又取消事件，复制清单的动作本身未必存在；实质问题（实验记录存什么基准、校验哪些分区）下沉到 Q32（落点/形式）+ Q30（校验范围）。原「维持存全量」不再作为独立决策保留。
 
-### Q32 checksum 清单存在哪里？ — `PARTIAL`
+### Q32 checksum 清单存在哪里？ — `CONCLUDED`
 - **问题（用户 23:38）**：「checksum 清单存在哪里啊？」——§9 只写「实验记录里存」，未落到具体字段 / 表 / 文件。
 - **代码事实（先于假设）**：当前工作树**没有任何 checksum 清单**，也没有 checksum 校验 / `DataChangedError`。事实源是 `events.db`：`events.payload` 为 JSON 文本（`sqlite_event_log.py:53-61`），且 payload 进哈希链（`chain_verifier.py:16-23`）。现有 `BACKTESTED` payload 只有一个字符串 `data_version_hash`（`orchestrator.py:1128-1136`），没有清单字段；`RESEARCH_MODE_ENTERED` payload 每次运行写一次，带 `artifact_id` / `provenance`（`research_mode.py:44-49`）。
 - **建议落点（未拍板）**：挂在 **run 级事件的 `events.payload`**（建议 `RESEARCH_MODE_ENTERED`，新增 `builder_version` + 重放基线二选一），不放 `BACKTESTED`——后者每因子一条，清单 × N 会重复膨胀；事件 payload 本身进哈希链，符合「事件流是事实源」。
 - **Q34 收窄（23:50）**：Q31 判伪后，真问题从"存全量/子集"上移为两问：①**基线形态**——存单值 `fused_fingerprint`（按窗口算，磁盘分区变化时重算对比）还是 `(分区,checksum)` 清单（逐分区校验、能定位到具体分区）；②落点字段。Q33 已证磁盘 `_SUCCESS` 有现成 checksum，故"是否再复制一份"是 Q32 的核心，而非"复制多少"。
-- **待决**：用户确认落点 / 字段名后，回填评审稿 §9.5 第 4 步（`resolve_data_version_hash` 从该字段读清单 + builder_version）。
-- **出处**：用户提问（2026-12-12 23:38）+ 本轮对 `sqlite_event_log.py` / `chain_verifier.py` / `orchestrator.py` / `research_mode.py` 的逐行核查；评审稿 §9.1/§9.4/§9.5。
+- **结论（用户 23:57）**：**单值指纹，挂 `RESEARCH_MODE_ENTERED`**。具体口径：
+  - **基线形态**：单值 `fused_fingerprint = sha256(排序((分区名, checksum) 列表))`，不存分区级清单。字段名沿用 `fused_fingerprint`；同时在该 payload 记 `builder_version`（Q27 纳入校验）。
+  - **落点**：`RESEARCH_MODE_ENTERED`（拼写以 `core/events.py:163` 的 `RESEARCH_MODE_ENTERED` 为准）每 run 写一次，字段加在 `enter_research_mode`（`research_mode.py:40-49`）的 payload；不放 `BACKTESTED`（每因子一条会重复膨胀）。
+  - **窗口口径（关键，消除 §9.1 内部矛盾）**：指纹只对**实验声明窗口内**的分区计算，不是"全部历史分区"。全历史单值指纹会随每日新增变化 → 重放必误报（与 Q8「每日新增不改历史」冲突）。窗口由 Q16 的 `--start-date/--end-date` 提供；窗口外改写检不到，是 Q30 已接受的边界。
+  - **代码事实**：当前树没有 `fused_fingerprint` 实现（grep 无结果），`enter_research_mode` 签名不收指纹参数、`run_min_kernel.py:43` 也未传——以上均为 §9 待实施，不是现状；`resolve_data_version_hash`（§9.5 第 4 步）改为读该字段派生，保留"裸 Panel 返回空串"。
+- **落地**：评审稿 §9.1/§9.4/§9.5 同步；Q32 `PARTIAL`→`CONCLUDED`。
+- **出处**：用户裁决（2026-12-12 23:57）+ `research_mode.py:40-49`、`run_min_kernel.py:43`、`core/events.py:163`、`orchestrator.py:1128-1136` 核查；Q16/Q27/Q30/Q34。
 
 ### Q33 fused 分区 `_SUCCESS` 与字段结构实测 — `CONCLUDED`
 - **问题（用户 23:38）**：「每个分区都有 `_SUCCESS` checksum 吗？fused 每个分区有哪些字段？」——核实前述结论的事实基础。
@@ -259,6 +264,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q33、Q34（29 项）
-- `PARTIAL`：Q3、Q10、Q13、Q32（4 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34（30 项）
+- `PARTIAL`：Q3、Q10、Q13（3 项）
 - `TODO`：Q12（1 项）
