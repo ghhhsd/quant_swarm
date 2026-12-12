@@ -6,11 +6,13 @@
 
 ## 0. 一句话主张与评审请求
 
-**主张**：quant_ingest 应只保留"把外部数据按可信度/丰富度填进 fused 单表"的能力；quant_swarm 只读 fused 单表。围绕产物快照、目录回收、双态门控的那套治理层应移出 quant_ingest，或按第 5 节三方案之一重新安置。
+**主张**：quant_ingest 应只保留"把外部数据按可信度/丰富度填进 fused 单表"的能力；quant_swarm 只读 fused 单表。围绕产物快照、目录回收、双态门控的那套治理层应移出 quant_ingest。
+
+**用户裁决已定（2026-12-12 21:54）**：历史数据不变则支持重放、变了直接返回"数据变了"错误。据此重放 = 历史指纹校验 + 重算，不依赖快照层；方案推荐从 B 改为 **A′（无快照 + fused 历史指纹）**，详见第 5 节。
 
 **请求评审人回答的三件事**：
-1. 第 5 节的张力（重放核验依赖产物层，与"删除产物层"直接冲突）该如何取舍？我倾向方案 B，请评审。
-2. 第 4 节删除清单里，哪些是"真冗余"、哪些其实是"被 Q14/Q15/Q16 暗中使用"的伪冗余？
+1. 第 5 节的 `DataChangedError` 重放语义与方案 A′ 是否成立？fused 历史指纹的口径（全历史 vs 重放窗口）该如何定？
+2. 第 4 节删除清单里，哪些是"真冗余"、哪些其实是"被 Q14/Q15/Q16 暗中使用"的伪冗余？Q15/Q16 改由 fused 指纹承载的实现是否可迁移？
 3. 第 6 节的 `load_fused_panel` 薄适配接口是否足够，还是需要保留最小产物身份层？
 
 ## 1. 白板前提（不依赖现状，先定应然）
@@ -78,15 +80,41 @@
 
 **不能删的**：`file_lock.py` 与 `atomic_replace.py` 的分区提交部分——它们保证 fused 的 `append_partitioned` 跨进程安全（阶段 4 已提交，与产物层无关）。
 
-## 5. 核心张力（本次评审的重点）
+## 5. 核心张力与用户裁决（本次评审的重点）
 
-这里存在一个真实冲突，必须正面裁决，不能假装没有：
+这里曾存在一个真实冲突，现已被用户裁决，记录如下：
 
 - **Q7（用户决策）**：口径变更后旧结果不需复现，只需知道"数据变更、无法复现"。→ 支持删除产物快照层。
 - **Q14/Q15/Q16（刚落地）**：重放核验靠产物的 `artifact_id`（由 content_hash 派生）；Q15 让 `BACKTESTED.data_version_hash` 从 `artifact_id` 派生；Q16 让历史窗口进 `caliber → version`。→ 这些**都依赖产物层存在**。
 - **Q17（本轮确认）**：随手试的好结果不算正式统计——这依赖研究侧双态门控，而门控读的是 `panel.provenance`，由产物层打标。→ 删产物层后，这个标记的载体没了。
 
-三个候选方案：
+### 5.1 用户裁决（2026-12-12 21:54）
+
+> **"历史数据不变，支持重放；变了，直接返回类似数据变了的错误就行。"**
+
+这条裁决把"重放"从**「取回快照复现」**重新定义为**「历史指纹校验 + 重算」**：
+
+- **重放的判据不再是"能不能取回老数据"，而是"历史数据有没有变"**。未变 → 用当前 fused 重算，结果即与旧结果一致（输入相同、代码相同）；变了 → **直接返回 `DataChangedError`**，不试图复现。这兑现了 Q7——不维护快照，只标记"变了、不可复现"。
+- **判据绑"历史分区被改写"，不绑整表 hash**（Q8 已证：每日 `append_partitioned` 会改整表 hash，但不改历史分区）。所以需要一个**历史分区指纹**：对 fused 的历史分区（或重放窗口内的数据）算 hash，存进实验记录；重放时重算该指纹并对比。
+- 这实质选择了**方案 A 的方向（无快照）**，但**保留 Q14 的重放能力**——不是"回退 Q14/Q15/Q16"，而是**换载体**：`artifact_id` / `data_version_hash` 从"产物 version"改为"fused 历史指纹"。
+
+### 5.2 裁决对 Q14/Q15/Q16 的调整（换载体，不推翻）
+
+| 既有能力 | 原载体 | 裁决后载体 |
+| --- | --- | --- |
+| Q14 重放一致性 | 钉 `panel.artifact_id` → 取回不可变 `panel.parquet` | 钉 fused 历史指纹 → 校验未变 → 用当前 fused 重算 |
+| Q15 `data_version_hash` | 从 `panel.artifact_id` 派生 | 从 fused 历史指纹派生（`resolve_data_version_hash` 改读 fused 指纹） |
+| Q16 历史窗口重建 | 窗口进 `caliber → version`，命中 write-once | 窗口内历史数据指纹进实验记录；同窗指纹相同则可重放，不同则 `DataChangedError` |
+| Q17 provenance | `panel.provenance`（产物打标） | 运行参数 `mode` 承担（门控本身已在研究侧，见 `core/research_mode.py`） |
+
+**新增错误语义**：`DataChangedError`（建议登记在 `quant_panel` 或 `core/events.py` 对应异常区）——携带 `expected_hash` / `actual_hash` / `changed_partitions`，在 `load_fused_panel` 校验 `version_hash` 不匹配时抛出。证据链落 `events.db`（对应 Q9 的事件落点）。
+
+两个候选项供评审：
+
+- **方案 A′（推荐，对齐裁决）**：删产物层；`artifact_id` = fused 历史分区指纹；重放走"指纹校验 + 重算"，变了抛 `DataChangedError`。无快照、无 write-once。
+- **方案 C**（fused 分区即快照）：可视为 A 的简化表述——分区 append-only 本身就是历史，指纹用分区 hash 组合。A′ 与 C 差别很小，评审可合并考虑。
+
+三个原始候选方案留存以作对照：
 
 **方案 A——彻底删 B，重放核验降级**
 - 删掉产物层，`Panel.artifact_id` 改为 fused 分区 hash 或 `version_hash` 参数传入。
@@ -118,15 +146,17 @@ def load_fused_panel(
     mode: ResearchMode = ResearchMode.FORMAL,  # provenance 由运行参数承担(Q17)
 ) -> Panel:
     """读 fused parquet → Panel。不写盘、不 join、不过滤。
-    version_hash 只校验、不用于取回老数据(Q6/Q7)。"""
+    version_hash 只校验历史指纹，不取回老数据(Q6/Q7)。
+    历史指纹不匹配 → 抛 DataChangedError(用户裁决 2026-12-12 21:54)。"""
 ```
 
-评审点：`artifact_id` 到底由产物层写（方案 B）还是由 fused 分区 hash 派生（方案 A/C）？这决定 `Panel.artifact_id` 字段的填充方。
+评审点（裁决后收敛为一个）：`artifact_id` 由 **fused 历史分区指纹** 派生（方案 A′/C），产物层不再写它。指纹口径需明确——是"全部历史分区 hash 组合"还是"重放窗口内分区 hash"，直接决定 Q16 窗口级重放的粒度。
 
 ## 7. 明确不做（无论哪个方案）
 
 - fused 仍是唯一真相源；不恢复"六源不可变可溯源"旧纪律（用户 2026-11-29 已废）。
 - 不维护历史快照以复现旧结果（Q7）——"不可复现"用事件标记，不用快照兜底。
+- **历史数据变了不试图复现，直接返回 `DataChangedError`**（用户裁决 2026-12-12 21:54）——重放只在历史指纹一致时成立。
 - 不把外部数据溯源责任揽进项目（用户决策：溯源责任在用户）。
 - 多进程写入安全保留（`file_lock` / `atomic_replace` 的分区提交部分不动）。
 
