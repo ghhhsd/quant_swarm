@@ -146,6 +146,12 @@
   - **想让 ST 也能读取时过滤**：唯一路是把 `is_st` 物化进 fused 成一列（即评审问题②"ST 过滤放到 fused 构建阶段"），届时 `scan_parquet().filter(~is_st)` 可下推；代价是 fused 带上口径、且 is_st 逐日变化需逐日写。
 - **出处**：本轮对 `ingest.py:210-221`、`parquet_source.py:51-90`、`panel_artifact.py:48-81`、`universe_source.py:422-441` 的逐行核查（2026-12-12）。
 
+### Q24 「先查 ST 时间再按时间过滤」是否可行？ — `CONCLUDED`
+- **问题**：用户追问「直接先查 st 时间，再按时间过滤不行吗？」——疑心 Q23 把 ST 过滤讲复杂了。
+- **结论**：**可行，且这就是当前实现**。`filter_universe`（`universe_source.py:420-441`）正是三步：① 查 ST 区间表（`load_st_intervals`）；② `build_st_mask` 把区间展开成逐日 `(date, asset)` 命中表；③ `work.join(bad, on=[date,asset], how="anti")` 按时间+股票过滤掉命中行。Q23 的"下推不了"仅指不能推到 parquet 扫描层跳过分区文件，非"做不到过滤"。
+- **关键点（为何不是简单 `date NOT BETWEEN`）**：日期窗口边界全局统一（所有股票同一 start/end），一个谓词即可；ST 区间**每只股票不同**（A 在 3~6 月、B 在 9 月至今、C 从未），不存在一个全局日期区间能套用——必须逐行查"这只股票这天是否落在它自己的区间里"，即 anti join。若强行用一个合并的全局区间过滤，会误删大量未 ST 的股票/日期。
+- **出处**：本轮对 `universe_source.py:420-441`、`cninfo_source.py:311-336` 的复核（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -169,6 +175,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23（17 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24（18 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
