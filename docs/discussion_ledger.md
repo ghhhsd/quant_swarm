@@ -443,10 +443,21 @@
 - **可简化但须拍板**：若要去掉该参数，需加 `--resume` 布尔 + 自动挑「最近未完成 FORMAL run」并补身份一致性守卫，属行为变更（Q49 教训：不擅自动）。未授权前保持现状。
 - **出处**：用户 07:42 提问；逐行核查 `run_identity.py:100-125`、`run_lifecycle.py:159-187,248-296`、`run_research.py:87,96-176`、`event_log.py:268-297`、`sqlite_event_log.py:21,340-363`。
 
+### Q51 恢复具体怎么跑？是不是把挖掘流程重新走一遍？ — `CONCLUDED`（纯答疑，未改代码）
+- **用户 07:48 提问**：「恢复具体是怎么跑的，是按照挖掘流程重新走一遍吗？」。
+- **结论**：**阶段级跳过 + 从第一个未完成阶段起按序执行**。既不是从头重跑整个流程，也不是步骤级精确接续；粒度是阶段（MINE/GRADE/PROMOTE），阶段内部崩了就整阶段重跑。
+- **代码事实 1：入口如何定位断点**。 `run_research.py:160-168`：`RunRecovery(...).recover(identity.run_id)` 从事件流重建已完成阶段 → `RunCheckpoint.resume()` 把 `current_phase` 设为 `recovered.resume_from`（第一个未完成阶段，`run_lifecycle.py:177`）→ 传给 `run_full(checkpoint=cp)`（`:175-176`）。
+- **代码事实 2：跳过判定**。 `run_full.py:60-70` 的 `_pending(phase)` 用阶段在 stages 里的 index 比较：`index(phase) >= index(current_phase)` 才执行，否则打印「[断点续跑] XX 已完成，跳过」并把该阶段结果置 `None`（`:83-84,93-94,103-104`）。每阶段执行完 `mark_completed()` 落 `RUN_PHASE_COMPLETED` 并把 `current_phase` 推进到下一阶段（`run_lifecycle.py:230-239`）。
+- **代码事实 3：跳过外层 MINE ≠ 挖掘不跑**。 `run_shadow.py:36-38` 与 `run_ablation.py:30-32` 内部各自调用 `run_min_kernel` 重建所需状态。所以只要 GRADE/PROMOTE 还需执行，kernel 计算仍会发生；跳过的是**外层 MINE 阶段本身**（不重复写它的阶段事件），不是把所有 kernel 计算都省掉。这是 Q49「跳过安全」的实测依据。
+- **代码事实 4：阶段内部无更细恢复点**。 某阶段跑到一半崩溃时，因未 `mark_completed`，`recover` 的 `resume_from` 仍是该阶段，整阶段重跑；没有 function/step 级 checkpoint。
+- **代码事实 5：组合根每次启动照常重做守门**。 `run_research.py:102-133` 每次都重新 `load_fused_panel` + 重算 fused 指纹 + 重放校验（窗口/构建器版本/过滤口径），不受 checkpoint 跳过；COLD_START/INGEST 只是「面板就绪/声明就绪」的标记事件，恢复时若已完成也跳过标记。这保证恢复前先确认窗口内数据未变（否则 `DataChangedError` 中止）。
+- **代码事实 6：事件不会重复写身份声明**。 重跑阶段会向 append-only 流追加该阶段的新事件；但 `RESEARCH_MODE_ENTERED` 按 `scope=run_id` 幂等，同一 run 只一条声明（`research_mode.py:79-88`），各阶段 COMPLETED 事件也因跳过已完成阶段而只写一次。
+- **出处**：用户 07:48 提问；逐行核查 `run_full.py:19-115`、`run_shadow.py:27-42`、`run_ablation.py:21-35`、`run_min_kernel.py:31-47`、`run_lifecycle.py:159-187,230-239`、`research_mode.py:55-88`、`run_research.py:102-176`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50（50 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51（51 项）
 - `PARTIAL`：无
 - `TODO`：无
