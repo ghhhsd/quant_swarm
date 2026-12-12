@@ -180,6 +180,38 @@ def load_fused_panel(
 
 方案选择已裁决为 A′，不再接受"换方案"的评审意见。请第三方逐条回答第 0 节四件事（指纹口径 / ETL 搬家与口径对齐 / 删除清单与隐性代价 / 接口与事件实现），结论回填 Q10 后再决定是否动手——本阶段不改代码。
 
+## 9. 三项剩余评审结论（2026-12-12 自主核查，达到可实施程度）
+
+用户 22:58 决定「继续评审直到可实施」，不立即改码。以下逐项核查代码后给出结论；凡需用户再拍板者单列，不自行假设。
+
+### 9.1 评审①：fused 历史指纹口径 — **结论：复用分区 `_SUCCESS` checksum，不做整表 hash**
+
+- **发现**：`ParquetDataSource` 每个分区提交时已在 `_SUCCESS` 写 `FileManifest.checksum = sha256(parquet 文件字节)`（`atomic_replace.py:256-259`，实测 fused 目录 `date=2014-12-01/_SUCCESS` 含 2915 个文件的 checksum）。这是天然的**分区级内容指纹**，无需重新发明。
+- **口径**：`fused_fingerprint = sha256(排序后的 (分区名, checksum) 列表)`。覆盖**全部历史分区**——正常每日新增只加新分区、不改旧分区 checksum，故指纹随增长而变；重放时比对的是"实验记录里的历史分区子集"是否仍与当前对应分区 checksum 一致。
+- **解决 Q19①的张力**：不是二选一。存**每个历史分区的 checksum 清单**（而非单一 hash），重放时校验"实验声明的那些分区"的 checksum 是否逐个匹配 → 窗口外历史被改写也能检出（该分区 checksum 变了），同时窗口内新增分区不影响校验。**窗口选择只决定校验哪些分区，不改变指纹口径**。
+- **代价**：实验记录要存 checksum 清单（2925 分区 × 64 字符 ≈ 190KB，可接受）；或仅存被校验窗口的分区 checksum 子集。待用户拍板存全量还是窗口子集（见 9.4）。
+
+### 9.2 评审②：删除清单修正 + builder_version 隐性代价 — **结论：清单需修正两处；隐性代价接受且需显式记账**
+
+- **清单修正（原 §4 有误）**：
+  - `manifest_v2.py` **不能删**——`parquet_source.py:23-25,112,139,174,237` 用它算 fused 写入的 version_hash，是 fused 写入链的一部分，非产物层专属。
+  - `atomic_replace.py` / `file_lock.py` **不能删**——服务 `append_partitioned` 的跨进程串行化（阶段 4 成果），与产物层无关。
+  - 真正可删：`artifact_store.py`、`panel_artifact.py`、`catalog.py`（生产侧仅 `run_research.py` + `__init__` import）；`manifest_v2` 中只服务产物的 `compute_version_hash_v2` 保留给 fused。
+- **builder_version 隐性代价**：方案 A′ 只校验数据指纹，代码变更（builder 逻辑改了）但数据不变时，重算会通过校验、结果却可能与旧结果不同。处理办法：**把 `builder_version` 作为独立字段写进实验记录并参与比对**——指纹一致 + builder_version 一致才算可重放；builder 变了即使数据没变也报 `DataChangedError`（语义扩展为"输入或变换逻辑变了"）。这样不需要快照，也找回代码变更保护。待用户拍板是否接受这个语义扩展（见 9.4）。
+
+### 9.3 评审③：DataChangedError 与 Q9 事件落点 — **结论：异常归 quant_panel，事件归 quant_ingest，判据绑分区 checksum**
+
+- **`DataChangedError` 位置**：`quant_panel/errors.py`（`PanelError` 子类）。理由：它是 `load_fused_panel` 校验失败时抛给研究侧的错误，与 `ArtifactNotFound` / `CaliberMismatch` 同类；payload 带 `partition` / `expected_checksum` / `actual_checksum`。
+- **Q9 数据变更事件**：登记在 `quant_ingest/events.py`（**生产侧事件名真相源**，Q9 此前"落 `core/events.py`"的记录需修正——该文件是研究侧事件，两侧不得重复登记同一事件名，架构测试断言无交集）。事件名 `DATA_VERSION_CHANGED`，payload：`source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`。
+- **判据**：与 Q11 一致，绑"历史分区 checksum 是否改变"，不绑整表 hash。正常 `append_partitioned` 加新分区不改旧 checksum → 不发事件；改写历史分区 → checksum 变 → 发事件。触发点：组合根检测到校验失败时 append（与 `DataChangedError` 同一处，错误和事件成对出现）。
+
+### 9.4 留给用户的两个拍板点（不自行假设）
+
+1. **checksum 清单存全量还是窗口子集**：全量（≈190KB/实验，最强检出）vs 仅存重放窗口分区（最省，但窗口外改写漏检——与 Q19①初衷冲突，倾向全量）。
+2. **builder_version 是否纳入校验**：纳入（找回代码变更保护，DataChangedError 语义扩为"输入或变换变了"，倾向纳入）vs 不纳入（只校验数据，纯 A′）。
+
+两项均倾向前者；用户拍板后本节升级为最终实施规格，再动代码。
+
 ---
 
-> 状态：方案稿（待第三方评审）。相关决策：Q6/Q7/Q8/Q14/Q15/Q16/Q17（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。
+> 状态：方案稿 → **可实施规格（待 9.4 两项拍板）**。相关决策：Q6/Q7/Q8/Q14/Q15/Q16/Q17/Q19-Q25（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1369。

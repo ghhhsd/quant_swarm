@@ -63,10 +63,10 @@
 
 ### Q9 数据变更事件显式发一条，发在哪里？ — `PARTIAL`
 - **已讨论的落点**：事件落 `events.db` 的 `events` 表；事件名登记在 `src/quant_swarm/core/events.py`；由组合根 `scripts/run_research.py` 检测 fused hash 变化后 append；建议 payload 含 `source_id` / `previous_hash` / `current_hash` / `detected_at`。
+- **落点修正（Q28，2026-12-12）**：事件名应登记在 **`quant_ingest/events.py`**（生产侧事件名真相源），不是 `core/events.py`——后者是研究侧事件，架构测试断言两侧无交集。事件名 `DATA_VERSION_CHANGED`，payload 含 `source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`；判据绑分区 checksum 改变（Q11 已定）。仍未落地（未改代码）。
 - **未定 / 未落地**：
-  - `core/events.py` 当前 **没有** `DATA_VERSION_CHANGED` 常量（本轮 grep 确认），事件名尚未拍板。
-  - payload 字段未最终定稿。
-  - 触发判据待 Q11 对齐后才可实现（本轮 Q8 推论：应绑「历史分区被改写」，不绑整表 hash）。
+  - 两侧 `events.py` 当前均**没有** `DATA_VERSION_CHANGED` 常量（本轮 grep 确认），事件名尚未写入。
+  - payload 字段已由 Q28 提议，待实施。
 - **出处**：会话摘要「显式发一条，发在哪里？」及 AI 建议；本轮 grep 核实。
 
 ### Q10 quant_ingest 是否过度设计、能否收敛？ — `PARTIAL`（评审稿已产出，待第三方评审）
@@ -162,6 +162,24 @@
 - **结论落点**：评审问题②维持"ST 过滤挂 `load_fused_panel` 可选参数"的推荐；"物化进 fused"仅作为需同时解决"ST 区间版本化 + 历史分区可重建"时才成立的备选，不因"数据只放一份"而自动成立。
 - **出处**：本轮对 `cninfo_source.py:48-66`、`parquet_source.py:205-235`、`st_intervals.py:13-32`、`docs/data_fill_strategy.md` 的核查（2026-12-12）。
 
+### Q26 checksum 指纹清单存全量还是重放窗口子集？ — `TODO`（用户拍板）
+- **背景**：评审①发现 fused 分区 `_SUCCESS` 已有 `sha256` 级 checksum（`atomic_replace.py:256-259`），可直接作指纹。存实验记录时二选一。
+- **选项**：① 全量历史分区 checksum 清单（2925 分区 × 64 字符 ≈ 190KB/实验，窗口外历史改写也能检出，倾向）；② 仅存重放窗口分区（最省，但窗口外改写漏检，与 Q19①"窗口外历史被改能否检出"初衷冲突）。
+- **卡在**：用户拍板存储粒度后 §9.1 才能定稿。
+
+### Q27 builder_version 是否纳入重放校验？ — `TODO`（用户拍板）
+- **背景**：方案 A′ 只校验数据指纹，代码变更但数据不变时重算会通过校验、结果可能与旧结果不同（Q19③隐性代价）。
+- **选项**：① 纳入——builder_version 写进实验记录并参与比对，变了即使数据不变也报 `DataChangedError`（语义扩为"输入或变换逻辑变了"，找回代码变更保护，倾向）；② 不纳入——纯 A′ 只校验数据。
+- **卡在**：用户拍板后 §9.2 才能定稿。
+
+### Q28 三项剩余评审结论 — `CONCLUDED`
+- **结论**（用户 22:58「继续评审直到可实施」，本轮自主核查代码后给出，评审稿新增 §9）：
+  - **①指纹口径**：复用分区 `_SUCCESS` 的 `checksum`（`atomic_replace.py:256-259`，实测 fused 2915 文件），存"分区名→checksum"清单，重放时逐个校验实验声明的分区——窗口外改写可检出，Q19①二选一被化解。存全量/窗口子集待 Q26。
+  - **②删除清单修正**：`manifest_v2`/`atomic_replace`/`file_lock` **不能删**（服务 fused 写入链 `parquet_source.py:23-25,112,139,174,237` + 阶段 4 多进程安全），真可删仅 `artifact_store`/`panel_artifact`/`catalog`；builder_version 代价用"纳入校验"找回，待 Q27。
+  - **③事件与异常落点**：`DataChangedError` 归 `quant_panel/errors.py`（PanelError 子类）；`DATA_VERSION_CHANGED` 归 `quant_ingest/events.py`（生产侧真相源，修正 Q9 此前"落 core/events.py"的记录——两侧事件名不得交集）；判据绑分区 checksum 改变，与错误成对出现。
+- **落地**：评审稿 §9（达到可实施规格），本阶段未改代码；Q26/Q27 待用户拍板。
+- **出处**：本轮对 `manifest_v2.py:155-205`、`atomic_replace.py:48-78,155-165,256-259`、`parquet_source.py:23-25,112,139,174,237`、`quant_panel/errors.py`、`quant_ingest/events.py`、`quant_swarm/core/events.py` 的核查（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -185,6 +203,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25（19 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q28（20 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
-- `TODO`：Q12（1 项）
+- `TODO`：Q12、Q26、Q27（3 项）
