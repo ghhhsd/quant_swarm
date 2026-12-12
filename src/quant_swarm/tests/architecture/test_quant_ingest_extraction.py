@@ -341,6 +341,7 @@ def test_negative_control_default_sink_is_detected():
 # B8：组合根端到端（注入 SqliteEventLog）
 # --------------------------------------------------------------------------
 def test_composition_root_end_to_end(tmp_path, tmp_event_log):
+    from quant_panel import ResearchMode
     from quant_ingest import (
         DEFAULT_BASE_SOURCE_ID, DataLayout, IngestPipeline,
         ParquetArtifactStore, build_panel_artifact, generate_synthetic_data,
@@ -356,6 +357,7 @@ def test_composition_root_end_to_end(tmp_path, tmp_event_log):
                                     base_source_id=DEFAULT_BASE_SOURCE_ID)
     panel = store.open("panel_e2e", artifact.version)
 
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+    result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
+                            event_log=tmp_event_log)
     assert result["artifact_id"] == artifact.version
     assert result["panel"].shape() == (120, 10)

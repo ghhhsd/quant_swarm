@@ -154,6 +154,8 @@ HOLDOUT_ACCESS = "holdout_access"
 # 运行模式 / 运维门面（v2 §7 阶段 3/5）
 RUN_MODE_ENTERED = "run_mode_entered"          # 桩世界/真机世界显式进入（含模式指纹）
 RUN_CONTEXT_CLOSED = "run_context_closed"      # 一次运行的调度/成本/trace 摘要落地
+# 研究模式双态门控（数据解耦阶段 3：正式态 / 探索态，含模式指纹与产物身份）
+RESEARCH_MODE_ENTERED = "research_mode_entered"
 # LLM 调用 / provider 运维
 LLM_CALL_INITIATED = "llm_call_initiated"
 LLM_CALL_COMPLETED = "llm_call_completed"

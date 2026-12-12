@@ -27,13 +27,15 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from quant_panel import Provenance  # noqa: E402
+from quant_panel import Provenance, ResearchMode  # noqa: E402
 from quant_ingest import (  # noqa: E402
     DataLayout, ParquetArtifactStore, build_panel_artifact,
     DEFAULT_BASE_SOURCE_ID, SyntheticDataGenerator, SyntheticDataConfig,
 )
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
-from quant_swarm.orchestration import run_full  # noqa: E402
+from quant_swarm.orchestration import (  # noqa: E402
+    run_full, run_min_kernel, run_shadow,
+)
 
 
 def main() -> None:
@@ -87,7 +89,16 @@ def main() -> None:
 
     print(f"产物: {args.name}@{panel.artifact_id} "
           f"provenance={panel.provenance.value} shape={panel.shape()}")
-    run_full(panel, event_log=event_log)
+
+    if panel.provenance is Provenance.EXPLORATORY:
+        # 探索态产物：只能走 EXPLORATORY 研究模式（可跑、不计 N、不进基线/晋升），
+        # 消融与完整流程产出可证伪基线与晋升决策，探索态硬拒。
+        mode = ResearchMode.EXPLORATORY
+        print("探索态产物：跑最小内核 + shadow（不计 N、不进基线/晋升）")
+        run_min_kernel(panel, mode=mode, event_log=event_log)
+        run_shadow(panel, mode=mode, event_log=event_log)
+    else:
+        run_full(panel, mode=ResearchMode.FORMAL, event_log=event_log)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 # 数据接入与因子研究彻底解耦（设计稿）
 
 > 状态：阶段 1 已落地（中立包 + 产物物化 + 研究侧改造 + §6 断言全绿）；
-> 阶段 2 已落地（生产侧迁出为 `quant_ingest`，§10 断言 B1–B8 全绿）。
+> 阶段 2 已落地（生产侧迁出为 `quant_ingest`，§10 断言 B1–B8 全绿）；
+> 阶段 3 已落地（§11 探索态双态门控 + N 计数守卫 + 产物 catalog 与回收，断言 C1–C12 全绿）。
 > 实施顺序固定为「设计 → 可失败断言 → 代码」。
 > 关联：`docs/greenfield_architecture_layers.md` §A1（v1 提出解耦）、
 > `docs/greenfield_architecture_layers_v2.md` §3 分歧 3（口径进主键）、
@@ -178,7 +179,8 @@ class DataArtifact:
 - **阶段 2（已完成，见 §10）**：生产侧物理迁出为独立包 `quant_ingest`，
   `quant_swarm.core.data` 彻底删除、全量改 import；数据侧事件名与事件日志
   依赖一并切断；`core/storage` 去掉 manifest_v2 / atomic_replace 导出。
-- **阶段 3**：探索态 provenance 接入双态门控与 N 计数守卫；产物 catalog 与保留/回收策略。
+- **阶段 3（已落地，见 §11）**：探索态 provenance 接入双态门控与 N 计数守卫；
+  产物 catalog 与保留/回收策略。
 
 ## 9. 代价与明确不做
 
@@ -318,3 +320,119 @@ class EventSink(Protocol):
 - 不让 `quant_swarm` import `quant_ingest`（依赖方向不倒挂）；
 - 不把 `quant_panel` 的契约复制一份进 `quant_ingest`（生产侧直接依赖中立包）；
 - 不为 `EventSink` 提供默认实现、全局单例或 `NullSink`（缺注入必须硬失败）。
+
+## 11. 阶段 3：探索态双态门控 + N 计数守卫 + 产物 catalog 与回收
+
+> 状态：已落地（断言 C1–C12 全绿，全量 1292 passed / 7 skipped / 0 failed）。
+
+阶段 1/2 划定了「产物即接口」的边界与两个包的家；阶段 3 补上判据 6
+（探索态不得计入 N / 进基线 / 晋升）与 §9 认下的账（需要产物目录与保留策略）。
+
+### 11.1 现状缺口（证据）
+
+| 缺口 | 证据 | 后果 |
+|---|---|---|
+| 探索通道不存在 | 四个研究入口一律 `assert_countable(panel)`，探索态面板整体被拒 | §5 要求的「可跑但不计数」无路可走，研究侧只能绕过产物边界自造数据 |
+| trial mode 是自由字符串且默认计入 N | `SearchBatchCounter.record(mode: str = "production")`，`counted = mode == "production"` | 拼错（`"prodution"`）静默不计入 N；忘记传 mode 则默认计入 N |
+| 探索态与基线 / 晋升无连接 | `run_ablation` 无条件构建 `FalsifiableBaseline` 并跑 `PromotionProtocol` | 探索态结果可进基线、可晋升 |
+| 产物无 catalog / 无回收 | 产物落盘后只有 `list_versions`；无 provenance 过滤、无体积 / 时间、无保留策略；`core/storage/retention.py` 按 mtime 代理且 `quant_ingest` 不得 import 它 | 探索态产物无限堆积；已发布产物无保护；删除无审计 |
+| 探索态可与正式态共享版本号 | 版本身份 `(name, caliber, content_hash, builder_version)` 不含 provenance | 「同版本不同 provenance」不可区分，探索态转正无结构边界 |
+
+### 11.2 双态研究模式（中立包）
+
+`quant_panel/research_mode.py`：
+
+- `ResearchMode`：`FORMAL` / `EXPLORATORY` 两态，无第三态、无「自动」；
+  必须是枚举，裸字符串即 `ResearchModeViolation`。
+- `ResearchRun`：冻结声明（`mode` + `note`），`fingerprint()` 进事件与锚点
+  （中立包内用 hashlib / json，不 import `quant_swarm`）。
+- `assert_mode_consistent(mode, panel)`：声明与产物必须自洽，规则**不对称**——
+  - `panel.artifact_id` 为空 → `AnonymousPanelError`（任何通道都不得进入：边界不可绕过）；
+  - `FORMAL` + `provenance != PUBLISHED` → `ExploratoryArtifactError`
+    （探索态产物不得进正式研究）；
+  - `EXPLORATORY` → 放行（无论 provenance），但结果不得计入 N / 进基线 / 晋升。
+  - 不对称的理由：FORMAL 是可计数方向，必须严格；EXPLORATORY 是安全方向
+    （不可计数），用已发布产物做探索只是降级使用，不污染 N。
+- `assert_countable(panel)` 语义不变，仍是 FORMAL 路径的计数门。
+
+新增错误（`quant_panel/errors.py`）：`ResearchModeViolation`、`AnonymousPanelError`。
+
+### 11.3 研究入口与 N 计数守卫
+
+- 四个入口新增**必填 keyword-only** `mode: ResearchMode`（无默认值，缺省即 `TypeError`）：
+  - `run_min_kernel`：FORMAL → `assert_countable`；EXPLORATORY → 放行，
+    但把它构造的 `GovernanceLayer` 绑定为探索态。
+  - `run_shadow`：探索态放行（只观察，不产基线、不晋升）。
+  - `run_ablation` / `run_full`：探索态**硬拒**——消融产出可证伪基线与晋升决策，
+    探索态不得执行。
+- 研究侧 `core/research_mode.py`：`trial_mode_for(mode)` 派生 trial mode
+  （FORMAL → `production`，EXPLORATORY → `exploratory`），调用方不手写；
+  `assert_formal(mode, what)` 供基线 / 晋升入口使用。
+- `SearchBatchCounter.record`：`mode` 必须 ∈ `TRIAL_MODES`
+  （`production` / `acceptance` / `stub` / `exploratory`），否则 `UnknownTrialModeError`
+  ——堵住「拼错 → 静默不计入 N」。
+- `GovernanceLayer(..., research_mode=None)`：绑定后 `record_trial` 的 mode 由绑定派生；
+  调用方显式传与之冲突的 mode → `ResearchModeViolation`（不静默覆盖）。
+  未绑定（LLM 编排路径）行为不变。
+
+### 11.4 provenance 进版本身份
+
+`derive_version(name, caliber, content_hash, builder_version, provenance)`：
+provenance 进哈希。探索态与正式态**不可能共享版本号**；探索态产物无法原地转正
+——要转正只能由生产侧重新产出正式产物（§5「提需求 → 生产侧产出新产物」）。
+
+### 11.5 产物 catalog 与保留 / 回收（生产侧）
+
+`quant_ingest/catalog.py`：
+
+- `CatalogEntry`：`name` / `version` / `provenance` / `caliber` / `contract_hash` /
+  `content_hash` / `builder_version` / 规模 / `size_bytes` / `created_at`。
+- `ArtifactCatalog(layout, *, event_log)`：`scan()` / `entries(name)` /
+  `get(name, version)`（缺失即 `ArtifactNotFound`）/
+  `plan_reclaim(policy, pinned=(), now=None)` / `apply(plan, dry_run=True)`。
+  缺 `event_log` 注入即 `TypeError`。
+- `ArtifactRetentionPolicy(exploratory_days=30)`。
+
+回收规则：
+
+1. 只有**探索态**且 `created_at` 超过 `exploratory_days` 的产物进计划；
+   **已发布产物永不进自动回收计划**（正式结果的可复现性不能被 GC 破坏）。
+2. `pinned` 中的 `(name, version)` 即使探索态也硬拒（`ArtifactPinned`）。
+3. `created_at` 缺失（历史产物）→ 不进计划（宁可不删，不猜时间）。
+4. `dry_run=True` 是默认：只报告，不删、不写事件；`dry_run=False` 才删目录并写
+   `ARTIFACT_RETIRED`（含 name / version / provenance / reason / policy_days / age_days）。
+5. 回收后 `store.open` → `ArtifactNotFound`：不做 tombstone、不做软删除、不留回退路径。
+6. catalog / 回收零 `quant_swarm` 依赖（延续 B1）；新事件名登记在 `quant_ingest.events`
+   （延续 B5）；与主项目 `core/storage/retention.py`（L0/L1/L2 tier 策略）互不引用。
+
+### 11.6 阶段 3 可失败断言（测试先行，必须先红）
+
+| # | 断言 | 负向对照 |
+|---|---|---|
+| C1 | 四个研究入口 `mode` 为必填 keyword-only（无默认，省略即 `TypeError`） | 传裸字符串必须被拒 |
+| C2 | FORMAL + 探索态面板 → `ExploratoryArtifactError` | EXPLORATORY + 探索态面板可跑通 |
+| C3 | 无产物身份面板在两种模式下都硬拒（`AnonymousPanelError`） | — |
+| C4 | 探索态运行的 trial 不计入 N（绑定派生 mode，`counted_in_n=False`、`get_n()==0`） | FORMAL 运行计入 N |
+| C5 | 绑定探索态的治理层上显式传 `mode="production"` → `ResearchModeViolation`（不静默覆盖） | — |
+| C6 | 未知 trial mode 字符串 → `UnknownTrialModeError` | — |
+| C7 | 探索态不得建基线 / 晋升：`run_ablation` / `run_full` 探索态硬拒 | FORMAL 可跑 |
+| C8 | provenance 进版本身份：同内容不同 provenance → 版本不同；探索态不可原地转正 | — |
+| C9 | catalog 枚举全部产物（provenance / 口径 / 规模 / 字节 / 创建时间），可按 provenance 区分 | 不存在的名字返回空 |
+| C10 | 回收计划只含超期探索态；已发布永不进计划；pinned 硬拒；缺 `created_at` 不进计划 | — |
+| C11 | `dry_run` 默认不删不写事件；真删写 `ARTIFACT_RETIRED`；回收后 `open` → `ArtifactNotFound` | — |
+| C12 | catalog / 回收零 `quant_swarm` 依赖 + 新事件名已登记 + 缺 `event_log` 注入即 `TypeError` | — |
+
+### 11.7 代价与明确不做
+
+代价：
+
+- 入口新增必填参数（测试 / 脚本 / 内部调用全部要改）；
+- 版本号字符串变化（provenance 进身份），已落盘产物仍按其记录的版本可打开；
+- 历史产物缺 `created_at` → 不可回收（保守方向）。
+
+明确不做：
+
+- 不做探索态产物自动转正；
+- 不做已发布产物的自动回收；
+- 不做研究侧 catalog（研究侧不 import `quant_ingest`，选版本由组合根完成）；
+- 不做 tombstone / 软删除 / 「回收后仍可读」的回退。

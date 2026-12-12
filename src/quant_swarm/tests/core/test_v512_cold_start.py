@@ -59,13 +59,15 @@ def test_missing_source_raises(tmp_path, tmp_event_log):
 
 def test_cold_start_runs_on_fused_artifact(tmp_event_log, tmp_path):
     """fused 落盘 → 生产侧物化产物 → 研究侧钉版本打开并跑最小内核。"""
+    from quant_panel import ResearchMode
     layout = _ingest_fused(tmp_path, event_log=tmp_event_log)
     store = _store(layout, event_log=tmp_event_log)
     artifact = build_panel_artifact(store, name="panel_fused",
                                     base_source_id=DEFAULT_BASE_SOURCE_ID)
     panel = store.open("panel_fused", artifact.version)
 
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+    result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
+                            event_log=tmp_event_log)
     assert result["panel"] is panel
     assert result["panel"].shape() == (120, 10)
     assert result["artifact_id"] == artifact.version

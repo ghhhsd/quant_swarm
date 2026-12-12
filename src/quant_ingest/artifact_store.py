@@ -4,7 +4,7 @@
 是生产侧内部事务，不出现在任何研究侧可见对象上。
 """
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Mapping, Optional, Sequence, Tuple
 
@@ -66,7 +66,8 @@ class ParquetArtifactStore(PanelReader):
         )
         content_hash = compute_version_hash_v2(manifest, df)
         caliber_t = tuple(sorted((str(k), str(v)) for k, v in dict(caliber).items()))
-        version = derive_version(name, caliber_t, content_hash, builder_version)
+        version = derive_version(name, caliber_t, content_hash, builder_version,
+                                 provenance)
 
         target = self._root / name / version
         if target.exists():
@@ -94,6 +95,7 @@ class ParquetArtifactStore(PanelReader):
             pit_columns=tuple(pit_columns),
             provenance=provenance,
             quality=quality,
+            created_at=datetime.now(timezone.utc).isoformat(),
         )
 
         target.mkdir(parents=True, exist_ok=False)

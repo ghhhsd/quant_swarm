@@ -279,7 +279,9 @@ def test_exploratory_or_anonymous_panel_is_not_countable():
 
 
 def test_research_entry_rejects_exploratory_panel(tmp_path, tmp_event_log):
-    from quant_panel import ExploratoryArtifactError, Provenance
+    from quant_panel import (
+        ExploratoryArtifactError, Provenance, ResearchMode,
+    )
     from quant_swarm.orchestration import run_min_kernel
 
     store = _store(tmp_path, tmp_event_log)
@@ -287,7 +289,8 @@ def test_research_entry_rejects_exploratory_panel(tmp_path, tmp_event_log):
                       builder_version="b1", provenance=Provenance.EXPLORATORY)
     panel = store.open("panel_x", art.version)
     with pytest.raises(ExploratoryArtifactError):
-        run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+        run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
+                       event_log=tmp_event_log)
 
 
 # --------------------------------------------------------------------------
@@ -309,6 +312,7 @@ def test_caliber_change_forces_new_version(tmp_path, tmp_event_log):
 # 端到端：组合根产出产物 → 研究侧只吃 Panel
 # --------------------------------------------------------------------------
 def test_research_entry_runs_on_artifact_panel(tmp_path, tmp_event_log):
+    from quant_panel import ResearchMode
     from quant_swarm.orchestration import run_min_kernel
 
     store = _store(tmp_path, tmp_event_log)
@@ -316,7 +320,8 @@ def test_research_entry_runs_on_artifact_panel(tmp_path, tmp_event_log):
                       builder_version="b1")
     panel = store.open("panel_x", art.version)
 
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+    result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
+                            event_log=tmp_event_log)
     assert result["panel"] is panel
     assert result["kernel_result"].n_tested >= 0
     assert panel.artifact_id == art.version

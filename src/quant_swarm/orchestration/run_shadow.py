@@ -6,7 +6,7 @@ import datetime as _dt
 import numpy as np
 import polars as pl
 
-from quant_panel import Panel
+from quant_panel import Panel, ResearchMode, assert_mode_consistent
 
 from quant_swarm.core.events import SHADOW_STARTED, SHADOW_ENDED
 from quant_swarm.candidate_tier.shadow_output import ShadowOutput, ShadowRecord
@@ -23,11 +23,17 @@ from quant_swarm.candidate_tier.c6_slow_loop import (
 from quant_swarm.core.event_log import SqliteEventLog
 
 
-def run_shadow(panel: Panel, *, event_log: SqliteEventLog) -> dict:
-    """候选层 shadow 汇总（只接受钉版本打开的产物面板）。"""
+def run_shadow(panel: Panel, *, mode: ResearchMode,
+               event_log: SqliteEventLog) -> dict:
+    """候选层 shadow 汇总（只接受钉版本打开的产物面板）。
+
+    mode：探索态放行（只观察，不产基线、不晋升）；正式态照常。
+    """
+    assert_mode_consistent(mode, panel)
 
     print("=== 1. 最小内核跑通 ===")
-    kernel_result = run_min_kernel(panel, verbose=False, event_log=event_log)
+    kernel_result = run_min_kernel(panel, verbose=False, mode=mode,
+                                   event_log=event_log)
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
     candidates = list(kernel_result.get("candidates", []))

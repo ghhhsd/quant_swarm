@@ -59,6 +59,7 @@ class DataArtifact:
     pit_columns: Tuple[str, ...] = ()
     provenance: Provenance = Provenance.PUBLISHED
     quality: QualityManifest = field(default_factory=QualityManifest)
+    created_at: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -75,6 +76,7 @@ class DataArtifact:
             "pit_columns": list(self.pit_columns),
             "provenance": self.provenance.value,
             "quality": self.quality.to_dict(),
+            "created_at": self.created_at,
         }
 
     @classmethod
@@ -93,17 +95,23 @@ class DataArtifact:
             pit_columns=tuple(data.get("pit_columns", ())),
             provenance=Provenance(data.get("provenance", Provenance.PUBLISHED.value)),
             quality=QualityManifest.from_dict(data.get("quality", {})),
+            created_at=data.get("created_at", ""),
         )
 
 
 def derive_version(name: str, caliber: Tuple[Tuple[str, str], ...],
-                   content_hash: str, builder_version: str) -> str:
-    """由身份派生版本号（不可手写、不可复用）。"""
+                   content_hash: str, builder_version: str,
+                   provenance: Provenance) -> str:
+    """由身份派生版本号（不可手写、不可复用）。
+
+    provenance 进身份：探索态与正式态不可能共享版本号，探索态产物无法原地转正。
+    """
     payload = {
         "name": name,
         "caliber": sorted([list(kv) for kv in caliber]),
         "content_hash": content_hash,
         "builder_version": builder_version,
+        "provenance": Provenance(provenance).value,
     }
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()

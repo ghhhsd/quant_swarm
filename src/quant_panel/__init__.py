@@ -15,7 +15,8 @@ __version__ = "0.1.0"
 
 from quant_panel.errors import (
     PanelError, ArtifactNotFound, VersionNotPinned, ArtifactImmutable,
-    CaliberMismatch, ExploratoryArtifactError,
+    CaliberMismatch, ExploratoryArtifactError, AnonymousPanelError,
+    ResearchModeViolation, ArtifactPinned,
 )
 from quant_panel.contract import (
     FieldSpec, CaliberField, DataContract,
@@ -31,11 +32,15 @@ from quant_panel.artifact import (
 from quant_panel.panel import Panel
 from quant_panel.reader import PanelReader
 from quant_panel.guard import assert_countable
+from quant_panel.research_mode import (
+    ResearchMode, ResearchRun, assert_mode_consistent,
+)
 
 __all__ = [
     # errors
     "PanelError", "ArtifactNotFound", "VersionNotPinned",
     "ArtifactImmutable", "CaliberMismatch", "ExploratoryArtifactError",
+    "AnonymousPanelError", "ResearchModeViolation", "ArtifactPinned",
     # contract
     "FieldSpec", "CaliberField", "DataContract",
     "DEFAULT_DATA_CONTRACT", "DATA_CONTRACT", "get_field_types",
@@ -48,4 +53,6 @@ __all__ = [
     "DataArtifact", "QualityManifest", "Provenance", "derive_version",
     # panel / reader / guard
     "Panel", "PanelReader", "assert_countable",
+    # 研究模式双态门控
+    "ResearchMode", "ResearchRun", "assert_mode_consistent",
 ]

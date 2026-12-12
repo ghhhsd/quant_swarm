@@ -3,8 +3,9 @@
 """
 import numpy as np
 
-from quant_panel import Panel
+from quant_panel import Panel, ResearchMode
 
+from quant_swarm.core.research_mode import assert_formal
 from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 from quant_swarm.ablation import (
     EfficacyBudgetRegistry, EfficacyBudget, MarketRegime,
@@ -16,11 +17,17 @@ from quant_swarm.ablation.regime_split import classify_market_regimes
 from quant_swarm.core.event_log import SqliteEventLog
 
 
-def run_ablation(panel: Panel, *, event_log: SqliteEventLog) -> dict:
-    """消融（含功效预算）。只接受钉版本打开的产物面板。"""
+def run_ablation(panel: Panel, *, mode: ResearchMode,
+                 event_log: SqliteEventLog) -> dict:
+    """消融（含功效预算）。只接受钉版本打开的产物面板。
+
+    mode：消融产出可证伪基线与晋升决策，探索态**硬拒**（`assert_formal`）。
+    """
+    assert_formal(mode, "消融")
 
     print("=== 1. 准备环境 ===")
-    kernel_result = run_min_kernel(panel, verbose=False, event_log=event_log)
+    kernel_result = run_min_kernel(panel, verbose=False, mode=mode,
+                                   event_log=event_log)
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
 

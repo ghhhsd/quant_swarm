@@ -4,30 +4,38 @@
 研究侧只接受 Panel：数据来源、口径、过滤、落盘路径全部由组合根在生产侧
 决定并固化为产物；本入口对产物身份与探索态做门控，不做任何数据整形。
 """
-from quant_panel import Panel, assert_countable
+from quant_panel import (
+    Panel, ResearchMode, assert_mode_consistent,
+)
 
 from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
 from quant_swarm.core.backtest import ensure_tradable_mask
 from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
 from quant_swarm.core.event_log import SqliteEventLog
+from quant_swarm.core.research_mode import enter_research_mode
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l5_vag import VaGGate
 
 
-def run_min_kernel(panel: Panel, verbose: bool = True,
-                   *, event_log: SqliteEventLog) -> dict:
+def run_min_kernel(panel: Panel, verbose: bool = True, *,
+                   mode: ResearchMode, event_log: SqliteEventLog) -> dict:
     """
     最小内核 + 组合层 PnL。
 
+    mode：研究运行模式（必填，keyword-only，无默认）——
+      - FORMAL：只吃已发布产物，结果计入 N；
+      - EXPLORATORY：放行探索态产物，但结果不计入 N / 不进基线 / 不晋升。
     panel 必须由 `PanelReader.open(name, version)` 钉版本打开：
-    探索态或无产物身份的面板会被 `assert_countable` 拒绝（不得计入 N）。
+    无产物身份的面板在任何模式下都被拒（边界不可绕过）。
     可交易性掩码是研究侧的撮合假设，由本入口按需推导，产物不固化。
     """
-    assert_countable(panel)
+    assert_mode_consistent(mode, panel)
+    enter_research_mode(mode, panel, event_log, "run_min_kernel")
     panel = ensure_tradable_mask(panel)
 
     # L0
-    gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS, event_log=event_log)
+    gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS, event_log=event_log,
+                          research_mode=mode)
     gov.start_round(budget_n=20, triggered_by="run_min_kernel")
 
     # 门控

@@ -20,6 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_d7_end_to_end_real_data(tmp_path):
+    from quant_panel import ResearchMode
     from quant_ingest import (
         DataLayout, ParquetArtifactStore, build_panel_artifact,
         DEFAULT_BASE_SOURCE_ID,
@@ -35,7 +36,8 @@ def test_d7_end_to_end_real_data(tmp_path):
     )
     panel = store.open("panel_real", artifact.version)
 
-    result = run_min_kernel(panel, verbose=False, event_log=event_log)
+    result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
+                            event_log=event_log)
     after = event_log.query("round_started")
 
     # 端到端跑完

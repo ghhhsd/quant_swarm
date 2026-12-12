@@ -96,6 +96,11 @@ from quant_ingest.panel_artifact import (
 from quant_ingest.st_intervals import (
     load_st_intervals, ST_INTERVALS_PATH, ST_FTSHARE_PATH,
 )
+# 阶段 3：产物 catalog 与探索态保留/回收
+from quant_ingest.catalog import (
+    ArtifactCatalog, ArtifactRetentionPolicy, CatalogEntry,
+    ReclaimCandidate, ReclaimPlan,
+)
 
 __version__ = "0.1.0"
 
@@ -148,4 +153,7 @@ __all__ = [
     "PanelBuilder", "ParquetArtifactStore",
     "build_panel_artifact", "PANEL_BUILDER_VERSION", "DEFAULT_BASE_SOURCE_ID",
     "load_st_intervals", "ST_INTERVALS_PATH", "ST_FTSHARE_PATH",
+    # 产物 catalog 与保留/回收
+    "ArtifactCatalog", "ArtifactRetentionPolicy", "CatalogEntry",
+    "ReclaimCandidate", "ReclaimPlan",
 ]

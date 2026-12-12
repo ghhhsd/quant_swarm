@@ -42,6 +42,8 @@ TWO_PHASE_COMMIT_FAILED = "two_phase_commit_failed"
 # 数据产物边界：生产侧写入 / 研究侧打开（解耦边界可审计）
 ARTIFACT_WRITTEN = "artifact_written"
 ARTIFACT_OPENED = "artifact_opened"
+# 产物回收（探索态保留策略；已发布产物永不进自动回收计划）
+ARTIFACT_RETIRED = "artifact_retired"
 
 # 全量事件名集合：收集模块内所有大写字符串常量（即事件名本身），去重后排序。
 ALL_EVENTS = tuple(sorted({

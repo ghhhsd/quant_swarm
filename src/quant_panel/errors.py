@@ -28,3 +28,15 @@ class CaliberMismatch(PanelError):
 
 class ExploratoryArtifactError(PanelError):
     """探索态产物（或无产物身份的面板）不得计入 N / 进基线 / 晋升。"""
+
+
+class AnonymousPanelError(PanelError):
+    """面板无产物身份：任何研究通道都不得进入（边界不可绕过）。"""
+
+
+class ResearchModeViolation(PanelError):
+    """研究模式声明非法或与产物 / 入口能力不一致（显式拒绝，不静默纠正）。"""
+
+
+class ArtifactPinned(PanelError):
+    """产物被钉住，不得回收。"""

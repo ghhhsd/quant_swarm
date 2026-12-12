@@ -23,6 +23,15 @@ from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 
 
+# 合法 trial mode 全集：未登记的取值硬拒。mode 是自由字符串时，一次拼写错误
+# （"prodution"）会让试验静默不计入 N——N 被系统性低估比报错危险得多。
+TRIAL_MODES = ("production", "acceptance", "stub", "exploratory")
+
+
+class UnknownTrialModeError(ValueError):
+    """trial mode 未登记（禁止静默不计入 N）。"""
+
+
 class ScreeningLevel(str, Enum):
     """筛选层级。"""
     PROPOSED = "proposed"              # Level 0：提出，未筛
@@ -123,9 +132,14 @@ class SearchBatchCounter:
             net_sharpe = old_net_sharpe
             n_obs = old_n_obs
 
+        mode_value = getattr(mode, "value", str(mode))
+        if mode_value not in TRIAL_MODES:
+            raise UnknownTrialModeError(
+                f"未登记的 trial mode: {mode_value!r}；合法值 {TRIAL_MODES}"
+            )
+
         with self._lock:
             idx = len(self._trials.get(batch_id, [])) + 1
-            mode_value = getattr(mode, "value", str(mode))
             counted = (
                 mode_value == "production"
                 and not post_hoc

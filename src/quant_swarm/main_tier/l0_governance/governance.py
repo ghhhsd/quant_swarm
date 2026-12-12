@@ -11,12 +11,15 @@ L0 门面（组合所有子模块）。
 """
 from typing import Optional, Dict, Any
 
+from quant_panel import ResearchMode, ResearchModeViolation
+
 from quant_swarm.main_tier.l0_governance.quota import QuotaManager, RoundQuota, BudgetExceeded
 from quant_swarm.main_tier.l0_governance.failure_tracker import FailureTracker, FailurePolicy
 from quant_swarm.main_tier.l0_governance.trial_counter import TrialCounter
 from quant_swarm.main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
 from quant_swarm.main_tier.l0_governance.difficulty_signal import DifficultySignal, SearchSideAdjustment
 from quant_swarm.core.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThresholds
+from quant_swarm.core.research_mode import trial_mode_for
 from quant_swarm.core.stats import SearchBatchCounter
 from quant_swarm.core.threshold_commit import ThresholdDerivation, CommittedThreshold
 from quant_swarm.core.invariant import InvariantRegistry, InvariantViolation
@@ -25,16 +28,25 @@ from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 from quant_swarm.core.events import FAILURE_RECORDED, QUOTA_RECLAIMED, ROUND_ENDED, ROUND_STARTED
 
+# 区分「调用方未显式传 mode」与「显式传了 production」：绑定研究模式后，
+# 前者由绑定派生（探索态 → exploratory），后者若与绑定冲突必须硬拒。
+_UNSET_MODE = object()
+
+
 class GovernanceLayer:
     """L0 门面。"""
 
     def __init__(self,
                  config: KernelConfig = None,
                  thresholds: FrozenThresholds = None,
-                 *, event_log: SqliteEventLog):
+                 *, event_log: SqliteEventLog,
+                 research_mode: Optional[ResearchMode] = None):
         self.config = config or KernelConfig()
         self.thresholds = thresholds or GLOBAL_THRESHOLDS
         self.event_log = event_log
+        # 绑定研究模式后，trial mode 由模式派生：探索态运行不可能被调用方
+        # 悄悄记成 production（那会让探索结果混进 N）。
+        self.research_mode = research_mode
         self.quota = QuotaManager(
             token_per_round=self.config.token_budget_per_round,
             compute_per_round=self.config.compute_budget_per_round,
@@ -107,16 +119,33 @@ class GovernanceLayer:
                      narrative_hash: str = "", policy_hash: str = "",
                      dedup_skipped: bool = False,
                      consume_backtest: bool = True,
-                     provenance: dict = None, mode: str = "production",
+                     provenance: dict = None, mode=_UNSET_MODE,
                      post_hoc: bool = False,
                      suspected_post_hoc: bool = False,
                      cluster_id: str = ""):
         """记录一次试验（N 口径的唯一入口）。
 
         screening_level 缺省由 TrialCounter 补为 BACKTESTED（旧调用兼容）。
+
+        绑定 `research_mode`（探索态运行）后，trial mode 由绑定派生：调用方
+        未显式传 mode 则用派生值；显式传与之冲突的 mode 即
+        `ResearchModeViolation`（不静默覆盖）——防止探索态结果被悄悄记成
+        production 混进 N。未绑定（LLM 编排路径）行为不变，缺省仍是 production。
         """
         from quant_swarm.core.stats import ScreeningLevel
         level = screening_level or ScreeningLevel.BACKTESTED
+        if self.research_mode is not None:
+            derived = trial_mode_for(self.research_mode)
+            if mode is _UNSET_MODE:
+                mode = derived
+            elif mode != derived:
+                raise ResearchModeViolation(
+                    f"已绑定研究模式 {self.research_mode.value}（trial mode "
+                    f"应为 {derived!r}），调用方显式传 mode={mode!r} 与之冲突；"
+                    "拒绝静默覆盖，探索态结果不得被记成 production"
+                )
+        elif mode is _UNSET_MODE:
+            mode = "production"
         return self.trials.record_trial(
             batch_id, hid, net_sharpe, n_obs,
             screening_level=level,
