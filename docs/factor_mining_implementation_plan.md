@@ -3088,3 +3088,29 @@ v2 F1 把「测 LLM」从「测精确值」改为「测约束不变量」——�
 ### 64.4 测试基线
 
 新增 5 项测试（`tests/core/test_duckdb_projection.py`：scores 按 experiment_id 聚合 / events 按类型计数 / trials 按 batch 计 N / 投影与 SQLite 直查一致 / 缺依赖抛 DuckDBUnavailable）。duckdb 未安装时整体 skip。基线待全量回归后统一回填。
+
+## §65 run 级生命周期与恢复点（G1，v6.25 续，2026-12-12）
+
+### 65.1 背景
+
+白纸 v2 §G1 决策：*「长任务的中断恢复点（run 级，而非仅事件流级 checkpoint）」*。审计发现这一半缺失——现有 checkpoint（`core/event_log/checkpoint.py`）是**投影级**（绑定 `last_seq`/`last_hash`，恢复内存投影，回答「投影能不能少回放几条事件」），不是 run 级（回答「任务跑到一半崩了，重启后从哪继续」）。`RunContext`（阶段 5）只有成本/trace 边界，无阶段/恢复语义。
+
+### 65.2 实现
+
+- **`core/ops/run_lifecycle.py`**：
+  - `RunPhase`：长任务阶段枚举（`COLD_START → INGEST → MINE → GRADE → REFLECT → PROMOTE`），`STAGES_ORDERED` 权威顺序 + `index` 单调；
+  - `RunCheckpoint`：run 级恢复点，`start()` 写 `RUN_PHASE_STARTED`、`mark_completed(phase, progress=...)` 写 `RUN_PHASE_COMPLETED`（带阶段内进度快照），**落事件流而非独立文件**（真相源唯一）；阶段按序推进，跳过未完成阶段直接标记后续阶段被拒（防「看起来跑完、实际统计失效」的静默断点）；`close()` 后拒绝任何阶段推进；
+  - `RunRecovery`：从事件流重建 `RecoveredRun`（已完成阶段集合 / 当前阶段 / 进度），`resume_from` 返回第一个未完成阶段（中断在阶段中途则续跑当前阶段），支持从断点续跑而非从头重跑；`run_id` 错配 / 无阶段事件确定性拒绝（不留静默空状态）。
+- **事件常量**：`core/events.py` 新增 `RUN_PHASE_STARTED` / `RUN_PHASE_COMPLETED`（`ALL_EVENTS` 自动收集，事件名守护自动覆盖）。
+
+### 65.3 关键设计决策
+
+**run 级 ≠ 投影级 checkpoint**：两者职责正交、不重复。投影级恢复「内存投影的加速快照」，run 级恢复「运行进度（哪些阶段跑完了）」。run 级恢复点是**事件**，任何 run 状态都能从事件流重建，不引入第二真相源（对齐 v2 §4.2「图框架 checkpoint 落 C 层、图状态只是投影」）。
+
+**阶段推进显式 + 有顺序**：`mark_completed` 只接受「当前阶段」，跳过未完成阶段直接标记后续阶段抛 `RunLifecycleError`。这堵住主设计 §0.4「编排层总断点」反复强调的「看起来在跑、实际统计失效」类静默失效。
+
+**run_id 走 P1 作用域**：`run_id` 经 `scope={"run_id": ...}` 落 `payload["_scope"]`（进哈希链、可被篡改即破坏链），`phase`/`progress` 走普通载荷。
+
+### 65.4 测试基线
+
+新增 14 项测试（`tests/core/test_run_lifecycle.py`：阶段枚举有序 / 阶段完成落事件流 / 恢复点非独立文件 / 未 start 拒标记 / 重建已完成阶段 / 断点续跑非从头 / 中断点之后阶段不误判已完成 / run_id 错配拒 / 空 run 拒 / 进度快照恢复 / 非法跳阶段拒 / 已关闭 run 拒新阶段 / 重复 start 拒）。基线待全量回归后统一回填。
