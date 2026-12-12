@@ -106,10 +106,17 @@
 - **落地**：§68；`tests/core/test_replay_version_anchor.py` Q16 四项（含 2 负向对照 + 接线断言）。
 - **出处**：本轮实现与测试（2026-12-12）。
 
+### Q17 随手试出的好结果为什么不能算进正式统计？ — `CONCLUDED`
+- **问题**：随手试一个新因子写法结果很好，能否计为系统进步？若计入，"试 100 次瞎撞出的好结果"会被当成进步。
+- **结论**：不能。这是多重检验 / 选择偏差（data snooping、p-hacking）：单次 α=0.05 试 100 次，至少一次假阳性概率 ≈ 1-0.95^100 ≈ 99.4%。"最好的那个"必然显著，但不把尝试次数计入分母就等于隐瞒搜索次数，FDR 失控。正确做法是全部尝试计入 N、事后写法标 post_hoc 不计有效试验、语义近邻聚类后有效 N 只算 1。
+- **项目机制（已实现，无需改码）**：① 双态 `ResearchMode.FORMAL/EXPLORATORY`，`trial_mode_for` 派生 production/exploratory（`core/research_mode.py:25-28`）；② `SearchBatchCounter.record` 仅 `mode=="production" and not post_hoc and level!=PROPOSED` 才 `counted_in_n=True`，探索态直接不进 N（`core/stats/trial_counter.py:143-147`）；③ 绑定探索态后显式记 production 抛 `ResearchModeViolation`，杜绝"偷偷记成正式"（`main_tier/l0_governance/governance.py:137-146`）；④ `assert_formal` 硬拒探索态进消融/完整流程，因为产出是基线与晋升决策（`core/research_mode.py:31-37`）；⑤ post_hoc 双层判定（`core/stats/post_hoc.py:3`）+ 聚类有效 N（`trial_counter.py:206-215`）。
+- **护栏**：`tests/architecture/test_exploratory_gate_and_catalog.py:145-218`（探索态 counted_in_n=False / get_trial_n==0、冲突 mode 抛错、探索态不得建基线或晋升）+ 负向对照（FORMAL 放行）。
+- **出处**：本轮对 `core/research_mode.py`、`core/stats/trial_counter.py`、`main_tier/l0_governance/governance.py`、`ablation/promotion.py` 与门控测试的逐行核查（2026-12-12）。
+
 ---
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16（10 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17（11 项）
 - `PARTIAL`：Q3、Q9、Q10、Q13（4 项）
 - `TODO`：Q11、Q12（2 项）
