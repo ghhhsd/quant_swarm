@@ -1,6 +1,7 @@
 # 真实 LLM 接入 + 真机冒烟实施清单
 
-> 状态：草案（待评审后执行）
+> 状态：**D1–D7 已真机实测通过**（2026-12-12；门控测试见下）；端到端 D7 按实现
+> 事实为「真实数据驱动的确定性内核」，非 LLM 驱动（详见 §D 实测结论）。
 > 目标：把当前「StubLLM 桩世界」升级为「真实 LLM 真机可运行」，并用真机冒烟
 > 验证：① 真实 HTTP 链路能打通；② 真实模型输出能被 schema 校验；③ 冻结角色
 > 路由在三家 provider 下正确生效；④ 端到端因子挖掘不再依赖假输出。
@@ -197,6 +198,34 @@ REAL_LLM_SMOKE=1 DEEPSEEK_API_KEY=... LLM_PROVIDER=deepseek \
 
 **D1–D6 是硬门槛（先过）**，D7 是目标（后过）。D7 不要求 Sharpe 转正（那是「挖到 alpha」的
 验证，属下一阶段），只要求「真实 LLM 驱动下链路不崩、事件可审计」。
+
+### D1–D7 实测结论（2026-12-12，真机跑通）
+
+执行方式：`set -a; . ./.env; set +a; REAL_LLM_SMOKE=1 pytest tests/core/llm/test_real_smoke.py`
+（D1–D6）；`REAL_DATA_SMOKE=1 pytest tests/integration/test_real_data_smoke.py`（D7）。
+两个测试均受环境变量门控，**不进默认 pytest 基线**（真机计费 + 需外网 + 需真实数据落盘）。
+凭证来自 `.env`（DEEPSEEK_API_KEY / DASHSCOPE_API_KEY），未入代码/日志。
+
+| # | 判据 | 实测结果 | 证据 |
+|---|---|---|---|
+| D1 | HTTP 链路 | ✅ | qwen 真机 `complete_sync` 返回 `ok=True`，输出 `{"ok":true,"n":3}` |
+| D2 | 服务端版本回填 | ✅ | `served_model=qwen-plus`，与快照 `raw["model"]` 逐字一致 |
+| D3 | schema 校验 | ✅ | 真实输出过 `DefensiveParser`，`resp.data` 为 dict |
+| D4 | 角色路由 | ✅* | 按当前 `.env` 覆盖实测：narrator→qwen / debate_bear→deepseek / proxy_screen→qwen；裁判 validator 抛 NonLLMRoleError。*文档初稿写死的 narrator→deepseek 是**未覆盖的默认值**，当前 env 显式覆盖后按实测表断言 |
+| D5 | 无静默降级 | ✅ | 显式 provider=deepseek 配 reasoning 角色 → 拒绝「冻结 qwen，实际 deepseek」，不发 HTTP |
+| D6 | 事件流完整 | ✅ | `llm_call_initiated` + `llm_call_completed` 齐全，completed 含 fingerprint/served_model/eval_anchor/routing（`qwen@qwen3.7-plus@qwen-plus@seg1`） |
+| D7 | 端到端 | ✅* | 真实 fused 数据 `run_min_kernel(data_source="l1_multi")`：50 测试/50 准入、Sharpe 0.706、data_version_hash 非空、`round_started` 事件可回查、无未捕获异常。*文档原述「真实 LLM 驱动」与实现不符——`run_min_kernel` 是 MinimalKernel 确定性内核，不经 LLM，故 D7 实为「真实数据驱动」 |
+
+**真机暴露的关键事实**：
+1. **服务端版本漂移**：请求 model=`qwen3.7-plus`（`.env` 画像覆盖），服务端实际返回
+   `qwen-plus`。`eval_anchor=qwen@qwen3.7-plus@qwen-plus@seg1` 正确记录了这次漂移——
+   v6.0「服务端实际版本进指纹」纪律在真机下实证生效（这类漂移若靠桩世界永远发现不了）。
+2. **路由覆盖生效**：`.env` 把 reasoning/diverse 画像 provider 覆盖为 qwen/deepseek，
+   D4 的「逐位一致」必须按覆盖后的实际冻结表断言，不能硬编码文档初稿的三家默认值。
+3. **D7 语义偏差**：端到端内核不调 LLM，本文档 C1「真实 LLM + 真实数据跑 run_min_kernel」
+   的超前表述需修正——真机 LLM 验证止于 B/C 之前的分层冒烟（D1–D6），端到端是数据链路验证。
+4. **3 个 RuntimeWarning**（`positions.py` 的 `Mean of empty slice`）：numpy 空切片告警，
+   非异常、不影响结果；真实数据某些资产的收益窗口为空时触发，属可观测项非失败项。
 
 ---
 

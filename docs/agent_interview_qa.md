@@ -12,7 +12,7 @@
 > 而是**把 agent 当成一个会失败、会漂移、会越权的分布式系统来治理**。  
 > 核心三件事：①多 agent 协作要有确定性编排和补偿；②LLM 不可信，输出必须本地校验；  
 > ③数据有未来函数风险，工具调用要在参数级拦。  
-> 整个系统 L0–L7 全链路已贯通，测试基线 当前基线：CURRENT_BASELINE: 1,251 passed / 2 skipped / 0 failed。
+> 整个系统 L0–L7 全链路已贯通，测试基线 当前基线：CURRENT_BASELINE: 1,251 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控）。
 
 ---
 
@@ -125,7 +125,7 @@
 
 **答**：分三层指标：
 
-1. **工程可靠性**：测试基线 当前基线：CURRENT_BASELINE: 1,251 passed / 2 skipped / 0 failed；P0 断言数量（多智能体协作 8 条、Provider 血统 12 条、工具层 15 条）；逃逸面测试通过率（不宣称"100% 安全"）。
+1. **工程可靠性**：测试基线 当前基线：CURRENT_BASELINE: 1,251 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控）；P0 断言数量（多智能体协作 8 条、Provider 血统 12 条、工具层 15 条）；逃逸面测试通过率（不宣称"100% 安全"）。
 2. **数据质量**：各字段非空率、PIT 合规率、覆盖率（如 30 只 × 1454 天 × 18 字段）。
 3. **策略有效性**：Sharpe、OOS 批次表现（12 个批次）、消融 on/off 决策的一致性。
 
