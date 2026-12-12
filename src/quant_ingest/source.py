@@ -27,11 +27,11 @@ import urllib.request
 import numpy as np
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.version import DataVersion
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.version import DataVersion
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import DATA_EXTRA_FIELDS, DATA_LOADED
+from quant_ingest.events import DATA_EXTRA_FIELDS, DATA_LOADED
 
 class DataSourceError(Exception):
     """数据源异常。"""
@@ -98,7 +98,7 @@ class DataSource(ABC):
     """
 
     def __init__(self, contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog):
+                 *, event_log: EventSink):
         self.contract = contract or DEFAULT_DATA_CONTRACT
         self.event_log = event_log
         self._last_version: Optional[DataVersion] = None
@@ -228,7 +228,7 @@ class CSVDataSource(DataSource):
 
     def __init__(self, path: str,
                  contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog):
+                 *, event_log: EventSink):
         super().__init__(contract, event_log=event_log)
         self.path = path
 
@@ -264,7 +264,7 @@ class APIDataSource(DataSource):
 
     def __init__(self, api_endpoint: str, api_key: str,
                  contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog,
+                 *, event_log: EventSink,
                  fetcher: Optional[Callable[[str, str], Any]] = None):
         super().__init__(contract, event_log=event_log)
         self.api_endpoint = api_endpoint

@@ -34,11 +34,11 @@ import urllib.request
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.source import DataSource, DataSourceError, _coerce_contract_dtypes
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import ZHITU_HISTORY_FETCHED
+from quant_ingest.events import ZHITU_HISTORY_FETCHED
 DEFAULT_BASE_URL = "https://api.zhituapi.com"
 # 免费证书默认值；实际部署用构造参数或 ZHITU_TOKEN 环境变量覆盖
 DEFAULT_TOKEN = "A218331D-A41F-423E-B42C-D3382EA511E9"
@@ -80,7 +80,7 @@ class ZhituDataSource(DataSource):
     def __init__(self, token: str = DEFAULT_TOKEN,
                  base_url: str = DEFAULT_BASE_URL,
                  contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog,
+                 *, event_log: EventSink,
                  fetcher: Optional[Callable[[str, dict], list]] = None,
                  request_interval: float = 0.2,
                  max_retries: int = 2):

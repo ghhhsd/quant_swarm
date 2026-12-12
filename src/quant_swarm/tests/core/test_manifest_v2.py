@@ -2,7 +2,7 @@
 import datetime as dt
 import pytest
 import polars as pl
-from quant_swarm.core.storage import (
+from quant_ingest.manifest_v2 import (
     ManifestBuilderV2, RuntimeFingerprint, capture_runtime_fingerprint,
     compute_version_hash_v2,
 )

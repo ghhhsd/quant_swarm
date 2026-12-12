@@ -29,7 +29,7 @@ if _SRC in sys.path:
     sys.path.remove(_SRC)
 sys.path.insert(0, _SRC)
 
-from quant_swarm.core.data import (
+from quant_ingest import (
     WudaoDataSource, DataLayout, IngestPipeline,
 )
 from quant_swarm.core.event_log import SqliteEventLog

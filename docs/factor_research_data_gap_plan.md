@@ -10,7 +10,7 @@
 
 ## 0. 结论速览
 
-经对现有回测链路（`core/backtest/`、`core/data/`、`main_tier/l5_vag/`）的完整
+经对现有回测链路（`core/backtest/`、`quant_ingest/`、`main_tier/l5_vag/`）的完整
 梳理，从因子研究有效性角度，存在**三处地基性缺口**，按优先级排序：
 
 | 优先级 | 缺口 | 性质 | 不补的后果 |
@@ -49,7 +49,7 @@ PositionBuilder.build()                    # core/backtest/positions.py
   基础设施**部分**已到位。
 - **PIT 财报**：`baostock_source.py` 已接 `query_profit_data`（含 `pubDate` 真实
   披露日），财报字段带 `announce_date` 做 PIT 对齐——这是领先项，保持。
-- **索引标准化**：`core/data/index_manager.py` 的 `MultiIndexManager` 已能检测
+- **索引标准化**：`quant_ingest/index_manager.py` 的 `MultiIndexManager` 已能检测
   IPO/退市资产增删并补 NaN——但**它依赖数据里本来就有退市股记录**，若上游
   数据源只拉存活股，它检测不到。
 - **股息率字段**：`contract.py` 已有 `dividend_yield` 字段（`required=False`），
@@ -93,7 +93,7 @@ PositionBuilder.build()                    # core/backtest/positions.py
 - **数据源选型**：baostock `query_stock_basic`（含 `ipoDate` 上市日、
   `outDate` 退市日、`type`/`status` 状态）——免费、已接入 baostock 客户端，
   只需加一个接口调用。
-- **落地**：新增 `core/data/universe_source.py`，产出 `universe.parquet`：
+- **落地**：新增 `quant_ingest/universe_source.py`，产出 `universe.parquet`：
   `(asset, ipo_date, delist_date, is_st)` 长表。
 - **接入**：`PanelBuilder` 或 `MultiIndexManager` 在构建网格时，用该表过滤：
   - `date < ipo_date` → 剔除（未上市）

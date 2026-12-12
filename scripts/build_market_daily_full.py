@@ -25,9 +25,9 @@ _SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from quant_swarm.core.data.adjust import apply_adjust, build_factors  # noqa: E402
-from quant_swarm.core.data import DataLayout  # noqa: E402
-from quant_swarm.core.data.parquet_source import ParquetDataSource  # noqa: E402
+from quant_ingest.adjust import apply_adjust, build_factors  # noqa: E402
+from quant_ingest import DataLayout  # noqa: E402
+from quant_ingest.parquet_source import ParquetDataSource  # noqa: E402
 from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
 
 EARLY_DIR = Path(r"D:\quant_data\raw\ths_early_history")

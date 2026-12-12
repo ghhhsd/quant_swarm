@@ -1,8 +1,8 @@
 """ML 非线性合成测试。"""
 import pytest
 import numpy as np
-from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import generate_synthetic_data
+from quant_ingest import PanelBuilder
 from quant_swarm.main_tier.l3_evolution import (
     Factor, EvolutionTree, MLSynthesizer,
 )

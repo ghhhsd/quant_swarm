@@ -2,8 +2,8 @@
 import pytest
 import numpy as np
 
-from quant_swarm.core.data import generate_synthetic_data, DATA_CONTRACT
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import generate_synthetic_data, DATA_CONTRACT
+from quant_ingest import PanelBuilder
 from quant_swarm.core.features import (
     FEATURE_LIBRARY, FEATURE_NAMES, FeatureResolver, FEATURE_DTYPES,
     is_feature, split_fields_and_features,

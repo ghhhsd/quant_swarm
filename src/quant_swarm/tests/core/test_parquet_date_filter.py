@@ -16,8 +16,8 @@ import datetime as dt
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.parquet_source import ParquetDataSource
+from quant_panel import DEFAULT_DATA_CONTRACT
+from quant_ingest.parquet_source import ParquetDataSource
 
 
 def _write_partitions(root, dates, dtype):

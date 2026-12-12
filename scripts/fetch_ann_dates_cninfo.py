@@ -45,7 +45,7 @@ def load_orgids() -> dict[str, str]:
     root = Path(__file__).resolve().parents[1] / "src"
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from quant_swarm.core.data.cninfo_source import CninfoSource
+    from quant_ingest.cninfo_source import CninfoSource
     return CninfoSource(request_interval=0.0).load_orgids()
 
 

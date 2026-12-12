@@ -2,7 +2,7 @@
 
 ## 1. 契约结构
 
-数据契约是 `DataContract` dataclass，定义在 `core/data/contract.py`。
+数据契约是 `DataContract` dataclass，定义在中立包 `quant_panel/contract.py`（生产侧与研究侧共用，不经任何 shim）。
 
 ```python
 @dataclass(frozen=True)
@@ -62,7 +62,7 @@ class FieldSpec:
 ## 6. 使用方式
 
 ```python
-from core.data import DEFAULT_DATA_CONTRACT, get_field_types
+from quant_panel import DEFAULT_DATA_CONTRACT, get_field_types
 
 # 获取字段名
 names = DEFAULT_DATA_CONTRACT.get_field_names()
@@ -80,7 +80,7 @@ spec = DEFAULT_DATA_CONTRACT.get_field("returns")
 ## 7. 扩展契约
 
 ```python
-from core.data import DataContract, FieldSpec
+from quant_panel import DataContract, FieldSpec
 
 custom = DataContract(
     contract_id="custom_v1",
@@ -100,10 +100,10 @@ custom = DataContract(
 
 ## 8. 真实数据源接入
 
-实现 `DataSource` 抽象基类（`core/data/source.py`）的 3 个抽象方法：
+实现 `DataSource` 抽象基类（`quant_ingest/source.py`）的 3 个抽象方法：
 
 ```python
-from core.data import DataSource
+from quant_ingest import DataSource
 import polars as pl
 
 class MyDataSource(DataSource):

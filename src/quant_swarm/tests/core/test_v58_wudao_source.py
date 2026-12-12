@@ -17,10 +17,10 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_swarm.core.data.wudao_source import (
+from quant_ingest.wudao_source import (
     WudaoDataSource, _normalize_asset,
 )
-from quant_swarm.core.data.source import DataSourceError
+from quant_ingest.source import DataSourceError
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +216,7 @@ def test_version_hash_stable(tmp_event_log, ):
 
 def test_contract_has_extended_ohlc_fields():
     """契约必须包含 open/high/low/pre_close/amount（v5.8 扩展）。"""
-    from quant_swarm.core.data import DEFAULT_DATA_CONTRACT
+    from quant_ingest import DEFAULT_DATA_CONTRACT
     names = set(DEFAULT_DATA_CONTRACT.get_field_names())
     for f in ("open", "high", "low", "pre_close", "amount"):
         assert f in names, f"契约缺字段 {f}"

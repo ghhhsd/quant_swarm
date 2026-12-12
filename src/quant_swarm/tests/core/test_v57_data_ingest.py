@@ -1,7 +1,7 @@
 """v5.7 真实数据接入：落盘布局 + 离线导入 + 主链路桥接测试。"""
 import pytest
 
-from quant_swarm.core.data import (
+from quant_ingest import (
     DataLayout, IngestPipeline, ColumnMapping,
     TUSHARE_PRICE_MAPPING, DEFAULT_DATA_ROOT,
     generate_synthetic_data, ParquetArtifactStore, build_panel_artifact,
@@ -143,8 +143,8 @@ def test_contract_accepts_data_version_hash(tmp_event_log, tmp_path):
 def test_coerce_string_date_iso_and_compact():
     """polars 2.x 移除了 String→Date 直接 cast；两种常见格式都要能转。"""
     import polars as pl
-    from quant_swarm.core.data.source import _coerce_contract_dtypes
-    from quant_swarm.core.data.contract import DEFAULT_DATA_CONTRACT as C
+    from quant_ingest.source import _coerce_contract_dtypes
+    from quant_panel import DEFAULT_DATA_CONTRACT as C
 
     df = pl.DataFrame({
         "date": ["2026-11-27", "20261128"],
@@ -160,8 +160,8 @@ def test_coerce_string_date_iso_and_compact():
 def test_coerce_invalid_string_date_becomes_null():
     """负向对照：非法日期必须安全置 null，不能抛异常污染整批导入。"""
     import polars as pl
-    from quant_swarm.core.data.source import _coerce_contract_dtypes
-    from quant_swarm.core.data.contract import DEFAULT_DATA_CONTRACT as C
+    from quant_ingest.source import _coerce_contract_dtypes
+    from quant_panel import DEFAULT_DATA_CONTRACT as C
 
     df = pl.DataFrame({
         "date": ["not-a-date", ""], "asset": ["x", "y"], "close": ["1.0", "2.0"],

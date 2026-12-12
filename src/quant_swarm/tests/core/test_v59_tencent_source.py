@@ -17,10 +17,10 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_swarm.core.data.tencent_source import (
+from quant_ingest.tencent_source import (
     TencentDataSource, _make_segments, _to_symbol, _to_asset,
 )
-from quant_swarm.core.data.source import DataSourceError
+from quant_ingest.source import DataSourceError
 
 
 def _row(date, o, c, h, l, v):

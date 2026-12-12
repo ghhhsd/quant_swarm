@@ -25,11 +25,11 @@ import urllib.request
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.source import DataSource, DataSourceError
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.source import DataSource, DataSourceError
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import TENCENT_HISTORY_FETCHED
+from quant_ingest.events import TENCENT_HISTORY_FETCHED
 
 # 三个入口是同一后端，限流各自独立；某入口失败冷却后换下一个。
 # 实测 web.ifzq.gtimg.cn 密集请求后易触发 WAF 501 封禁（>1 分钟），
@@ -84,7 +84,7 @@ class TencentDataSource(DataSource):
     """
 
     def __init__(self, contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog,
+                 *, event_log: EventSink,
                  fetcher=None,
                  request_interval: float = 0.35,
                  max_retries: int = 2):
@@ -303,7 +303,7 @@ class TencentDataSource(DataSource):
         df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("turnover"))
 
         # 类型对齐契约
-        from quant_swarm.core.data.source import _coerce_contract_dtypes
+        from quant_ingest.source import _coerce_contract_dtypes
         return _coerce_contract_dtypes(df, self.contract)
 
     # ------------------------------------------------------------------
@@ -378,7 +378,7 @@ def _make_segments(start: str, end: str) -> List[tuple]:
 def fetch_history_to_long(
     codes: List[str], years: float = 6.0, adjust: str = "qfq",
     contract: Optional[DataContract] = None,
-    *, event_log: SqliteEventLog,
+    *, event_log: EventSink,
     verbose: bool = False,
 ) -> tuple:
     """便捷入口：返回 (长表, 数据源实例)。"""

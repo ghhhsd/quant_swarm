@@ -13,7 +13,7 @@ import pytest
 import polars as pl
 from pathlib import Path
 
-from quant_swarm.core.storage import AtomicFileCommitter
+from quant_ingest.atomic_replace import AtomicFileCommitter
 
 
 def _make_df():
@@ -88,7 +88,7 @@ def test_commit_marker_loaded(tmp_event_log, tmp_path):
 
 def test_no_2pc_label_in_module():
     """回归测试：类名/模块名不含 2PC / two_phase 错标签。"""
-    import quant_swarm.core.storage.atomic_replace as mod
+    import quant_ingest.atomic_replace as mod
     # 模块源码里不应出现 "TwoPhase" 类名
     source = inspect.getsource(mod)
     assert "class TwoPhaseCommitter" not in source

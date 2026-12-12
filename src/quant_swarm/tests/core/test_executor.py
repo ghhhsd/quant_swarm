@@ -11,13 +11,13 @@ from quant_swarm.core.executor.testset import (
     RESOURCE_ABUSE_CASES, LEGIT_CASES, all_test_cases,
 )
 from quant_swarm.core.dsl import DSLChecker
-from quant_swarm.core.data import generate_synthetic_data
+from quant_ingest import generate_synthetic_data
 from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def _make_panel(n_days=100, n_assets=10):
-    from quant_swarm.core.data import DATA_CONTRACT
-    from quant_swarm.core.data import PanelBuilder
+    from quant_ingest import DATA_CONTRACT
+    from quant_ingest import PanelBuilder
     df = generate_synthetic_data(n_days, n_assets, seed=42)
     return PanelBuilder().build(df)
 

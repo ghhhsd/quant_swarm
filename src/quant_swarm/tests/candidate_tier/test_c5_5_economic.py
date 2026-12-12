@@ -19,8 +19,8 @@ from quant_swarm.candidate_tier.c5_5_economic import (
     DecayMonitor, DecayStatus,
     EconomicGate,
 )
-from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import generate_synthetic_data
+from quant_ingest import PanelBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 
 

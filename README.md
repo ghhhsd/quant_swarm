@@ -6,7 +6,7 @@
 > 本文件描述**当前设计与实现状态**。设计正文见
 > `docs/factor_mining_implementation_plan.md`（最新章节 CURRENT_VERSION: §58 / CURRENT_VERSION: v6.24）。
 > 数据接入实施细节见 `docs/data_fill_strategy.md`（v6.24）。
-> 数据接入与因子研究彻底解耦见 `docs/data_research_decoupling_design.md`（阶段 1 已落地：中立包 `quant_panel` + 生产侧产物物化 + 研究侧只吃钉版本 Panel + 15 条可失败断言）。
+> 数据接入与因子研究彻底解耦见 `docs/data_research_decoupling_design.md`（阶段 1 已落地：中立包 `quant_panel` + 生产侧产物物化 + 研究侧只吃钉版本 Panel + 15 条可失败断言；阶段 2 已落地见该稿 §10：生产侧迁出为独立包 `quant_ingest`、`quant_swarm.core.data` 彻底删除、数据侧事件名与事件日志依赖一并切断、断言 B1–B8 全绿）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
 > 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
 
@@ -229,7 +229,7 @@ uv run pytest
 
 > v6.22 起：import 已统一为 `quant_swarm.core.xxx` 标准前缀（此前须 `cd src/quant_swarm` 才能解析无前缀的 `core.xxx`），现在**从项目根直接 `pytest` 即可**，无需 cd。
 
-当前基线：CURRENT_BASELINE: **1263 passed / 7 skipped / 0 failed**。7 项跳过 = 2 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行）+ 5 项真机冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 且加载 `.env`）。真相源见 `docs/test_baseline.json`，由 `tests/core/test_doc_baseline.py` 断言防漂移。
+当前基线：CURRENT_BASELINE: **1277 passed / 7 skipped / 0 failed**。7 项跳过 = 2 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行）+ 5 项真机冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 且加载 `.env`）。真相源见 `docs/test_baseline.json`，由 `tests/core/test_doc_baseline.py` 断言防漂移。
 
 ## 目录结构
 
@@ -397,14 +397,14 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 数据接入与因子研究彻底解耦 | 已实现（2026-12-12，阶段 1）：边界定在「不可变、已对齐、自描述的数据产物」上——中立包 `quant_panel`（契约 / Panel / Artifact / 只读 `PanelReader` 抽象，零 `quant_swarm` 依赖）、生产侧 `ParquetArtifactStore`（write-once、版本由 `(name, caliber, content_hash, builder_version)` 派生、无 latest）+ `build_panel_artifact`（join/网格/ST 过滤全在生产侧）、研究侧入口 `run_min_kernel/run_shadow/run_ablation/run_full` 只接受 Panel 并由 `assert_countable` 拒绝探索态/匿名面板；`orchestration/data_loading.py` 已删除，可交易性掩码改由研究侧 `ensure_tradable_mask` 推导；组合根 `scripts/run_research.py` + 测试 fixture 显式注入。15 条可失败断言见 `tests/architecture/test_data_research_boundary.py` |
-| 测试基线 | 当前基线：CURRENT_BASELINE: 1263 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过） |
+| 数据接入与因子研究彻底解耦 | 已实现（2026-12-12，阶段 1）：边界定在「不可变、已对齐、自描述的数据产物」上——中立包 `quant_panel`（契约 / Panel / Artifact / 只读 `PanelReader` 抽象，零 `quant_swarm` 依赖）、生产侧 `ParquetArtifactStore`（write-once、版本由 `(name, caliber, content_hash, builder_version)` 派生、无 latest）+ `build_panel_artifact`（join/网格/ST 过滤全在生产侧）、研究侧入口 `run_min_kernel/run_shadow/run_ablation/run_full` 只接受 Panel 并由 `assert_countable` 拒绝探索态/匿名面板；`orchestration/data_loading.py` 已删除，可交易性掩码改由研究侧 `ensure_tradable_mask` 推导；组合根 `scripts/run_research.py` + 测试 fixture 显式注入。15 条可失败断言见 `tests/architecture/test_data_research_boundary.py`。阶段 2 已实现（2026-12-12，设计稿 §10）：生产侧物理迁出为独立包 `quant_ingest`（自带 pyproject / README / 事件名真相源 `events.py` / `EventSink` 注入协议），`quant_swarm.core.data` 与 `core/storage` 的 `manifest_v2`/`atomic_replace` 彻底迁出且不留 shim，127 测试 + 47 脚本全量改 import，13 条断言（`tests/architecture/test_quant_ingest_extraction.py`，B1–B8 含负向对照）全绿 |
+| 测试基线 | 当前基线：CURRENT_BASELINE: 1277 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项 + 数据接入↔因子研究解耦阶段 1（产物即接口）15 项 + 阶段 2（生产侧迁出 `quant_ingest`，B1–B8 含负向对照）13 项 + 事件名真相源分包 1 项；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过） |
 
 ## 未实现项与明确不做的事
 
 **尚未完成**
 
-- **数据接入与因子研究彻底解耦（阶段 2/3）**：阶段 1 已落地（见上方实现表与 `docs/data_research_decoupling_design.md`）。剩余：生产侧 `quant_swarm.core.data` 迁出为独立包 `quant_ingest`（阶段 2）、研究侧对生产侧的隐式假设清理与探索通道细化（阶段 3）。
+- **数据接入与因子研究彻底解耦（阶段 3）**：阶段 1（产物即接口）与阶段 2（生产侧迁出为独立包 `quant_ingest`）已落地，见上方实现表与 `docs/data_research_decoupling_design.md` §10。剩余：阶段 3（探索态 provenance 接双态门控与 N 计数守卫、产物 catalog 与保留/回收策略）。
 
 - **Docker 沙箱隔离**（v6.14 已实现代码）：`DockerExecutor` 已从桩实现为真实容器执行，`FactorEvaluator`/主链路已接入隔离求值（`SANDBOX_EXECUTOR_MODE=docker` opt-in），gVisor（runsc）主链路已真机验证（v6.17，容器内 `/proc/version` 4.19.0-gvisor 铁证）+ 批量求值冷启动 N→1（v6.18）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。

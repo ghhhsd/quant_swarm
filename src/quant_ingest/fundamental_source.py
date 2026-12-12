@@ -19,9 +19,9 @@ import hashlib
 
 import polars as pl
 
-from quant_swarm.core.data.source import DataSource, _coerce_contract_dtypes
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_ingest.source import DataSource, _coerce_contract_dtypes
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.event_sink import EventSink
 
 
 def _filter_by_announce_date(
@@ -54,7 +54,7 @@ class FundamentalDataSource(DataSource):
         self,
         df: pl.DataFrame,
         contract: Optional[DataContract] = None,
-        *, event_log: SqliteEventLog,
+        *, event_log: EventSink,
         announce_field: str = "announce_date",
         source_id_str: str = "fundamental",
     ):
@@ -68,7 +68,7 @@ class FundamentalDataSource(DataSource):
         cls,
         df: pl.DataFrame,
         contract: Optional[DataContract] = None,
-        *, event_log: SqliteEventLog,
+        *, event_log: EventSink,
         announce_field: str = "announce_date",
         source_id_str: str = "fundamental",
     ) -> "FundamentalDataSource":

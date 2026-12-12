@@ -147,34 +147,10 @@ MCP_CALL_AUDITED = "mcp_call_audited"
 MCP_HIDDEN_STATE_REJECTED = "mcp_hidden_state_rejected"
 
 # v6.20：内部审计事件补登（此前散落为字符串字面量，现收敛为单一真相源）
-# 数据层 / 存储层
-DATA_LOADED = "data_loaded"
-DATA_APPENDED = "data_appended"
-DATA_BATCH_COMMITTED = "data_batch_committed"
-DATA_EXTRA_FIELDS = "data_extra_fields"
+# 存储层（数据接入侧事件名已随阶段 2 迁至 quant_ingest/events.py，不在此重复登记）
 DATA_RETIRED = "data_retired"
 FACTS_ARCHIVED = "facts_archived"  # L0 事实段归档（移动+留痕，永不删除）
-DATA_SOURCE_REGISTERED = "data_source_registered"
-APPEND_NOOP = "append_noop"
-INGEST_COMPLETED = "ingest_completed"
-INDEX_STANDARDIZED = "index_standardized"
-MULTI_SOURCE_ALIGNED = "multi_source_aligned"
-MULTI_SOURCE_PANEL_LOADED = "multi_source_panel_loaded"
-REAL_PANEL_LOADED = "real_panel_loaded"
 HOLDOUT_ACCESS = "holdout_access"
-# 各数据源抓取留痕
-BAOSTOCK_DAILY_FETCHED = "baostock_daily_fetched"
-BAOSTOCK_FUNDAMENTAL_FETCHED = "baostock_fundamental_fetched"
-# v6.23 M2/M3/M4：股票池/行业/股息 静态低频数据源
-UNIVERSE_FETCHED = "universe_fetched"
-INDUSTRY_FETCHED = "industry_fetched"
-DIVIDEND_FETCHED = "dividend_fetched"
-EASTMONEY_FLOW_FETCHED = "eastmoney_flow_fetched"
-FTSHARE_FETCHED = "ftshare_fetched"
-TENCENT_HISTORY_FETCHED = "tencent_history_fetched"
-ZHITU_HISTORY_FETCHED = "zhitu_history_fetched"
-WUDAO_PARTIAL_FETCH = "wudao_partial_fetch"
-WUDAO_QUOTA_EXHAUSTED = "wudao_quota_exhausted"
 # 运行模式 / 运维门面（v2 §7 阶段 3/5）
 RUN_MODE_ENTERED = "run_mode_entered"          # 桩世界/真机世界显式进入（含模式指纹）
 RUN_CONTEXT_CLOSED = "run_context_closed"      # 一次运行的调度/成本/trace 摘要落地
@@ -291,12 +267,10 @@ FALSIFIABLE_BASELINE_BUILT = "falsifiable_baseline_built"
 MINIMAL_KERNEL_ROUND = "minimal_kernel_round"
 POLICY_ABLATION_RUN = "policy_ablation_run"
 CROSS_CUTTING_REPORT = "cross_cutting_report"
-# Saga 补偿 / 两阶段 commit / 运行时
+# Saga 补偿 / 运行时（两阶段提交事件名已随阶段 2 迁至 quant_ingest/events.py）
 SAGA_COMPENSATION_APPLIED = "saga_compensation_applied"
 SAGA_COMPENSATION_FAILED = "saga_compensation_failed"
 SAGA_DEGRADATION_APPLIED = "saga_degradation_applied"
-TWO_PHASE_COMMIT_COMPLETED = "two_phase_commit_completed"
-TWO_PHASE_COMMIT_FAILED = "two_phase_commit_failed"
 TRIAL_COUNTER_DERIVE_FAILED = "trial_counter_derive_failed"
 # 编排 / 运行闭环
 ROUND_STARTED = "round_started"
@@ -316,10 +290,6 @@ ZOMBIE_LAYER_ARCHIVED = "zombie_layer_archived"
 PARAMS_COMMIT_SKIPPED = "params_commit_skipped"
 SEMANTIC_PROBE_VERDICT = "semantic_probe_verdict"
 SEMANTIC_PROBE_ERROR = "semantic_probe_error"
-
-# 数据产物边界：生产侧写入 / 研究侧打开（解耦边界可审计）
-ARTIFACT_WRITTEN = "artifact_written"
-ARTIFACT_OPENED = "artifact_opened"
 
 FLOW_EVENTS = (
     DIRECTION_SELECTED, NARRATIVE_PROPOSED, PROXY_SCREENED,

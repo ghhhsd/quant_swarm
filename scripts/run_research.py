@@ -28,7 +28,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from quant_panel import Provenance  # noqa: E402
-from quant_swarm.core.data import (  # noqa: E402
+from quant_ingest import (  # noqa: E402
     DataLayout, ParquetArtifactStore, build_panel_artifact,
     DEFAULT_BASE_SOURCE_ID, SyntheticDataGenerator, SyntheticDataConfig,
 )

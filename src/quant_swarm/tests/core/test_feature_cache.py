@@ -1,8 +1,8 @@
 """特征缓存测试。"""
 import pytest
 import numpy as np
-from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import generate_synthetic_data
+from quant_ingest import PanelBuilder
 from quant_swarm.core.features import FeatureBuilder, FeatureCache
 from quant_swarm.core.event_log import SqliteEventLog
 

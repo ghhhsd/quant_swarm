@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_d7_end_to_end_real_data(tmp_path):
-    from quant_swarm.core.data import (
+    from quant_ingest import (
         DataLayout, ParquetArtifactStore, build_panel_artifact,
         DEFAULT_BASE_SOURCE_ID,
     )

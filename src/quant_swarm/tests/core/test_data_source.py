@@ -1,7 +1,7 @@
 """真实数据源接口桩测试。"""
 import pytest
 
-from quant_swarm.core.data import (
+from quant_ingest import (
     DataSource, DataSourceRegistry, CSVDataSource, APIDataSource,
     DataValidationError, generate_synthetic_data, ParquetDataSource,
 )

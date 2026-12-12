@@ -33,10 +33,10 @@ _SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from quant_swarm.core.data.ftshare_source import (  # noqa: E402
+from quant_ingest.ftshare_source import (  # noqa: E402
     FTShareDataSource,
 )
-from quant_swarm.core.data.cninfo_source import (  # noqa: E402
+from quant_ingest.cninfo_source import (  # noqa: E402
     classify_title,
 )
 from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402

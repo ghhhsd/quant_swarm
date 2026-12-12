@@ -24,11 +24,11 @@ import urllib.request
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.source import DataSource, DataSourceError
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.source import DataSource, DataSourceError
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import WUDAO_PARTIAL_FETCH, WUDAO_QUOTA_EXHAUSTED
+from quant_ingest.events import WUDAO_PARTIAL_FETCH, WUDAO_QUOTA_EXHAUSTED
 
 # 悟道 MCP 返回的日 K 字段 → 契约字段名。
 # 注意：pct_chg/turnover_rate 是百分比口径，需 ÷100（见 _normalize）。
@@ -84,7 +84,7 @@ class WudaoDataSource(DataSource):
 
     def __init__(self, base_url: str, api_key: str,
                  contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog,
+                 *, event_log: EventSink,
                  fetcher=None):
         super().__init__(contract, event_log=event_log)
         self.base_url = base_url
@@ -297,7 +297,7 @@ class WudaoDataSource(DataSource):
             )
 
         # 类型对齐到契约
-        from quant_swarm.core.data.source import _coerce_contract_dtypes
+        from quant_ingest.source import _coerce_contract_dtypes
         df = _coerce_contract_dtypes(df, self.contract)
 
         # 排序：日期升序、资产升序
@@ -345,7 +345,7 @@ def fetch_kline_to_long(
     base_url: str, api_key: str, codes: List[str],
     days: int = 150, adjust: str = "qfq",
     contract: Optional[DataContract] = None,
-    *, event_log: SqliteEventLog,
+    *, event_log: EventSink,
 ) -> Tuple[pl.DataFrame, WudaoDataSource]:
     """便捷入口：拉取并返回 (长表, 数据源实例)。"""
     src = WudaoDataSource(base_url, api_key, contract=contract,

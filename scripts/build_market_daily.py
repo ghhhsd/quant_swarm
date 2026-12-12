@@ -38,7 +38,7 @@ _SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from quant_swarm.core.data.adjust import apply_adjust, build_factors  # noqa: E402
+from quant_ingest.adjust import apply_adjust, build_factors  # noqa: E402
 
 CST_OFFSET_MS = 8 * 3600 * 1000
 DEFAULT_DUMP_DIR = Path(r"D:\quant_data\raw\ths_dump\2026-12-04")

@@ -153,7 +153,7 @@ allotment_price      配股价格
 
 代码与运行证据：
 
-- `src/quant_swarm/core/data/ftshare_source.py`（活跃，v5.11 接入）
+- `src/quant_ingest/ftshare_source.py`（活跃，v5.11 接入）
 - `scripts/fetch_incremental.py:139-143` 每次增量都实例化 `FTShareDataSource`，拉 `valuation` + `flow`
 - 融合字典键：`ftshare_valuation` / `ftshare_capital_flow`
 
@@ -344,7 +344,7 @@ done
 
 ### 9.3 复权模块
 
-`src/quant_swarm/core/data/adjust.py`（新增，向量化）
+`src/quant_ingest/adjust.py`（新增，向量化）
 
 项目此前**没有自己的复权实现**，依赖智兔 `fr` 与腾讯 `qfq`（后者有负价坑）。
 现在用「原始价 + 除权事件」自行推导，口径可审计。
@@ -432,7 +432,7 @@ python scripts/run_ths_daily.py --check        # 只看近 5 日新鲜度
 
 ### 9.7 巨潮 ST 状态机（已完成，扩池回测前置）
 
-`core/data/cninfo_source.py` + `scripts/fetch_st_intervals.py`
+`quant_ingest/cninfo_source.py` + `scripts/fetch_st_intervals.py`
 
 解决 v6.23 M3 的静默失效：`is_st` 取的是 baostock `code_name` 的**今日快照**，
 今天不叫 ST 的股票全历史都被判为 False。实测 100 只池里 10 只曾 ST，
@@ -508,7 +508,7 @@ python scripts/run_ths_daily.py --check        # 只看近 5 日新鲜度
 - `scripts/fetch_ths_early_history.py`：5,583 只 × 2010-01-01~2016-12-31
   不复权日线，10 只/批、每 50 批 checkpoint，失败批次写 manifest。
   取 `adjust=none` 而非 `backward`——本项目后复权由自研
-  `core/data/adjust.py` 基于同花顺全历史复权因子事件生成
+  `quant_ingest/adjust.py` 基于同花顺全历史复权因子事件生成
   （因子最早 1991-02-25），用上游 backward 会引入第二套口径。
 - `scripts/build_fused_all.py`：以 `market_daily` 为基底，
   `fused` 的 11 个深度字段按 (date, asset) 稀疏左连接，
@@ -918,7 +918,7 @@ K 线不支持 `start_time/end_time`——连小样本对拍都跑不了。能�
 
 **额外风险**：官方 K 线文档写明「复权历史价格可能随公司行动或数据更新调整」，
 与第三方评测所称「固定复权基准不漂移」口径不一致；若引入会成为第二套复权口径，
-冲撞 `core/data/adjust.py` 的审计链。
+冲撞 `quant_ingest/adjust.py` 的审计链。
 
 **触发条件**：仅当将来做日内策略或跨市场时，再评估 A 股全量档；当前不接入。
 
@@ -948,7 +948,7 @@ efinance / NeoData）在覆盖和历史上全面胜出。
 
 **方向相反 + 口径冲突**：它的强项是美股、外汇、加密、期权、内置 50+ 技术指标、实时行情；
 我们是 A 股日频选股，P2 已放弃分钟/tick。若引入其内置指标或复权价，会形成第二套指标/复权
-口径，冲撞自研 DSL 因子与 `core/data/adjust.py` 审计链（与 §9.13 TickDB 同一风险）。
+口径，冲撞自研 DSL 因子与 `quant_ingest/adjust.py` 审计链（与 §9.13 TickDB 同一风险）。
 
 **付费端点**：intraday、复权日线、实时/批量报价、指数、期权均需 Premium，起步约
 $49.99/月（75 req/min）；与「免费优先」冲突。
@@ -988,7 +988,7 @@ AlphaFeed 是国产量化行情 API（A股沪深京/美股/港股），覆盖质
 （13,905,816 行）零成本落盘，P2 已放弃分钟/tick。
 
 **口径冲突**：它提供 none/forward/backward/forward_additive/backward_additive 五种复权，
-而我们有自研 `core/data/adjust.py` 审计链（§9.3）；跨源拼接复权价必错（第三方亦强调
+而我们有自研 `quant_ingest/adjust.py` 审计链（§9.3）；跨源拼接复权价必错（第三方亦强调
 「同一序列固定一种复权口径」）。引入它会形成第二套复权口径。
 
 **需 API Key + 付费**：全市场快照（`universes=["CN_Stock"]`）需 A 股 Starter 及以上权限，
@@ -1035,7 +1035,7 @@ AlphaFeed 是国产量化行情 API（A股沪深京/美股/港股），覆盖质
 **方向相反 + 需付费**：它的强项是实时全推、逐笔、五档、集合竞价、涨停板池、WebSocket
 秒级推送（Pro/Expert 分级，WebSocket 仅专业版）——全是日内打板/实盘场景；我们是 A 股
 日频选股，P2 已放弃分钟/tick。复权有 dividend=1/2/3（不复权/前复权/后复权），
-引入会与自研 `core/data/adjust.py` 审计链形成第二套口径（同 §9.13/9.22 风险）。
+引入会与自研 `quant_ingest/adjust.py` 审计链形成第二套口径（同 §9.13/9.22 风险）。
 
 **结论**：作为实时行情 API 它覆盖比 AlphaFeed 更广（含逐笔/五档/竞价/异动）且 A 股原生，
 但我们的行情缺口已全由免费源覆盖；它唯一看着像答案的 `capital` 其实是股本、不是资金流。
@@ -1077,7 +1077,7 @@ AlphaFeed 是国产量化行情 API（A股沪深京/美股/港股），覆盖质
 **需付费 + 口径冲突**：全市场快照 `universes=["CN_Stock"]`（5500+ 只一次拉完）从
 Starter ¥58/月起，免费档实时快照仅 10/min、5 只/次；违反「免费优先」。复权提供
 forward/backward/forward_additive/backward_additive/none 五种，引入会与自研
-`core/data/adjust.py` 审计链形成第二套口径（同 §9.13/9.22/9.23 风险）。
+`quant_ingest/adjust.py` 审计链形成第二套口径（同 §9.13/9.22/9.23 风险）。
 
 **规律性观察（第 6 个同类源）**：QuantDash 与 §9.22 AlphaFeed 在产品形态上高度雷同——
 同样覆盖 A股/美股/港股、同样的五类核心功能、同样的 `CN_Stock` 标的池、同样的 5 种复权、

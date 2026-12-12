@@ -8,7 +8,7 @@ from typing import Optional
 
 import polars as pl
 
-from quant_swarm.core.data.layout import DataLayout
+from quant_ingest.layout import DataLayout
 
 ST_INTERVALS_PATH = ("parquet", "st_intervals", "data.parquet")
 # FTShare 结构化 ST 历史优先：50 只/批、带明确起止日与公告日，

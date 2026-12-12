@@ -20,7 +20,7 @@
 | P2-1 | 对齐 Learnings | ✅ 完成（ADR-001 定案：只读快照） | 长期记忆加 `source=learnings_snapshot` 快照标记 |
 | P2-2 | 注入边界强化 | ✅ 完成（ADR-002 定案：白名单 + 末端兜底） | `_session_memory_provider` 字段级白名单 |
 
-测试基线：当前基线：CURRENT_BASELINE: **1263 passed / 7 skipped / 0 failed**（原基线 783；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过；当前值由 `docs/test_baseline.json` 单一真相源统一，本行受断言防漂移）。
+测试基线：当前基线：CURRENT_BASELINE: **1277 passed / 7 skipped / 0 failed**（原基线 783；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过；当前值由 `docs/test_baseline.json` 单一真相源统一，本行受断言防漂移）。
 
 ## 一、总判定
 
@@ -132,7 +132,7 @@ P2-2 注入边界强化 ────────► 独立收尾
 
 ## 四、测试基线
 
-- 整改前后均以全量 pytest 零回归为准。当前基线：CURRENT_BASELINE: **1263 passed / 7 skipped / 0 failed**（7 skip = 2 lightgbm + 5 真机门控）。
+- 整改前后均以全量 pytest 零回归为准。当前基线：CURRENT_BASELINE: **1277 passed / 7 skipped / 0 failed**（7 skip = 2 lightgbm + 5 真机门控）。
 - 每批新增可失败断言**必须含负向对照**（如：跨用户 scope 注入拒绝、checkpoint 对账失败退化、污染条目拒绝注入），与项目既有纪律一致。
 
 ---

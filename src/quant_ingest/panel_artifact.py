@@ -9,11 +9,11 @@ from typing import Optional, Sequence
 import polars as pl
 
 from quant_panel import DataArtifact, Provenance
-from quant_swarm.core.data.aligner import MultiSourceAligner
-from quant_swarm.core.data.artifact_store import ParquetArtifactStore
-from quant_swarm.core.data.index_manager import MultiIndexManager
-from quant_swarm.core.data.ingest import IngestPipeline
-from quant_swarm.core.data.st_intervals import load_st_intervals
+from quant_ingest.aligner import MultiSourceAligner
+from quant_ingest.artifact_store import ParquetArtifactStore
+from quant_ingest.index_manager import MultiIndexManager
+from quant_ingest.ingest import IngestPipeline
+from quant_ingest.st_intervals import load_st_intervals
 
 BUILDER_VERSION = "panel-artifact-1"
 
@@ -71,7 +71,7 @@ def build_panel_artifact(
     has_universe = universe_df is not None and universe_df.height > 0
     has_st = st_intervals is not None and st_intervals.height > 0
     if has_universe or has_st:
-        from quant_swarm.core.data.universe_source import filter_universe
+        from quant_ingest.universe_source import filter_universe
         standardized = filter_universe(
             standardized,
             universe_df if has_universe else pl.DataFrame(),

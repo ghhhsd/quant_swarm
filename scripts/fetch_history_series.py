@@ -32,9 +32,9 @@ from typing import Callable, Dict, List, Tuple
 
 import polars as pl
 
-from quant_swarm.core.data import DataLayout, IngestPipeline
-from quant_swarm.core.data.baostock_source import BaostockDataSource
-from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
+from quant_ingest import DataLayout, IngestPipeline
+from quant_ingest.baostock_source import BaostockDataSource
+from quant_ingest.eastmoney_flow_source import EastmoneyFlowDataSource
 from quant_swarm.core.event_log import SqliteEventLog
 
 

@@ -2,7 +2,7 @@
 import datetime as dt
 import pytest
 import polars as pl
-from quant_swarm.core.data import (
+from quant_ingest import (
     MultiIndexManager, generate_synthetic_data,
 )
 

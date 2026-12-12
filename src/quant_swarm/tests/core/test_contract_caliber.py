@@ -11,7 +11,7 @@
 """
 import pytest
 
-from quant_swarm.core.data.contract import (
+from quant_panel import (
     DataContract, FieldSpec, CaliberField,
     CALIBER_ADJUST_MODE, CALIBER_SOURCE_ID,
     DEFAULT_DATA_CONTRACT,

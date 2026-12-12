@@ -3,7 +3,7 @@ import datetime as dt
 import pytest
 import polars as pl
 from pathlib import Path
-from quant_swarm.core.storage import TwoPhaseCommitter
+from quant_ingest.atomic_replace import TwoPhaseCommitter
 
 
 def _make_df():

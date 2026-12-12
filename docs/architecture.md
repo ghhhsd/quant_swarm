@@ -112,7 +112,7 @@
 **未实现项**（明确记录，留待 v4.0）：
 
 - Docker 模式真实执行（`core/executor/docker_executor.py` 是接口桩）
-- CSV / API 真实数据源（`core/data/source.py` 是接口桩）
+- CSV / API 真实数据源（`quant_ingest/source.py` 是接口桩）
 - LLM 真实客户端（`main_tier/l2_agents/llm_client.py` 的 `OpenAIClient` 是桩）
 - 组合动态配置层（v4.0）
 - 跨市场/跨资产泛化（v4.0）

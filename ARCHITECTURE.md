@@ -85,7 +85,7 @@ scripts/build_valuation_full.py      合并估值 → parquet/valuation_full/
 D:\quant_data\parquet\fused_all\      ← 路 B 从这里读
 ```
 
-**关键约定**（`core/data/layout.py`）：根目录固定 `D:\quant_data`，分三层——
+**关键约定**（`quant_ingest/layout.py`）：根目录固定 `D:\quant_data`，分三层——
 - `raw/` = 离线原始文件，只读来源
 - `parquet/` = L1 物化层，不可变，走提交器写入
 - `events/` = L0 事件流，可审计
@@ -100,8 +100,8 @@ D:\quant_data\parquet\fused_all\      ← 路 B 从这里读
         ▼
 ② src/quant_swarm/orchestration/run_min_kernel.py
    只接受 panel: Panel（assert_countable 拒绝探索态/匿名面板）
-   数据来源由组合根决定：core/data/build_panel_artifact（真实 L1）或
-   core/data/SyntheticDataGenerator（合成）→ ParquetArtifactStore 物化
+   数据来源由组合根决定：quant_ingest/build_panel_artifact（真实 L1）或
+   quant_ingest/SyntheticDataGenerator（合成）→ ParquetArtifactStore 物化
    然后：GovernanceLayer 开局记预算 → 建 VaGGate
         │
         ▼
@@ -232,13 +232,15 @@ events.jsonl（append-only 哈希链）
 | `run_ablation.py` | **主入口④**。消融实验 + 功效预算 |
 | `run_single_round.py` | **主入口⑤**。单轮演化 |
 | ★ `contract.py` | 入口参数强类型校验。拼错一个键名就抛错，不让它悄悄流进上下文 |
-| ★ `core/data/artifact_store.py` + `panel_artifact.py` | **两条路的交汇点（生产侧）**。把 `D:\quant_data` 的 Parquet 物化成 write-once 产物，研究侧只经 `PanelReader` 钉版本打开 |
+| ★ `quant_ingest/artifact_store.py` + `panel_artifact.py` | **两条路的交汇点（生产侧）**。把 `D:\quant_data` 的 Parquet 物化成 write-once 产物，研究侧只经 `PanelReader` 钉版本打开 |
 | `factor_yield_pipeline.py` | 因子→收益的显式数据流（可单独跑） |
 | `paper_trading_stub.py` | 模拟盘桩子，真前向验证的起点 |
 
-### 2.3 `src/quant_swarm/core/` — 基础设施（23 个子目录，173 文件）
+### 2.3 `src/quant_swarm/core/` — 基础设施（24 个子目录，159 文件）
 
 **这一层不含业务判断，只提供能力。** 改业务逻辑不该动这里。
+数据接入（落盘布局 / 抓取源 / 导入管线 / 产物物化）已迁出为独立包
+`src/quant_ingest/`，见下方「数据接入与落盘」。
 
 #### `core/event_log/` — 事件溯源（系统的脊椎）
 
@@ -251,19 +253,22 @@ events.jsonl（append-only 哈希链）
 | `query.py` | 按类型 / 时间查事件 |
 | `concurrency.py` | 文件锁，防多进程写坏 |
 
-#### `core/data/` — 数据接入与落盘
+#### `src/quant_ingest/` — 数据接入与落盘（生产侧独立包，零 `quant_swarm` 依赖）
 
 | 文件 | 管什么 |
 |---|---|
 | ★ `layout.py` | 目录约定：根 `D:\quant_data`，分 `raw/` `parquet/` `events/` 三层 |
 | ★ `registry.py` | 数据源注册表：有哪些源、各自版本 |
-| `contract.py` / `dtype_contract.py` | 数据契约：列名、类型、单位，代码强制而非口头约定 |
+| `dtype_contract.py` | dtype 强制：列类型代码级校验（数据契约本体在中立包 `quant_panel`） |
 | `aligner.py` | 多源对齐：不同来源的日期/股票代码对不齐时怎么合 |
 | `adjust.py` | 复权因子推导（前复权/后复权自己算，不依赖数据源口径） |
 | `*_source.py` ×10 | 各数据源适配器：`baostock` `cninfo`(巨潮) `tencent` `ftshare` `zhitu` `wudao` `eastmoney_flow` 等 |
 | `ingest.py` / `parquet_source.py` | 离线导入管线 + Parquet 读取（走提交器，不裸写） |
-| `manifest.py` | 数据版本清单，schema 变了能追溯 |
-| `synthetic.py` | 合成数据生成器（测试/离线用，不碰真实数据） |
+| `manifest.py` / `manifest_v2.py` | 数据版本清单与内容级哈希，schema 变了能追溯 |
+| `atomic_replace.py` | 两阶段提交的原子替换（落盘原子性） |
+| `panel_builder.py` / `artifact_store.py` / `panel_artifact.py` | long→wide pivot、write-once 产物存储、产物构建（解耦边界） |
+| `synthetic.py` | 合成数据生成器（生产侧的一种 producer，不碰真实数据） |
+| `events.py` / `event_sink.py` | 数据侧事件名真相源 / 事件日志注入协议（组合根显式注入） |
 
 #### `core/llm/` — LLM 调用层（17 个文件，全部是"防护"）
 
@@ -621,8 +626,8 @@ orchestration/orchestrator.py : run_research_cycle()
 
 **③ 数据源路由（读哪个数据）**
 ```
-core/data/registry.py                    数据源注册表
-core/data/panel_artifact.py              DEFAULT_BASE_SOURCE_ID = "fused"
+quant_ingest/registry.py                 数据源注册表
+quant_ingest/panel_artifact.py           DEFAULT_BASE_SOURCE_ID = "fused"
 scripts/run_research.py                  组合根：--source / --aux / --version
 ```
 换基准数据源 = 在组合根传 `--source`（如 `fused_all` 全市场 5583 只），
@@ -664,7 +669,7 @@ core/              ← 基础设施，不依赖任何业务层
 **单向，无循环。** 所以：
 - 改 `core/` 要小心——所有人都在用
 - 改 `main_tier/` 只影响流水线
-- 加新数据源 → 只动 `core/data/`，加个 `*_source.py` 并注册
+- 加新数据源 → 只动 `quant_ingest/`，加个 `*_source.py` 并注册
 - 加新门控 → `main_tier/l5_vag/` 加文件 + 在 `gate.py` 接线
 
 ---
@@ -677,12 +682,12 @@ core/              ← 基础设施，不依赖任何业务层
 | 调阈值（FDR alpha、熔断次数） | `core/config.py` 的 `GLOBAL_THRESHOLDS` |
 | 加一个新的流水线阶段 | `orchestrator.py` 里 `saga.add_step()` + 写对应 `_lX_xxx` 方法 |
 | 让某个因子能入库 | `main_tier/l5_vag/gate.py` 的判据 |
-| 加一个新数据源 | `core/data/` 新建 `xxx_source.py` + `registry.py` 注册 |
+| 加一个新数据源 | `quant_ingest/` 新建 `xxx_source.py` + `registry.py` 注册 |
 | 改因子表达式语言 | `core/dsl/functions.py`（加函数）+ `ast_layer.py`（白名单） |
 | 改 Agent 的 prompt | `src/quant_swarm/skills/<角色>/SKILL.md`（**注意：手改才行，代码改会被拒**） |
-| 加新事件类型 | `core/events.py` 加常量 → 各处 `event_log.append()` |
+| 加新事件类型 | 研究/流程侧 `core/events.py` 加常量；数据接入侧 `quant_ingest/events.py` 加常量 → 各处 `event_log.append()` |
 | 调回测逻辑 | `core/backtest/` 对应文件 |
-| 查"这个字段哪来的" | `core/data/registry.py` + `docs/data_contract.md` |
+| 查"这个字段哪来的" | `quant_ingest/registry.py` + `docs/data_contract.md` |
 | 查"这轮为什么拒了这个因子" | 查 `events.jsonl` 里 `FACTOR_REFEREE_REJECTED` / `gate_decision` |
 
 ---

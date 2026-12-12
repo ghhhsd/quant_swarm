@@ -22,10 +22,10 @@ import time
 
 import polars as pl
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.data.dtype_contract import EXPECTED_DTYPES
+from quant_ingest.event_sink import EventSink
+from quant_ingest.dtype_contract import EXPECTED_DTYPES
 
-from quant_swarm.core.events import DATA_BATCH_COMMITTED
+from quant_ingest.events import DATA_BATCH_COMMITTED
 
 @dataclass(frozen=True)
 class DataManifest:
@@ -104,7 +104,7 @@ class ManifestBuilder:
         version_hash = manifest.content_hash()
     """
 
-    def __init__(self, event_log: SqliteEventLog):
+    def __init__(self, event_log: EventSink):
         self.event_log = event_log
     def build(self, df: pl.DataFrame,
               contract_hash: str,
@@ -161,7 +161,7 @@ def compute_version_hash(manifest: DataManifest,
     内存峰值。复用 core.storage.manifest_v2 的同一实现，保证两套 manifest
     的内容哈希算法一致。
     """
-    from quant_swarm.core.storage.manifest_v2 import _stream_df_hash
+    from quant_ingest.manifest_v2 import _stream_df_hash
     df_hash = _stream_df_hash(df)
     combined = manifest.content_hash() + "|" + df_hash
     return hashlib.sha256(combined.encode()).hexdigest()
@@ -198,7 +198,7 @@ class BatchCommitLog:
     3. 事件流是事实源，Parquet 是物化存储。
     """
 
-    def __init__(self, event_log: SqliteEventLog):
+    def __init__(self, event_log: EventSink):
         self.event_log = event_log
     def commit(self, batch_id: str,
                date_partitions: List[str],

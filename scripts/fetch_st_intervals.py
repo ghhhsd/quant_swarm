@@ -30,7 +30,7 @@ _SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from quant_swarm.core.data.cninfo_source import (  # noqa: E402
+from quant_ingest.cninfo_source import (  # noqa: E402
     CninfoSource, build_st_intervals, parse_st_events,
 )
 

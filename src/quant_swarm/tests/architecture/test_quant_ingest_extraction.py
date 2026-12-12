@@ -1,0 +1,361 @@
+"""阶段 2 可失败断言：生产侧物理迁出为 `quant_ingest`（设计稿 §10.7）。
+
+纪律：先写断言、必须先红，再写实现。编号与设计稿 §10.7 的 B1–B8 一一对应
+（B5 的字面量扫描落在事件名守护测试 `tests/core/test_event_name_registry.py`，
+本文件只断言真相源归属与不重复登记）。
+
+本文件位于 tests/（组合根）：唯一允许同时接触 `quant_ingest` 与 `quant_swarm`
+的位置。
+"""
+from __future__ import annotations
+
+import ast
+import importlib
+import inspect
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+SRC = ROOT / "src"
+PKG = SRC / "quant_swarm"
+INGEST_DIR = SRC / "quant_ingest"
+INGEST_PKG = "quant_ingest"
+
+# 从 core/data 迁出的 25 个模块（不含已删除的 contract.py shim 与 compat.py 死代码）
+MOVED_MODULES = {
+    "adjust", "aligner", "artifact_store", "baostock_source", "cninfo_source",
+    "dtype_contract", "eastmoney_flow_source", "ftshare_source",
+    "fundamental_source", "index_manager", "ingest", "layout", "manifest",
+    "panel_artifact", "panel_builder", "parquet_source", "registry", "source",
+    "st_intervals", "synthetic", "tencent_source", "universe_source", "version",
+    "wudao_source", "zhitu_source",
+}
+# 从 core/storage 迁出的两个存储原语 + 阶段 2 新增的两个模块
+EXTRA_MODULES = {"manifest_v2", "atomic_replace", "events", "event_sink"}
+
+# 生产侧对外构造中必须显式注入事件日志的入口（缺注入即 TypeError）
+SINK_REQUIRED_FACTORIES = (
+    ("quant_ingest", "ParquetArtifactStore"),
+    ("quant_ingest", "IngestPipeline"),
+    ("quant_ingest", "MultiSourceAligner"),
+    ("quant_ingest", "MultiIndexManager"),
+    ("quant_ingest", "ParquetDataSource"),
+    ("quant_ingest", "DataSourceRegistry"),
+    ("quant_ingest.manifest", "ManifestBuilder"),
+    ("quant_ingest.manifest", "BatchCommitLog"),
+    ("quant_ingest.atomic_replace", "AtomicFileCommitter"),
+)
+
+
+# --------------------------------------------------------------------------
+# 扫描工具（静态，不 import 被测模块）
+# --------------------------------------------------------------------------
+def _iter_py(base: Path):
+    for path in sorted(base.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        yield path
+
+
+def imported_modules(source: str) -> set:
+    tree = ast.parse(source)
+    mods = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mods.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or not node.module:
+                continue
+            mods.add(node.module)
+    return mods
+
+
+def quant_swarm_imports(source: str) -> list:
+    return sorted(m for m in imported_modules(source)
+                  if m == "quant_swarm" or m.startswith("quant_swarm."))
+
+
+def ingest_imports(source: str) -> list:
+    return sorted(m for m in imported_modules(source)
+                  if m == INGEST_PKG or m.startswith(INGEST_PKG + "."))
+
+
+def _research_files():
+    for path in _iter_py(PKG):
+        rel = path.relative_to(PKG)
+        if rel.parts[0] == "tests":
+            continue
+        yield path
+
+
+def _module_level_sink_names(source: str) -> list:
+    """模块级（全局）事件日志/sink 赋值名：出现即等于允许静默兜底。"""
+    tree = ast.parse(source)
+    names = []
+    for node in tree.body:
+        targets = []
+        if isinstance(node, ast.Assign):
+            targets = [t for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            targets = [node.target]
+        for target in targets:
+            if re.search(r"event_log|sink", target.id, re.IGNORECASE):
+                names.append(target.id)
+    return names
+
+
+def _event_log_has_default(fn) -> bool:
+    param = inspect.signature(fn).parameters.get("event_log")
+    assert param is not None, f"{fn.__qualname__} 缺 event_log 参数"
+    return param.default is not inspect.Parameter.empty
+
+
+# --------------------------------------------------------------------------
+# B1：quant_ingest 对 quant_swarm 零依赖
+# --------------------------------------------------------------------------
+def test_ingest_has_no_quant_swarm_import():
+    assert INGEST_DIR.is_dir(), "生产侧包 src/quant_ingest 不存在（阶段 2 未实施）"
+    offenders = []
+    for path in _iter_py(INGEST_DIR):
+        bad = quant_swarm_imports(path.read_text(encoding="utf-8"))
+        if bad:
+            offenders.append(f"{path.relative_to(ROOT)}: {bad}")
+    assert offenders == [], (
+        "生产侧反向依赖 quant_swarm，独立发包失效：\n" + "\n".join(offenders)
+    )
+
+
+def test_negative_control_ingest_quant_swarm_import_is_detected():
+    assert quant_swarm_imports(
+        "from quant_swarm.core.event_log import SqliteEventLog\n"
+    ) == ["quant_swarm.core.event_log"]
+    assert quant_swarm_imports("import quant_swarm.core.events\n") == [
+        "quant_swarm.core.events"
+    ]
+    assert quant_swarm_imports("from quant_panel import Panel\n") == []
+    assert quant_swarm_imports("from quant_ingest.layout import DataLayout\n") == []
+
+
+# --------------------------------------------------------------------------
+# B2：屏蔽 quant_swarm 后 quant_ingest 仍可跑关键路径
+# --------------------------------------------------------------------------
+_BLOCKER_SNIPPET = r"""
+import sys
+import tempfile
+from pathlib import Path
+
+
+class _BlockQuantSwarm:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "quant_swarm" or fullname.startswith("quant_swarm."):
+            raise ImportError("BLOCKED: " + fullname)
+        return None
+
+
+sys.meta_path.insert(0, _BlockQuantSwarm())
+
+# 负向对照：blocker 必须真的挡住 quant_swarm（否则下面是假阳性）
+try:
+    import quant_swarm  # noqa: F401
+except ImportError as e:
+    assert "BLOCKED" in str(e), f"blocker 未生效: {e}"
+else:
+    raise AssertionError("blocker 失效：quant_swarm 仍可导入")
+
+from quant_ingest import (
+    DataLayout, ParquetArtifactStore, SyntheticDataConfig,
+    SyntheticDataGenerator,
+)
+
+
+class _StubSink:
+    '''生产侧对事件日志的全部需求：append + query。'''
+
+    def __init__(self):
+        self.events = []
+
+    def append(self, event_type, payload):
+        self.events.append((event_type, payload))
+
+    def query(self, event_type):
+        return []
+
+
+tmp = Path(tempfile.mkdtemp())
+df = SyntheticDataGenerator(
+    SyntheticDataConfig(n_days=120, n_assets=10, seed=7)
+).generate()
+store = ParquetArtifactStore(DataLayout(str(tmp)), event_log=_StubSink())
+art = store.write("panel_iso", df, caliber={"source_id": "synthetic"},
+                  builder_version="iso-1")
+panel = store.open("panel_iso", art.version)
+assert panel.artifact_id == art.version
+assert panel.shape() == (120, 10)
+assert set(store.list_versions("panel_iso")) == {art.version}
+print("ISOLATED_OK")
+"""
+
+
+def test_ingest_runs_without_quant_swarm():
+    """真正的独立发包判据：屏蔽主项目后仍能产出并钉版本打开产物。"""
+    proc = subprocess.run(
+        [sys.executable, "-c", _BLOCKER_SNIPPET],
+        capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, (
+        f"隔离环境失败 (rc={proc.returncode}):\n"
+        f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    )
+    assert "ISOLATED_OK" in proc.stdout
+
+
+# --------------------------------------------------------------------------
+# B3：quant_swarm.core.data 彻底删除（不留 shim）
+# --------------------------------------------------------------------------
+def test_quant_swarm_core_data_is_deleted():
+    assert not (PKG / "core" / "data").exists(), (
+        "quant_swarm.core.data 目录仍在：阶段 2 要求彻底删除，不留 shim / 转发层"
+    )
+    for name in [n for n in sys.modules
+                 if n == "quant_swarm.core.data"
+                 or n.startswith("quant_swarm.core.data.")]:
+        del sys.modules[name]
+    with pytest.raises(ImportError):
+        importlib.import_module("quant_swarm.core.data")
+
+
+# --------------------------------------------------------------------------
+# B4：研究侧不得 import quant_ingest
+# --------------------------------------------------------------------------
+def test_research_modules_never_import_ingest():
+    scanned = 0
+    offenders = []
+    for path in _research_files():
+        scanned += 1
+        bad = ingest_imports(path.read_text(encoding="utf-8"))
+        if bad:
+            offenders.append(f"{path.relative_to(ROOT)}: {bad}")
+    assert scanned > 50, f"研究侧扫描文件数异常（{scanned}），断言可能假绿"
+    assert offenders == [], "研究侧模块依赖生产侧：\n" + "\n".join(offenders)
+
+
+def test_negative_control_research_ingest_import_is_detected():
+    assert ingest_imports("from quant_ingest import DataLayout\n") == ["quant_ingest"]
+    assert ingest_imports("import quant_ingest.artifact_store as s\n") == [
+        "quant_ingest.artifact_store"
+    ]
+    assert ingest_imports("from quant_panel import Panel\n") == []
+
+
+# --------------------------------------------------------------------------
+# B5：事件名真相源归属（字面量扫描见 test_event_name_registry.py）
+# --------------------------------------------------------------------------
+def test_data_event_names_live_in_ingest_only():
+    from quant_ingest import events as ingest_events
+    from quant_swarm.core import events as swarm_events
+
+    for name in ("DATA_BATCH_COMMITTED", "INGEST_COMPLETED", "ARTIFACT_WRITTEN",
+                 "ARTIFACT_OPENED", "MULTI_SOURCE_ALIGNED",
+                 "TWO_PHASE_COMMIT_COMPLETED"):
+        assert hasattr(ingest_events, name), f"quant_ingest.events 缺 {name}"
+        assert not hasattr(swarm_events, name), (
+            f"{name} 仍在 quant_swarm.core.events：真相源必须唯一，不得双登记"
+        )
+
+    overlap = set(ingest_events.ALL_EVENTS) & set(swarm_events.ALL_EVENTS)
+    assert not overlap, f"事件名在两个包重复登记：{sorted(overlap)}"
+
+
+# --------------------------------------------------------------------------
+# B6：独立打包清单完整
+# --------------------------------------------------------------------------
+def test_ingest_standalone_packaging_manifest():
+    pyproject = INGEST_DIR / "pyproject.toml"
+    readme = INGEST_DIR / "README.md"
+    assert pyproject.exists(), "quant_ingest 缺独立 pyproject.toml，无法单独发包"
+    assert readme.exists(), "quant_ingest 缺 README.md"
+
+    text = pyproject.read_text(encoding="utf-8")
+    assert 'name = "quant-ingest"' in text
+    assert "quant-swarm" not in text.lower(), "独立包不得依赖 quant-swarm"
+    for dep in ("quant-panel", "polars", "numpy", "scipy"):
+        assert dep in text, f"独立包依赖清单缺 {dep}"
+
+    names = {p.stem for p in INGEST_DIR.glob("*.py")}
+    missing = (MOVED_MODULES | EXTRA_MODULES | {"__init__"}) - names
+    assert not missing, f"quant_ingest 缺模块: {sorted(missing)}"
+
+
+# --------------------------------------------------------------------------
+# B7：事件日志必须显式注入（无默认、无全局 sink）
+# --------------------------------------------------------------------------
+def test_event_sink_injection_has_no_default():
+    for module_name, attr in SINK_REQUIRED_FACTORIES:
+        factory = getattr(importlib.import_module(module_name), attr)
+        assert not _event_log_has_default(factory), (
+            f"{module_name}.{attr} 的 event_log 带默认值：缺注入会静默兜底"
+        )
+
+
+def test_missing_sink_injection_is_type_error(tmp_path):
+    from quant_ingest import DataLayout, IngestPipeline, ParquetArtifactStore
+
+    layout = DataLayout(str(tmp_path))
+    with pytest.raises(TypeError):
+        ParquetArtifactStore(layout)
+    with pytest.raises(TypeError):
+        IngestPipeline(layout)
+
+
+def test_ingest_has_no_module_level_sink():
+    offenders = []
+    for path in _iter_py(INGEST_DIR):
+        bad = _module_level_sink_names(path.read_text(encoding="utf-8"))
+        if bad:
+            offenders.append(f"{path.relative_to(ROOT)}: {bad}")
+    assert offenders == [], (
+        "quant_ingest 出现模块级事件日志/sink 全局量（等于允许静默兜底）：\n"
+        + "\n".join(offenders)
+    )
+
+
+def test_negative_control_default_sink_is_detected():
+    def with_default(layout, *, event_log=None):
+        return layout
+
+    def without_default(layout, *, event_log):
+        return layout
+
+    assert _event_log_has_default(with_default) is True
+    assert _event_log_has_default(without_default) is False
+    assert _module_level_sink_names("_EVENT_LOG = None\n") == ["_EVENT_LOG"]
+    assert _module_level_sink_names("x = 1\n") == []
+
+
+# --------------------------------------------------------------------------
+# B8：组合根端到端（注入 SqliteEventLog）
+# --------------------------------------------------------------------------
+def test_composition_root_end_to_end(tmp_path, tmp_event_log):
+    from quant_ingest import (
+        DEFAULT_BASE_SOURCE_ID, DataLayout, IngestPipeline,
+        ParquetArtifactStore, build_panel_artifact, generate_synthetic_data,
+    )
+    from quant_swarm.orchestration.run_min_kernel import run_min_kernel
+
+    layout = DataLayout(str(tmp_path)).ensure_dirs()
+    IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
+        generate_synthetic_data(120, 10, seed=7), source_id="fused",
+    )
+    store = ParquetArtifactStore(layout, event_log=tmp_event_log)
+    artifact = build_panel_artifact(store, name="panel_e2e",
+                                    base_source_id=DEFAULT_BASE_SOURCE_ID)
+    panel = store.open("panel_e2e", artifact.version)
+
+    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+    assert result["artifact_id"] == artifact.version
+    assert result["panel"].shape() == (120, 10)

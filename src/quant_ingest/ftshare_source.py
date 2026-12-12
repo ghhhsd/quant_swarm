@@ -27,11 +27,11 @@ import urllib.request
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.source import DataSource, DataSourceError, _coerce_contract_dtypes
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import FTSHARE_FETCHED
+from quant_ingest.events import FTSHARE_FETCHED
 
 DEFAULT_FTSHARE_URL = "https://market.ft.tech/gateway/mcp"
 _MCP_VERSION = "2025-06-18"
@@ -129,7 +129,7 @@ class FTShareDataSource(DataSource):
         base_url: str = DEFAULT_FTSHARE_URL,
         api_key: Optional[str] = None,
         contract: Optional[DataContract] = None,
-        *, event_log: SqliteEventLog,
+        *, event_log: EventSink,
         fetcher: Optional[Callable] = None,
         request_interval: float = 0.4,
         max_retries: int = 3,

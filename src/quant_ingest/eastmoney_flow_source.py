@@ -31,11 +31,11 @@ import urllib.request
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.source import DataSource, DataSourceError, _coerce_contract_dtypes
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import EASTMONEY_FLOW_FETCHED
+from quant_ingest.events import EASTMONEY_FLOW_FETCHED
 
 _FLOW_HOST = "https://push2his.eastmoney.com"
 _FLOW_PATH = "/api/qt/stock/fflow/daykline/get"
@@ -121,7 +121,7 @@ class EastmoneyFlowDataSource(DataSource):
     def __init__(
         self,
         contract: Optional[DataContract] = None,
-        *, event_log: SqliteEventLog,
+        *, event_log: EventSink,
         fetcher: Optional[Callable] = None,
         request_interval: float = 0.6,
         max_retries: int = 2,

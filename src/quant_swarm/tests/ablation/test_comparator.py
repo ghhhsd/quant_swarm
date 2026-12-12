@@ -10,8 +10,8 @@ from quant_swarm.ablation import (
     AblationComparator,
 )
 from quant_swarm.ablation.regime_split import classify_market_regimes
-from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import generate_synthetic_data
+from quant_ingest import PanelBuilder
 
 
 def _make_comparator(tmp_path, weighting="equal"):

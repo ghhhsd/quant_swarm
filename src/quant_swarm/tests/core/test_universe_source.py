@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import polars as pl
 
-from quant_swarm.core.data.universe_source import (
+from quant_ingest.universe_source import (
     UniverseDataSource, IndustryDataSource, DividendDataSource,
     _safe_float, filter_universe,
 )

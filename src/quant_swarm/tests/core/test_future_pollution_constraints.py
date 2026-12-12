@@ -16,7 +16,7 @@ from quant_swarm.core.tool.pit_guard import PITGuard
 from quant_swarm.core.llm.fake_llm_stubs import (
     FutureFunctionStub, DataPollutionStub,
 )
-from quant_swarm.core.data.contract import (
+from quant_panel import (
     DataContract, FieldSpec, CaliberField, CALIBER_ADJUST_MODE,
 )
 

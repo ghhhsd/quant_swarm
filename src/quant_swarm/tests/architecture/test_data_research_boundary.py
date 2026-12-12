@@ -4,7 +4,8 @@
 `docs/data_research_decoupling_design.md` §6 一一对应。
 
 本文件位于 tests/（组合根），允许同时接触生产侧与研究侧；
-被断言的「研究侧」= src/quant_swarm 下除 core/data（生产侧）与 tests 之外的全部模块。
+被断言的「研究侧」= src/quant_swarm 下除 tests 之外的全部模块，
+「生产侧」= 独立包 src/quant_ingest（阶段 2 起）。
 """
 import ast
 import dataclasses
@@ -16,11 +17,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 SRC = ROOT / "src"
 PKG = SRC / "quant_swarm"
-PRODUCTION_DIR = PKG / "core" / "data"
+PRODUCTION_DIR = SRC / "quant_ingest"
 TESTS_DIR = PKG / "tests"
 NEUTRAL_DIR = SRC / "quant_panel"
 
-PRODUCTION_PKG = "quant_swarm.core.data"
+# 阶段 2 起生产侧是独立包 quant_ingest；quant_swarm.core.data 已彻底删除，
+# 这里仍保留为禁用前缀，防止任何形式的死灰复燃。
+PRODUCTION_PKGS = ("quant_ingest", "quant_swarm.core.data")
 RESEARCH_PKGS = (
     "quant_swarm.orchestration",
     "quant_swarm.candidate_tier",
@@ -63,7 +66,7 @@ def research_violations(source: str) -> list:
     """研究侧源码里对生产侧包的 import（应为空）。"""
     return sorted(
         m for m in imported_modules(source)
-        if m == PRODUCTION_PKG or m.startswith(PRODUCTION_PKG + ".")
+        if any(m == p or m.startswith(p + ".") for p in PRODUCTION_PKGS)
     )
 
 
@@ -88,8 +91,6 @@ def _research_files():
         rel = path.relative_to(PKG)
         if rel.parts[0] == "tests":
             continue
-        if PRODUCTION_DIR in path.parents:
-            continue
         yield path
 
 
@@ -106,10 +107,12 @@ def test_research_modules_never_import_production():
 
 
 def test_negative_control_research_import_is_detected():
-    source = "from quant_swarm.core.data import DataLayout\n"
-    assert research_violations(source) == ["quant_swarm.core.data"]
-    source2 = "import quant_swarm.core.data.artifact_store as s\n"
-    assert research_violations(source2) == ["quant_swarm.core.data.artifact_store"]
+    source = "from quant_ingest import DataLayout\n"
+    assert research_violations(source) == ["quant_ingest"]
+    source2 = "import quant_ingest.artifact_store as s\n"
+    assert research_violations(source2) == ["quant_ingest.artifact_store"]
+    source3 = "from quant_swarm.core.data import DataLayout\n"
+    assert research_violations(source3) == ["quant_swarm.core.data"]
     assert research_violations("from quant_panel import Panel\n") == []
 
 
@@ -136,6 +139,9 @@ def test_negative_control_neutral_dependency_is_detected():
 # A3：生产侧不得 import 研究侧
 # --------------------------------------------------------------------------
 def test_production_modules_never_import_research():
+    assert PRODUCTION_DIR.is_dir(), (
+        f"生产侧目录 {PRODUCTION_DIR} 不存在：扫描空目录会让本断言假绿"
+    )
     offenders = []
     for path in _iter_py(PRODUCTION_DIR):
         bad = production_violations(path.read_text(encoding="utf-8"))
@@ -154,7 +160,7 @@ def test_negative_control_production_import_is_detected():
 # 组合根工具：产出一个可打开的产物
 # --------------------------------------------------------------------------
 def _long_df(n_days: int = 120, n_assets: int = 10):
-    from quant_swarm.core.data import (
+    from quant_ingest import (
         SyntheticDataGenerator, SyntheticDataConfig,
     )
     cfg = SyntheticDataConfig(n_days=n_days, n_assets=n_assets, seed=7)
@@ -162,8 +168,8 @@ def _long_df(n_days: int = 120, n_assets: int = 10):
 
 
 def _store(tmp_path, tmp_event_log):
-    from quant_swarm.core.data.artifact_store import ParquetArtifactStore
-    from quant_swarm.core.data.layout import DataLayout
+    from quant_ingest.artifact_store import ParquetArtifactStore
+    from quant_ingest.layout import DataLayout
     return ParquetArtifactStore(DataLayout(str(tmp_path)),
                                 event_log=tmp_event_log)
 

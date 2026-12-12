@@ -6,7 +6,7 @@
 import polars as pl
 import pytest
 
-from quant_swarm.core.data import (
+from quant_ingest import (
     DataLayout, IngestPipeline, ParquetArtifactStore,
     build_panel_artifact, generate_synthetic_data,
     DEFAULT_BASE_SOURCE_ID,

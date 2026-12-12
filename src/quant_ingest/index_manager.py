@@ -20,9 +20,9 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Set
 import polars as pl
 
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import INDEX_STANDARDIZED
+from quant_ingest.events import INDEX_STANDARDIZED
 
 @dataclass
 class IndexStandardizationResult:
@@ -48,7 +48,7 @@ class MultiIndexManager:
     def __init__(self,
                  time_field: str = "date",
                  asset_field: str = "asset",
-                 *, event_log: SqliteEventLog):
+                 *, event_log: EventSink):
         self.time_field = time_field
         self.asset_field = asset_field
         self.event_log = event_log

@@ -1,6 +1,7 @@
 # 数据接入与因子研究彻底解耦（设计稿）
 
-> 状态：阶段 1 已落地（中立包 + 产物物化 + 研究侧改造 + §6 断言全绿）。
+> 状态：阶段 1 已落地（中立包 + 产物物化 + 研究侧改造 + §6 断言全绿）；
+> 阶段 2 已落地（生产侧迁出为 `quant_ingest`，§10 断言 B1–B8 全绿）。
 > 实施顺序固定为「设计 → 可失败断言 → 代码」。
 > 关联：`docs/greenfield_architecture_layers.md` §A1（v1 提出解耦）、
 > `docs/greenfield_architecture_layers_v2.md` §3 分歧 3（口径进主键）、
@@ -160,10 +161,11 @@ class DataArtifact:
 
 | 现有组件 | 归属 | 处置 |
 |---|---|---|
-| `core/data/contract.py` | `quant_panel.contract` | 迁出；原文件留薄 shim（仅生产侧与历史测试可用，研究侧禁止 import） |
-| `core/backtest/panel.py` 的 `PanelData` | `quant_panel.panel.Panel` | 迁出；原文件留薄 shim |
+| `core/data/contract.py` | `quant_panel.contract` | 阶段 1 留薄 shim；**阶段 2 删除 shim**，生产侧直接 import `quant_panel` |
+| `core/backtest/panel.py` 的 `PanelData` | `quant_panel.panel.Panel` | 迁出；原文件留薄 shim（研究侧内部别名，阶段 2 不动） |
 | `PanelBuilder`（pivot） | 生产侧 | 从 `core/backtest/` 移到生产侧，研究侧不再持有 |
-| `core/data/{*_source,ingest,layout,aligner,index_manager,universe_source,parquet_source,manifest,dtype_contract,registry,version,synthetic}` | 生产侧 | 阶段 2 物理迁出为 `quant_ingest` |
+| `core/data/{*_source,ingest,layout,aligner,index_manager,universe_source,parquet_source,manifest,dtype_contract,registry,version,synthetic}` | 生产侧 | 阶段 2 物理迁出为 `quant_ingest`，`quant_swarm.core.data` 整包删除 |
+| `core/storage/{manifest_v2,atomic_replace}` | 生产侧 | 阶段 2 迁入 `quant_ingest`；`core/storage/__init__` 去掉其导出 |
 | `orchestration/data_loading.py` | 生产侧 + 研究侧薄封装 | 已删除：产物构建（join/网格/过滤/指纹/质量）落到 `core/data/panel_artifact.py` + `core/data/artifact_store.py`；研究侧只经注入的 Reader 拿 Panel |
 | `run_min_kernel` / `run_shadow` / `run_ablation` / `run_full` | 研究侧 | 已改：只接受 `panel`（`assert_countable` + `ensure_tradable_mask`）；数据获取移到组合根 |
 | `scripts/*` | 组合根 | 构造 Writer/Reader 并注入；新增 `scripts/run_research.py` |
@@ -173,8 +175,9 @@ class DataArtifact:
 - **阶段 1（已完成）**：`quant_panel` 中立包（契约 + Panel + Artifact + Reader 抽象）
   → 生产侧产物写入/读取实现（含现有 join/网格/ST 过滤/指纹逻辑迁入）→ 研究侧入口
   与数据加载改造为「只认 Panel / 只用注入的 Reader」→ §6 断言全绿 → 全量回归零回归。
-- **阶段 2**：生产侧物理迁出为独立包 `quant_ingest`，scripts 改 import；
-  `core/data` 薄 shim 只服务历史测试。
+- **阶段 2（已完成，见 §10）**：生产侧物理迁出为独立包 `quant_ingest`，
+  `quant_swarm.core.data` 彻底删除、全量改 import；数据侧事件名与事件日志
+  依赖一并切断；`core/storage` 去掉 manifest_v2 / atomic_replace 导出。
 - **阶段 3**：探索态 provenance 接入双态门控与 N 计数守卫；产物 catalog 与保留/回收策略。
 
 ## 9. 代价与明确不做
@@ -191,3 +194,127 @@ class DataArtifact:
 - 不做 `latest` / 「当前激活视图」作为研究入口；
 - 不做隐式回退（产物缺失、口径不符、版本未钉一律硬失败）；
 - 不做研究侧对生产侧的兼容 shim（研究侧必须直接 import `quant_panel`）。
+
+## 10. 阶段 2：生产侧物理迁出为 `quant_ingest`
+
+> 状态：已落地（断言 B1–B8 全绿，全量 1277 passed / 7 skipped / 0 failed）。
+
+阶段 1 的产物边界不变；阶段 2 只搬「生产侧代码的家」，并把生产侧对
+`quant_swarm` 的最后 4 类依赖（事件日志具体类 / 事件名常量 / `manifest_v2` /
+`atomic_replace`）一次性切断。阶段 1 已取证：生产侧对 `quant_swarm` 的 import
+**只有**这 4 类，且 `quant_swarm.core.data` 的引用面是 127 个测试 + 47 个脚本 +
+**0** 个其他生产/研究模块——即迁出不会牵动研究侧一行代码。
+
+### 10.1 用户决策（2026-12-12）
+
+| 决策点 | 结论 |
+|---|---|
+| 迁出后 `quant_swarm.core.data` 怎么处理 | **彻底删除、全量改 import**，不留 shim / 别名 / 转发层 |
+| 数据侧事件名常量放哪 | **`quant_ingest` 自带 `events.py` + `ALL_EVENTS`**；`quant_swarm` 不 import `quant_ingest` |
+
+### 10.2 包结构与依赖方向
+
+```
+src/quant_panel/    中立（零 quant_swarm 依赖）
+src/quant_ingest/   生产侧（零 quant_swarm 依赖；只依赖 quant_panel + polars/numpy/scipy）
+src/quant_swarm/    研究侧 + 组合根（tests / scripts）
+```
+
+- `quant_ingest` 自带 `pyproject.toml` + `README.md`（镜像 `quant_stats` /
+  `quant_panel`）：`pip wheel ./src/quant_ingest` 可脱离主项目构建，依赖清单只有
+  `quant-panel` / `polars` / `numpy` / `scipy`（`manifest_v2` 的运行时指纹用 scipy）。
+- 依赖方向：`quant_ingest → quant_panel`、`quant_swarm → quant_panel`；
+  **两个方向都不存在** `quant_swarm ↔ quant_ingest` 的 import。同时接触两侧的只有
+  组合根（scripts 与 tests），它们负责构造 `EventSink` 实现并显式注入。
+- 研究侧不得 import `quant_ingest`（A1 的生产侧包名随之改为 `quant_ingest`）。
+
+### 10.3 迁入清单
+
+| 来源 | 去向 | 处置 |
+|---|---|---|
+| `core/data/**` 25 个模块 | `quant_ingest/<同名>.py` | `git mv` 保历史；模块内 import 改 `quant_ingest.*` |
+| `core/data/contract.py`（薄 shim） | 删除 | 生产侧直接 `from quant_panel import ...`，不留 shim |
+| `core/data/compat.py`（零引用者） | 删除 | 死代码 |
+| `core/storage/manifest_v2.py` | `quant_ingest/manifest_v2.py` | 消费者只有 core/data + 测试 |
+| `core/storage/atomic_replace.py` | `quant_ingest/atomic_replace.py` | 事件依赖改 `quant_ingest.events` + `EventSink` |
+| 新增 `quant_ingest/events.py` | 数据侧事件名常量 + `ALL_EVENTS` | 从 `quant_swarm.core.events` 迁出，**原常量删除** |
+| 新增 `quant_ingest/event_sink.py` | `EventSink` Protocol | 见 §10.5 |
+| `quant_swarm.core.storage.__init__` | 去掉 manifest_v2 / atomic_replace 导出 | 其余 6 模块（tier_contract / segment_log / retention / holdout_isolation / backup / observability）原地不动 |
+| 127 个测试文件 + 47 个脚本 | import 改 `quant_ingest` | 组合根，显式注入 `SqliteEventLog` |
+| `tests/core/test_manifest_v2.py`、`tests/core/test_two_phase_commit.py`、`tests/core/storage/test_atomic_replace.py` | import 改 `quant_ingest` | 原语测试随模块迁出 |
+
+### 10.4 事件名真相源一分为二
+
+- 数据侧常量（`DATA_*` / `INGEST_COMPLETED` / `APPEND_NOOP` / `ARTIFACT_*` /
+  `MULTI_SOURCE_ALIGNED` / `INDEX_STANDARDIZED` / 各源 `*_FETCHED` / `UNIVERSE_*` /
+  `INDUSTRY_FETCHED` / `DIVIDEND_FETCHED` / `WUDAO_*` / `TWO_PHASE_COMMIT_*`）全部迁入
+  `quant_ingest/events.py`，由该模块自收集出 `ALL_EVENTS`。
+- `quant_swarm.core.events` 只保留研究/流程侧事件名，且**不 import `quant_ingest`**
+  （否则依赖方向倒挂）。
+- 守护测试 `test_event_name_registry.py` 扩展为**分别扫描两个包**：
+  `src/quant_swarm`（排除 tests）的 `append("字面量")` ⊆ `quant_swarm.core.events.ALL_EVENTS`；
+  `src/quant_ingest` 的 ⊆ `quant_ingest.events.ALL_EVENTS`；负向对照保留。
+- 已核实：`SqliteEventLog.append` 不校验事件名，因此注入的数据侧事件名可直接落库；
+  两类事件在同一事件流共存，回放/查询按事件名过滤，不需要统一注册表。
+
+### 10.5 `EventSink`：跨包唯一接口，不是迁移缝
+
+```python
+@runtime_checkable
+class EventSink(Protocol):
+    def append(self, event_type: str, payload: dict) -> Any: ...
+    def query(self, event_type: str) -> Iterable[Any]: ...
+```
+
+- 结构化类型（Protocol）：不继承、不适配、不包装。`SqliteEventLog` 天然满足，
+  生产侧**不知道**它的存在，也不 import 它。
+- `query` 只为 `BatchCommitLog.get_committed_batches` 的批次提交对账而存在；
+  返回对象只需 `.payload`。
+- **无默认、无全局、缺注入即 `TypeError`**：所有 `event_log` 参数保持无默认值
+  （现状已满足，断言 B7 固化），包内不提供 `NullSink` 之类的静默兜底。
+- 为什么这不是「迁移缝」：缝的定义是「可绕过 / 可静默降级 / 旧实现仍可达」。
+  `EventSink` 只声明两个方法，不带默认实现、不带回退、不导出任何 `quant_swarm`
+  类型，研究侧拿不到它（研究侧不 import `quant_ingest`）。与已删除的
+  `core/event_log/protocol.py` 的区别：那个 protocol 是主项目内部为「白纸化」设的
+  过渡抽象（当时已有具体实现可绕过），本协议是两个独立包之间**唯一且必需**的接口，
+  生产侧对事件日志的全部需求就是这两个方法。
+
+### 10.6 明确删除（不留缝）
+
+- `quant_swarm.core.data` 整包删除：import 必须 `ImportError`（B3）。
+- 不留 `core/data/__init__.py` 转发层、不留 `sys.modules` 别名、不留兼容 re-export。
+- `quant_swarm.core.storage` 不再导出 `ManifestBuilderV2` / `DataManifestV2` /
+  `RuntimeFingerprint` / `capture_runtime_fingerprint` / `compute_version_hash_v2` /
+  `AtomicFileCommitter` / `TwoPhaseCommitter` / `StagingContext` / `CommitMarker` /
+  `FileManifest`。
+
+### 10.7 阶段 2 可失败断言（测试先行，必须先红）
+
+| # | 断言 | 负向对照 |
+|---|---|---|
+| B1 | `quant_ingest` 源码零 `quant_swarm` import（AST 扫描全包） | 假模块 import `quant_swarm` 必须被检出 |
+| B2 | 子进程 meta_path 屏蔽 `quant_swarm` 后，`quant_ingest` 仍可 import 并跑关键路径（合成数据 → 产物写入 → 钉版本打开，注入自带的 stub sink） | blocker 自验证：屏蔽后 `import quant_swarm` 必须失败 |
+| B3 | `quant_swarm.core.data` 不再存在（import 必须 `ImportError`） | 存在即失败 |
+| B4 | 研究侧（`src/quant_swarm` 除 tests）不得 import `quant_ingest` | 假研究模块 import `quant_ingest` 必须被检出 |
+| B5 | `quant_ingest` 的 `append("字面量")` 必须登记在 `quant_ingest.events.ALL_EVENTS`；`quant_swarm` 侧仍受原守护 | 扫描器必须能从 tests 抓到未登记字面量 |
+| B6 | `quant_ingest` 自带 `pyproject.toml` + `README.md`，依赖清单不含 `quant-swarm`，模块清单完整 | — |
+| B7 | 缺事件日志注入即 `TypeError`：生产侧公开构造签名里 `event_log` 无默认值，且包内无全局 sink | 带默认值的假签名必须被检出 |
+| B8 | 组合根端到端：注入 `SqliteEventLog` → `build_panel_artifact` → `store.open(钉版本)` → `run_min_kernel(panel)` 全链路可用 | — |
+
+阶段 1 的 A1/A3 随之把生产侧包名/目录改为 `quant_ingest` / `src/quant_ingest`，并新增
+「生产侧目录必须存在」的断言，防止扫描空目录导致假绿。
+
+### 10.8 代价与明确不做
+
+代价（要认的账）：
+
+- 一次性改动面大（127 测试 + 47 脚本的 import），回归风险集中在 import 路径；
+- 事件名真相源一分为二，回放/审计需要同时知道两个注册表；
+- `quant_ingest` 需要自己的版本号与发包纪律（与 `quant_panel` / `quant_stats` 一致）。
+
+明确不做：
+
+- 不留 `quant_swarm.core.data` shim / 别名 / 兼容 re-export；
+- 不让 `quant_swarm` import `quant_ingest`（依赖方向不倒挂）；
+- 不把 `quant_panel` 的契约复制一份进 `quant_ingest`（生产侧直接依赖中立包）；
+- 不为 `EventSink` 提供默认实现、全局单例或 `NullSink`（缺注入必须硬失败）。

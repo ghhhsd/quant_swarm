@@ -17,8 +17,8 @@ from quant_swarm.candidate_tier.c3_plus_crowding import (
     PositionExtractor, InternalOverlapChecker, ExternalProxyExtractor,
     CrowdingGate,
 )
-from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import generate_synthetic_data
+from quant_ingest import PanelBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 
 

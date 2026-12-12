@@ -26,11 +26,11 @@ import hashlib
 
 import polars as pl
 
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.source import DataSource, DataSourceError, _coerce_contract_dtypes
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import BAOSTOCK_DAILY_FETCHED, BAOSTOCK_FUNDAMENTAL_FETCHED
+from quant_ingest.events import BAOSTOCK_DAILY_FETCHED, BAOSTOCK_FUNDAMENTAL_FETCHED
 
 # 日线扩展字段（baostock 原生名 → 契约字段）
 _DAILY_FIELDS = (
@@ -148,7 +148,7 @@ class BaostockDataSource(DataSource):
     def __init__(
         self,
         contract: Optional[DataContract] = None,
-        *, event_log: SqliteEventLog,
+        *, event_log: EventSink,
         daily_fetcher: Optional[Callable] = None,
         profit_fetcher: Optional[Callable] = None,
         auto_login: bool = True,

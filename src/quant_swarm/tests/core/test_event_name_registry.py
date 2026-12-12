@@ -8,6 +8,10 @@ llm_call_completed 等）仍以字符串字面量散落在各处 `append("...")`
 本测试是"真相源唯一"纪律的代码级守卫：静态扫描全部生产源码，断言每一个
 `append("字面量")` 的事件名都已在 `events.py` 的 `ALL_EVENTS` 登记。
 任何未来新增事件名若忘登记，本测试即失败（负向对照验证了这一点）。
+
+阶段 2 起真相源一分为二：`src/quant_swarm`（排除 tests）受
+`quant_swarm.core.events.ALL_EVENTS` 约束，`src/quant_ingest` 受
+`quant_ingest.events.ALL_EVENTS` 约束，两个注册表不得重复登记同一事件名。
 """
 import ast
 import re
@@ -17,9 +21,11 @@ from quant_swarm.core import events
 
 # 项目源码根（core 包所在目录的上一级即 src/quant_swarm）
 _SRC = Path(events.__file__).resolve().parent.parent
+# 阶段 2：生产侧独立包，各自有独立的事件名真相源
+_INGEST_SRC = _SRC.parent / "quant_ingest"
 
 
-def _collect_append_literals(exclude_tests: bool = True) -> dict:
+def _collect_append_literals(base: Path, exclude_tests: bool = True) -> dict:
     """扫描源码里所有 `append("...")` 的字面量事件名，返回 {事件名: [文件...]}。
 
     用 ast 解析，只提取真实的 `append(常量字符串, ...)` 调用——
@@ -27,7 +33,7 @@ def _collect_append_literals(exclude_tests: bool = True) -> dict:
     字面量（正式事件名约定），忽略动态变量（如 append(type_var)）。
     """
     literals: dict = {}
-    for f in _SRC.rglob("*.py"):
+    for f in base.rglob("*.py"):
         if "__pycache__" in str(f):
             continue
         if exclude_tests and "tests" in f.parts:
@@ -51,14 +57,31 @@ def _collect_append_literals(exclude_tests: bool = True) -> dict:
 
 
 def test_all_append_literals_are_registered():
-    """核心守护：生产源码里每个 append 字面量都已在 events.ALL_EVENTS 登记。"""
-    literals = _collect_append_literals(exclude_tests=True)
+    """核心守护：研究侧源码里每个 append 字面量都已在 events.ALL_EVENTS 登记。"""
+    literals = _collect_append_literals(_SRC, exclude_tests=True)
     registered = set(events.ALL_EVENTS)
 
     unregistered = {n: fs for n, fs in literals.items() if n not in registered}
     assert not unregistered, (
         f"以下 {len(unregistered)} 个事件名未在 core/events.py 登记，"
         f"请在 events.py 补充常量后重试：\n"
+        + "\n".join(
+            f"  {n}  <- {fs[:2]}" for n, fs in sorted(unregistered.items())
+        )
+    )
+
+
+def test_quant_ingest_append_literals_are_registered():
+    """生产侧独立包同理：字面量必须登记在 quant_ingest.events.ALL_EVENTS。"""
+    from quant_ingest import events as ingest_events
+
+    assert _INGEST_SRC.is_dir(), "生产侧包 src/quant_ingest 不存在（阶段 2 未实施）"
+    literals = _collect_append_literals(_INGEST_SRC, exclude_tests=False)
+    registered = set(ingest_events.ALL_EVENTS)
+
+    unregistered = {n: fs for n, fs in literals.items() if n not in registered}
+    assert not unregistered, (
+        f"以下 {len(unregistered)} 个事件名未在 quant_ingest/events.py 登记：\n"
         + "\n".join(
             f"  {n}  <- {fs[:2]}" for n, fs in sorted(unregistered.items())
         )
@@ -85,11 +108,11 @@ def test_negative_control_scanner_actually_detects():
     捕获字面量，防止守护测试退化为"对空集合永远通过"的假断言。
     """
     # 生产源码应已无字面量（全量替换为常量的证明）
-    prod = _collect_append_literals(exclude_tests=True)
+    prod = _collect_append_literals(_SRC, exclude_tests=True)
     assert "definitely_not_registered" not in prod
 
     # tests 目录里确实存在 append 字面量，扫描器必须能抓到
-    test_literals = _collect_append_literals(exclude_tests=False)
+    test_literals = _collect_append_literals(_SRC, exclude_tests=False)
     # 从全部（含 tests）里剔除生产部分，剩下的就是 tests 独有的字面量
     test_only = {k: v for k, v in test_literals.items() if k not in prod}
     assert test_only, "扫描器未从 tests 目录收集到任何字面量，守护逻辑形同虚设"

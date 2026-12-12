@@ -18,13 +18,13 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_swarm.core.data.baostock_source import (
+from quant_ingest.baostock_source import (
     BaostockDataSource, _to_bs_code, _to_asset,
 )
-from quant_swarm.core.data.eastmoney_flow_source import (
+from quant_ingest.eastmoney_flow_source import (
     EastmoneyFlowDataSource, _to_secid,
 )
-from quant_swarm.core.data.source import DataSourceError
+from quant_ingest.source import DataSourceError
 
 
 # ---------------------------------------------------------------------------
@@ -141,7 +141,7 @@ def test_fundamental_pit_filter_excludes_late_disclosure(tmp_event_log, ):
     )
     df = src.load_fundamental_series(["600519"], years=0, end_year=2025)
     assert df.height == 1
-    from quant_swarm.core.data.fundamental_source import _filter_by_announce_date
+    from quant_ingest.fundamental_source import _filter_by_announce_date
     visible = _filter_by_announce_date(df, "2026-04-16", "announce_date")
     assert visible.height == 0
     visible = _filter_by_announce_date(df, "2026-04-17", "announce_date")
@@ -181,7 +181,7 @@ def test_eastmoney_f52_is_main_net_inflow(tmp_event_log, ):
 
 def test_aligner_overwrites_all_null_base_column(tmp_event_log, ):
     """腾讯 turnover 全 NaN → baostock 真实换手率应覆盖。"""
-    from quant_swarm.core.data import MultiSourceAligner
+    from quant_ingest import MultiSourceAligner
     base = pl.DataFrame({
         "date": ["2025-01-02", "2025-01-03"],
         "asset": ["A", "A"],
@@ -200,7 +200,7 @@ def test_aligner_overwrites_all_null_base_column(tmp_event_log, ):
 
 def test_aligner_keeps_base_column_with_real_values(tmp_event_log, ):
     """负向对照：基准表已有真实值 → 不被辅助表冲掉。"""
-    from quant_swarm.core.data import MultiSourceAligner
+    from quant_ingest import MultiSourceAligner
     base = pl.DataFrame({
         "date": ["2025-01-02"], "asset": ["A"], "close": [10.0],
     })

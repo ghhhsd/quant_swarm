@@ -32,7 +32,7 @@ def tmp_event_log(tmp_path):
 @pytest.fixture
 def synthetic_data():
     """合成数据 DataFrame。"""
-    from quant_swarm.core.data import (
+    from quant_ingest import (
         SyntheticDataGenerator, SyntheticDataConfig,
     )
     config = SyntheticDataConfig(n_days=300, n_assets=20, seed=42)
@@ -42,14 +42,14 @@ def synthetic_data():
 @pytest.fixture
 def synthetic_panel(synthetic_data):
     """面板数据。"""
-    from quant_swarm.core.data import PanelBuilder
+    from quant_ingest import PanelBuilder
     return PanelBuilder().build(synthetic_data)
 
 
 @pytest.fixture
 def artifact_panel(tmp_path, tmp_event_log):
     """组合根：生产侧物化产物 → 研究侧钉版本打开。"""
-    from quant_swarm.core.data import (
+    from quant_ingest import (
         DataLayout, ParquetArtifactStore,
         SyntheticDataGenerator, SyntheticDataConfig,
     )

@@ -8,7 +8,7 @@
 import numpy as np
 import polars as pl
 
-from quant_swarm.core.data import (
+from quant_ingest import (
     DataLayout, IngestPipeline, ParquetArtifactStore,
     build_panel_artifact, generate_synthetic_data, load_st_intervals,
 )

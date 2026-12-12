@@ -15,11 +15,11 @@ from quant_panel import (
     derive_version, ArtifactNotFound, ArtifactImmutable, VersionNotPinned,
     CaliberMismatch, DEFAULT_DATA_CONTRACT,
 )
-from quant_swarm.core.data.layout import DataLayout
-from quant_swarm.core.data.panel_builder import PanelBuilder
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.events import ARTIFACT_WRITTEN, ARTIFACT_OPENED
-from quant_swarm.core.storage.manifest_v2 import (
+from quant_ingest.layout import DataLayout
+from quant_ingest.panel_builder import PanelBuilder
+from quant_ingest.event_sink import EventSink
+from quant_ingest.events import ARTIFACT_WRITTEN, ARTIFACT_OPENED
+from quant_ingest.manifest_v2 import (
     ManifestBuilderV2, compute_version_hash_v2,
 )
 
@@ -38,7 +38,7 @@ def _to_bound(value: str, dtype) -> object:
 class ParquetArtifactStore(PanelReader):
     """把面板物化成产物，并按 (name, version) 只读打开。"""
 
-    def __init__(self, layout: DataLayout, *, event_log: SqliteEventLog,
+    def __init__(self, layout: DataLayout, *, event_log: EventSink,
                  contract=None):
         self.layout = layout
         self.event_log = event_log

@@ -14,16 +14,16 @@ from typing import Dict, List, Optional, Tuple
 
 import polars as pl
 
-from quant_swarm.core.data.source import DataSource, DataSourceError, DataValidationError
-from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
-from quant_swarm.core.data.dtype_contract import DTypeValidator
-from quant_swarm.core.data.version import DataVersion
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.storage.atomic_replace import TwoPhaseCommitter
-from quant_swarm.core.storage.manifest_v2 import (
+from quant_ingest.source import DataSource, DataSourceError, DataValidationError
+from quant_panel import DataContract, DEFAULT_DATA_CONTRACT
+from quant_ingest.dtype_contract import DTypeValidator
+from quant_ingest.version import DataVersion
+from quant_ingest.event_sink import EventSink
+from quant_ingest.atomic_replace import TwoPhaseCommitter
+from quant_ingest.manifest_v2 import (
     ManifestBuilderV2, DataManifestV2, compute_version_hash_v2,
 )
-from quant_swarm.core.events import APPEND_NOOP, DATA_APPENDED, DATA_BATCH_COMMITTED, DATA_LOADED
+from quant_ingest.events import APPEND_NOOP, DATA_APPENDED, DATA_BATCH_COMMITTED, DATA_LOADED
 
 
 class ParquetDataSource(DataSource):
@@ -31,7 +31,7 @@ class ParquetDataSource(DataSource):
 
     def __init__(self, path: str,
                  contract: Optional[DataContract] = None,
-                 *, event_log: SqliteEventLog,
+                 *, event_log: EventSink,
                  partition_key: str = "date",
                  row_group_size: Optional[int] = None):
         super().__init__(contract, event_log=event_log)
@@ -172,7 +172,7 @@ class ParquetDataSource(DataSource):
         # v5.3 P1-2：L1→L0 绑定。提交完成后，把数据版本引用写进事件流，
         # 使 L0 能追溯"这批 Parquet 由哪个数据版本/契约/运行时生成"。
         version_hash = compute_version_hash_v2(manifest, df)
-        from quant_swarm.core.storage.manifest_v2 import capture_runtime_fingerprint
+        from quant_ingest.manifest_v2 import capture_runtime_fingerprint
         self.event_log.append(DATA_BATCH_COMMITTED, {
             "batch_id": batch_id,
             "source_id": self.source_id(),
@@ -252,7 +252,7 @@ def migrate_csv_to_parquet(csv_path: str,
                            parquet_dir: str,
                            contract: Optional[DataContract] = None,
                            batch_id: str = "migration_001",
-                           *, event_log: SqliteEventLog) -> None:
+                           *, event_log: EventSink) -> None:
     """CSV → Parquet 迁移（v4.0）。"""
     contract = contract or DEFAULT_DATA_CONTRACT
     csv_path = Path(csv_path)

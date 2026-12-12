@@ -22,8 +22,8 @@ if _SRC in sys.path:
     sys.path.remove(_SRC)
 sys.path.insert(0, _SRC)
 
-from quant_swarm.core.data import DataLayout
-from quant_swarm.core.data.zhitu_source import ZhituDataSource
+from quant_ingest import DataLayout
+from quant_ingest.zhitu_source import ZhituDataSource
 from quant_swarm.core.event_log import SqliteEventLog
 
 DEFAULT_CODES = [

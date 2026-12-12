@@ -1,15 +1,6 @@
 from quant_swarm.core.storage.tier_contract import (
     StorageTier, TierContract, TIER_CONTRACTS, get_tier_contract,
 )
-# v5.2：AtomicFileCommitter 替代 TwoPhaseCommitter
-from quant_swarm.core.storage.atomic_replace import (
-    AtomicFileCommitter, TwoPhaseCommitter, StagingContext,
-    CommitMarker, FileManifest,
-)
-from quant_swarm.core.storage.manifest_v2 import (
-    DataManifestV2, ManifestBuilderV2, RuntimeFingerprint,
-    capture_runtime_fingerprint, compute_version_hash_v2,
-)
 from quant_swarm.core.storage.segment_log import SegmentLog, ChainHead
 from quant_swarm.core.storage.retention import (
     RetentionPolicy, TierRetention, RetentionManager,
@@ -23,12 +14,11 @@ from quant_swarm.core.storage.backup import (
 )
 from quant_swarm.core.storage.observability import StorageMetrics, StorageObserver
 
+# 阶段 2：落盘原子替换（atomic_replace）与数据版本清单（manifest_v2）已随
+# 生产侧迁入独立包 quant_ingest，本包不再导出。
+
 __all__ = [
     "StorageTier", "TierContract", "TIER_CONTRACTS", "get_tier_contract",
-    "AtomicFileCommitter", "TwoPhaseCommitter",
-    "StagingContext", "CommitMarker", "FileManifest",
-    "DataManifestV2", "ManifestBuilderV2", "RuntimeFingerprint",
-    "capture_runtime_fingerprint", "compute_version_hash_v2",
     "SegmentLog", "ChainHead",
     "RetentionPolicy", "TierRetention", "RetentionManager",
     "TIER_RETENTION", "separate_delete_permissions",

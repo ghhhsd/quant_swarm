@@ -16,7 +16,7 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_swarm.core.data.cninfo_source import (
+from quant_ingest.cninfo_source import (
     CninfoSource,
     FetchStats,
     build_st_intervals,

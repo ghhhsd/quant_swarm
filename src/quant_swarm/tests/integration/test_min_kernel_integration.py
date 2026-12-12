@@ -5,8 +5,8 @@
 """
 import pytest
 
-from quant_swarm.core.data import SyntheticDataGenerator, SyntheticDataConfig
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import SyntheticDataGenerator, SyntheticDataConfig
+from quant_ingest import PanelBuilder
 from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
 from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
 from quant_swarm.core.event_log import SqliteEventLog

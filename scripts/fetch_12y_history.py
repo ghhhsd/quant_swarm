@@ -28,11 +28,11 @@ from datetime import date, timedelta
 
 import polars as pl
 
-from quant_swarm.core.data import DataLayout, IngestPipeline
-from quant_swarm.core.data.tencent_source import TencentDataSource
-from quant_swarm.core.data.baostock_source import BaostockDataSource
-from quant_swarm.core.data.ftshare_source import FTShareDataSource
-from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
+from quant_ingest import DataLayout, IngestPipeline
+from quant_ingest.tencent_source import TencentDataSource
+from quant_ingest.baostock_source import BaostockDataSource
+from quant_ingest.ftshare_source import FTShareDataSource
+from quant_ingest.eastmoney_flow_source import EastmoneyFlowDataSource
 from quant_swarm.core.event_log import SqliteEventLog
 
 DEFAULT_CODES = [

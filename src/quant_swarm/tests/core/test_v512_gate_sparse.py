@@ -11,12 +11,12 @@
 import numpy as np
 
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.data import PanelBuilder
+from quant_ingest import PanelBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
-    from quant_swarm.core.data import generate_synthetic_data
+    from quant_ingest import generate_synthetic_data
     df = generate_synthetic_data(n_days, n_assets, seed=seed)
     panel = PanelBuilder().build(df)
 

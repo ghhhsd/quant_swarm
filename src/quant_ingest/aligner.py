@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import polars as pl
 
-from quant_swarm.core.data.index_manager import MultiIndexManager
-from quant_swarm.core.event_log import SqliteEventLog
+from quant_ingest.index_manager import MultiIndexManager
+from quant_ingest.event_sink import EventSink
 
-from quant_swarm.core.events import MULTI_SOURCE_ALIGNED
+from quant_ingest.events import MULTI_SOURCE_ALIGNED
 
 @dataclass
 class AlignResult:
@@ -61,7 +61,7 @@ class MultiSourceAligner:
         self,
         time_field: str = "date",
         asset_field: str = "asset",
-        *, event_log: SqliteEventLog,
+        *, event_log: EventSink,
     ):
         self.time_field = time_field
         self.asset_field = asset_field
