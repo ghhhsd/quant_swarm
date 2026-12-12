@@ -85,6 +85,13 @@ def build_panel_artifact(
     caliber_map.setdefault("aux_source_ids", ",".join(aux_source_ids))
     caliber_map.setdefault("st_filter", str(has_st))
     caliber_map.setdefault("universe_filter", str(has_universe))
+    # Q16（2026-12-12）：显式传入的日期窗口进 caliber → 进产物 version 身份。
+    # 只在显式传窗口时写入，不传时 caliber 与历史产物完全一致（向后兼容）——
+    # 保证"钉历史窗口重建"与"当时全量构建"是同一个 version，可交叉核验。
+    if start_date is not None:
+        caliber_map.setdefault("window_start", str(start_date))
+    if end_date is not None:
+        caliber_map.setdefault("window_end", str(end_date))
 
     return store.write(
         name, standardized,

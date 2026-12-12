@@ -3165,3 +3165,36 @@ v2 F1 把「测 LLM」从「测精确值」改为「测约束不变量」——�
 ### 67.4 测试基线
 
 新增 8 项测试（`tests/core/test_referee_isolate.py`：判定无分数字段 / 判定只引用证据哈希 / 证据哈希确定性 / 证据不含判定 / 隔离裁判产判定不产分数 / 拒绝禁用表达式 / 裁判子进程屏蔽进化侧符号负向对照 / 子进程端到端往返）。基线待全量回归后统一回填。
+
+---
+
+## §68 重放可核验的数据版本锚点（Q15/Q16，v6.25 续，2026-12-12）
+
+### 68.1 背景：两个层次被混淆
+
+Q8/Q14 已确认：fused 表层每日 `append_partitioned` 只追加新日期分区、不改写历史分区；hash 有两种口径（整表内容 hash 会随新增变，增量批次 hash 只覆盖 `to_write`）。但"重放能否核验用的是哪份数据"此前是断的：
+
+- `BACKTESTED` 事件的 `data_version_hash` 从 `ctx.get(...)` 读，生产侧**从未注入**，实际恒空（Q15）。
+- 组合根 `run_research.py` 构建产物时不传日期窗口，无法"钉历史窗口重建"（Q16）。
+
+关键澄清：**fused 层无快照，但 artifact 层就是快照**——产物 write-once、version 由 `(name, caliber, content_hash, builder_version, provenance)` 派生，钉版本打开即取回当时输入。缺的是把这份身份贯通到回测事件和构建入口。
+
+### 68.2 Q15：data_version_hash 从产物身份派生
+
+- 新增纯函数 `orchestration/orchestrator.py::resolve_data_version_hash(ctx)`：
+  1. ctx 里显式注入的非空值优先（兼容 `contract.py` 契约白名单与外部覆盖语义）；
+  2. 否则取 `panel.artifact_id`——它由 `(name, caliber, content_hash, builder_version, provenance)` 派生，已编码内容级指纹，且与 `RESEARCH_MODE_ENTERED` 的 `artifact_id` 同源，可交叉核验；
+  3. **裸 Panel（artifact_id 为空）返回空串，不伪造 hash**——让"无产物身份"显式暴露。
+- `run_research_cycle()` 入口调用该函数写入 ctx，`BACKTESTED` 事件不再恒空。
+
+### 68.3 Q16：组合根日期窗口进入产物身份
+
+- `scripts/run_research.py` 新增 `--start-date` / `--end-date`，透传给 `build_panel_artifact()`。
+- `panel_artifact.py`：只在显式传窗口时把 `window_start` / `window_end` 写进 caliber → 进 version 身份；不传时 caliber 与历史产物完全一致（向后兼容，历史 version 不变）。
+- 重放语义：钉同一窗口重建 → 同数据 → 同 `content_hash` → 同 version → `store.write` 抛 `ArtifactImmutable`，反证"算出来是同一份"。
+
+### 68.4 测试与基线
+
+新增 `tests/core/test_replay_version_anchor.py` 9 项：artifact_id 派生 / 显式注入优先 / 裸 Panel 不伪造 / 空白注入不掩盖 / 无 panel 空串（Q15 含 3 项负向对照）；窗口进 caliber 且改 version / 不传窗口保持旧 caliber / 同窗口重建命中 write-once / 组合根接线断言（Q16 含 2 项负向对照）。
+
+全量回归：**1369 passed / 7 skipped / 0 failed**（1360 + 9）。文档基线单一真相源 `docs/test_baseline.json` 与各 `CURRENT_BASELINE:` 标记同步更新。

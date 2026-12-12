@@ -94,19 +94,22 @@
   - **三种重放方式**：① 钉旧版本 `--version v-old`（`run_research.py:66-67, 81`）→ 读同一份不可变 `panel.parquet`，结果一致；② 重建但把日期钉到旧窗口（`build_panel_artifact` 支持 `start_date/end_date`，`panel_artifact.py:32-33, 48`）→ 读到与当时相同的数据 → `content_hash` 相同 → version 相同（产物仍在时 `write` 抛 `ArtifactImmutable`，反证算出同一份）；③ 今天默认重跑（组合根不传日期，`run_research.py:81-87`）→ 全量读新 fused → 新 `content_hash` / 新 version → 新产物，结果不保证一致。
 - **出处**：本轮对 `artifact_store.py:68-71,154-206`、`panel_artifact.py:24-94`、`parquet_source.py:187-253`、`run_research.py:55-101`、`catalog.py:143-204` 的逐行核查（2026-12-12）。
 
-### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `TODO`
-- **待决**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但全 src 非测试代码中 `data_version_hash` 只有两处出现（`orchestration/contract.py:33` 契约白名单 + 该读取处），**生产侧从未注入**。该字段实际恒为空，无法用它比对数据版本；真正锚定数据身份的是 `panel.artifact_id`（`research_mode.py:47`）与 `RESEARCH_MODE_ENTERED` 事件。
-- **待决点**：是补上注入（从 `panel.artifact_id` / 产物 `content_hash` 派生），还是废弃该字段、统一用 `artifact_id`？
-- **出处**：本轮 grep（2026-12-12）。
+### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
+- **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
+- **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
+- **落地**：§68；`tests/core/test_replay_version_anchor.py` Q15 五项（含 3 负向对照）。
+- **出处**：本轮实现与测试（2026-12-12）。
 
-### Q16 组合根未暴露 build 日期窗口，无法钉历史窗口重放 — `TODO`
-- **待决**：`build_panel_artifact` 支持 `start_date/end_date`，但 `scripts/run_research.py:81-87` 调用时没有传；`open` 的日期过滤（`artifact_store.py:186-191`）只作用于已物化产物，不是构建期窗口。若要"重建但钉历史窗口"的可复现重放，需在组合根加参数。
-- **出处**：本轮对 `run_research.py` 与 `panel_artifact.py` 的核查（2026-12-12）。
+### Q16 组合根未暴露 build 日期窗口，无法钉历史窗口重放 — `CONCLUDED`
+- **问题**：`build_panel_artifact` 支持 `start_date/end_date`，但 `scripts/run_research.py` 调用时没传。
+- **结论**：组合根新增 `--start-date/--end-date` 并透传；`panel_artifact.py` 只在显式传窗口时写 `window_start/window_end` 进 caliber → version 身份，不传时历史 version 不变。同窗重建命中 write-once，证明算出同一份。
+- **落地**：§68；`tests/core/test_replay_version_anchor.py` Q16 四项（含 2 负向对照 + 接线断言）。
+- **出处**：本轮实现与测试（2026-12-12）。
 
 ---
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14（8 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16（10 项）
 - `PARTIAL`：Q3、Q9、Q10、Q13（4 项）
-- `TODO`：Q11、Q12、Q15、Q16（4 项）
+- `TODO`：Q11、Q12（2 项）

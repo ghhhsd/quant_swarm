@@ -7,6 +7,9 @@
     # 从 L1 物化层构建产物并跑完整流程（默认基准源 fused）
     python scripts/run_research.py
 
+    # 重放历史窗口：构建期钉日期，产物内容/版本与当时一致
+    python scripts/run_research.py --start-date 2025-01-01 --end-date 2025-12-31
+
     # 复用已物化的产物（必须钉版本，没有 latest）
     python scripts/run_research.py --name panel_main --version v-xxxxxxxx
 
@@ -44,6 +47,10 @@ def main() -> None:
     ap.add_argument("--version", default=None, help="钉版本打开已物化产物")
     ap.add_argument("--source", default=DEFAULT_BASE_SOURCE_ID, help="L1 基准源")
     ap.add_argument("--aux", default="", help="辅助源，逗号分隔")
+    ap.add_argument("--start-date", default=None,
+                    help="构建期起始日期（重放历史窗口）；进入产物 caliber")
+    ap.add_argument("--end-date", default=None,
+                    help="构建期结束日期（重放历史窗口）；进入产物 caliber")
     ap.add_argument("--data-root", default=None, help="数据根目录（默认 DataLayout()）")
     ap.add_argument("--synthetic", action="store_true", help="用合成数据物化产物")
     ap.add_argument("--n-days", type=int, default=400)
@@ -82,6 +89,8 @@ def main() -> None:
             store, name=args.name,
             base_source_id=args.source,
             aux_source_ids=[s for s in args.aux.split(",") if s],
+            start_date=args.start_date,
+            end_date=args.end_date,
             provenance=(Provenance.EXPLORATORY if args.exploratory
                         else Provenance.PUBLISHED),
         )

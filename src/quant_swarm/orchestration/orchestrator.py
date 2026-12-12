@@ -51,6 +51,29 @@ class _NoCompensation:
 NO_COMPENSATION = _NoCompensation()
 
 
+def resolve_data_version_hash(ctx: Dict[str, Any]) -> str:
+    """解析数据版本身份（Q15，2026-12-12）。
+
+    唯一权威来源是 panel.artifact_id——它由 (name, caliber, content_hash,
+    builder_version, provenance) 派生，已编码内容级指纹，且与
+    RESEARCH_MODE_ENTERED 事件的 artifact_id 完全同源，可交叉核验。
+
+    规则：
+    - ctx 里显式注入的非空值优先（兼容契约白名单与外部覆盖）；
+    - 否则从 panel.artifact_id 派生；
+    - 裸 Panel（artifact_id 为空）返回空串——**不得伪造有效 hash**，
+      回测事件会如实记录空值，让"无产物身份"显式暴露而非被掩盖。
+
+    这是纯函数：不修改 ctx，返回解析结果字符串。
+    """
+    explicit = str(ctx.get("data_version_hash") or "").strip()
+    if explicit:
+        return explicit
+    panel = ctx.get("panel")
+    artifact_id = str(getattr(panel, "artifact_id", "") or "").strip()
+    return artifact_id
+
+
 # v5.6 批次 D：显式降级策略（不得默认卡死）。
 # - SKIP_AND_MARK：某 Agent/节点持续失败时跳过并标记，流水线继续（默认）。
 # - HALT_BATCH：整批停摆，任何节点失败即中止（严格模式）。
@@ -342,6 +365,11 @@ class Orchestrator:
         ctx.setdefault("events", [])
         if self.panel is not None:
             ctx.setdefault("panel", self.panel)
+
+        # Q15（2026-12-12）：数据版本身份从产物身份派生，禁止留空/伪造。
+        # 见 resolve_data_version_hash：显式注入优先，否则取 panel.artifact_id；
+        # 裸 Panel（无产物身份）如实留空，不合成假 hash。
+        ctx["data_version_hash"] = resolve_data_version_hash(ctx)
 
         self._ensure_defaults(ctx)
 
