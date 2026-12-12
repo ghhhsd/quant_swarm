@@ -16,7 +16,7 @@ __version__ = "0.1.0"
 from quant_panel.errors import (
     PanelError, ArtifactNotFound, VersionNotPinned, ArtifactImmutable,
     CaliberMismatch, ExploratoryArtifactError, AnonymousPanelError,
-    ResearchModeViolation, ArtifactPinned,
+    ResearchModeViolation, ArtifactPinned, DataChangedError,
 )
 from quant_panel.contract import (
     FieldSpec, CaliberField, DataContract,
@@ -47,6 +47,7 @@ __all__ = [
     "PanelError", "ArtifactNotFound", "VersionNotPinned",
     "ArtifactImmutable", "CaliberMismatch", "ExploratoryArtifactError",
     "AnonymousPanelError", "ResearchModeViolation", "ArtifactPinned",
+    "DataChangedError",
     # contract
     "FieldSpec", "CaliberField", "DataContract",
     "DEFAULT_DATA_CONTRACT", "DATA_CONTRACT", "get_field_types",

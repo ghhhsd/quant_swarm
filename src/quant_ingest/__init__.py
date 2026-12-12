@@ -6,8 +6,9 @@
   研究侧不 import 本包；同时接触两侧的只有组合根（scripts / 测试 fixture）。
 - 事件名真相源是 `quant_ingest.events`；事件日志经 `quant_ingest.event_sink.EventSink`
   由组合根显式注入（无默认、无全局、缺注入即 `TypeError`）。
-- 产物即接口：`ParquetArtifactStore` 写 write-once 产物，`build_panel_artifact`
-  把 join / 网格补全 / ST 与股票池过滤 / 指纹与质量全部固化在生产侧。
+- A′ 主链路：fused 单表是唯一数据源，`load_fused_panel` 读窗口内分区 →
+  可选 ST/股票池过滤 → Panel；无 write-once 产物层，数据身份是窗口内
+  `_SUCCESS` checksum 的单值指纹（Q32/Q36）。
 
 设计稿见 `docs/data_research_decoupling_design.md`。
 """
@@ -86,20 +87,15 @@ from quant_ingest.universe_source import (
     UniverseDataSource, IndustryDataSource, DividendDataSource,
     UniverseRecord, filter_universe,
 )
-# 解耦边界：生产侧产物构建与只读打开（研究侧只拿到 quant_panel 的抽象）
-from quant_ingest.panel_builder import PanelBuilder
-from quant_ingest.artifact_store import ParquetArtifactStore
-from quant_ingest.panel_artifact import (
-    build_panel_artifact, BUILDER_VERSION as PANEL_BUILDER_VERSION,
-    DEFAULT_BASE_SOURCE_ID,
+# A′ 薄适配：fused 单表 → Panel（替代产物层主链路，Q32/Q36/Q38）
+from quant_ingest.fused_panel import (
+    FUSED_PANEL_BUILDER_VERSION, DEFAULT_BASE_SOURCE_ID,
+    compute_fused_fingerprint, load_fused_panel,
 )
+# fused → Panel 的 pivot / ST 区间读取（fused_panel 内部复用）
+from quant_ingest.panel_builder import PanelBuilder
 from quant_ingest.st_intervals import (
     load_st_intervals, ST_INTERVALS_PATH, ST_FTSHARE_PATH,
-)
-# 阶段 3：产物 catalog 与探索态保留/回收
-from quant_ingest.catalog import (
-    ArtifactCatalog, ArtifactRetentionPolicy, CatalogEntry,
-    ReclaimCandidate, ReclaimPlan,
 )
 
 __version__ = "0.1.0"
@@ -149,11 +145,10 @@ __all__ = [
     # v6.23 新增：股票池/行业/股息静态数据源
     "UniverseDataSource", "IndustryDataSource", "DividendDataSource",
     "UniverseRecord", "filter_universe",
-    # 解耦边界：产物构建 / 只读打开
-    "PanelBuilder", "ParquetArtifactStore",
-    "build_panel_artifact", "PANEL_BUILDER_VERSION", "DEFAULT_BASE_SOURCE_ID",
+    # A′ 薄适配：fused → Panel（无产物层）
+    "FUSED_PANEL_BUILDER_VERSION", "DEFAULT_BASE_SOURCE_ID",
+    "compute_fused_fingerprint", "load_fused_panel",
+    # fused → Panel 基础件（A′ 无产物层）
+    "PanelBuilder",
     "load_st_intervals", "ST_INTERVALS_PATH", "ST_FTSHARE_PATH",
-    # 产物 catalog 与保留/回收
-    "ArtifactCatalog", "ArtifactRetentionPolicy", "CatalogEntry",
-    "ReclaimCandidate", "ReclaimPlan",
 ]

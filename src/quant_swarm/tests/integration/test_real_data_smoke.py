@@ -21,27 +21,23 @@ pytestmark = pytest.mark.skipif(
 
 def test_d7_end_to_end_real_data(tmp_path):
     from quant_panel import ResearchMode
-    from quant_ingest import (
-        DataLayout, ParquetArtifactStore, build_panel_artifact,
-        DEFAULT_BASE_SOURCE_ID,
-    )
+    from quant_ingest import DataLayout, load_fused_panel
     from quant_swarm.core.event_log import create_event_log
     from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 
-    # 组合根：显式创建唯一 SQLite 事实源；生产侧物化产物，研究侧钉版本打开。
+    # 组合根：显式创建唯一 SQLite 事实源；A′ 薄适配从 fused 直读 Panel。
     event_log = create_event_log(tmp_path / "d7_smoke.db")
-    store = ParquetArtifactStore(DataLayout(), event_log=event_log)
-    artifact = build_panel_artifact(
-        store, name="panel_real", base_source_id=DEFAULT_BASE_SOURCE_ID,
+    panel = load_fused_panel(
+        DataLayout().root, start_date="2025-01-01", end_date="2025-12-31",
+        mode=ResearchMode.FORMAL,
     )
-    panel = store.open("panel_real", artifact.version)
 
     result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
                             event_log=event_log)
     after = event_log.query("round_started")
 
     # 端到端跑完
-    assert result["artifact_id"] == artifact.version
+    assert result["artifact_id"] == panel.artifact_id
     kr = result["kernel_result"]
     assert kr.n_tested > 0 and kr.n_admitted > 0
     assert result["panel"] is panel

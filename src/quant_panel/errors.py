@@ -40,3 +40,31 @@ class ResearchModeViolation(PanelError):
 
 class ArtifactPinned(PanelError):
     """产物被钉住，不得回收。"""
+
+
+class DataChangedError(PanelError):
+    """重放窗口内 fused 数据与实验声明的指纹不符（A′/Q32）。
+
+    历史数据变了不试图复现（Q7/Q5.1.1），直接抛本错误——它本身就是审计
+    痕迹（Q9 不发独立事件）。单值指纹口径（Q32）：payload 只带期望/实际
+    指纹与窗口，无分区级定位。判据绑窗口内历史分区 checksum（Q11），
+    正常每日新增（窗口外新分区）不触发。
+
+    builder_version 变更也抛本错误（Q27 语义扩展：输入或变换逻辑变了），
+    此时两个指纹可能相同，差异体现在 message。
+    """
+
+    def __init__(self, expected_fingerprint: str = "",
+                 actual_fingerprint: str = "", window=None,
+                 message: str = "") -> None:
+        self.expected_fingerprint = expected_fingerprint
+        self.actual_fingerprint = actual_fingerprint
+        self.window = tuple(window) if window else ()
+        super().__init__(message or self._default_message())
+
+    def _default_message(self) -> str:
+        window = f"窗口 {self.window}" if self.window else "未声明窗口"
+        return (f"fused 数据口径已变更（{window}）："
+                f"期望指纹 {self.expected_fingerprint or '<空>'}，"
+                f"实际指纹 {self.actual_fingerprint or '<空>'}；"
+                "历史数据变了无法复现，本次重放中止")

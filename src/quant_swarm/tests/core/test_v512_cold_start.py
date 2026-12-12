@@ -1,16 +1,16 @@
-"""冷启动：组合根在生产侧物化产物，研究侧只吃钉版本的 Panel。
+"""冷启动：组合根从 fused 薄适配读 Panel，研究侧只吃 Panel。
 
 设计决策：研究入口不再持有任何数据来源参数——"用哪张表、什么口径"由组合根
-在生产侧决定并固化进产物身份。无 L1 数据时构建直接失败（不静默回退合成）。
+在生产侧决定。无 L1 数据时薄适配直接失败（不静默回退合成）。
 """
 import polars as pl
 import pytest
 
 from quant_ingest import (
-    DataLayout, IngestPipeline, ParquetArtifactStore,
-    build_panel_artifact, generate_synthetic_data,
-    DEFAULT_BASE_SOURCE_ID,
+    DataLayout, IngestPipeline, generate_synthetic_data,
+    load_fused_panel, DEFAULT_BASE_SOURCE_ID,
 )
+from quant_panel import ResearchMode
 from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 
 
@@ -44,33 +44,25 @@ def _ingest_fused(tmp_path, *, event_log):
     return layout
 
 
-def _store(layout, *, event_log):
-    return ParquetArtifactStore(layout, event_log=event_log)
-
-
 def test_missing_source_raises(tmp_path, tmp_event_log):
-    """L1 无数据时构建必须失败，不静默回退合成数据。"""
-    layout = DataLayout(str(tmp_path)).ensure_dirs()  # 空 layout，无任何源
+    """L1 无数据时薄适配必须失败，不静默回退合成数据。"""
+    DataLayout(str(tmp_path)).ensure_dirs()  # 空 layout，无 fused 分区
     with pytest.raises(Exception):
-        build_panel_artifact(_store(layout, event_log=tmp_event_log),
-                             name="panel_x",
-                             base_source_id=DEFAULT_BASE_SOURCE_ID)
+        load_fused_panel(str(tmp_path), start_date="2018-01-01",
+                         end_date="2018-06-30", mode=ResearchMode.FORMAL)
 
 
-def test_cold_start_runs_on_fused_artifact(tmp_event_log, tmp_path):
-    """fused 落盘 → 生产侧物化产物 → 研究侧钉版本打开并跑最小内核。"""
-    from quant_panel import ResearchMode
-    layout = _ingest_fused(tmp_path, event_log=tmp_event_log)
-    store = _store(layout, event_log=tmp_event_log)
-    artifact = build_panel_artifact(store, name="panel_fused",
-                                    base_source_id=DEFAULT_BASE_SOURCE_ID)
-    panel = store.open("panel_fused", artifact.version)
+def test_cold_start_runs_on_fused_panel(tmp_event_log, tmp_path):
+    """fused 落盘 → 薄适配读 Panel → 跑最小内核（无产物层）。"""
+    _ingest_fused(tmp_path, event_log=tmp_event_log)
+    panel = load_fused_panel(str(tmp_path), start_date="2018-01-01",
+                             end_date="2018-06-30", mode=ResearchMode.FORMAL)
 
     result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
                             event_log=tmp_event_log)
     assert result["panel"] is panel
     assert result["panel"].shape() == (120, 10)
-    assert result["artifact_id"] == artifact.version
+    assert result["artifact_id"] == panel.artifact_id
 
 
 def test_default_base_source_is_fused():

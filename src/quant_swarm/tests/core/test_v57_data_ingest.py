@@ -4,15 +4,17 @@ import pytest
 from quant_ingest import (
     DataLayout, IngestPipeline, ColumnMapping,
     TUSHARE_PRICE_MAPPING, DEFAULT_DATA_ROOT,
-    generate_synthetic_data, ParquetArtifactStore, build_panel_artifact,
+    generate_synthetic_data, load_fused_panel,
 )
+from quant_panel import ResearchMode
 from quant_swarm.orchestration.contract import ResearchContext
 
 
 def _ingest(tmp_path, n_days=150, n_assets=12, seed=7, *, event_log):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     df = generate_synthetic_data(n_days, n_assets, seed=seed)
-    result = IngestPipeline(layout, event_log=event_log).ingest_dataframe(df, source_id="price")
+    result = IngestPipeline(layout, event_log=event_log).ingest_dataframe(
+        df, source_id="fused")
     return layout, result
 
 
@@ -99,43 +101,36 @@ def test_ingest_computes_returns_from_close(tmp_event_log, tmp_path):
     assert loaded["returns"].null_count() < loaded.height  # 首日 NaN 正常
 
 
-# --- 生产侧产物 ---
+# --- A′ 薄适配：fused → Panel（无产物层） ---
 
-def _artifact(layout, *, event_log, name="panel_price"):
-    store = ParquetArtifactStore(layout, event_log=event_log)
-    artifact = build_panel_artifact(store, name=name, base_source_id="price")
-    return artifact, store.open(name, artifact.version)
+def _panel(tmp_path, *, event_log):
+    """fused 数据 → 薄适配 Panel（窗口覆盖合成数据全程）。"""
+    _ingest(tmp_path, event_log=event_log)
+    return load_fused_panel(str(tmp_path), start_date="2018-01-01",
+                            end_date="2018-12-31",
+                            mode=ResearchMode.FORMAL)
 
 
-def test_build_panel_artifact(tmp_event_log, tmp_path):
-    layout, result = _ingest(tmp_path, event_log=tmp_event_log)
-    artifact, panel = _artifact(layout, event_log=tmp_event_log)
-    assert artifact.n_dates == 150
-    assert artifact.n_assets == 12
-    assert artifact.content_hash
+def test_load_fused_panel_shape_and_identity(tmp_event_log, tmp_path):
+    panel = _panel(tmp_path, event_log=tmp_event_log)
     assert panel.shape() == (150, 12)
-    assert panel.artifact_id == artifact.version
-
-
-def test_open_requires_pinned_version(tmp_event_log, tmp_path):
-    layout, _ = _ingest(tmp_path, event_log=tmp_event_log)
-    artifact, panel = _artifact(layout, event_log=tmp_event_log)
+    assert len(panel.artifact_id) == 64  # fused 指纹（Q32）
     assert panel.provenance.value == "published"
-    assert artifact.version
 
 
 def test_contract_accepts_data_version_hash(tmp_event_log, tmp_path):
-    layout, _ = _ingest(tmp_path, event_log=tmp_event_log)
-    artifact, panel = _artifact(layout, event_log=tmp_event_log)
-    # data_version_hash 是契约键，必须被接受（不抛 UnknownContextFieldError）
+    panel = _panel(tmp_path, event_log=tmp_event_log)
+    # data_version_hash 是契约键，必须被接受（不抛 UnknownContextFieldError）；
+    # A′ 下其值来自 panel.artifact_id（fused 指纹，Q36）
+    dvh = panel.artifact_id
     rc = ResearchContext.from_kwargs({
         "panel": panel,
-        "data_version_hash": artifact.content_hash,
+        "data_version_hash": dvh,
         "round_idx": 1,
         "batch_id": "b1",
     })
     d = rc.to_dict()
-    assert d["data_version_hash"] == artifact.content_hash
+    assert d["data_version_hash"] == dvh
 
 
 # --- v5.11: 字符串日期导入（FTShare 等 API 源返回 string 而非 Date）---

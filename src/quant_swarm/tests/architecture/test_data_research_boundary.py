@@ -109,8 +109,9 @@ def test_research_modules_never_import_production():
 def test_negative_control_research_import_is_detected():
     source = "from quant_ingest import DataLayout\n"
     assert research_violations(source) == ["quant_ingest"]
-    source2 = "import quant_ingest.artifact_store as s\n"
-    assert research_violations(source2) == ["quant_ingest.artifact_store"]
+    # 负向对照用 A′ 主链路现存模块，避免引用已删的 artifact_store
+    source2 = "import quant_ingest.fused_panel as s\n"
+    assert research_violations(source2) == ["quant_ingest.fused_panel"]
     source3 = "from quant_swarm.core.data import DataLayout\n"
     assert research_violations(source3) == ["quant_swarm.core.data"]
     assert research_violations("from quant_panel import Panel\n") == []
@@ -167,55 +168,55 @@ def _long_df(n_days: int = 120, n_assets: int = 10):
     return SyntheticDataGenerator(cfg).generate()
 
 
-def _store(tmp_path, tmp_event_log):
-    from quant_ingest.artifact_store import ParquetArtifactStore
-    from quant_ingest.layout import DataLayout
-    return ParquetArtifactStore(DataLayout(str(tmp_path)),
-                                event_log=tmp_event_log)
+def _fused_panel(tmp_path, tmp_event_log, *, mode=None):
+    """A′ 组合根工具：合成数据 ingest 到 fused → 薄适配读 Panel。"""
+    from quant_ingest import (
+        DataLayout, IngestPipeline, load_fused_panel,
+    )
+    from quant_panel import ResearchMode as RM
+    layout = DataLayout(str(tmp_path)).ensure_dirs()
+    IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
+        _long_df(), source_id="fused")
+    return load_fused_panel(
+        str(tmp_path), start_date="2018-01-01", end_date="2018-06-30",
+        mode=mode or RM.FORMAL,
+    )
 
 
 # --------------------------------------------------------------------------
-# A4：产物 write-once
+# A4（A′）：fused 指纹稳定、不可手写（替代产物 write-once）
 # --------------------------------------------------------------------------
-def test_artifact_is_write_once(tmp_path, tmp_event_log):
-    from quant_panel import ArtifactImmutable
+def test_fused_fingerprint_is_stable_and_not_handwritten(tmp_path, tmp_event_log):
+    from quant_ingest import (
+        DataLayout, compute_fused_fingerprint, load_fused_panel,
+    )
 
-    store = _store(tmp_path, tmp_event_log)
-    df = _long_df()
-    store.write("panel_x", df, caliber={"source_id": "synthetic"},
-                builder_version="b1")
-    with pytest.raises(ArtifactImmutable):
-        store.write("panel_x", df, caliber={"source_id": "synthetic"},
-                    builder_version="b1")
+    panel = _fused_panel(tmp_path, tmp_event_log)
+    # 同一份 fused 重算指纹一致；身份来自数据、不接受手写 version 参数
+    fused_dir = DataLayout(str(tmp_path)).source_parquet_dir("fused")
+    assert panel.artifact_id == compute_fused_fingerprint(
+        fused_dir, "2018-01-01", "2018-06-30",
+    )
+    assert "version" not in inspect.signature(load_fused_panel).parameters
 
 
 # --------------------------------------------------------------------------
-# A5：必须钉版本（无 latest、无默认版本）
+# A5（A′）：窗口必填（替代"必须钉版本"）——无窗口会随每日新增误报
 # --------------------------------------------------------------------------
-def test_reader_open_requires_pinned_version(tmp_path, tmp_event_log):
-    from quant_panel import PanelReader, VersionNotPinned
+def test_load_fused_panel_requires_window(tmp_path, tmp_event_log):
+    from quant_ingest import load_fused_panel
+    from quant_panel import ResearchMode
 
-    assert (inspect.signature(PanelReader.open)
-            .parameters["version"].default is inspect.Parameter.empty)
-
-    store = _store(tmp_path, tmp_event_log)
-    art = store.write("panel_x", _long_df(), caliber={"source_id": "s"},
-                      builder_version="b1")
-    with pytest.raises(TypeError):
-        store.open("panel_x")  # 少传版本：没有 latest 可用
-    with pytest.raises(VersionNotPinned):
-        store.open("panel_x", "")
-    assert store.open("panel_x", art.version).artifact_id == art.version
-
-
-def test_open_unknown_version_is_hard_failure(tmp_path, tmp_event_log):
-    from quant_panel import ArtifactNotFound
-
-    store = _store(tmp_path, tmp_event_log)
-    store.write("panel_x", _long_df(), caliber={"source_id": "s"},
-                builder_version="b1")
-    with pytest.raises(ArtifactNotFound):
-        store.open("panel_x", "v-does-not-exist")
+    _fused_panel(tmp_path, tmp_event_log)
+    with pytest.raises(ValueError, match="窗口必填"):
+        load_fused_panel(str(tmp_path), start_date="", end_date="2018-06-30",
+                         mode=ResearchMode.FORMAL)
+    # 缺 fused 数据目录是硬失败（不静默回退合成）
+    from quant_ingest import DataLayout
+    empty = DataLayout(str(tmp_path / "empty")).ensure_dirs()
+    with pytest.raises(Exception):
+        load_fused_panel(str(empty.root), start_date="2018-01-01",
+                         end_date="2018-06-30", mode=ResearchMode.FORMAL)
 
 
 # --------------------------------------------------------------------------
@@ -279,49 +280,50 @@ def test_exploratory_or_anonymous_panel_is_not_countable():
 
 
 def test_research_entry_rejects_exploratory_panel(tmp_path, tmp_event_log):
-    from quant_panel import (
-        ExploratoryArtifactError, Provenance, ResearchMode,
-    )
+    from quant_panel import ExploratoryArtifactError, ResearchMode
     from quant_swarm.orchestration import run_min_kernel
 
-    store = _store(tmp_path, tmp_event_log)
-    art = store.write("panel_x", _long_df(), caliber={"source_id": "s"},
-                      builder_version="b1", provenance=Provenance.EXPLORATORY)
-    panel = store.open("panel_x", art.version)
+    # A′：provenance 由运行参数 mode 派生（Q39②），探索态面板打探索标记
+    panel = _fused_panel(tmp_path, tmp_event_log, mode=ResearchMode.EXPLORATORY)
     with pytest.raises(ExploratoryArtifactError):
         run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
                        event_log=tmp_event_log)
 
 
 # --------------------------------------------------------------------------
-# A9：口径变更必然产生新版本（版本不可手写）
+# A9（A′）：历史改写必然改变指纹（原"口径变版本"的数据侧不变量）
 # --------------------------------------------------------------------------
-def test_caliber_change_forces_new_version(tmp_path, tmp_event_log):
-    store = _store(tmp_path, tmp_event_log)
-    df = _long_df()
-    qfq = store.write("panel_x", df, caliber={"adjust_mode": "qfq"},
-                      builder_version="b1")
-    hfq = store.write("panel_x", df, caliber={"adjust_mode": "hfq"},
-                      builder_version="b1")
-    assert qfq.version != hfq.version
-    assert set(store.list_versions("panel_x")) == {qfq.version, hfq.version}
-    assert "version" not in inspect.signature(store.write).parameters
+def test_history_rewrite_changes_fingerprint(tmp_path, tmp_event_log):
+    import hashlib
+    import json
+    from quant_ingest import DataLayout, compute_fused_fingerprint
+
+    DataLayout(str(tmp_path)).ensure_dirs()
+    _fused_panel(tmp_path, tmp_event_log)
+    fused = DataLayout(str(tmp_path)).source_parquet_dir("fused")
+    before = compute_fused_fingerprint(fused, "2018-01-01", "2018-06-30")
+    part = sorted(fused.glob("date=*"))[0]
+    marker = part / "_SUCCESS"
+    d = json.loads(marker.read_text(encoding="utf-8"))
+    for f in d["files"]:
+        if f.get("partition") == part.name:
+            f["checksum"] = hashlib.sha256(b"changed").hexdigest()
+    marker.write_text(json.dumps(d, sort_keys=True), encoding="utf-8")
+    after = compute_fused_fingerprint(fused, "2018-01-01", "2018-06-30")
+    assert after != before  # 历史改写 → 指纹变 → 重放会 DataChangedError
 
 
 # --------------------------------------------------------------------------
-# 端到端：组合根产出产物 → 研究侧只吃 Panel
+# 端到端：组合根从 fused 读 Panel → 研究侧只吃 Panel
 # --------------------------------------------------------------------------
-def test_research_entry_runs_on_artifact_panel(tmp_path, tmp_event_log):
+def test_research_entry_runs_on_fused_panel(tmp_path, tmp_event_log):
     from quant_panel import ResearchMode
     from quant_swarm.orchestration import run_min_kernel
 
-    store = _store(tmp_path, tmp_event_log)
-    art = store.write("panel_x", _long_df(), caliber={"source_id": "s"},
-                      builder_version="b1")
-    panel = store.open("panel_x", art.version)
+    panel = _fused_panel(tmp_path, tmp_event_log)
 
     result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
                             event_log=tmp_event_log)
     assert result["panel"] is panel
     assert result["kernel_result"].n_tested >= 0
-    assert panel.artifact_id == art.version
+    assert len(panel.artifact_id) == 64  # fused 指纹身份

@@ -1,23 +1,19 @@
-"""阶段 4 断言（多进程写入数据链）：文件锁统一串行化底座。
+"""阶段 4 断言（多进程写入数据链）：文件锁统一串行化底座（A′ 重述）。
 
 纪律：先写断言、必须先红，再写实现。断言编号 D1–D4 与
 `docs/data_research_decoupling_design.md` §12 一一对应。
 
-背景（白纸设计 §2.1 单写者假设 + `docs/event_log_convergence_plan.md:130`）：
-SQLite 写事务只能串行化**事件流事实源**，覆盖不到数据链上「磁盘文件/目录的
-预检 → 原子 move/创建」这段非原子区间。三类跨进程竞态：
+背景：SQLite 写事务只能串行化事件流事实源，覆盖不到数据链上「磁盘文件/目录
+预检 → 原子 move」这段非原子区间。A′ 删除产物层后，文件锁服务的两类竞态：
 
-- parquet 分区提交：预检「目标分区不存在」与逐分区 `os.rename` 之间，两进程
-  可同时 rename 到同一目标 → 静默覆盖 / 部分提交中间态；
-- append_partitioned：「判分区是否已提交」与「stage 写入 + 提交」之间，两进程
-  同时判不存在、同时写同一分区；
-- artifact write-once：「判版本不存在」与 `mkdir(exist_ok=False)` 之间 TOCTOU，
-  两进程同时写同一版本 → FileExistsError / 产物交错损坏。
+- parquet 分区提交（write_partitioned）：预检「目标分区不存在」与逐分区
+  `os.rename` 之间，两进程可同时 rename 到同一目标 → 静默覆盖 / 部分提交；
+- append_partitioned：「判分区是否已提交」与「stage 写入 + 提交」之间并发。
 
-统一底座：`quant_ingest.file_lock.dir_lock`（跨平台 fcntl/msvcrt，可重入）。
+原 artifact write-once 竞态（D2/D3/D5）随产物层删除而作废，改为验证 fused
+分区提交的同类不变量。统一底座：`quant_ingest.file_lock.dir_lock`（可重入）。
 
-本文件用 `multiprocessing` 真并发（spawn，Windows/Linux 通用）验证加锁后：
-哈希链无分叉、分区提交无重复覆盖、write-once 不损坏。
+本文件用 multiprocessing 真并发（spawn）验证加锁后分区无重复覆盖、提交串行。
 """
 from __future__ import annotations
 
@@ -63,31 +59,33 @@ def _append_partitioned_worker(args):
     return "ok"
 
 
-def _write_artifact_worker(args):
-    """子进程：对同一 store 并发写**同一个**产物（版本由身份派生，天然相同）。"""
-    from quant_ingest.artifact_store import ParquetArtifactStore
-    from quant_ingest.layout import DataLayout
-    root, seed = args
+def _write_partitioned_worker(args):
+    """子进程：对同一目录并发 write_partitioned 同一批分区（分区级不可变）。
+
+    batch_id 必须每进程唯一：AtomicFileCommitter.stage() 用 batch_id 当
+    staging 目录名（atomic_replace.py:134-136）。共用 batch_id 会让竞态
+    落在 staging 目录内部（并发写同一 parquet / 互相 rmtree），掩盖真正
+    要验证的目标分区 rename 竞态。数据 seed 相同确保日期分区完全重叠。
+    """
+    from quant_ingest.parquet_source import ParquetDataSource
+    src_dir, seed, batch_id = args
     df = _long_df(n_days=120, n_assets=10, seed=seed)
-    store = ParquetArtifactStore(DataLayout(root), event_log=_StubSink())
+    source = ParquetDataSource(src_dir, event_log=_StubSink())
     try:
-        store.write("panel_race", df, caliber={"source_id": "synthetic"},
-                    builder_version="race-1")
-        return ("written", None)
+        source.write_partitioned(df, batch_id=batch_id)
+        return ("committed", None)
     except Exception as e:  # noqa: BLE001
         return ("error", type(e).__name__)
 
 
-def _write_distinct_artifact_worker(args):
-    """子进程：写**不同**产物（不同 name），验证锁粒度互不阻塞、各自成功。"""
-    from quant_ingest.artifact_store import ParquetArtifactStore
-    from quant_ingest.layout import DataLayout
-    root, name = args
-    df = _long_df(n_days=120, n_assets=10, seed=int(name.split("_")[-1]))
-    store = ParquetArtifactStore(DataLayout(root), event_log=_StubSink())
-    art = store.write(name, df, caliber={"source_id": "synthetic"},
-                      builder_version="race-1")
-    return art.version
+def _write_distinct_partitioned_worker(args):
+    """子进程：写**不同** source 目录，验证锁粒度互不阻塞、各自成功。"""
+    from quant_ingest.parquet_source import ParquetDataSource
+    src_dir, seed = args
+    df = _long_df(n_days=120, n_assets=10, seed=seed)
+    source = ParquetDataSource(src_dir, event_log=_StubSink())
+    source.write_partitioned(df, batch_id=f"own_{seed}")
+    return src_dir
 
 
 def _hold_lock_worker(args):
@@ -134,111 +132,107 @@ def test_concurrent_append_partitioned_same_partitions(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# D2：多进程并发写同一 artifact（write-once）→ 恰好一个成功，其余 ArtifactImmutable
+# D2（A′）：多进程并发 write_partitioned 同一批分区 → 恰好一个提交，其余显式拒绝
 # --------------------------------------------------------------------------
-def test_concurrent_write_same_artifact_write_once(tmp_path):
-    root = str(tmp_path)
+def test_concurrent_write_same_partitions_serialized(tmp_path):
+    root = str(tmp_path / "fused")
     n_procs = 4
-    args = [(root, 7) for _ in range(n_procs)]
+    # 同 seed（同日期分区）+ 不同 batch_id（独立 staging）：竞态只发生在
+    # target_dir 的目标分区，不被 staging 目录内部冲突污染。
+    args = [(root, 7, f"race_{i}") for i in range(n_procs)]
 
     ctx = mp.get_context("spawn")
     with ctx.Pool(n_procs) as pool:
-        results = pool.map(_write_artifact_worker, args)
+        results = pool.map(_write_partitioned_worker, args)
 
-    written = [r for r in results if r[0] == "written"]
+    committed = [r for r in results if r[0] == "committed"]
     errors = [r for r in results if r[0] == "error"]
-
-    # write-once：恰好一个成功，其余必须以 ArtifactImmutable 失败（而非
-    # FileExistsError 或静默覆盖——那正是未加锁时的竞态表现）。
-    assert len(written) == 1, f"期望恰好 1 个成功，实际 {results}"
+    # 分区级不可变：恰好一个进程完成提交，其余失败（具体异常类型取决于
+    # 失败发生在锁内预检还是 staging 清理，属实现细节；不变量是"无第二个成功、
+    # 无静默覆盖"）。
+    assert len(committed) == 1, f"期望恰好 1 个提交，实际 {results}"
     assert len(errors) == n_procs - 1
-    assert all(e[1] == "ArtifactImmutable" for e in errors), \
-        f"失败原因应为 ArtifactImmutable，实际 {errors}"
 
-    # 产物完整：只有一个版本目录，panel.parquet 可读且行数正确。
-    from quant_ingest.artifact_store import ParquetArtifactStore
-    from quant_ingest.layout import DataLayout
-    store = ParquetArtifactStore(DataLayout(root), event_log=_StubSink())
-    versions = store.list_versions("panel_race")
-    assert len(versions) == 1
-    panel = store.open("panel_race", versions[0])
-    assert panel.shape() == (120, 10)
+    # 数据完整：分区只提交一次、行数正确（无部分提交中间态）。
+    from quant_ingest.parquet_source import ParquetDataSource
+    df = ParquetDataSource(root, event_log=_StubSink()).load()
+    assert df.height == 120 * 10
+    parts = [p for p in Path(root).iterdir()
+             if p.is_dir() and p.name.startswith("date=")]
+    assert len(parts) == 120
 
 
 # --------------------------------------------------------------------------
-# D3：多进程并发写不同 artifact → 锁粒度互不阻塞，各自成功（负向：证明锁非全局串行）
+# D3（A′）：多进程并发写不同 source 目录 → 锁粒度互不阻塞，各自成功
 # --------------------------------------------------------------------------
-def test_concurrent_write_distinct_artifacts_all_succeed(tmp_path):
-    root = str(tmp_path)
-    names = [f"panel_{i}" for i in range(6)]
-    args = [(root, name) for name in names]
+def test_concurrent_write_distinct_sources_all_succeed(tmp_path):
+    dirs = [str(tmp_path / f"source_{i}") for i in range(6)]
+    args = [(d, i) for i, d in enumerate(dirs)]
 
     ctx = mp.get_context("spawn")
-    with ctx.Pool(len(names)) as pool:
-        versions = pool.map(_write_distinct_artifact_worker, args)
+    with ctx.Pool(len(dirs)) as pool:
+        results = pool.map(_write_distinct_partitioned_worker, args)
 
-    from quant_ingest.artifact_store import ParquetArtifactStore
-    from quant_ingest.layout import DataLayout
-    store = ParquetArtifactStore(DataLayout(root), event_log=_StubSink())
-    for name in names:
-        vs = store.list_versions(name)
-        assert len(vs) == 1, f"{name} 应有且仅有一个版本"
+    assert sorted(results) == sorted(dirs)
+    from quant_ingest.parquet_source import ParquetDataSource
+    for d in dirs:
+        df = ParquetDataSource(d, event_log=_StubSink()).load()
+        assert df.height == 120 * 10
 
 
 # --------------------------------------------------------------------------
-# D5：确定性负向对照——无锁时 write-once 的 TOCTOU 竞态必然发生
+# D5（A′）：确定性负向对照——无锁时分区提交预检的 TOCTOU 竞态
 # --------------------------------------------------------------------------
-def test_write_once_touching_race_without_lock(tmp_path, monkeypatch):
-    """确定性暴露竞态：用 threading.Barrier 强制 N 线程同时进入「判存在 → mkdir」
-    临界区，并 patch 掉文件锁。无锁时多个线程同时判「版本不存在」、同时
-    mkdir(exist_ok=False)，必然出现 FileExistsError（或更糟的静默交错写）。
-    这是 D2「加锁后恰好一个成功」的反面——证明锁是正确性的必要前提，而非
-    测试时序偶然通过。"""
+def test_partition_commit_race_without_lock(tmp_path, monkeypatch):
+    """用 Barrier 强制 N 线程同时进入「预检分区不存在 → move」临界区，
+    patch 掉文件锁。无锁时多个线程同时通过预检、同时 rename 到同一目标，
+    多数线程以底层异常失败。这是 D2「加锁后恰好一个提交」的反面——证明锁
+    把竞态撞车变成确定性的串行判定。"""
     import threading
-    from quant_ingest.artifact_store import ParquetArtifactStore
-    from quant_ingest.layout import DataLayout
-
-    # patch 掉文件锁 → 还原竞态
+    from quant_ingest.parquet_source import ParquetDataSource
     from contextlib import contextmanager
+
     @contextmanager
     def _no_lock(*_args, **_kwargs):
         yield
-    monkeypatch.setattr("quant_ingest.artifact_store.dir_lock", _no_lock)
+    monkeypatch.setattr("quant_ingest.atomic_replace.dir_lock", _no_lock)
 
     n_threads = 8
     barrier = threading.Barrier(n_threads)
     results = []
-    lock = threading.Lock()
+    result_lock = threading.Lock()
 
-    def _worker():
+    def _worker(idx):
         df = _long_df(n_days=120, n_assets=10, seed=7)
-        store = ParquetArtifactStore(DataLayout(str(tmp_path)),
-                                     event_log=_StubSink())
-        barrier.wait()  # 所有线程对齐到临界区门口
+        source = ParquetDataSource(str(tmp_path / "fused"),
+                                   event_log=_StubSink())
+        barrier.wait()
         try:
-            store.write("panel_race", df, caliber={"source_id": "synthetic"},
-                        builder_version="race-1")
-            with lock:
-                results.append("written")
+            # 每线程唯一 batch_id：否则 staging 目录先撞车，测不到目标
+            # 分区的 rename 竞态（假绿）。
+            source.write_partitioned(df, batch_id=f"race_{idx}")
+            with result_lock:
+                results.append("committed")
         except Exception as e:  # noqa: BLE001
-            with lock:
+            with result_lock:
                 results.append(type(e).__name__)
 
-    threads = [threading.Thread(target=_worker) for _ in range(n_threads)]
+    threads = [threading.Thread(target=_worker, args=(i,))
+               for i in range(n_threads)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
 
-    # 无锁时的必然结果：多个线程同时「判不存在」通过、同时 mkdir(exist_ok=False)
-    # 撞车 → 抛低层 FileExistsError（竞态信号）。这正是「预检→落盘」非原子区间的
-    # TOCTOU 竞态。加锁后（D2）应为干净的 ArtifactImmutable 业务拒绝，而非
-    # FileExistsError。二者语义差异是「锁把竞态撞车变成确定性串行判定」的证据。
-    assert "FileExistsError" in results, \
-        f"无锁时应观察到 FileExistsError（TOCTOU 竞态撞车），实际 {results}"
-    # 且 FileExistsError 是多数（多个线程撞车），证明竞态是真实、非偶然的。
-    assert results.count("FileExistsError") >= 2, \
-        f"无锁时应有多线程撞车，实际 {results}"
+    # 无锁时多线程同时通过预检、同时操作同一目标 → 竞态撞车：多数线程
+    # 失败（PermissionError / FileNotFoundError / ComputeError 等底层异常，
+    # 依 OS rename 与 staging 清理时序而异），不可能全部干净提交。这与 D2
+    # 「加锁后恰好 1 个成功、其余业务拒绝」形成对照——证明锁把底层撞车
+    # 变成确定性串行判定。
+    assert results.count("committed") <= 1, \
+        f"无锁时不应有多于一个干净提交，实际 {results}"
+    assert sum(1 for r in results if r != "committed") >= 2, \
+        f"无锁时应有多线程撞车失败，实际 {results}"
 
 
 # --------------------------------------------------------------------------

@@ -25,21 +25,24 @@ PKG = SRC / "quant_swarm"
 INGEST_DIR = SRC / "quant_ingest"
 INGEST_PKG = "quant_ingest"
 
-# 从 core/data 迁出的 25 个模块（不含已删除的 contract.py shim 与 compat.py 死代码）
+# 从 core/data 迁出的模块（A′ 删除 artifact_store / panel_artifact 产物层）
+# 不含已删除的 contract.py shim 与 compat.py 死代码。
 MOVED_MODULES = {
-    "adjust", "aligner", "artifact_store", "baostock_source", "cninfo_source",
+    "adjust", "aligner", "baostock_source", "cninfo_source",
     "dtype_contract", "eastmoney_flow_source", "ftshare_source",
     "fundamental_source", "index_manager", "ingest", "layout", "manifest",
-    "panel_artifact", "panel_builder", "parquet_source", "registry", "source",
+    "panel_builder", "parquet_source", "registry", "source",
     "st_intervals", "synthetic", "tencent_source", "universe_source", "version",
     "wudao_source", "zhitu_source",
 }
-# 从 core/storage 迁出的两个存储原语 + 阶段 2 新增的两个模块
-EXTRA_MODULES = {"manifest_v2", "atomic_replace", "events", "event_sink"}
+# 从 core/storage 迁出的两个存储原语 + 阶段 2 / A′ 新增模块
+EXTRA_MODULES = {
+    "manifest_v2", "atomic_replace", "events", "event_sink", "fused_panel",
+}
 
 # 生产侧对外构造中必须显式注入事件日志的入口（缺注入即 TypeError）
+# A′：ParquetArtifactStore 随产物层删除，移出本清单。
 SINK_REQUIRED_FACTORIES = (
-    ("quant_ingest", "ParquetArtifactStore"),
     ("quant_ingest", "IngestPipeline"),
     ("quant_ingest", "MultiSourceAligner"),
     ("quant_ingest", "MultiIndexManager"),
@@ -168,9 +171,10 @@ else:
     raise AssertionError("blocker 失效：quant_swarm 仍可导入")
 
 from quant_ingest import (
-    DataLayout, ParquetArtifactStore, SyntheticDataConfig,
-    SyntheticDataGenerator,
+    DataLayout, IngestPipeline, SyntheticDataConfig, SyntheticDataGenerator,
+    load_fused_panel,
 )
+from quant_panel import ResearchMode
 
 
 class _StubSink:
@@ -179,24 +183,29 @@ class _StubSink:
     def __init__(self):
         self.events = []
 
-    def append(self, event_type, payload):
+    def append(self, event_type, payload, **kwargs):
         self.events.append((event_type, payload))
 
-    def query(self, event_type):
+        class _Ev:
+            content_hash = 'stub-' + str(len(self.events))
+        return _Ev()
+
+    def query(self, event_type, **kwargs):
         return []
 
 
 tmp = Path(tempfile.mkdtemp())
+layout = DataLayout(str(tmp)).ensure_dirs()
 df = SyntheticDataGenerator(
     SyntheticDataConfig(n_days=120, n_assets=10, seed=7)
 ).generate()
-store = ParquetArtifactStore(DataLayout(str(tmp)), event_log=_StubSink())
-art = store.write("panel_iso", df, caliber={"source_id": "synthetic"},
-                  builder_version="iso-1")
-panel = store.open("panel_iso", art.version)
-assert panel.artifact_id == art.version
+IngestPipeline(layout, event_log=_StubSink()).ingest_dataframe(
+    df, source_id="fused")
+panel = load_fused_panel(
+    str(tmp), start_date="2018-01-01", end_date="2018-06-30",
+    mode=ResearchMode.FORMAL)
+assert len(panel.artifact_id) == 64
 assert panel.shape() == (120, 10)
-assert set(store.list_versions("panel_iso")) == {art.version}
 print("ISOLATED_OK")
 """
 
@@ -246,8 +255,9 @@ def test_research_modules_never_import_ingest():
 
 def test_negative_control_research_ingest_import_is_detected():
     assert ingest_imports("from quant_ingest import DataLayout\n") == ["quant_ingest"]
-    assert ingest_imports("import quant_ingest.artifact_store as s\n") == [
-        "quant_ingest.artifact_store"
+    # 负向对照用 A′ 主链路现存模块，避免引用已删的 artifact_store
+    assert ingest_imports("import quant_ingest.fused_panel as s\n") == [
+        "quant_ingest.fused_panel"
     ]
     assert ingest_imports("from quant_panel import Panel\n") == []
 
@@ -303,11 +313,9 @@ def test_event_sink_injection_has_no_default():
 
 
 def test_missing_sink_injection_is_type_error(tmp_path):
-    from quant_ingest import DataLayout, IngestPipeline, ParquetArtifactStore
+    from quant_ingest import DataLayout, IngestPipeline
 
     layout = DataLayout(str(tmp_path))
-    with pytest.raises(TypeError):
-        ParquetArtifactStore(layout)
     with pytest.raises(TypeError):
         IngestPipeline(layout)
 
@@ -343,8 +351,7 @@ def test_negative_control_default_sink_is_detected():
 def test_composition_root_end_to_end(tmp_path, tmp_event_log):
     from quant_panel import ResearchMode
     from quant_ingest import (
-        DEFAULT_BASE_SOURCE_ID, DataLayout, IngestPipeline,
-        ParquetArtifactStore, build_panel_artifact, generate_synthetic_data,
+        DataLayout, IngestPipeline, generate_synthetic_data, load_fused_panel,
     )
     from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 
@@ -352,12 +359,12 @@ def test_composition_root_end_to_end(tmp_path, tmp_event_log):
     IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
         generate_synthetic_data(120, 10, seed=7), source_id="fused",
     )
-    store = ParquetArtifactStore(layout, event_log=tmp_event_log)
-    artifact = build_panel_artifact(store, name="panel_e2e",
-                                    base_source_id=DEFAULT_BASE_SOURCE_ID)
-    panel = store.open("panel_e2e", artifact.version)
+    panel = load_fused_panel(
+        str(tmp_path), start_date="2018-01-01", end_date="2018-06-30",
+        mode=ResearchMode.FORMAL,
+    )
 
     result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
                             event_log=tmp_event_log)
-    assert result["artifact_id"] == artifact.version
+    assert result["artifact_id"] == panel.artifact_id
     assert result["panel"].shape() == (120, 10)

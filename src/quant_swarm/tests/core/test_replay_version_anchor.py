@@ -1,29 +1,34 @@
-"""Q15/Q16：重放可核验数据版本（2026-12-12，可失败断言 + 负向对照）。
+"""Q15/Q16（A′ 重述）：重放可核验数据版本锚点（可失败断言 + 负向对照）。
 
 Q15: data_version_hash 从 panel.artifact_id 派生，裸 Panel 不得伪造。
-Q16: 构建期日期窗口进 caliber → 进产物 version 身份，钉窗口可复现同一版本。
+     A′ 下 artifact_id = fused 窗口指纹（Q32/Q36），纯函数语义不变。
+Q16: A′ 用窗口指纹替代产物 caliber/version——同窗指纹相同则可重放，
+     窗口内改写指纹变 → DataChangedError；每日新增/窗口外改写不误报。
 """
 import numpy as np
 import pytest
 
 from quant_ingest import (
-    DataLayout, ParquetArtifactStore, build_panel_artifact,
-    generate_synthetic_data,
+    DataLayout, IngestPipeline, SyntheticDataConfig, SyntheticDataGenerator,
+    compute_fused_fingerprint, load_fused_panel,
 )
+from quant_panel import DataChangedError, ResearchMode
 from quant_swarm.orchestration.orchestrator import resolve_data_version_hash
 
+WIN = ("2018-01-01", "2018-06-30")
+
 
 # ----------------------------------------------------------------------
-# Q15：resolve_data_version_hash 纯函数
+# Q15：resolve_data_version_hash 纯函数（A′ 下语义不变）
 # ----------------------------------------------------------------------
 def test_q15_derives_hash_from_artifact_id():
-    """正向：有产物身份 → 返回 artifact_id（非空、与 RESEARCH_MODE_ENTERED 同源）。"""
+    """正向：有身份 → 返回 artifact_id（A′ 下是 fused 指纹，同源）。"""
     from quant_panel import Panel
     panel = Panel(
         fields={"returns": np.ones((2, 2))}, dates=["a", "b"], assets=["x", "y"],
-        contract_hash="c", artifact_id="v-abc123def456",
+        contract_hash="c", artifact_id="a" * 64,
     )
-    assert resolve_data_version_hash({"panel": panel}) == "v-abc123def456"
+    assert resolve_data_version_hash({"panel": panel}) == "a" * 64
 
 
 def test_q15_explicit_injection_wins():
@@ -34,8 +39,7 @@ def test_q15_explicit_injection_wins():
         artifact_id="v-derived",
     )
     assert resolve_data_version_hash({
-        "panel": panel,
-        "data_version_hash": "v-explicit",
+        "panel": panel, "data_version_hash": "v-explicit",
     }) == "v-explicit"
 
 
@@ -48,7 +52,7 @@ def test_q15_bare_panel_never_fakes_hash():
 
 
 def test_q15_blank_explicit_does_not_mask_artifact():
-    """负向对照：显式注入空串/空白不得掩盖真实产物身份。"""
+    """负向对照：显式注入空串/空白不得掩盖真实身份。"""
     from quant_panel import Panel
     panel = Panel(
         fields={}, dates=[], assets=[], contract_hash="c",
@@ -65,74 +69,65 @@ def test_q15_missing_panel_is_empty():
 
 
 # ----------------------------------------------------------------------
-# Q16：日期窗口进 caliber → 进产物 version 身份
+# Q16（A′）：窗口指纹锚点 + DataChangedError
 # ----------------------------------------------------------------------
-def _store(tmp_path, tmp_event_log):
-    return ParquetArtifactStore(DataLayout(str(tmp_path)),
-                                event_log=tmp_event_log)
-
-
-def _ingest_source(tmp_path, tmp_event_log):
-    from quant_ingest import IngestPipeline
+def _fused_layout(tmp_path, tmp_event_log):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
-    df = generate_synthetic_data(120, 12, seed=3)
+    df = SyntheticDataGenerator(
+        SyntheticDataConfig(n_days=180, n_assets=10, seed=3)
+    ).generate()
     IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
-        df, source_id="price")
-    return layout
+        df, source_id="fused")
+    return layout, layout.source_parquet_dir("fused")
 
 
-def test_q16_window_enters_caliber_and_version(tmp_path, tmp_event_log):
-    """正向：显式日期窗口进 caliber，并改变 version 身份。"""
-    layout = _ingest_source(tmp_path, tmp_event_log)
-    store = ParquetArtifactStore(layout, event_log=tmp_event_log)
-
-    full = build_panel_artifact(store, name="panel_win", base_source_id="price")
-    windowed = build_panel_artifact(
-        store, name="panel_win", base_source_id="price",
-        start_date="2018-01-01", end_date="2018-06-30",
+def test_q16_window_fingerprint_is_replay_anchor(tmp_path, tmp_event_log):
+    """同窗指纹相同 → 可重放；面板身份即该指纹（Q32/Q36）。"""
+    layout, fused = _fused_layout(tmp_path, tmp_event_log)
+    fp = compute_fused_fingerprint(fused, *WIN)
+    panel = load_fused_panel(
+        str(tmp_path), start_date=WIN[0], end_date=WIN[1],
+        version_hash=fp, builder_version="fused-panel-1",
+        mode=ResearchMode.FORMAL,
     )
-
-    # caliber 记录窗口 → 身份反映"哪个窗口"，可核验
-    full_caliber = dict(full.caliber)
-    assert "window_start" not in full_caliber
-    windowed_caliber = dict(windowed.caliber)
-    assert windowed_caliber["window_start"] == "2018-01-01"
-    assert windowed_caliber["window_end"] == "2018-06-30"
-    # 窗口不同 → version 不同（身份包含窗口）
-    assert windowed.version != full.version
+    assert panel.artifact_id == fp
+    # data_version_hash 从该身份派生（Q15 纯函数）
+    assert resolve_data_version_hash({"panel": panel}) == fp
 
 
-def test_q16_no_window_keeps_legacy_caliber(tmp_path, tmp_event_log):
-    """负向对照：不传窗口时 caliber 不含 window_* 键（历史产物 version 不变）。"""
-    layout = _ingest_source(tmp_path, tmp_event_log)
-    store = ParquetArtifactStore(layout, event_log=tmp_event_log)
-    full = build_panel_artifact(store, name="panel_nowin", base_source_id="price")
-    caliber = dict(full.caliber)
-    assert "window_start" not in caliber
-    assert "window_end" not in caliber
+def test_q16_different_window_different_fingerprint(tmp_path, tmp_event_log):
+    """窗口不同 → 指纹不同（Q35：窗口是身份的一部分）。"""
+    _, fused = _fused_layout(tmp_path, tmp_event_log)
+    full = compute_fused_fingerprint(fused, *WIN)
+    half = compute_fused_fingerprint(fused, "2018-01-01", "2018-03-31")
+    assert full != half
 
 
-def test_q16_same_window_rebuild_hits_write_once(tmp_path, tmp_event_log):
-    """重放可核验：同版本重复物化 → ArtifactImmutable（证明算出同一份）。"""
-    from quant_panel import ArtifactImmutable
-    layout = _ingest_source(tmp_path, tmp_event_log)
-    store = ParquetArtifactStore(layout, event_log=tmp_event_log)
-    build_panel_artifact(
-        store, name="panel_replay", base_source_id="price",
-        start_date="2018-01-01", end_date="2018-06-30",
-    )
-    with pytest.raises(ArtifactImmutable):
-        build_panel_artifact(
-            store, name="panel_replay", base_source_id="price",
-            start_date="2018-01-01", end_date="2018-06-30",
-        )
+def test_q16_rewritten_history_raises(tmp_path, tmp_event_log):
+    """负向：窗口内历史 checksum 变 → 重放抛 DataChangedError（Q7/Q11）。"""
+    import hashlib
+    import json
+    layout, fused = _fused_layout(tmp_path, tmp_event_log)
+    fp = compute_fused_fingerprint(fused, *WIN)
+    part = sorted(fused.glob("date=*"))[0]
+    marker = part / "_SUCCESS"
+    d = json.loads(marker.read_text(encoding="utf-8"))
+    for f in d["files"]:
+        if f.get("partition") == part.name:
+            f["checksum"] = hashlib.sha256(b"rewritten").hexdigest()
+    marker.write_text(json.dumps(d, sort_keys=True), encoding="utf-8")
+    with pytest.raises(DataChangedError):
+        load_fused_panel(str(tmp_path), start_date=WIN[0], end_date=WIN[1],
+                         version_hash=fp, mode=ResearchMode.FORMAL)
 
 
 def test_q16_composition_root_wires_window_args():
-    """接线断言：组合根确实把 CLI 日期参数透传给 build（防止加了参数忘传）。"""
+    """接线断言：组合根把 CLI 窗口参数透传给薄适配 + 声明（Q35）。"""
     from pathlib import Path
     root = Path(__file__).resolve().parents[4]
     src = (root / "scripts" / "run_research.py").read_text(encoding="utf-8")
     assert '"--start-date"' in src and '"--end-date"' in src
+    assert "load_fused_panel(" in src
     assert "start_date=args.start_date" in src
     assert "end_date=args.end_date" in src
+    assert "window_start=window[0]" in src  # 基线补存窗口（Q35）

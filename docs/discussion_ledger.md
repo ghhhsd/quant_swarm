@@ -67,7 +67,8 @@
 - **历史方案（已被取代，留痕）**：曾提议事件落 `events.db`，事件名先拟 `core/events.py`、Q28 修正为 `quant_ingest/events.py`，payload 为 `source_id` / `changed_partitions` / `expected_checksum` / `actual_checksum` / `detected_at`；该方案随本次裁决作废。
 - **出处**：用户「Q9不需要发，留审计痕迹这个从重放报错也能看出来」（2026-12-12 23:29）；Q30 消费者核查。
 
-### Q10 quant_ingest 是否过度设计、能否收敛？ — `PARTIAL`（评审稿已产出，待第三方评审）
+### Q10 quant_ingest 是否过度设计、能否收敛？ — `CONCLUDED`（A′ 主链路已落地）
+- **A′ 落地结论（2026-12-13）**：用户裁决 A′ 并授权切主链路后，`quant_ingest/fused_panel.py` 成为生产侧唯一数据入口，产物层 `artifact_store.py`/`panel_artifact.py`/`catalog.py` 物理删除，13 项新断言 + 全量 1385 绿。删除清单按 §9.2 修正：`manifest_v2`/`atomic_replace`/`file_lock` 保留（服务 fused 写入链与跨进程串行化）。出处：用户「开始实施 A′ 切主链路」；评审稿 §9.5/§9.8；本批代码与全量回归。
 - **现状**：用户质疑复杂度，主张链路收敛为「数据源 → fused → quant_swarm」。讨论出的收敛方向：保留填 fused 的能力（九个源适配器、`fuse_sources.py`、`build_fused_all.py`、`append_partitioned`），删除产物治理层（`artifact_store` / `catalog` / `manifest_v2` / `atomic_replace` / `file_lock` / 双态门控 / 回收），新增 `fused parquet → Panel` 只读薄适配（形如 `load_fused_panel(root, version_hash=None)`）。
 - **用户决策（2026-12-12）**：走评审路线（先写完整收敛设计文档评审，不直接动手）。
 - **已产出**：`docs/quant_ingest_convergence_review.md`（方案稿）。含白板前提、A/B 类模块盘点（33 个模块二分）、目标架构、删除清单与影响、**核心张力**（Q7 删产物层 vs Q14/Q15/Q16/Q17 依赖产物层的 artifact_id/provenance）、三候选方案（A 彻底删 B / B 保留最小产物身份层并移出 quant_ingest〔AI 倾向〕/ C fused 分区即快照）、接口草案与评审问题清单。
@@ -267,13 +268,14 @@
   - `run_research.py:50-53` 的 `--start-date/--end-date` 默认 `None`；`panel_artifact.py:91-94` 只在显式传窗口时写 `window_start/window_end` 进 caliber → **默认路径没有"实验声明窗口"**。
   - `load_parquet`（`parquet_source.py:68-88`）无窗口时读全部分区；若指纹覆盖全部历史，每日新增加分区 → 重算指纹变 → 重放必误报（§9.1 原"指纹随增长而变"与 Q8 冲突）。
   - Q32 定稿基线只有 `fused_fingerprint` + `builder_version`，**没有窗口字段**；A′ 删产物层后 caliber 载体也没了 → 重放端无法自动用"同一窗口"重算，只能靠人重传 `--start/--end`。
-- **窗口外改写边界（已确认，不需拍板）**：设 W=[s,e]。d&lt;s 或 d&gt;e 的改写 → 不进指纹、不进计算 → 检不到但结果不变（纯审计盲区，Q30 已接受）；s&lt;=d&lt;=e 的改写或在窗口内补分区（`append_partitioned` 允许写任何不存在日期）→ 进指纹 → `DataChangedError` 检出。前提：e 必须是**钉死的历史日期**，滚动 end 会让基线不可比。
+- **窗口外改写边界（已确认，不需拍板）**：设 W=[s,e]。d<s 或 d>e 的改写 → 不进指纹、不进计算 → 检不到但结果不变（纯审计盲区，Q30 已接受）；s<=d<=e 的改写或在窗口内补分区（`append_partitioned` 允许写任何不存在日期）→ 进指纹 → `DataChangedError` 检出。前提：e 必须是**钉死的历史日期**，滚动 end 会让基线不可比。
 - **裁决（用户 2026-12-13 00:07）**：① **选 (a)**——`--start-date/--end-date` 从可选改为**正式 run 必填**，拒绝 None；正式 run 必须声明钉死的历史窗口，不再走"无窗口 → 全历史指纹"路径（该路径本会随每日新增误报，与 Q8 冲突）。② 基线 payload **补存 `window_start`/`window_end`**，与 `fused_fingerprint` + `builder_version` 一起写进 `RESEARCH_MODE_ENTERED.payload`；重放端从事件自动读 W 重算，不再依赖人工重传参数。
 - **未选方案的记录**：(b) 基线存分区名集合（非纯单值、需重估 Q32）与 (c) 无窗口 run 免校验（承认不可重放验证）均不采纳。
 - **实施含义**：Q32 单值指纹口径不变；基线 payload 从 `{fused_fingerprint, builder_version}` 扩为 `{fused_fingerprint, builder_version, window_start, window_end}`；`run_research.py` CLI 与 `load_fused_panel` 接口都须强制窗口，`DataChangedError.payload.window` 由事件字段填充。
 - **出处**：用户 2026-12-13 00:06「窗口口径再确认下」+ 00:07 裁决「强制钉死窗口、基线补存 window_start/window_end」；代码事实见上方 Q35 核查。
 
-### Q36 数据身份字段体系（artifact_id / fused_fingerprint / data_version_hash）关系未定 — `PARTIAL`
+### Q36 数据身份字段体系（artifact_id / fused_fingerprint / data_version_hash）关系未定 — `CONCLUDED`（值统一为 fused 指纹；字段名去重未做）
+- **A′ 落地结论（2026-12-13）**：用户确认「`artifact_id` 被 fused_fingerprint 取代、`data_version_hash = fused_fingerprint`」。实现统一的是**值**：`load_fused_panel` 把窗口内 fused 指纹写进 `panel.artifact_id`（`fused_panel.py:220`），`RunIdentity.data_fingerprint` 取同值（`run_research.py:105,117`），`resolve_data_version_hash` 走现有 `panel.artifact_id` 分支 → 三者同源。字段名仍叫 `artifact_id`（未改名 `fused_fingerprint`），`RESEARCH_MODE_ENTERED.payload` 仍留 `artifact_id` 与 `data_fingerprint` 两个同值字段（`research_mode.py:83-88`）——去重未做但不影响语义。出处：用户 00:47 理解确认 + 本批代码。
 - **代码事实（先于假设）**：
   - `core/research_mode.py:44-49`：`RESEARCH_MODE_ENTERED.payload` 现有 `artifact_id`（取 `panel.artifact_id`）+ `provenance`，且 ResearchRun 自带 `fingerprint`（`quant_panel/research_mode.py:42-46`，由 mode+note 派生，非数据指纹）。
   - `orchestration/orchestrator.py:1128-1136`：`BACKTESTED.payload` 带 `data_version_hash`（来自 ctx，由 `resolve_data_version_hash` 派生）。
@@ -291,7 +293,8 @@
 - **待拍板**：① 单一数据身份字段名（保留 `artifact_id` 还是改名 `fused_fingerprint`）；② 三者派生关系（谁 equals 谁、谁从谁派生）；③ payload 是否去掉重复的 `artifact_id`。
 - **出处**：用户 00:11「继续评审」+ 00:29 四字段查询；本轮对 `research_mode.py:44-49`、`orchestrator.py:54-74,1128-1136`、`quant_panel/research_mode.py:42-46`、`artifact_store.py:64-71,194`、`quant_panel/artifact.py:102-119` 的逐行核查；Q15/Q32。
 
-### Q37 `resolve_data_version_hash` 无法从事件 payload 读指纹（纯函数签名冲突） — `PARTIAL`
+### Q37 `resolve_data_version_hash` 无法从事件 payload 读指纹（纯函数签名冲突） — `CONCLUDED`（由值同源替代 ctx 注入）
+- **A′ 落地结论（2026-12-13）**：原解法 (1)（组合根读事件注入 ctx）与 (2)（改函数签名）均未采用。`resolve_data_version_hash` 保持只读 ctx 的纯函数、字段名/语义/六处消费者全不动（避开 Q40 坏处④）；改为让 `panel.artifact_id` 承载 fused 指纹（`fused_panel.py:220`），走现有分支自然派生 `data_version_hash`。§9.5 第 4 步"纯函数读 payload"原措辞作废，实际路径见 §9.8。出处：`orchestrator.py:54-74`、`fused_panel.py:220`、本批全量回归。
 - **代码事实（先于假设）**：`resolve_data_version_hash(ctx)`（`orchestrator.py:54`）是**纯函数，签名只有 ctx**，无 `event_log` 参数；调用点在 `orchestrator.py:372` 的批处理阶段；而基线 `RESEARCH_MODE_ENTERED` 由 `run_min_kernel.py:43` 在运行入口写入。
 - **矛盾（文档 vs 代码）**：评审稿 §9.5 第 4 步写"`resolve_data_version_hash` 从 RESEARCH_MODE_ENTERED payload 的指纹字段读取派生"——纯函数拿不到 event_log，此路在架构上不成立。
 - **两个解法**：(1) 组合根 `run_research.py` 读事件拿指纹后**显式注入 ctx**，走现有 `explicit` 分支（不改纯函数签名、保留 Q15 负向语义，倾向）；(2) 改函数签名接收 event_log / 基线参数（破坏纯函数，需同步改测试）。
@@ -304,7 +307,7 @@
 - **结论**：§3/§6 "不做过滤"是 Q25 之前的残留旧文字，与已裁决口径冲突，须改为"不做 join / 网格 / 标准化（fused 构建已做），ST/股票池过滤由 `drop_st` 可选参数承担"；§6 签名补 `st_intervals` / `universe_df` 来源说明（ST 数据来自专门 ST 表，不是"只读 fused 单表"，此为 Q25 已接受的例外）。
 - **出处**：用户 00:11「继续评审」+ 本轮对 §3:70、§6:156-167、`universe_source.py:363-437`、`st_intervals.py:13-19` 的核查；Q20/Q25/Q31。
 
-### Q39 A′ 删产物层后，caliber 过滤字段与 provenance 的载体未落地 — `PARTIAL`
+### Q39 A′ 删产物层后，caliber 过滤字段与 provenance 的载体未落地 — `PARTIAL`（声明层已补齐；重放校验端未消费过滤口径）
 - **问题**：用户 00:44「A′ 删产物层后，这五个输入还能获取吗？」——逐项对照 `derive_version` 五字段与 §5.2 换载体表，发现两处缺口。
 - **代码事实（先于假设）**：
   - 当前 `caliber`（`panel_artifact.py:83-94`）含 `base_source_id`/`aux_source_ids`/`st_filter`/`universe_filter`/`window_start`/`window_end` 六项，进 version 身份的意图是"同源不同过滤必不同版本"（`panel_artifact.py:38-39`）。
@@ -314,6 +317,7 @@
 - **本批进展（Q40 第一步，2026-12-13）**：② 已落地——`RunIdentity.provenance` 由 mode 派生，`enter_research_mode` 的 identity 路径不再读 `panel.provenance`（无 identity 的旧路径仍读，保证向后兼容）；① 的**载体已备好**（`RunIdentity` 含 `drop_st`/`universe` 并写进 `RESEARCH_MODE_ENTERED`），但 fused 指纹校验尚未实施，故"同窗不同过滤可区分"要等 A′ 切主链路后由校验端消费这两个字段才真正成立。
 - **待拍板**：① 基线 payload 是否补存 `drop_st` / universe 口径（否则同窗不同过滤不可区分）；② `provenance` 字段是删除还是改由 `ResearchRun.mode` 派生填入。
 - **出处**：用户 00:44 提问 + 本轮对 §5.2:117-122、§6:162、§9.4:220-222、`panel_artifact.py:38-39,83-94` 的逐行核查；Q17/Q32/Q35/Q38。
+- **A′ 落地进展（2026-12-13）**：② provenance 已由 `RunIdentity.provenance` 从 mode 派生并进 `RESEARCH_MODE_ENTERED`；① `drop_st`/`universe` 已进同一声明（`run_identity.py:67-95`）与 `identity_fingerprint`。**剩余边界**：`load_fused_panel` 重放校验只比对 fused 指纹 + builder_version（`fused_panel.py:157-175`），不消费声明里的过滤口径 → 同窗不同 `drop_st` 的数据指纹相同（声明指纹不同，但数据侧校验不拦）。待拍板：重放校验是否把 `drop_st`/universe 纳入 `DataChangedError` 判据。
 
 ### Q40 顶层收敛：一次运行 = 一条身份声明，替代逐字段找载体 — `CONCLUDED`（第一步已实施；下游引用留 A′ 切主链路）
 - **用户诉求（00:50）**：「回到顶部，我们是做什么需要这些字段，从顶层出发可以怎么做」——停止逐字段（Q36/Q37/Q39）打补丁。
@@ -338,10 +342,18 @@
 - **仍属后续批次**：Q36 字段去重/派生关系、Q37 组合根注入 ctx、A′ 切主链路后 `data_fingerprint` 改 fused 指纹。
 - **出处**：用户 00:50 提问 + 00:56 追问坏处 + 00:59 裁决「先做顶层 run 身份重构」；本批代码与全量回归；Q17/Q32/Q35/Q36/Q37/Q39。
 
+### Q41 多进程并发写测试共用 batch_id 造成假绿 — `CONCLUDED`
+- **代码事实（先于假设）**：`AtomicFileCommitter.stage(batch_id)` 用 batch_id 当 staging 目录名（`atomic_replace.py:134-136`）；`test_multiprocess_write_chain.py` 的 D2 四进程都传 `race_7`、D5 八线程都传 `race`，staging 目录被并发写、互相 `rmtree`。D2 实测 0 提交 / 4 错误（`OSError` + 3 `FileNotFoundError`），D5 的"失败"来自 staging 踩踏而非目标分区 rename 竞态。
+- **结论**：测试构造错误，**不是文件锁失效**。D2/D5 改为每进程/线程唯一 batch_id（数据 seed 保持相同以令日期分区完全重叠），竞态落回目标分区。修复后 D1–D5 全绿，全量 1385 passed。出处：本批定向测试实测输出 + `atomic_replace.py:134-136`、`test_multiprocess_write_chain.py:62-72,131-154,197-224`。
+
+### Q42 全量 pytest 因 C 盘空间耗尽批量 fixture error — `CONCLUDED`（环境约束，非代码回归）
+- **代码事实（先于假设）**：首次全量回归出现大量 `E`，末尾 `[safe-delete][SAFE_DELETE_BULK_GUARD_ERROR] [Errno 28] No space left on device`；核查 C: 仅剩 0.01GB、D: 115.33GB。pytest 默认 `tmp_path` 在 C 盘 `AppData\Local\Temp`，fixture 无法创建临时目录。
+- **结论**：改用 D 盘 `TMPDIR`/`TMP`/`TEMP` + `--basetemp` 重跑，全量 1385 passed / 7 skipped / 0 failed。**未删除任何个人文件**（AppData 属禁区），仅改变本次测试的临时目录指向。出处：本批两次全量 pytest 输出 + `Get-CimInstance Win32_LogicalDisk` 结果。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q38、Q40（33 项）
-- `PARTIAL`：Q3、Q10、Q13、Q36、Q37、Q39（6 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q40、Q41、Q42（38 项）
+- `PARTIAL`：Q3、Q13、Q39（3 项）
 - `TODO`：Q12（1 项）
