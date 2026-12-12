@@ -97,6 +97,13 @@
   - **三种重放方式**：① 钉旧版本 `--version v-old`（`run_research.py:66-67, 81`）→ 读同一份不可变 `panel.parquet`，结果一致；② 重建但把日期钉到旧窗口（`build_panel_artifact` 支持 `start_date/end_date`，`panel_artifact.py:32-33, 48`）→ 读到与当时相同的数据 → `content_hash` 相同 → version 相同（产物仍在时 `write` 抛 `ArtifactImmutable`，反证算出同一份）；③ 今天默认重跑（组合根不传日期，`run_research.py:81-87`）→ 全量读新 fused → 新 `content_hash` / 新 version → 新产物，结果不保证一致。
 - **出处**：本轮对 `artifact_store.py:68-71,154-206`、`panel_artifact.py:24-94`、`parquet_source.py:187-253`、`run_research.py:55-101`、`catalog.py:143-204` 的逐行核查（2026-12-12）。
 
+### Q18 不改现状，fused 变了后字节级版本复现还可以吗？ — `CONCLUDED`
+- **问题**：保留当前产物层、fused 表发生口径变更后，钉旧版本还能否字节级复现旧结果？
+- **结论**：**可以，只要产物目录还在**。产物 `open()` 只读自身 `panel.parquet`（`artifact_store.py:175`）、仅校验 `contract_hash`（:170），全程不碰 fused；写入时已物化（`:123-128`），write-once 不改写。所以 fused 后续变化不影响已落盘产物的字节内容——钉 `artifact_id` 打开即得当时那份，与 Q14 一致。
+- **唯一失效途径**：`catalog.py:199` 的 `shutil.rmtree(target)` 物理删除。但回收只针对**超期探索态产物**（`catalog.py:161-168`，已发布产物永不进计划；缺 created_at 不猜；`pinned` 硬拒），且 `apply()` 默认 `dry_run=True` 不删（:187-195）。所以正式态产物 + 不主动回收 = 永久可复现。
+- **边界**：字节级复现的是**产物数据**（当时喂给因子挖掘的那一帧），不是"用今天 fused 重算"。这是与方案 A′（无快照、变了报错）的本质区别。
+- **出处**：本轮对 `artifact_store.py:123-128,154-206`、`catalog.py:143-210` 的逐行核查（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -120,6 +127,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17（11 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18（12 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
