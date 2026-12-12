@@ -121,6 +121,14 @@
 - **对 Q19②的修正**：此前判断「ETL 搬家 = 最大隐藏成本」**不成立**——真正需要迁的只有 ST 过滤一个纯函数，join/网格/标准化 fused 阶段已做，删即可。收敛方案比此前评估更干净。
 - **出处**：本轮逐行核查 `panel_artifact.py:46-94`、`aligner.py:82-130`、`index_manager.py:58-103`、`fuse_sources.py:57-66`、`build_fused_all.py:180`、`universe_source.py:363`、`st_intervals.py:19-32` + 实跑确认 ST 表 1765 行（2026-12-12）。
 
+### Q21 为什么需要 ST / 股票池过滤？ — `CONCLUDED`
+- **问题**：用户追问 Q20 保留的 ST 过滤，其必要性根基是什么。
+- **结论**：两条独立理由，都不是数据搬运而是**口径纪律**：
+  - **① 交易规则失真**：ST 股涨跌停限制与普通股不同（±5% vs ±10%），若回测按普通股规则撮合，收益虚高。`docs/data_fill_strategy.md:298` 明确「P0-1 必须先于任何扩池回测，否则 ST 股按 ±10% 撮合，结果不可信」；`cninfo_source.py:22-23` 保守原则「误判为 ST 只是少交易几天，漏判会让回测收益虚高」。
+  - **② 幸存者偏差**：`filter_universe`（`universe_source.py:372-379`）剔未上市（date<ipo）、已退市（date>delist）与 ST；用今天名单看历史会把后来退市/曾 ST 的股票排除，回测系统性虚高。`docs/a_share_data_source_survey.md:133` 同口径。
+  - **时点纪律**：ST 状态用巨潮公告事件折叠成区间（`cninfo_source.py:280-308`，enter/exit 配对、同日保守取 enter），不用「今天快照」倒推历史——原 baostock `code_name` 快照法实测 100 只池有 10 只历史曾 ST 被漏判（文件头 :4-7）。这是过滤本身也必须 PIT 的原因。
+- **出处**：本轮对 `cninfo_source.py:1-23,256-308`、`universe_source.py:363-441`、`docs/data_fill_strategy.md:292-298`、`docs/a_share_data_source_survey.md:133` 的核查（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -144,6 +152,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20（14 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21（15 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
