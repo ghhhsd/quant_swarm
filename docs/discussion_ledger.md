@@ -183,7 +183,14 @@
 ### Q30 窗口子集漏检改由将来重放发现，够不够？ — `PARTIAL`
 - **问题（用户 23:20）**："将来某次重放窗口碰巧覆盖它，不就会发现数据不一致、报错处理，有什么问题吗？"——质疑 Q26 定稿选全量的必要性。
 - **已明确的代码事实（先于假设）**：当前工作树**没有任何 checksum 校验 / `DataChangedError` / `DATA_VERSION_CHANGED`**（grep 确认）。`run_research.py:73-74` 重放走 `store.open(version)` 取回 write-once 产物；`:88-97` 重建走 `build_panel_artifact` + write-once（`ArtifactImmutable`）；`resolve_data_version_hash`（`orchestrator.py:54-72`）仅从 `panel.artifact_id` 派生。用户描述的"重放发现不一致报错"是 §9 规划，尚未落地。
-- **待核**：在规划语义下，"重放碰巧覆盖→发现不一致→报错不重放"是否充分替代全量清单；需比较两种失败路径的检出时机与后果，不预设立场。
+- **用户观点（23:25-23:27）**：已晋升结果无需事后"知道数据变了"——"等待晋升后的规则淘汰即可"。追问："知道数据变了，能直接淘汰晋升规则吗？"
+- **决定性代码事实（23:27 核查）**：
+  - 淘汰判据只有表现指标：`factor_lifecycle.py:247` `update_state(fid, oos_sharpe, oos_ic, capacity_status)`；`promotion.py:101-177` `DEMOTE` 吃 `AblationResult` 证据强度+观测效应+批次。
+  - `retire()` 生产侧**零调用点**（仅测试调用）；全项目唯一数据事件 `DATA_RETIRED`（`core/events.py:151`）是 `storage/retention.py:158` 的存储保留事件，与因子淘汰无关。
+  - `DATA_VERSION_CHANGED` 不存在，即便实现也**无消费者**——没有代码把"数据变了"转成对晋升规则的降级/退场。
+  - 淘汰本来就依赖"用新数据算出的 oos_sharpe/oos_ic"，不认"变更信号"本身。
+- **结论**：**不能**根据"知道数据变了"直接淘汰晋升规则；且淘汰判据不消费该信号。推翻 AI 上轮"靠淘汰兜底 → Q26 改回子集合理"的推理（前提"淘汰被数据变更触发"不成立）。用户观点"知道无意义"成立，但理由应是"事件无消费者"，不是"淘汰会兜底"。
+- **未决（不预设）**：Q9 的 `DATA_VERSION_CHANGED` 事件既然无消费者，是否还要发？Q26/Q27 定稿是否整体重估？待用户拍板。
 - **出处**：用户本轮质疑 + 本轮 grep 核查（2026-12-12）。
 
 ### Q28 三项剩余评审结论 — `CONCLUDED`
