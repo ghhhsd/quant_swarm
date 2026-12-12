@@ -421,10 +421,22 @@
 - **边界**：`artifact_store.write` 那个加锁点随产物层已在 A′ 批删除；现存的 `file_lock` 只服务 fused parquet 写入链（D1–D5 中 D3/D4 已随产物层移除，D1/D2/D5 保留）。
 - **出处**：用户 03:22 提问；逐行核查 `atomic_replace.py:96-158,184-194,256-266`、`fused_panel.py:47-104`、`parquet_source.py:141-160,180-224`、`test_multiprocess_write_chain.py:1-15,105-158,190-224`、Q33/Q41/Q46 条目。
 
+### Q48 验证断点恢复 — `CONCLUDED`（跨进程重建可用；暴露两个未闭合边界，另立 Q49）
+- **用户 03:48 要求**：验证断点恢复。先核查代码事实再动手，区分「投影级 checkpoint」与「run 级恢复点」。
+- **验证范围**：定向测试 63 项全绿（`test_run_lifecycle.py` 14 + `test_auto_checkpoint.py` 7 + `test_session_manager.py` 22 + `test_backup.py` 4 + `test_backup_sqlite.py` 7 + `test_replay_version_anchor.py` 9）；跨进程端到端演练（进程 A 写 COLD_START/INGEST + progress 后不 close 硬退出，进程 B 从同一 SQLite 事件库重建）。
+- **演练结果**：`completed={cold_start,ingest}`、`current=ingest`、`resume_from=mine`（非从头）、`progress={'ingest':{'assets':30,'days':150}}` 全部跨进程保真；错配 run_id 确定性拒绝。真相源唯一（事件流），无独立恢复文件。
+- **出处**：用户 03:48 请求；逐行核查 `run_lifecycle.py:69-107,125-235`、`checkpoint.py:1-13,204-234`、`test_run_lifecycle.py`；跨进程演练脚本 `d:/quant_swarm_pytest_tmp/verify_resume.py`（工作树外，不入 git）。
+
+### Q49 run 级恢复点只实现「判断断点」，未实现「从断点续跑」且未接生产主链路 — `PARTIAL`（待用户拍板是否补）
+- **发现 1（无续跑入口）**：`RunCheckpoint.start()` 固定写 COLD_START（`run_lifecycle.py:132-147`），没有接受 `RecoveredRun`/`resume_from` 的构造器。演练中进程 B 直接 `mark_completed(rec.resume_from=MINE)` 被拒（「未 start 不能标记阶段 mine」）。现有唯一推进方式是重放已完成阶段后再 mark_completed——会重复写 `RUN_PHASE_STARTED`/`RUN_PHASE_COMPLETED` 事件，不是真正的断点续跑。`resume_from` 目前只是**建议值**，没有消费它的生产代码。
+- **发现 2（未接生产链路）**：全仓 `RunCheckpoint` / `RunRecovery` 的引用只在 `run_lifecycle.py` 自身与 `test_run_lifecycle.py`，生产入口（`run_full.py` / `run_min_kernel.py` / `scripts/run_research.py` / `orchestrator.py`）零引用。G1 白纸决策「长任务崩了从断点续跑」目前是孤立库能力 + 单测，长任务实际崩溃时不会自动走它。
+- **不擅自动**：补续跑入口要给 `RunCheckpoint` 加 `resume(recovered)` 构造器（跳过已完成阶段、写一条 `RUN_PHASE_RESUMED` 或复用 started 事件），接主链路要在组合根装配恢复点；两者都改行为，且 G1 原设计只写「支持从断点续跑」未写具体接法。待用户拍板是否纳入后续批次。
+- **出处**：用户 03:48「验证一下断点恢复」；Q48 跨进程演练 `[resume] 无续跑入口` 实测输出；全仓 grep `RunCheckpoint|RunRecovery|resume_from` 仅命中模块与测试。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47（47 项）
-- `PARTIAL`：无
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48（48 项）
+- `PARTIAL`：Q49（1 项）
 - `TODO`：无
