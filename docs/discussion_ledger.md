@@ -318,8 +318,15 @@
 - **顶层目标 → 两个必答问题**：目标=统计结论可信（防瞎撞被当进步，Q17）。① 这次算不算数（N 计数 / 探索态挡门 / 晋升）——已有 mode 双态门控，**这套不随 A′ 改**；② 结果基于什么输入（窗口 / 数据指纹 / 变换版本）——A′ 正在重构的部分。
 - **方案（建议，未拍板）**：不让每个字段各自找载体，而把"一次运行"做成一等公民——以 `RESEARCH_MODE_ENTERED` 为唯一「运行身份声明」，一次写入全部维度：统计身份 `mode+fingerprint`（已有）+ 数据身份 `window_start/end`+`fused_fingerprint`+`builder_version`+`drop_st`/universe（Q39 口径一并补）；`provenance` 由 mode 派生、不再单独存。下游一律**引用这条声明**而非各自派生 hash：`data_version_hash` = 声明的 run 引用（事件 id / 新增 run_id），重放读声明取窗口与指纹重算比对，N 计数读 mode。
 - **连锁消解**：Q36（谁从谁派生）→ 只有一条声明、无派生链；Q37（纯函数读不到 payload）→ 组合根入口读事件注入 ctx（Q37 解法 1），函数保持纯；Q39（过滤口径无落点）→ 作为声明一部分补齐。不推翻 Q32 单值指纹、Q35 必填窗口，只收敛"载体"。
-- **待拍板**：① 是否改轨到此方案（与 §9.5 现有 6 步有出入）；② run 引用用现有事件 id 还是新增 `run_id`；③ `data_version_hash` 语义从"数据内容 hash"改为"运行身份引用"是否接受、是否改名 `run_ref`。
-- **出处**：用户 00:50「回到顶部，我们是做什么需要这些字段，从顶层出发可以怎么做」+ 本轮核查；Q17/Q32/Q35/Q36/Q37/Q39。
+- **坏处 / 反证（用户 00:56「好处列出来了，坏处呢」+ 逐行核查，推翻上面"每 run 一条"的前提）**：
+  - **① 一条声明的前提不成立（致命）**：`RESEARCH_MODE_ENTERED` 由 `run_min_kernel.py:43` 写入；但 `run_full.py:30,38` 一次完整运行先后调 `run_min_kernel` 和 `run_ablation`，而 `run_ablation.py:29` 内部又调 `run_min_kernel` → **一次 full run 至少写 2 条 RESEARCH_MODE_ENTERED**。加上 `run_shadow` 等入口，"每 run 一条"是错的。要用它当唯一声明，必须先把事件粒度从"每次 kernel 调用"改成"每次顶层 run"（新增顶层 run_id、下传），否则下游 `query_latest` 取到的是最后一条 kernel 声明，不是这次运行的完整身份。
+  - **② 事件无稳定 id**：`Event`（`event_log/event.py:14-29`）只有 event_type/payload/timestamp/prev_hash/content_hash，**没有 event_id**；`scope` 里虽有 `run_id` 保留字段（`SCOPE_FIELDS`，`:35`）但当前未填。"用事件 id 当 run 引用"需新增字段或改用 content_hash，二者都要配套哈希链影响面。
+  - **③ 声明写入点早于指纹计算点**：`enter_research_mode`（`research_mode.py:40-49`）在 kernel 入口写 payload，此时只有 `panel`；`fused_fingerprint` 要读窗口内 `_SUCCESS` 现算，得把计算逻辑塞进入口或预注入 ctx——多一处跨域（研究侧入口读数据层指纹）。
+  - **④ 改 `data_version_hash` 语义的爆炸半径**：`data_version_hash` 现出现在 `BACKTESTED.payload`（`orchestrator.py:1135`）、契约键白名单（`contract.py:33`）、生产侧 fused 提交事件（`parquet_source.py:179,249`）、Q15 测试（`test_replay_version_anchor.py`）、README:331、主设计文档:3186。改名/改语义要同步六个面，且生产侧同名不同义会制造混淆。
+  - **⑤ 声明写死后不可追加**：事件进哈希链（`event.py:22-23`），payload 改一个字段就得新写一条更正事件、不能原地改；Q39 的过滤口径若事后补，只能追加、下游要处理多版本声明。
+  - **净评估**：坏处①是前提性错误（方案在现状代码上不可直接成立），②③④⑤是实现代价。该方案仍需用户拍板；若采纳，必须先解决"顶层 run 边界与 run_id 下传"（即①），否则 Q36/Q37/Q39 不会自动消解，只是换个地方复发。
+- **待拍板**：① 是否改轨到此方案（与 §9.5 现有 6 步有出入）；② 先解决"每 run 一条"前提（顶层 run_id + 事件粒度）；③ run 引用用 content_hash 还是新增 run_id 字段；④ `data_version_hash` 语义改名/保留的爆炸半径如何取舍。
+- **出处**：用户 00:50 提问 + 00:56 追问坏处 + 本轮核查；Q17/Q32/Q35/Q36/Q37/Q39。
 
 ---
 
