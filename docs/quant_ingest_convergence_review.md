@@ -14,7 +14,7 @@
 
 **请求评审人回答的四件事**（方案取舍已裁决为 A′，以下均为实现细节，不再评审方案是否成立）：
 1. **指纹口径** — fused 历史指纹是"全部历史分区 hash 组合"还是"重放窗口内分区 hash"？该口径直接决定 Q16 窗口级重放的粒度，以及"窗口外历史被改写能否被检出"。
-2. **ETL 搬家与口径对齐** — `panel_artifact.py` 现承担多源 join、网格补全、ST/股票池过滤、标准化（`:46-94`）；删产物层后这些逻辑搬进 `load_fused_panel` 还是确认 fused 已是分析就绪？这一项是最大隐藏成本，若只删不搬，研究侧口径会变。
+2. **ST/股票池过滤的保留方式** — 核查（Q20）确认：`panel_artifact.py:46-94` 四步中，**多源 join / 网格补全 / 标准化在 fused 构建阶段（`fuse_sources.py::fuse`、`build_fused_all.py:180`）已做**，artifact 层是重复劳动，删即可、不需搬；唯一 fused 不做、且属口径纪律（消除幸存者偏差）的是 **ST/股票池过滤**（`universe_source.py:363`，ST 表实测 1765 行、主链路 `has_st=True` 生效）。评审点收窄为：这个纯函数挂到 `load_fused_panel` 可选参数是否足够，还是应在 fused 阶段统一做掉？**此前「ETL 搬家是最大隐藏成本」的判断已撤回（Q20）。**
 3. **删除清单逐项确认 + 隐性代价拍板** — 第 4 节清单里哪些是"真冗余"、哪些是被 Q14/Q15/Q16 暗用的伪冗余；并拍板是否接受 `builder_version` 钉入身份的"代码变更保护"丢失（方案 A′ 只校验数据指纹，代码变了但数据没变时会重算通过，可能与旧结果不同）。
 4. **接口与事件实现** — 第 6 节 `load_fused_panel` 签名是否足够；`DataChangedError` 定义位置与 payload；Q9 的数据变更事件名与字段定稿；以及既有测试哪些保留 / 改写 / 删除。
 
@@ -51,7 +51,7 @@
 | 模块 | 现状职责 | 生产侧实际依赖 |
 | --- | --- | --- |
 | `artifact_store.py` | `ParquetArtifactStore.write` 用 `(name, caliber, content_hash, builder_version, provenance)` 派生 version，write-once 落 `panel.parquet`（`:68-71, 154-161`） | 仅 `scripts/run_research.py` + `panel_artifact.py` |
-| `panel_artifact.py` | `build_panel_artifact`：多源 left join → 网格补全 → ST/股票池过滤 → 物化产物（`:24-101`） | 仅 `run_research.py` + 测试 |
+| `panel_artifact.py` | `build_panel_artifact`：读已融合表 → 重复的 join/网格/标准化 → **ST/股票池过滤（唯一非冗余）** → 物化产物（`:24-101`，见 Q20） | 仅 `run_research.py` + 测试 |
 | `manifest_v2.py` | 整表内容 hash `compute_version_hash_v2`（`:158-195`） | 被 `artifact_store.py` 用于 version 派生 |
 | `catalog.py` | ArtifactCatalog 保留/回收，探索态产物过期回收（`:143-204`） | 仅测试直接验证；无生产写路径 |
 | `atomic_replace.py` / `file_lock.py` | 文件锁 + 原子提交，用于 parquet 分区/artifact 跨进程串行化 | 被 `artifact_store.write`、`parquet_source.append_partitioned` 调用 |

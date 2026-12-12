@@ -113,6 +113,14 @@
 - **落地**：评审稿 §0 三件事→四件事、§8 输出要求同步收口；此前"方案 A 影响分析"只在讨论层的 ETL 搬家/代码变更隐性代价正式入稿。
 - **出处**：本轮对评审稿 §0/§5.2/§8 一致性核查 + 上一轮方案 A 影响分析（2026-12-12）。
 
+### Q20 为什么要做多源 join、网格补全、ST/股票池过滤、标准化？ — `CONCLUDED`
+- **问题**：用户质疑 `panel_artifact.py:46-94` 这四步 ETL 的必要性——若 fused 已分析就绪，Q19②「ETL 搬家是最大隐藏成本」是否成立？
+- **结论**：四步各有其位，但**不是四件都必须搬到薄适配**，实际只需保留一件：
+  - **多源 join / 标准化（网格补全）** — `fuse_sources.py::fuse()` 构建 fused 时已用 `MultiSourceAligner.align()`（内部第一步 `MultiIndexManager.standardize` 补 (date,asset) 网格）做完；`build_fused_all.py:180` 再做一次 left join。`panel_artifact` 里的这两步是**对已融合表的重复劳动**——主链路 `aux_source_ids` 默认空（Q19 已核），`standardize` 只是再补一遍幂等网格。→ 收敛后**直接删，不需搬**。
+  - **ST / 股票池过滤** — 唯一 fused/fused_all 两脚本都**不做**的处理（`grep ST/universe` 两脚本均无）。`filter_universe`（`universe_source.py:363`）剔未上市 / 已退市 / ST，是**口径纪律（消除幸存者偏差）**，不是数据搬运。ST 区间表实际存在（`load_st_intervals` → 1765 行），主链路 `has_st=True` 确实生效。→ 收敛后这是**唯一必须保留**的 ETL，以纯函数形式挂在 `load_fused_panel` 上（可选参数），不依赖产物层。
+- **对 Q19②的修正**：此前判断「ETL 搬家 = 最大隐藏成本」**不成立**——真正需要迁的只有 ST 过滤一个纯函数，join/网格/标准化 fused 阶段已做，删即可。收敛方案比此前评估更干净。
+- **出处**：本轮逐行核查 `panel_artifact.py:46-94`、`aligner.py:82-130`、`index_manager.py:58-103`、`fuse_sources.py:57-66`、`build_fused_all.py:180`、`universe_source.py:363`、`st_intervals.py:19-32` + 实跑确认 ST 表 1765 行（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -136,6 +144,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19（13 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20（14 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
