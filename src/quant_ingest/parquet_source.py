@@ -203,31 +203,36 @@ class ParquetDataSource(DataSource):
 
         partitions = df.partition_by(self.partition_key, as_dict=True)
 
-        # 只保留目标目录尚不存在的分区
-        to_write: Dict[str, pl.DataFrame] = {}
-        skipped: List[str] = []
-        for key, part_df in partitions.items():
-            date_val = key[0] if isinstance(key, tuple) else key
-            date_str = str(date_val)
-            partition_name = f"{self.partition_key}={date_str}"
-            if self._committer.is_partition_committed(partition_name):
-                skipped.append(date_str)
-            else:
-                to_write[date_str] = part_df
+        # 多进程安全（阶段 4）：「判分区是否已提交」与「stage 写入 + 提交」
+        # 必须在同一把文件锁内完成。否则两个进程同时判某分区不存在、各自
+        # 写入同一分区，提交器的 rename 会静默覆盖或留下部分提交中间态。
+        # 锁是可重入的（_commit 内部复用同一把锁），不会死锁。
+        with self._committer.lock():
+            # 只保留目标目录尚不存在的分区（锁内判定，权威状态不漂移）
+            to_write: Dict[str, pl.DataFrame] = {}
+            skipped: List[str] = []
+            for key, part_df in partitions.items():
+                date_val = key[0] if isinstance(key, tuple) else key
+                date_str = str(date_val)
+                partition_name = f"{self.partition_key}={date_str}"
+                if self._committer.is_partition_committed(partition_name):
+                    skipped.append(date_str)
+                else:
+                    to_write[date_str] = part_df
 
-        if not to_write:
-            self.event_log.append(APPEND_NOOP, {
-                "batch_id": batch_id,
-                "source_id": self.source_id(),
-                "n_skipped": len(skipped),
-            })
-            return
+            if not to_write:
+                self.event_log.append(APPEND_NOOP, {
+                    "batch_id": batch_id,
+                    "source_id": self.source_id(),
+                    "n_skipped": len(skipped),
+                })
+                return
 
-        with self._committer.stage(batch_id) as staging:
-            for date_str, part_df in to_write.items():
-                staging.write_partition(
-                    f"{self.partition_key}={date_str}", part_df,
-                )
+            with self._committer.stage(batch_id) as staging:
+                for date_str, part_df in to_write.items():
+                    staging.write_partition(
+                        f"{self.partition_key}={date_str}", part_df,
+                    )
 
         version_hash = compute_version_hash_v2(
             self._manifest_builder.build(

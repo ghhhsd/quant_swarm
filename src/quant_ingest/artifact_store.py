@@ -18,6 +18,7 @@ from quant_panel import (
 from quant_ingest.layout import DataLayout
 from quant_ingest.panel_builder import PanelBuilder
 from quant_ingest.event_sink import EventSink
+from quant_ingest.file_lock import dir_lock
 from quant_ingest.events import ARTIFACT_WRITTEN, ARTIFACT_OPENED
 from quant_ingest.manifest_v2 import (
     ManifestBuilderV2, compute_version_hash_v2,
@@ -70,17 +71,38 @@ class ParquetArtifactStore(PanelReader):
                                  provenance)
 
         target = self._root / name / version
-        if target.exists():
-            raise ArtifactImmutable(
-                f"产物 {name}@{version} 已存在，产物 write-once 不可改写"
-            )
 
+        # quality / pit_columns 的缺省构建是纯计算（只读 df），锁外完成即可；
+        # 锁内只需保证「判不存在 + mkdir + 写文件」原子。
         if quality is None:
             quality = self._build_quality(df)
         if pit_columns is None:
             pit_columns = tuple(c for c in _PIT_CANDIDATES if c in df.columns)
 
-        dates = df[time_field].unique().to_list()
+        # 多进程安全（阶段 4）：write-once 的「判版本不存在」与「创建版本目录」
+        # 之间存在 TOCTOU 竞态——两个进程同时判不存在、同时 mkdir(exist_ok=False)，
+        # 一个成功一个抛 FileExistsError，且写入交错会破坏产物。用文件锁把
+        # 「判不存在 + mkdir + 写 panel.parquet + 写 artifact.json」收进同一临界区，
+        # 使 write-once 在多进程下也是原子判定。
+        with dir_lock(self._root / name):
+            return self._write_locked(
+                name, df, target, version, contract_hash, content_hash,
+                caliber_t, builder_version, provenance, pit_columns, quality,
+            )
+
+    def _write_locked(self, name: str, df: pl.DataFrame, target: Path,
+                      version: str, contract_hash: str, content_hash: str,
+                      caliber_t: Tuple, builder_version: str,
+                      provenance: Provenance, pit_columns,
+                      quality: QualityManifest) -> DataArtifact:
+        """持锁状态下执行 write-once 落盘（判存在 → mkdir → 写文件 → 落事件）。"""
+        if target.exists():
+            raise ArtifactImmutable(
+                f"产物 {name}@{version} 已存在，产物 write-once 不可改写"
+            )
+
+        dates = df[self.contract.time_index_field].unique().to_list()
+        asset_field = self.contract.asset_id_field
         artifact = DataArtifact(
             name=name,
             version=version,

@@ -14,17 +14,26 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Iterator
 
 import polars as pl
 
 from quant_ingest.event_sink import EventSink
+from quant_ingest.file_lock import dir_lock
 
 from quant_ingest.events import TWO_PHASE_COMMIT_COMPLETED, TWO_PHASE_COMMIT_FAILED
+
+
+@contextmanager
+def _null_lock() -> Iterator[None]:
+    """无锁直通（仅测试夹具/独立构造 StagingContext 时用）。"""
+    yield
 
 @dataclass
 class FileManifest:
@@ -92,6 +101,34 @@ class AtomicFileCommitterBase:
         self.staging_dir = Path(staging_dir or (self.target_dir / ".staging"))
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.event_log = event_log
+        # 进程内可重入锁：append_partitioned 在外层持锁（判断+写入+提交），
+        # _commit 又在锁内复用同一把锁。若每次进入都重新 open 锁文件并 flock，
+        # 会因「同进程新 fd 请求 LOCK_EX」而自锁死。用重入计数：只有外层首次
+        # 进入才真正取文件锁，嵌套进入只计数不加锁，最外层退出才释放。
+        self._reentrant = threading.RLock()
+        self._lock_depth = 0
+
+    @contextmanager
+    def lock(self) -> Iterator[None]:
+        """对 target_dir 取可重入文件锁（跨进程互斥 + 进程内可重入）。
+
+        供 append_partitioned 等「判断 + 写入 + 提交」需整体原子化的路径，
+        在 stage 之前持有；_commit 内部复用同一把锁，嵌套进入不重复加锁。
+        """
+        with self._reentrant:
+            if self._lock_depth == 0:
+                self._dir_lock_cm = dir_lock(self.target_dir)
+                self._dir_lock_cm.__enter__()
+            self._lock_depth += 1
+        try:
+            yield
+        finally:
+            with self._reentrant:
+                self._lock_depth -= 1
+                if self._lock_depth == 0:
+                    self._dir_lock_cm.__exit__(None, None, None)
+                    self._dir_lock_cm = None
+
     def stage(self, batch_id: Optional[str] = None) -> "StagingContext":
         """创建 staging 上下文。"""
         run_id = batch_id or f"run_{uuid.uuid4().hex[:12]}"
@@ -102,6 +139,7 @@ class AtomicFileCommitterBase:
             staging_path=staging_path,
             target_dir=self.target_dir,
             event_log=self.event_log,
+            lock=self.lock,
         )
 
     def clean_staging(self) -> int:
@@ -160,11 +198,15 @@ class StagingContext:
     """Staging 上下文（with 语句使用）。"""
 
     def __init__(self, run_id: str, staging_path: Path,
-                 target_dir: Path, event_log: EventSink):
+                 target_dir: Path, event_log: EventSink,
+                 lock=None):
         self.run_id = run_id
         self.staging_path = staging_path
         self.target_dir = target_dir
         self.event_log = event_log
+        # 可重入文件锁（来自所属 committer）；独立构造时退化为无锁直通，
+        # 仅测试夹具可能用到，生产路径恒由 committer.stage() 注入。
+        self._lock = lock if lock is not None else _null_lock
         self._files: List[FileManifest] = []
         self._manifest_hash: str = ""
 
@@ -234,12 +276,24 @@ class StagingContext:
         CommitMarker.event_id 永远拿不到触发事件。现改为先 append 提交事件、
         用其 content_hash（哈希链内稳定唯一）作为 event_id 回填进 marker，
         使 L1→L0 绑定双向成立——从 parquet 分区可反查到触发提交的事件。
+
+        多进程安全（阶段 4）：预检「目标分区不存在」与逐分区 `os.rename`
+        之间是跨进程竞态——两个进程各自预检通过、各自 rename 到同一目标，
+        后者静默覆盖前者、前者留下部分提交中间态。用 `dir_lock(target_dir)`
+        把「预检 + move」收进同一临界区，等价 v5.9 锁内判定权威状态。
         """
+        # 0) 文件锁：预检 + move 必须在锁内，否则跨进程竞态（见 docstring）。
+        #    用可重入锁：append_partitioned 已在锁内时，此处只计数不加锁。
+        with self._lock():
+            self._commit_locked()
+
+    def _commit_locked(self) -> None:
+        """持锁状态下执行提交（预检 → 提交事件 → 写标记 → 原子 move）。"""
         # 1) 预检：一次性确认所有目标分区都不存在，再开始逐分区 move。
         #    v5.3 P1-1：原实现逐分区 `if dst.exists(): raise`，若第 N 个分区
         #    已存在，前 N-1 个已被 rename 进正式目录，留下部分提交中间态且
         #    无法回滚。改为先全量预检，任何冲突都在 move 前抛出，正式目录
-        #    零污染。
+        #    零污染。锁内预检保证「判不存在」与「rename」之间无他进程插入。
         for f in self._files:
             dst = self.target_dir / f.partition
             if dst.exists():

@@ -436,3 +436,89 @@ provenance 进哈希。探索态与正式态**不可能共享版本号**；探�
 - 不做已发布产物的自动回收；
 - 不做研究侧 catalog（研究侧不 import `quant_ingest`，选版本由组合根完成）；
 - 不做 tombstone / 软删除 / 「回收后仍可读」的回退。
+
+---
+
+## 12. 阶段 4：多进程写入数据链的文件锁串行化底座
+
+> 状态：已落地（断言 D1–D5 全绿）。
+
+阶段 1/2/3 划定了「产物即接口」的边界、两个包的家与双态门控；但数据链上还有
+一类**跨进程竞态**未闭合——它不在事件流事实源（SQLite 写事务已串行化），而在
+「磁盘文件/目录的预检 → 原子 move/创建」这段非原子区间。
+
+### 12.1 现状缺口（证据）
+
+| 竞态 | 位置 | 后果 |
+|---|---|---|
+| parquet 分区提交竞态 | `atomic_replace._commit`：预检「目标分区不存在」与逐分区 `os.rename` 之间非原子 | 两进程同时 rename 到同一目标 → 静默覆盖 / 部分提交中间态 |
+| append 增量竞态 | `parquet_source.append_partitioned`：`is_partition_committed` 判定与 `stage` 写入之间非原子 | 两进程同时判某分区不存在、同时写同一分区 |
+| write-once TOCTOU | `artifact_store.write`：`target.exists()` 判定与 `mkdir(exist_ok=False)` 之间非原子 | 两进程同时写同一版本 → `FileExistsError` / 产物交错损坏 |
+
+白纸设计 §2.1 已裁定**「单写者假设」**：链式结构 + 多写者本质矛盾，事实源唯一写口
+靠写事务串行化。但数据链的**文件落盘**不是链式结构，是「判不存在 → 创建/move」的
+非原子区间，SQLite 写事务覆盖不到，需要文件锁把这段区间收进临界区。
+
+### 12.2 统一底座：`quant_ingest/file_lock.py`
+
+`quant_ingest` 是零 `quant_swarm` 依赖的中立包（阶段 2 划定），不能 import 主项目
+的 `concurrency.FileLock`，故独立复刻一份**语义对齐、物理自包含**的 `dir_lock`：
+
+- **粒度**：一把锁对应一个目标目录（source 的 parquet 根、artifact 的 name 目录），
+  同目录的提交/追加/写 once 串行化。
+- **加锁**：`fcntl.flock(LOCK_EX)`（Unix）/ `msvcrt.locking`（Windows）。
+- **锁文件**：`.file_lock` 锚点（空文件，不承载业务状态），`O_CREAT|O_EXCL` 原子
+  独占创建（失败静默），后续进程 `open('rb')` 只读打开。
+- **阻塞互斥**：跨进程各持各自 fd，互斥由内核保证；锁释放即失效。
+
+### 12.3 Windows 文件锁的两处工程陷阱（实测暴露并修复）
+
+多进程真并发测试（spawn）暴露两个此前从未被触发的 Windows 缺陷，均已修复：
+
+1. **`msvcrt.locking(LK_LOCK)` 阻塞锁有 EDEADLK/PermissionError bug**：内置重试
+   与并发 open 的共享模式冲突，多进程高并发下偶发 `OSError: [Errno 36] Resource
+   deadlock avoided` 或 `PermissionError`。改为 `LK_NBLCK`（非阻塞）+ 手动重试循环
+   （`EACCES`/`EDEADLK` 时 sleep 后重试），语义等价阻塞锁但绕开 CRT 缺陷。
+2. **`os.open(O_RDWR)` 预创建请求写权限，与已持有字节锁冲突**：某进程已
+   `open('rb')` + 锁字节后，另一进程 `os.open(O_RDWR)` 请求写权限被字节锁以
+   `PermissionError` 拒绝。改为 `O_CREAT|O_EXCL`（只首次创建请求写权限，已存在则
+   静默跳过），「创建（写）」与「打开（读）」彻底分离。
+
+这两处是「此前无多进程共写、故沉睡」的缺口（对齐 `README:103`「真并发未跑」的
+既有记录），本批用真并发测试把它们逼成活跃态并修复。
+
+### 12.4 三个加锁点
+
+| 加锁点 | 锁范围 | 语义 |
+|---|---|---|
+| `atomic_replace._commit` | `dir_lock(target_dir)` 包住「预检 + move」 | 提交串行化，预检与 rename 同临界区 |
+| `parquet_source.append_partitioned` | `committer.lock()`（可重入）包住「判不存在 + stage + 提交」 | 增量追加的判定与写入原子化 |
+| `artifact_store.write` | `dir_lock(root/name)` 包住「判版本不存在 + mkdir + 写文件」 | write-once 判定原子化 |
+
+`AtomicFileCommitter.lock()` 是**进程内可重入**的文件锁（`threading.RLock` + 重入
+计数）：`append_partitioned` 外层持锁、`_commit` 内层复用同一把锁，嵌套进入只计数
+不加锁，避免「同进程新 fd 请求 LOCK_EX 自锁死」。
+
+### 12.5 阶段 4 可失败断言（测试先行，必须先红）
+
+| # | 断言 | 负向对照 |
+|---|---|---|
+| D1 | 多进程并发 `append_partitioned` 同一批分区 → 分区只提交一次、数据无重复 | 无锁时（D5）竞态必然发生 |
+| D2 | 多进程并发写同一 artifact → 恰好一个成功，其余 `ArtifactImmutable` | 无锁时抛 `FileExistsError`（竞态撞车） |
+| D3 | 多进程并发写不同 artifact → 锁粒度互不阻塞，各自成功 | — |
+| D4 | `dir_lock` 跨进程互斥（两进程争同一把锁必须串行） | — |
+| D5 | 确定性负向对照：patch 掉锁后用 `threading.Barrier` 强制并发 → 观察到 `FileExistsError`（TOCTOU 竞态信号） | — |
+
+### 12.6 代价与明确不做
+
+代价：
+
+- 每个写入路径新增一次文件锁获取（`O_CREAT|O_EXCL` 创建 + `flock`/`locking`），
+  对单进程单写者是零开销（锁文件已存在则直接只读打开）；
+- 锁文件 `.file_lock` 会残留在目标目录（空文件，可忽略）。
+
+明确不做：
+
+- 不引入第三方文件锁库（`portalocker`/`filelock`），自包含复刻满足零依赖边界；
+- 不改事件流事实源的并发语义（SQLite 写事务已是同步点，文件锁只管数据链文件落盘）；
+- 不做跨目录的全局锁（锁粒度是目标目录，不放大）。
