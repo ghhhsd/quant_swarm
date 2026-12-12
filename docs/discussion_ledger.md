@@ -353,10 +353,21 @@
 - **代码事实（先于假设）**：首次全量回归出现大量 `E`，末尾 `[safe-delete][SAFE_DELETE_BULK_GUARD_ERROR] [Errno 28] No space left on device`；核查 C: 仅剩 0.01GB、D: 115.33GB。pytest 默认 `tmp_path` 在 C 盘 `AppData\Local\Temp`，fixture 无法创建临时目录。
 - **结论**：改用 D 盘 `TMPDIR`/`TMP`/`TEMP` + `--basetemp` 重跑，全量 1385 passed / 7 skipped / 0 failed。**未删除任何个人文件**（AppData 属禁区），仅改变本次测试的临时目录指向。出处：本批两次全量 pytest 输出 + `Get-CimInstance Win32_LogicalDisk` 结果。
 
+### Q43 Q40 坏处③「声明写入点早于指纹计算点」在 A′ 后是否仍成立？ — `CONCLUDED`
+- **问题**：`enter_research_mode` 在 kernel 入口写 payload 时手上只有 panel；若 `fused_fingerprint` 要在那里读窗口内 `_SUCCESS` 现算，就得把数据层逻辑塞进研究侧入口或预注入 ctx，多一处跨域依赖，违背"研究侧只读 fused"的解耦初衷。
+- **代码事实（先于假设）**：
+  - 组合根 `scripts/run_research.py:105` 先调用生产侧 `load_fused_panel`（`fused_panel.py:178` 算窗口指纹并填 `panel.artifact_id`）；`:120` 取 fingerprint；`:132` 创建 `RunIdentity`；`:144-148` 才进 kernel → `enter_research_mode`。**指纹计算早于声明写入**。
+  - `enter_research_mode` 的 identity 分支（`research_mode.py:83-88`）只把 `**identity.to_dict()` + `panel.artifact_id` 拼进 payload，**不计算指纹、不 import quant_ingest**；`identity=None` 旧分支（`:65-72`）同样只读 panel 字段。
+  - `resolve_data_version_hash`（`orchestrator.py:54-74`）是只读 ctx 的纯函数，显式注入优先、否则取 `panel.artifact_id`，从不读 `_SUCCESS`。
+  - 静态守卫 `test_data_research_boundary.py:100-106` 禁止 `quant_swarm` 非测试模块 import `quant_ingest`，"把数据层逻辑塞进研究侧入口"这条路被断言挡住。
+- **结论**：坏处③描述的是「假设 `enter_research_mode` 自己现算 fused 指纹」的方案；A′ 实施选的是**在生产侧组合根算完、随 `panel.artifact_id`（中立包字段）与 `RunIdentity.data_fingerprint` 两个载体下传，研究侧只搬运不计算**，故跨域依赖从未产生，解耦初衷未破。Q40 的坏处③随 A′ 落地自然消解，无需改声明写入点。
+- **剩余缺口（未拍板）**：payload 同时写 `identity.data_fingerprint` 与 `panel.artifact_id`（`research_mode.py:83-88`），二者同值同源但**无一致性断言**；调用方传错 identity 不会被入口拦截。是否补守卫待用户决定。
+- **出处**：用户 02:33 提问；Q40 坏处③条目；本轮逐行核查 `run_research.py:105-148`、`fused_panel.py:178`、`research_mode.py:65-88`、`orchestrator.py:54-74`、`test_data_research_boundary.py:100-106`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42（39 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43（40 项）
 - `PARTIAL`：Q3、Q13（2 项）
 - `TODO`：Q12（1 项）
