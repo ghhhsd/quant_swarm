@@ -186,7 +186,7 @@ def load_fused_panel(
 
 ### 9.1 评审①：fused 历史指纹口径 — **结论：复用分区 `_SUCCESS` checksum，不做整表 hash**
 
-- **发现**：`ParquetDataSource` 每个分区提交时已在 `_SUCCESS` 写 `FileManifest.checksum = sha256(parquet 文件字节)`（`atomic_replace.py:256-259`，实测 fused 目录 `date=2014-12-01/_SUCCESS` 含 2915 个文件的 checksum）。这是天然的**分区级内容指纹**，无需重新发明。
+- **发现（2026-12-12 23:38 实测复核）**：`ParquetDataSource` 每个分区提交时已在 `_SUCCESS` 写 `FileManifest.checksum = sha256(parquet 文件字节)`（`atomic_replace.py:256-259`）。`D:/quant_data/parquet/fused` 共 2925 个 `date=*` 分区，**全部**有 `_SUCCESS` 且都含本分区 `data.parquet` 的 checksum（own-partition 命中 2925/2925）；抽样 `date=2026-12-11` 的 checksum 与实际文件字节重算一致。注意：其中 2915 个 `_SUCCESS` 写的是**全量 2915 条文件清单**（约 513KB/个，合计约 1.46GB），10 个增量分区只含 1~2 条；「清单已存在磁盘」与「实验记录里另存一份」是两件事。
 - **口径**：`fused_fingerprint = sha256(排序后的 (分区名, checksum) 列表)`。覆盖**全部历史分区**——正常每日新增只加新分区、不改旧分区 checksum，故指纹随增长而变；重放时比对的是"实验记录里的历史分区子集"是否仍与当前对应分区 checksum 一致。
 - **解决 Q19①的张力**：不是二选一。存**每个历史分区的 checksum 清单**（而非单一 hash），重放时按声明窗口逐个校验对应分区的 checksum；清单覆盖全部历史分区，窗口外改写是否检出取决于校验范围（当前按 9.4「窗口只决定校验哪些分区」），不改变**存储口径**；窗口内新增分区不影响已有分区校验。
 - **代价**：实验记录要存 checksum 清单（2925 分区 × 64 字符 ≈ 190KB，可接受）；Q26 一度待拍板「全量 vs 窗口子集」，最终由 Q31（23:38 回退）定为**存全量**（见 9.4）。

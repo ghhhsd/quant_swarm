@@ -233,10 +233,20 @@
 - **待决**：用户确认落点 / 字段名后，回填评审稿 §9.5 第 4 步（`resolve_data_version_hash` 从该字段读清单 + builder_version）。
 - **出处**：用户提问（2026-12-12 23:38）+ 本轮对 `sqlite_event_log.py` / `chain_verifier.py` / `orchestrator.py` / `research_mode.py` 的逐行核查；评审稿 §9.1/§9.4/§9.5。
 
+### Q33 fused 分区 `_SUCCESS` 与字段结构实测 — `CONCLUDED`
+- **问题（用户 23:38）**：「每个分区都有 `_SUCCESS` checksum 吗？fused 每个分区有哪些字段？」——核实前述结论的事实基础。
+- **代码事实**：`FileManifest.checksum = sha256(parquet 文件字节)`（`atomic_replace.py:39-44,256-266`）；`CommitMarker.to_dict()` 把 `files` 清单写进 `_SUCCESS`（`:63-78`）。
+- **实测（`D:/quant_data/parquet/fused`，2026-12-12 23:38）**：
+  - 目录含 2925 个 `date=*` 分区 + 1 个 `.staging`；**2925/2925** 个分区都有 `_SUCCESS` 和 `data.parquet`，无缺失；每个 `_SUCCESS` 都含本分区 checksum（own-partition 命中 2925/2925）。
+  - 其中 **2915 个 `_SUCCESS` 写的是全量 2915 条文件清单**（约 513KB/个，合计约 1.46GB），10 个增量分区分别含 1~2 条。抽样 `date=2026-12-11` 的 checksum 与文件字节重算一致。
+  - 字段集共 21 列：`date`、`asset`、`open`、`high`、`low`、`close`、`volume`、`returns`、`amount`、`pre_close`、`turnover`、`pe_ratio`、`pb_ratio`、`ps_ratio`、`market_cap`、`announce_date`、`report_date`、`roe`、`gross_margin`、`yoy_revenue_growth`、`main_net_inflow`。全部 2925 分区字段集相同；2916 个是一种列序，9 个把 `close` 提前到 `high/low` 前（字段集不变），下游必须按列名取、不按位置。
+- **对 Q32 的影响**：磁盘上已存在全量 checksum 清单；Q31「实验记录存全量」是否还要在事件 payload 再复制一份、还是只存派生 hash / 引用，Q32 保持 `PARTIAL` 待用户拍板。
+- **出处**：用户提问（2026-12-12 23:38）+ 本轮实跑核查（`_SUCCESS` JSON、sha256 重算、全分区 schema 扫描）。
+
 ---
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31（27 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q33（28 项）
 - `PARTIAL`：Q3、Q10、Q13、Q32（4 项）
 - `TODO`：Q12（1 项）
