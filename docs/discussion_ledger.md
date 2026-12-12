@@ -152,6 +152,16 @@
 - **关键点（为何不是简单 `date NOT BETWEEN`）**：日期窗口边界全局统一（所有股票同一 start/end），一个谓词即可；ST 区间**每只股票不同**（A 在 3~6 月、B 在 9 月至今、C 从未），不存在一个全局日期区间能套用——必须逐行查"这只股票这天是否落在它自己的区间里"，即 anti join。若强行用一个合并的全局区间过滤，会误删大量未 ST 的股票/日期。
 - **出处**：本轮对 `universe_source.py:420-441`、`cninfo_source.py:311-336` 的复核（2026-12-12）。
 
+### Q25 既然只要分析就绪数据，能否在 fused 构建阶段直接过滤掉 ST 行？ — `CONCLUDED`
+- **问题**：用户主张「fused 是最终需要的表，ST 数据我们不要，构建时直接不写进去，何必先放进来再过滤？」
+- **结论**：**技术上可行，但违反 append-only 不可变纪律，且 ST 区间会更新——故不采纳**：
+  - **① ST 区间表会修正**：`cninfo_source.py:48-66` 明确记录「600871 的 2019 撤销公告未被 category 命中，需 searchkey 补查」；解析采用保守策略持续维护。若构建时按当时区间删行，日后区间修正（补一段 ST / 缩一段 ST）就必须**回写历史分区**把误删的行加回来。
+  - **② fused 历史分区不可变**：`append_partitioned`（`parquet_source.py:205-235`）只写目标分区尚不存在的日期、已提交分区进 skipped；append-only 纪律（`docs/data_fill_strategy.md` 用户 11-29 决策）明确"只往 fused 追加"。构建期删除 = 历史分区被口径二次加工，与"fused 只按可信度/丰富度融合、不带研究口径"的定位冲突。
+  - **③ 下游不止一个口径**：ST 过滤依赖 `drop_st`、`universe_df`、`st_intervals` 三个运行参数（`filter_universe`，诊断模式 `drop_st=False` 保留 ST）。若 fused 物理删行，这些可选口径全部失效——想跑"含 ST 的诊断/对照"就没数据了。读入后过滤则同一份 fused 支持多种口径。
+  - **④ 快照价值为零（Q7/Q18）**：ST 行留在 fused 不吃存储代价（本就是全市场数据），删了只省一次 anti join 的算力。
+- **结论落点**：评审问题②维持"ST 过滤挂 `load_fused_panel` 可选参数"的推荐；"物化进 fused"仅作为需同时解决"ST 区间版本化 + 历史分区可重建"时才成立的备选，不因"数据只放一份"而自动成立。
+- **出处**：本轮对 `cninfo_source.py:48-66`、`parquet_source.py:205-235`、`st_intervals.py:13-32`、`docs/data_fill_strategy.md` 的核查（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -175,6 +185,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24（18 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25（19 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
