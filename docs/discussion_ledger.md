@@ -129,6 +129,15 @@
   - **时点纪律**：ST 状态用巨潮公告事件折叠成区间（`cninfo_source.py:280-308`，enter/exit 配对、同日保守取 enter），不用「今天快照」倒推历史——原 baostock `code_name` 快照法实测 100 只池有 10 只历史曾 ST 被漏判（文件头 :4-7）。这是过滤本身也必须 PIT 的原因。
 - **出处**：本轮对 `cninfo_source.py:1-23,256-308`、`universe_source.py:363-441`、`docs/data_fill_strategy.md:292-298`、`docs/a_share_data_source_survey.md:133` 的核查（2026-12-12）。
 
+### Q22 ST 过滤的时间语义：窗口内逐日还是全局 ST 一刀切？ — `CONCLUDED`
+- **问题**：用户问「跑数据起始到 end_date，是过滤 end_date 之前 ST 的，还是全局 ST 的？」
+- **结论**：**两者都不是——逐日掩码**。判定式在 `build_st_mask`（`cninfo_source.py:329-336`）：`date >= start_date AND (end_date IS NULL OR date <= end_date)`，对窗口内每个 `(date, asset)` 格点独立判定。一只股票只有"那天确实处于 ST 区间"的那行被剔除，窗口内其他日期保留；不是 end_date 时点状态一刀切，也不是"历史上 ST 过就整只剔除"。
+  - **前视安全**：ST 区间表用全历史公告构建，但判定式天然防前视——若某股在 end_date 之后才 ST（区间 start_date > 窗口 end_date），窗口内所有 date 都不满足 `date >= start_date`，不会误剔除。
+  - **end_date=None**（至今仍 ST）：从 start_date 起所有日期判 ST，窗口内自然全剔除，语义正确。
+  - **网格来源**：`filter_universe`（`universe_source.py:425-441`）用当前窗口实际 `(date, asset)` 网格打掩码后反连接，不用全历史笛卡尔积（千万行级会撑爆内存）。
+- **对收敛方案的约束**：ST 过滤迁到 `load_fused_panel` 时必须保留这个逐日语义，不能简化成"全局 ST 股票列表"过滤——否则要么过度剔除（摘帽后历史仍被删）、要么引入前视（把 end_date 之后的 ST 倒灌进窗口）。
+- **出处**：本轮对 `cninfo_source.py:311-336`、`universe_source.py:422-441` 的逐行核查（2026-12-12）。
+
 ### Q15 实验记录里的 `data_version_hash` 实际是空串？ — `CONCLUDED`
 - **问题**：`orchestrator.py:1107` 写 `BACKTESTED.data_version_hash = ctx.get("data_version_hash", "")`，但生产侧从未注入，该字段恒空。
 - **结论**：新增纯函数 `resolve_data_version_hash(ctx)`：显式注入优先 → 否则取 `panel.artifact_id`（由 content_hash+caliber+builder+provenance 派生，与 `RESEARCH_MODE_ENTERED` 同源）→ 裸 Panel 返回空串不伪造。`run_research_cycle()` 入口调用写入 ctx。
@@ -152,6 +161,6 @@
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21（15 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22（16 项）
 - `PARTIAL`：Q3、Q9、Q10、Q11、Q13（5 项）
 - `TODO`：Q12（1 项）
