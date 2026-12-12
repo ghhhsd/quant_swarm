@@ -11,17 +11,27 @@ from quant_swarm.orchestration.run_shadow import run_shadow
 from quant_swarm.orchestration.run_ablation import run_ablation
 from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.run_identity import RunIdentity
+from quant_swarm.core.ops.run_lifecycle import (
+    FULL_RUN_STAGES, PRODUCTION_STAGES, RunCheckpoint, RunPhase,
+)
 
 
 def run_full(panel: Panel, *, mode: ResearchMode,
              event_log: SqliteEventLog,
-             identity: RunIdentity | None = None):
+             identity: RunIdentity | None = None,
+             checkpoint: RunCheckpoint | None = None):
     """完整流程：最小内核 → shadow → 消融。
 
     mode：完整流程内含消融（可证伪基线与晋升），探索态**硬拒**。
     event_log：一次完整运行唯一的 SQLite 事实源，必须由入口显式创建。
     identity：顶层 run 身份（可选，缺省按 panel 身份创建）——一次 full run
     三条 kernel 调用共用同一 run_id，`RESEARCH_MODE_ENTERED` 只写一条。
+    checkpoint：run 级恢复点（Q49）。缺省时用 FULL_RUN_STAGES 新建并从
+    MINE 起；重放时传 `RunCheckpoint.resume(event_log, recovered)` 从断点续跑。
+    阶段完成落事件流（RUN_PHASE_COMPLETED，真相源唯一），不写独立文件。
+
+    阶段映射：MINE=kernel / GRADE=shadow / PROMOTE=ablation；REFLECT 是
+    L7 季度反思阶段，不属于一次 run_full（PRODUCTION_STAGES 亦不含）。
     """
     assert_formal(mode, "完整流程")
     if identity is None:
@@ -32,24 +42,66 @@ def run_full(panel: Panel, *, mode: ResearchMode,
         raise ResearchModeViolation(
             "顶层运行身份 mode 与 run_full 声明不一致")
 
+    if checkpoint is None:
+        # 独立调用 run_full：阶段序列从 MINE 起（面板已就绪，组合根阶段不在本入口）
+        checkpoint = RunCheckpoint(event_log, identity.run_id,
+                                   stages=FULL_RUN_STAGES)
+        checkpoint.start()
+    elif checkpoint.run_id != identity.run_id:
+        raise ValueError(
+            "恢复点 run_id 与顶层身份不一致："
+            f"{checkpoint.run_id} != {identity.run_id}")
+    elif checkpoint.stages != list(PRODUCTION_STAGES) and \
+            checkpoint.stages != list(FULL_RUN_STAGES):
+        raise ValueError(
+            f"run_full 只接受 PRODUCTION_STAGES / FULL_RUN_STAGES，"
+            f"实际 stages={[p.value for p in checkpoint.stages]}")
+
+    def _pending(phase: RunPhase) -> bool:
+        """该阶段是否待跑（续跑时跳过已完成阶段）。
+
+        各阶段自包含：shadow / ablation 内部各自调用 run_min_kernel 重建
+        所需状态，跳过外层 kernel 阶段不会让后续阶段缺输入（已核查）。
+        """
+        cur = checkpoint.current_phase
+        if cur is None:
+            return False
+        return (checkpoint.stages.index(phase)
+                >= checkpoint.stages.index(cur))
+
     print("=" * 60)
     print("量化科研多 Agent 自主进化系统 — 完整流程")
     print("=" * 60)
 
     print("\n[阶段 1] 最小内核 + 组合层 PnL")
     print("-" * 60)
-    kernel_result = run_min_kernel(panel, mode=mode, event_log=event_log,
-                                   identity=identity)
+    if _pending(RunPhase.MINE):
+        kernel_result = run_min_kernel(panel, mode=mode, event_log=event_log,
+                                       identity=identity)
+        checkpoint.mark_completed(RunPhase.MINE)
+    else:
+        print("[断点续跑] MINE 已完成，跳过")
+        kernel_result = None
 
     print("\n[阶段 2] 候选层 shadow mode 并行")
     print("-" * 60)
-    shadow_result = run_shadow(panel, mode=mode, event_log=event_log,
-                               identity=identity)
+    if _pending(RunPhase.GRADE):
+        shadow_result = run_shadow(panel, mode=mode, event_log=event_log,
+                                   identity=identity)
+        checkpoint.mark_completed(RunPhase.GRADE)
+    else:
+        print("[断点续跑] GRADE 已完成，跳过")
+        shadow_result = None
 
     print("\n[阶段 3] 消融与可证伪基准")
     print("-" * 60)
-    ablation_result = run_ablation(panel, mode=mode, event_log=event_log,
-                                   identity=identity)
+    if _pending(RunPhase.PROMOTE):
+        ablation_result = run_ablation(panel, mode=mode, event_log=event_log,
+                                       identity=identity)
+        checkpoint.mark_completed(RunPhase.PROMOTE)
+    else:
+        print("[断点续跑] PROMOTE 已完成，跳过")
+        ablation_result = None
 
     print("\n" + "=" * 60)
     print("完整流程结束")

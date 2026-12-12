@@ -203,3 +203,91 @@ def test_exploratory_identity_provenance_derived(tmp_path):
                         identity=identity)
     payload = log.query(RESEARCH_MODE_ENTERED)[0].payload
     assert payload["provenance"] == Provenance.EXPLORATORY.value
+
+
+# ---------------------------------------------------------------------------
+# Q49：run_full 接线——阶段完成落事件流 + 续跑跳过已完成阶段
+# ---------------------------------------------------------------------------
+def _fake_full_entries(monkeypatch, seen):
+    import importlib
+    full = importlib.import_module("quant_swarm.orchestration.run_full")
+
+    def fake(name):
+        def run(panel, *, mode, event_log, identity=None, **kwargs):
+            seen.append(name)
+            return {"panel": panel}
+        return run
+
+    for attr, label in (("run_min_kernel", "kernel"),
+                        ("run_shadow", "shadow"),
+                        ("run_ablation", "ablation")):
+        monkeypatch.setattr(full, attr, fake(label))
+
+
+def test_run_full_writes_phase_events(monkeypatch, tmp_path):
+    """run_full 默认路径：MINE/GRADE/PROMOTE 阶段完成落事件流。"""
+    from quant_swarm import orchestration as orch
+    from quant_swarm.core.events import (
+        RUN_PHASE_COMPLETED, RUN_PHASE_STARTED,
+    )
+    from quant_swarm.core.ops.run_lifecycle import RunPhase
+
+    seen = []
+    _fake_full_entries(monkeypatch, seen)
+    log = SqliteEventLog(str(tmp_path / "events.db"))
+    identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-phase-1")
+    orch.run_full(_panel(), mode=ResearchMode.FORMAL,
+                  event_log=log, identity=identity)
+
+    assert seen == ["kernel", "shadow", "ablation"]
+    starts = log.query(RUN_PHASE_STARTED, scope=identity.scope())
+    assert len(starts) == 1
+    assert starts[0].payload["phase"] == RunPhase.MINE.value
+    done = [e.payload["phase"] for e in
+            log.query(RUN_PHASE_COMPLETED, scope=identity.scope())]
+    assert done == [RunPhase.MINE.value, RunPhase.GRADE.value,
+                    RunPhase.PROMOTE.value]
+
+
+def test_run_full_resume_skips_completed_phases(monkeypatch, tmp_path):
+    """续跑：COLD_START/INGEST/MINE 已完成 → 只跑 shadow/ablation。"""
+    from quant_swarm import orchestration as orch
+    from quant_swarm.core.ops.run_lifecycle import (
+        PRODUCTION_STAGES, RunCheckpoint, RunPhase, RunRecovery,
+    )
+
+    seen = []
+    _fake_full_entries(monkeypatch, seen)
+    log = SqliteEventLog(str(tmp_path / "events.db"))
+    identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-phase-r")
+    # 模拟组合根已标 COLD_START/INGEST，kernel 阶段也已完成
+    cp = RunCheckpoint(log, identity.run_id, stages=PRODUCTION_STAGES)
+    cp.start()
+    cp.mark_completed(RunPhase.COLD_START)
+    cp.mark_completed(RunPhase.INGEST)
+    cp.mark_completed(RunPhase.MINE)
+    recovered = RunRecovery(log, stages=PRODUCTION_STAGES).recover(identity.run_id)
+    resumed = RunCheckpoint.resume(log, recovered, stages=PRODUCTION_STAGES)
+
+    orch.run_full(_panel(), mode=ResearchMode.FORMAL, event_log=log,
+                  identity=identity, checkpoint=resumed)
+
+    assert seen == ["shadow", "ablation"]  # kernel 阶段被跳过
+    final = RunRecovery(log, stages=PRODUCTION_STAGES).recover(identity.run_id)
+    assert final.completed_phases == {
+        RunPhase.COLD_START, RunPhase.INGEST,
+        RunPhase.MINE, RunPhase.GRADE, RunPhase.PROMOTE,
+    }
+
+
+def test_run_full_rejects_checkpoint_run_id_mismatch(tmp_path):
+    """负向对照：恢复点 run_id 与身份不一致 → 拒绝。"""
+    from quant_swarm import orchestration as orch
+    from quant_swarm.core.ops.run_lifecycle import RunCheckpoint
+
+    log = SqliteEventLog(str(tmp_path / "events.db"))
+    identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-right")
+    cp = RunCheckpoint(log, "run-wrong")
+    with pytest.raises(ValueError, match="恢复点 run_id 与顶层身份不一致"):
+        orch.run_full(_panel(), mode=ResearchMode.FORMAL, event_log=log,
+                      identity=identity, checkpoint=cp)

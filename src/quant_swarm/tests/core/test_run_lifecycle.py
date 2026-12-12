@@ -189,3 +189,76 @@ def test_start_is_idempotent_guard(event_log):
     cp.start()
     with pytest.raises(RunLifecycleError):
         cp.start()
+
+
+# ---------------------------------------------------------------------------
+# Q49：从断点续跑（resume 构造器）——不重放已完成阶段
+# ---------------------------------------------------------------------------
+
+def test_resume_continues_from_resume_point(event_log):
+    """恢复后从第一个未完成阶段继续，已完成阶段不重放。"""
+    cp = RunCheckpoint(event_log, run_id="run-r")
+    cp.start()
+    cp.mark_completed(RunPhase.COLD_START)
+    cp.mark_completed(RunPhase.INGEST)
+    res = RunRecovery(event_log).recover("run-r")
+    assert res.resume_from is RunPhase.MINE
+
+    resumed = RunCheckpoint.resume(event_log, res)
+    resumed.mark_completed(RunPhase.MINE)  # 直接从 MINE 推进，不重放前两阶段
+    after = RunRecovery(event_log).recover("run-r")
+    assert RunPhase.MINE in after.completed_phases
+    assert after.resume_from is RunPhase.GRADE
+
+    # 已完成阶段只写一次（无重放）：RUN_PHASE_COMPLETED 中 MINE 恰好 1 条
+    completed = [e for e in event_log.get_events()
+                 if e.event_type == flow_events.RUN_PHASE_COMPLETED]
+    assert sum(e.payload["phase"] == RunPhase.MINE.value for e in completed) == 1
+    # 起点唯一：RUN_PHASE_STARTED 只有 1 条（resume 不重复写）
+    started = [e for e in event_log.get_events()
+               if e.event_type == flow_events.RUN_PHASE_STARTED]
+    assert len(started) == 1
+    # 留痕：写了一条 RUN_PHASE_RESUMED，from_phase=MINE
+    resumed_events = [e for e in event_log.get_events()
+                      if e.event_type == flow_events.RUN_PHASE_RESUMED]
+    assert len(resumed_events) == 1
+    assert resumed_events[0].payload["from_phase"] == RunPhase.MINE.value
+
+
+def test_resume_rejects_replaying_completed_phase(event_log):
+    """负向对照：恢复后不能重放已完成阶段（阶段乱序被拒）。"""
+    cp = RunCheckpoint(event_log, run_id="run-r")
+    cp.start()
+    cp.mark_completed(RunPhase.COLD_START)
+    res = RunRecovery(event_log).recover("run-r")
+    resumed = RunCheckpoint.resume(event_log, res)
+    with pytest.raises(RunLifecycleError):
+        resumed.mark_completed(RunPhase.COLD_START)  # 已完成阶段不可再标
+
+
+def test_resume_all_complete_refuses_more(event_log):
+    """负向对照：全部阶段完成后恢复，_current=None，任何推进被拒。"""
+    from quant_swarm.core.ops.run_lifecycle import STAGES_ORDERED
+    cp = RunCheckpoint(event_log, run_id="run-r")
+    cp.start()
+    for phase in STAGES_ORDERED:
+        cp.mark_completed(phase)
+    res = RunRecovery(event_log).recover("run-r")
+    assert res.resume_from is None
+    resumed = RunCheckpoint.resume(event_log, res)
+    with pytest.raises(RunLifecycleError):
+        resumed.mark_completed(RunPhase.PROMOTE)
+
+
+def test_recovery_with_stages_subset(event_log):
+    """生产子集 stages：只认本次序列内的阶段，REFLECT 不混入。"""
+    from quant_swarm.core.ops.run_lifecycle import PRODUCTION_STAGES
+    cp = RunCheckpoint(event_log, run_id="run-p", stages=PRODUCTION_STAGES)
+    cp.start()  # 从 COLD_START 起
+    cp.mark_completed(RunPhase.COLD_START)
+    cp.mark_completed(RunPhase.INGEST)
+    cp.mark_completed(RunPhase.MINE)
+    res = RunRecovery(event_log, stages=PRODUCTION_STAGES).recover("run-p")
+    assert res.stages == PRODUCTION_STAGES
+    assert res.resume_from is RunPhase.GRADE  # 跳过 REFLECT 直接到 GRADE
+    assert RunPhase.REFLECT not in res.completed_phases

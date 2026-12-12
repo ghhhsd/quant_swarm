@@ -427,16 +427,17 @@
 - **演练结果**：`completed={cold_start,ingest}`、`current=ingest`、`resume_from=mine`（非从头）、`progress={'ingest':{'assets':30,'days':150}}` 全部跨进程保真；错配 run_id 确定性拒绝。真相源唯一（事件流），无独立恢复文件。
 - **出处**：用户 03:48 请求；逐行核查 `run_lifecycle.py:69-107,125-235`、`checkpoint.py:1-13,204-234`、`test_run_lifecycle.py`；跨进程演练脚本 `d:/quant_swarm_pytest_tmp/verify_resume.py`（工作树外，不入 git）。
 
-### Q49 run 级恢复点只实现「判断断点」，未实现「从断点续跑」且未接生产主链路 — `PARTIAL`（待用户拍板是否补）
+### Q49 run 级恢复点只实现「判断断点」，未实现「从断点续跑」且未接生产主链路 — `CONCLUDED`（2026-12-13 03:53 用户拍板后两缺口均闭合）
 - **发现 1（无续跑入口）**：`RunCheckpoint.start()` 固定写 COLD_START（`run_lifecycle.py:132-147`），没有接受 `RecoveredRun`/`resume_from` 的构造器。演练中进程 B 直接 `mark_completed(rec.resume_from=MINE)` 被拒（「未 start 不能标记阶段 mine」）。现有唯一推进方式是重放已完成阶段后再 mark_completed——会重复写 `RUN_PHASE_STARTED`/`RUN_PHASE_COMPLETED` 事件，不是真正的断点续跑。`resume_from` 目前只是**建议值**，没有消费它的生产代码。
 - **发现 2（未接生产链路）**：全仓 `RunCheckpoint` / `RunRecovery` 的引用只在 `run_lifecycle.py` 自身与 `test_run_lifecycle.py`，生产入口（`run_full.py` / `run_min_kernel.py` / `scripts/run_research.py` / `orchestrator.py`）零引用。G1 白纸决策「长任务崩了从断点续跑」目前是孤立库能力 + 单测，长任务实际崩溃时不会自动走它。
-- **不擅自动**：补续跑入口要给 `RunCheckpoint` 加 `resume(recovered)` 构造器（跳过已完成阶段、写一条 `RUN_PHASE_RESUMED` 或复用 started 事件），接主链路要在组合根装配恢复点；两者都改行为，且 G1 原设计只写「支持从断点续跑」未写具体接法。待用户拍板是否纳入后续批次。
+- **不擅自动（已过期，见下实施结果）**：补续跑入口要给 `RunCheckpoint` 加 `resume(recovered)` 构造器（跳过已完成阶段、写一条 `RUN_PHASE_RESUMED` 或复用 started 事件），接主链路要在组合根装配恢复点；两者都改行为，且 G1 原设计只写「支持从断点续跑」未写具体接法。
 - **出处**：用户 03:48「验证一下断点恢复」；Q48 跨进程演练 `[resume] 无续跑入口` 实测输出；全仓 grep `RunCheckpoint|RunRecovery|resume_from` 仅命中模块与测试。
+- **实施结果（2026-12-13 03:53，用户拍板「把这两个缺口都闭合」）**：阶段映射由用户拍板选「组合根+run_full 分工」——组合根标 COLD_START/INGEST、run_full 标 MINE/GRADE/PROMOTE，REFLECT 留 L7。① `RunCheckpoint.resume(recovered, stages=...)`：复用原 run_id、从第一个未完成阶段起、不重放已完成阶段、不重复写 STARTED、写一条 `RUN_PHASE_RESUMED` 留痕；`RecoveredRun`/`RunRecovery` 增 `stages` 参数支持子集；新增 `PRODUCTION_STAGES` / `FULL_RUN_STAGES`。② 生产接线：`run_full` 增可选 `checkpoint` 参数（阶段完成落 `RUN_PHASE_COMPLETED`，`_pending()` 跳过已完成阶段——shadow/ablation 内部各自重跑 kernel 故跳过安全，校验 run_id 一致 + stages 白名单），`scripts/run_research.py` 正式态装配 checkpoint + `--resume-run-id`，探索态不建恢复点。事件 `RUN_PHASE_RESUMED` 加入 events.py（ALL_EVENTS 自动收集）。跨进程演练（进程 A 崩在 MINE 后 → 进程 B resume_from=grade，只推 GRADE/PROMOTE，每阶段 COMPLETED 恰好 1 条、STARTED 1 条、RESUMED 1 条、哈希链完整）。新增 7 项断言（resume 续跑/重放拒绝/全完成拒绝/stages 子集/run_full 阶段落流/续跑跳过/run_id 错配），基线 1384 → **1391 passed / 7 skipped / 0 failed**。
 
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48（48 项）
-- `PARTIAL`：Q49（1 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49（49 项）
+- `PARTIAL`：无
 - `TODO`：无

@@ -65,6 +65,23 @@ STAGES_ORDERED: list[RunPhase] = [
     RunPhase.PROMOTE,
 ]
 
+# 生产主链路的阶段子集（G1 与 run_full 接线，Q49 补批）：
+# 组合根负责 COLD_START（面板就绪）/ INGEST（声明就绪），run_full 负责
+# MINE（kernel）/ GRADE（shadow）/ PROMOTE（ablation）；REFLECT 是 L7
+# 季度反思阶段，不属于一次 run_full，留给独立流程。
+PRODUCTION_STAGES: list[RunPhase] = [
+    RunPhase.COLD_START,
+    RunPhase.INGEST,
+    RunPhase.MINE,
+    RunPhase.GRADE,
+    RunPhase.PROMOTE,
+]
+FULL_RUN_STAGES: list[RunPhase] = [
+    RunPhase.MINE,
+    RunPhase.GRADE,
+    RunPhase.PROMOTE,
+]
+
 
 @dataclass
 class RecoveredRun:
@@ -74,16 +91,17 @@ class RecoveredRun:
     completed_phases: Set[RunPhase] = field(default_factory=set)
     current_phase: Optional[RunPhase] = None
     progress: Dict[str, Any] = field(default_factory=dict)
+    stages: list = field(default_factory=lambda: list(STAGES_ORDERED))
     _closed: bool = False
 
     @property
     def next_phase(self) -> Optional[RunPhase]:
         """下一个待执行阶段（所有阶段完成则为 None）。"""
         if self.current_phase is None:
-            return STAGES_ORDERED[0]
-        idx = self.current_phase.index
+            return self.stages[0]
+        idx = self.stages.index(self.current_phase)
         nxt = idx + 1
-        return STAGES_ORDERED[nxt] if nxt < len(STAGES_ORDERED) else None
+        return self.stages[nxt] if nxt < len(self.stages) else None
 
     @property
     def resume_from(self) -> Optional[RunPhase]:
@@ -93,7 +111,7 @@ class RecoveredRun:
         则续跑当前阶段；否则续跑 next_phase。
         """
         if self.current_phase is None:
-            return STAGES_ORDERED[0]
+            return self.stages[0]
         if self.current_phase not in self.completed_phases:
             return self.current_phase
         return self.next_phase
@@ -122,15 +140,54 @@ class RunCheckpoint:
         assert rec.resume_from is RunPhase.MINE  # 从断点续跑，非从头
     """
 
-    def __init__(self, event_log: Any, run_id: str):
+    def __init__(self, event_log: Any, run_id: str, *,
+                 stages: Optional[list] = None):
         self.event_log = event_log
         self.run_id = run_id
+        # stages：本次运行的阶段序列（默认全六阶段）。生产主链路传
+        # PRODUCTION_STAGES / FULL_RUN_STAGES 子集， REFLECT 不混入一次 full run。
+        self.stages = list(stages or STAGES_ORDERED)
         self._started = False
         self._current: Optional[RunPhase] = None
         self._closed = False
 
+    @property
+    def current_phase(self) -> Optional[RunPhase]:
+        """当前待推进阶段（公开只读，供组合根打印恢复点）。"""
+        return self._current
+
+    @classmethod
+    def resume(cls, event_log: Any, recovered: RecoveredRun, *,
+               stages: Optional[list] = None) -> "RunCheckpoint":
+        """从恢复点续跑（Q49 缺口 1）：从第一个未完成阶段继续，不重放已完成阶段。
+
+        语义：
+        - `recovered` 由 `RunRecovery(event_log, stages=...).recover(run_id)` 产出，
+          复用同一 run_id（真相源是事件流，不新建 run 身份）；
+        - 从 `recovered.resume_from` 起续跑；若全部完成则 `_current=None`，
+          后续任何 mark_completed 都会被拒（无阶段可推进）；
+        - **不写** `RUN_PHASE_STARTED` 事件——起点证据已在事件流中，重复写会
+          产生两条 start 破坏"起点唯一"；已完成阶段也不重放。
+        - 写一条 `RUN_PHASE_RESUMED` 事件留痕（run_id + from phase），供审计
+          "这次是从断点续跑"而非从头。
+        """
+        stages = list(stages or recovered.stages or STAGES_ORDERED)
+        cp = cls(event_log, recovered.run_id, stages=stages)
+        cp._started = True
+        cp._current = recovered.resume_from
+        if cp._current is not None and cp._current not in stages:
+            raise RunLifecycleError(
+                f"恢复点阶段 {cp._current.value} 不在本次 stages 中："
+                f"{[p.value for p in stages]}")
+        event_log.append(
+            flow_events.RUN_PHASE_RESUMED,
+            {"from_phase": (cp._current.value if cp._current else "")},
+            scope={"run_id": recovered.run_id},
+        )
+        return cp
+
     def start(self) -> None:
-        """声明一次运行开始（固定从 COLD_START 起）。
+        """声明一次运行开始（从本次 stages 的首阶段起）。
 
         写 ``RUN_PHASE_STARTED`` 事件，作为 run 生命周期的起点证据。
         """
@@ -139,7 +196,7 @@ class RunCheckpoint:
         if self._started:
             raise RunLifecycleError(f"run {self.run_id} 已 start，重复 start 拒绝")
         self._started = True
-        self._current = STAGES_ORDERED[0]
+        self._current = self.stages[0]
         self.event_log.append(
             flow_events.RUN_PHASE_STARTED,
             {"phase": self._current.value},
@@ -176,9 +233,9 @@ class RunCheckpoint:
             scope={"run_id": self.run_id},
         )
         # 推进到下一阶段（作为「当前阶段」，供下一轮 start/mark_completed）。
-        idx = phase.index
+        idx = self.stages.index(phase)
         self._current = (
-            STAGES_ORDERED[idx + 1] if idx + 1 < len(STAGES_ORDERED) else None
+            self.stages[idx + 1] if idx + 1 < len(self.stages) else None
         )
 
     def close(self) -> None:
@@ -195,8 +252,9 @@ class RunRecovery:
     不依赖任何内存缓存或独立文件。
     """
 
-    def __init__(self, event_log: Any):
+    def __init__(self, event_log: Any, *, stages: Optional[list] = None):
         self.event_log = event_log
+        self.stages = list(stages or STAGES_ORDERED)
 
     def recover(self, run_id: str) -> RecoveredRun:
         """重建某 run 的完成状态，返回可续跑的恢复点。"""
@@ -219,18 +277,21 @@ class RunRecovery:
             if "progress" in e.payload:
                 progress[phase.value] = e.payload["progress"]
 
-        # 当前阶段 = 已完成阶段中 index 最大的那个（阶段是顺序推进的）。
-        if done:
-            current = max(done, key=lambda p: p.index)
+        # 当前阶段 = 已完成阶段中在本次 stages 序列里 index 最大的那个
+        # （阶段顺序推进；事件流里可能有别的流程的阶段，只认本次 stages）。
+        in_scope: Set[RunPhase] = {p for p in done if p in self.stages}
+        current = (max(in_scope, key=lambda p: self.stages.index(p))
+                   if in_scope else None)
 
         closed = False
         # close 不落事件（本模块 close 是内存态），重建时以「是否全完成」判定。
 
         return RecoveredRun(
             run_id=run_id,
-            completed_phases=done,
+            completed_phases=in_scope,
             current_phase=current,
             progress=progress,
+            stages=list(self.stages),
             _closed=closed,
         )
 
@@ -239,6 +300,8 @@ __all__ = [
     "RunLifecycleError",
     "RunPhase",
     "STAGES_ORDERED",
+    "PRODUCTION_STAGES",
+    "FULL_RUN_STAGES",
     "RecoveredRun",
     "RunCheckpoint",
     "RunRecovery",

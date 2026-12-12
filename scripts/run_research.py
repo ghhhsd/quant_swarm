@@ -36,6 +36,9 @@ from quant_ingest import (  # noqa: E402
 )
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
 from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
+from quant_swarm.core.ops.run_lifecycle import (  # noqa: E402
+    PRODUCTION_STAGES, RunCheckpoint, RunPhase, RunRecovery,
+)
 from quant_swarm.orchestration import (  # noqa: E402
     run_full, run_min_kernel, run_shadow,
 )
@@ -81,6 +84,9 @@ def main() -> None:
     ap.add_argument("--exploratory", action="store_true",
                     help="探索态运行（不计 N、不进基线/晋升）")
     ap.add_argument("--event-log", default="events.db")
+    ap.add_argument("--resume-run-id", default=None,
+                    help="从断点续跑（Q49）：复用同一 run_id，跳过已完成阶段，"
+                         "不重放；须与上次同窗口/数据指纹/过滤口径")
     args = ap.parse_args()
 
     event_log = create_event_log(args.event_log)
@@ -136,16 +142,38 @@ def main() -> None:
         builder_version=builder,
         drop_st=drop_st,
         universe=universe,
+        # 续跑复用原 run_id（Q49）：事件流按 scope 重建进度，不新建 run 身份
+        run_id=args.resume_run_id,
     )
     print(f"run_id: {identity.run_id}")
 
     if mode is ResearchMode.EXPLORATORY:
         print("探索态运行：最小内核 + shadow（不计 N、不进基线/晋升）")
+        # 探索态是随手试，不建 run 级恢复点（不计 N、不晋升，无续跑价值）
         run_min_kernel(panel, mode=mode, event_log=event_log,
                        identity=identity)
         run_shadow(panel, mode=mode, event_log=event_log, identity=identity)
     else:
-        run_full(panel, mode=mode, event_log=event_log, identity=identity)
+        # run 级恢复点（Q49）：组合根负责 COLD_START（面板就绪）/ INGEST
+        # （声明就绪），run_full 负责 MINE/GRADE/PROMOTE。续跑时从事件流
+        # 重建进度，用 RunCheckpoint.resume 从断点起，不重放已完成阶段。
+        if args.resume_run_id:
+            recovered = RunRecovery(
+                event_log, stages=PRODUCTION_STAGES).recover(identity.run_id)
+            cp = RunCheckpoint.resume(event_log, recovered,
+                                      stages=PRODUCTION_STAGES)
+            print(f"从断点续跑：已完成 "
+                  f"{sorted(p.value for p in recovered.completed_phases)}，"
+                  f"下一步 "
+                  f"{cp.current_phase.value if cp.current_phase else '无'}")
+        else:
+            cp = RunCheckpoint(event_log, identity.run_id,
+                               stages=PRODUCTION_STAGES)
+            cp.start()
+            cp.mark_completed(RunPhase.COLD_START)
+            cp.mark_completed(RunPhase.INGEST)
+        run_full(panel, mode=mode, event_log=event_log, identity=identity,
+                 checkpoint=cp)
 
 
 if __name__ == "__main__":

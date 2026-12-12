@@ -1,6 +1,6 @@
 # quant_ingest 收敛设计评审稿
 
-> 状态：**A′ 切主链路已实施（2026-12-13）：§9.5 六步全部落地，产物层三文件物理删除，全量 1384 passed / 7 skipped / 0 failed**。§9.7 顶层 run 身份重构已于 2026-12-13 先于主链路实施。本稿保留评审时的问题与裁决链，实施结果回填在 §9.8。对应讨论台账 Q10/Q36/Q37/Q39/Q40（`docs/discussion_ledger.md`）。
+> 状态：**A′ 切主链路已实施（2026-12-13）：§9.5 六步全部落地，产物层三文件物理删除，全量 1391 passed / 7 skipped / 0 failed**。§9.7 顶层 run 身份重构已于 2026-12-13 先于主链路实施。本稿保留评审时的问题与裁决链，实施结果回填在 §9.8。对应讨论台账 Q10/Q36/Q37/Q39/Q40（`docs/discussion_ledger.md`）。
 > 用户诉求原文：「为什么 quant_ingest 要做这么复杂？我们只需要多个数据源按照可信度和数据丰富度来填充最终需要的 fused 表，quant_swarm 的数据来源就是 fused 表」。
 > 本稿从白板前提出发，给出目标态、删除清单、待评审的关键张力与候选方案。所有"现状"均标代码出处，评审人可逐条核验。
 
@@ -263,14 +263,21 @@ def load_fused_panel(
 3. **不发事件**（Q9）：`quant_ingest/events.py` 未新增常量，组合根不 append；审计痕迹由 `DataChangedError` 报错承担。
 4. **窗口与身份**：`scripts/run_research.py` 真实主链路 `--start-date/--end-date` 必填（synthetic 路径保留为离线内存 Panel）；`RunIdentity.create(data_fingerprint=panel.artifact_id)` 把窗口 / 指纹 / builder_version / drop_st / universe 写进唯一的 `RESEARCH_MODE_ENTERED`（Q40 幂等）。`resolve_data_version_hash` **仍是只读 ctx 的纯函数、未改签名**——Q37 的实际解法不是原定"组合根注入 ctx"，而是让 `panel.artifact_id` 承载 fused 指纹，走现有 `panel.artifact_id` 分支自然同源（Q36/Q47）。
 5. **物理删除**：`artifact_store.py` / `panel_artifact.py` / `catalog.py` 删除，`quant_ingest/__init__.py` 清掉旧导出与重复 `DEFAULT_BASE_SOURCE_ID`；`atomic_replace` / `file_lock` 保留（服务 fused 写入链）；`manifest_v2` 在 Q46 补批追加删除。测试中对已删模块的负向对照字符串改为真实存在的 `quant_ingest.fused_panel`。
-6. **测试与回归**：新增 `tests/core/test_fused_panel.py` 14 项（指纹稳定/窗口隔离/每日新增不误报/窗口内改写检出/重放通过/数据与 builder 与过滤口径不符抛错/窗口 None 拒收/无 `_SUCCESS` 拒收等）；Q15/Q16 等旧断言迁到 fused 语义；多进程 D2/D5 修复"共用 batch_id → staging 目录互相踩踏"的假绿（改用每进程唯一 batch_id，竞态落回目标分区）。全量 **1383 passed / 7 skipped / 0 failed**（当时基线链 1382 → 1385 → 1386 → 1383；随后 Q12 JSONL 兼容层守卫 +1 → 当前 1384）。
+6. **测试与回归**：新增 `tests/core/test_fused_panel.py` 14 项（指纹稳定/窗口隔离/每日新增不误报/窗口内改写检出/重放通过/数据与 builder 与过滤口径不符抛错/窗口 None 拒收/无 `_SUCCESS` 拒收等）；Q15/Q16 等旧断言迁到 fused 语义；多进程 D2/D5 修复"共用 batch_id → staging 目录互相踩踏"的假绿（改用每进程唯一 batch_id，竞态落回目标分区）。全量 **1383 passed / 7 skipped / 0 failed**（当时基线链 1382 → 1385 → 1386 → 1383；随后 Q12 JSONL 兼容层守卫 +1 → 1384，Q49 断点续跑闭合 +7 → 当前 1391）。
 
 **Q39 补批（2026-12-13 用户拍板「重放校验消费过滤口径」）**：用户新增的测试原断言"数据指纹层同窗不同过滤同值、由声明层区分"，经澄清后选择让重放校验也消费口径。落地：`compute_filter_fingerprint(drop_st, universe)` 16 字符短 hash；`load_fused_panel` 新增 `universe_label` / `expected_filter_fingerprint`，基线非空且不符抛 `DataChangedError`（message 标"过滤口径已变更"）；组合根新增 `--drop-st` / `--universe` / `--expected-filter-fingerprint`，把本次口径填进 `RunIdentity` 声明并打印指纹供下次钉基线。数据指纹（64 字符）口径不变，仍只覆盖窗口内分区 checksum——两层分工：数据层答"输入变没变"，过滤口径层答"这次跑的是哪种口径"。
 
 **Q46 补批（2026-12-13 03:02 用户拍板「删掉 manifest_v2.py 和那 4 个调用点」）**：Q46 核查确认 `compute_version_hash_v2` 的四个调用点（`parquet_source.py:112/139/174/237`）全部只写事件/内存对象、生产侧零消费者，是历史 P1-2「L1→L0 绑定」留下的无消费者留痕。落地：物理删除 `manifest_v2.py` 与其专属测试 `test_manifest_v2.py`；`compute_version_hash` 的 `_stream_df_hash` 内联到 `manifest.py`（v1 链路仍是 `get_version_hash` 契约实现，不能删）；`parquet_source.py` 改用 v3.9 `ManifestBuilder(event_log=...)`，`DATA_BATCH_COMMITTED` / `DATA_APPENDED` 不再写 `data_version_hash` / `runtime_fingerprint`，`DATA_LOADED` 与 `get_version_hash` 走 v1 入口；独立包 `pyproject.toml` 去掉 scipy（唯一消费者是已删的 `RuntimeFingerprint`）。负向对照：两处事件字段不得复活、独立包不得重新声明 scipy。基线 1386 → 1383（减少的 3 项即已删专属测试）。**Q45 的「同名不同义」随之消解**：生产侧 `data_version_hash` 字段已不存在，研究侧 `BACKTESTED.data_version_hash` 仍是窗口内 fused 指纹，语义不变。
 
+**Q49 补批（2026-12-13 03:53 用户拍板「把断点恢复两个缺口都闭合」）**：Q48 跨进程验证暴露两缺口——①`RunCheckpoint` 无续跑构造器、`resume_from` 只是建议值；②生产入口零引用。落地：
+- `run_lifecycle.py`：`RunCheckpoint.resume(recovered, stages=...)` 构造器——复用同一 run_id，从第一个未完成阶段起，**不重放已完成阶段、不重复写 RUN_PHASE_STARTED**，写一条 `RUN_PHASE_RESUMED` 留痕；`RecoveredRun`/`RunRecovery` 增 `stages` 参数支持阶段子集；新增 `PRODUCTION_STAGES`（组合根 COLD_START/INGEST + run_full MINE/GRADE/PROMOTE）/ `FULL_RUN_STAGES`（run_full 独立调用）。
+- `events.py` 新增 `RUN_PHASE_RESUMED`（ALL_EVENTS 自动收集，事件名守护覆盖）。
+- `run_full.py` 增可选 `checkpoint` 参数，阶段完成落 `RUN_PHASE_COMPLETED`；续跑走 `_pending()` 跳过已完成阶段（各阶段自包含：shadow/ablation 内部各自重跑 kernel，跳过安全）；校验 checkpoint.run_id 与身份一致、stages 仅接受两种子集。
+- `scripts/run_research.py` 正式态装配 PRODUCTION_STAGES checkpoint（组合根标 COLD_START/INGEST，run_full 标后三阶段），新增 `--resume-run-id` 复用原 run_id 从断点续跑；探索态不建恢复点（不计 N、无续跑价值）。
+- 跨进程演练实测：进程 A 完成 COLD_START/INGEST/MINE 后崩溃 → 进程 B `resume_from=grade`，只推进 GRADE/PROMOTE；每阶段 COMPLETED 恰好 1 条、STARTED 恰好 1 条、RESUMED 1 条、哈希链完整。基线 1384 → 1391（+7 断言）。
+
 **三处冲突回填**：Q36 = 值层面统一为 fused 指纹（`artifact_id` / `data_fingerprint` / `data_version_hash` 同源），payload 仍留两个同值字段、字段名去重未做（不影响语义）；Q37 = 由"值同源"替代 ctx 注入，纯函数与六处消费者全不动（避开 Q40 坏处④）；Q39 = `provenance` 由 mode 派生已落地，`drop_st`/`universe` 进声明且另派生过滤口径指纹参与重放校验（补批已闭合，见上段）；数据指纹仍不含过滤口径，两层分工明确。
 
 **本批新发现**：① 多进程并发写测试用相同 `batch_id` 会让 `AtomicFileCommitter.stage()` 的 staging 目录冲突（`atomic_replace.py:134-136`），测到的是 staging 踩踏而非目标分区 rename 竞态——已修测试构造；② 全量 pytest 因 C 盘仅剩 10MB 导致默认临时目录 fixture 批量 error，改用 D 盘 `TMPDIR` + `--basetemp` 后全绿，属环境约束而非代码回归。
 
-> 状态：**§9.1-§9.5 规格已全部实施（§9.8），§9.6 三处冲突 Q36/Q37/Q38/Q39 均已收敛，§9.7 顶层 run 身份与 §9.8 主链路均已落地；Q46 补批追加删除 manifest_v2 与无消费者事件字段**。相关决策：Q6-Q11/Q14-Q40/Q45/Q46（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1384。产物层与 manifest_v2 均已删，Q15/Q16 的产物锚点由窗口内 fused 指纹取代；过滤口径由独立指纹承载并在重放时校验；生产侧 `data_version_hash` 已移除，Q45 同名不同义消解。
+> 状态：**§9.1-§9.5 规格已全部实施（§9.8），§9.6 三处冲突 Q36/Q37/Q38/Q39 均已收敛，§9.7 顶层 run 身份与 §9.8 主链路均已落地；Q46 补批删除 manifest_v2，Q49 补批闭合断点续跑两缺口（RunCheckpoint.resume + 生产入口接线）**。相关决策：Q6-Q11/Q14-Q40/Q45/Q46/Q49（台账）、`docs/data_research_decoupling_design.md` §11-§12。基线 1391。产物层与 manifest_v2 均已删，Q15/Q16 的产物锚点由窗口内 fused 指纹取代；过滤口径由独立指纹承载并在重放时校验；生产侧 `data_version_hash` 已移除，Q45 同名不同义消解；run 级恢复点已落事件流并可跨进程续跑。
