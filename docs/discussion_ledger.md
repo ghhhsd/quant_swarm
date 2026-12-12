@@ -67,10 +67,12 @@
   - 触发判据待 Q11 对齐后才可实现（本轮 Q8 推论：应绑「历史分区被改写」，不绑整表 hash）。
 - **出处**：会话摘要「显式发一条，发在哪里？」及 AI 建议；本轮 grep 核实。
 
-### Q10 quant_ingest 是否过度设计、能否收敛？ — `PARTIAL`
+### Q10 quant_ingest 是否过度设计、能否收敛？ — `PARTIAL`（评审稿已产出，待第三方评审）
 - **现状**：用户质疑复杂度，主张链路收敛为「数据源 → fused → quant_swarm」。讨论出的收敛方向：保留填 fused 的能力（九个源适配器、`fuse_sources.py`、`build_fused_all.py`、`append_partitioned`），删除产物治理层（`artifact_store` / `catalog` / `manifest_v2` / `atomic_replace` / `file_lock` / 双态门控 / 回收），新增 `fused parquet → Panel` 只读薄适配（形如 `load_fused_panel(root, version_hash=None)`）。
-- **未定**：是「先写完整收敛设计文档评审」还是「直接按这版动手」——AI 已提问，用户尚未拍板。
-- **出处**：会话摘要用户质疑 + AI 收敛方案；当前项目实际链路为 `fused → build_panel_artifact → store.open() → Panel`（会话摘要核实）。
+- **用户决策（2026-12-12）**：走评审路线（先写完整收敛设计文档评审，不直接动手）。
+- **已产出**：`docs/quant_ingest_convergence_review.md`（方案稿）。含白板前提、A/B 类模块盘点（33 个模块二分）、目标架构、删除清单与影响、**核心张力**（Q7 删产物层 vs Q14/Q15/Q16/Q17 依赖产物层的 artifact_id/provenance）、三候选方案（A 彻底删 B / B 保留最小产物身份层并移出 quant_ingest〔AI 倾向〕/ C fused 分区即快照）、接口草案与评审问题清单。
+- **未定**：候选方案 A/B/C 待第三方评审拍板；本阶段不改代码。
+- **出处**：会话摘要用户质疑 + 用户「quant_ingest 收敛走评审」（2026-12-12）；核查证据：生产侧仅 `run_research.py` import 产物层，其余引用均在测试；fused 由 `fuse_sources.py`/`build_fused_all.py` 分区写入。
 
 ### Q11 哪些动作算「口径变更」的边界？ — `TODO`
 - **待决**：`append_partitioned` 的正常增量（新交易日追加）是否算口径变更？`write_partitioned` 全量重建、`build_fused_*` 重建、历史分区修复脚本是否算？边界不定，Q9 的 `DATA_VERSION_CHANGED` 就无法实现。
