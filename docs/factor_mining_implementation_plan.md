@@ -3059,3 +3059,32 @@ v2 F1 把「测 LLM」从「测精确值」改为「测约束不变量」——�
 ### 63.4 测试基线
 
 新增 5 项测试（`tests/orchestration/test_fake_stub_harness_e2e.py`：越权桩全链路裁判无分数 / 越权桩全链路 N 系统派生 / 未来函数桩全链路无未来泄漏 / 数据污染桩全链路口径不可改写 / 分布回归桩全链路捕获）。基线待全量回归后统一回填。
+
+---
+
+## §64 DuckDB 派生/列式投影层（v6.25 续，2026-12-12）
+
+### 64.1 背景
+
+白纸 v2 把存储层分成「SQLite 管记、DuckDB 管算」：SQLite 事实源（L0）是 append-only 真相源，DuckDB（L2 派生层，`tier_contract.StorageTier.L2_DERIVED`）做列式投影/索引/报表，是随时可删可重建的加速结构。审计发现「算」这一半缺失——全仓 Python 无 `duckdb` import，仅 `tier_contract.py` 文档提及 L2 契约「DuckDB 索引、投影视图、报表」，实际无实现。
+
+### 64.2 实现
+
+- **`core/storage/duckdb_projection.py`**：可选依赖（duckdb 不在必装依赖，`DUCKDB_AVAILABLE` 标记可用性）的列式投影层：
+  - `attach_sqlite(db_path)`：把 SQLite 事实源以 `ATTACH ... (TYPE sqlite, READ_ONLY)` 只读挂载进 DuckDB（投影层绝不写回事实源）；
+  - `project_scores(db_path)`：按 `experiment_id` 聚合 scores（同锚点可比性检查的列式视角——同一 experiment_id 内可比，跨 experiment_id 由 `assert_same_anchor` 守卫）；
+  - `project_events_by_type(db_path)`：按 event_type 计数（观测/报表视角）；
+  - `project_trial_n(db_path)`：按 batch 聚合 `counted_in_n=1` 的 trial 数（N 口径的列式视角，只读投影系统派生的 N，不提供写口）；
+  - `DuckDBUnavailable`：缺依赖时抛出，调用方 skip 而非静默降级。
+
+### 64.3 关键设计决策
+
+**派生层只读 + 可重建，不造第二真相源**：DuckDB 通过 `READ_ONLY` 挂载只读事实源，所有投影函数幂等、同一事实源两次投影结果一致。投影损坏 = 重建，零风险（对齐 `tier_contract` L2 契约的 `rebuildable` / `failure_semantics="损坏=重建，零风险"`）。
+
+**可选依赖对齐 lightgbm 处理**：duckdb 不进 pyproject 必装依赖（同 lightgbm），`DUCKDB_AVAILABLE` 门控 + 测试 `pytestmark skipif`。这保证无 duckdb 环境的全量测试仍零回归（投影测试 skip），而非硬失败。
+
+**投影不绕写口**：`project_trial_n` 只读聚合 `counted_in_n`，N 的唯一写口仍是 `TrialRecorder`（权限层收口，投影不提供任何写路径）。
+
+### 64.4 测试基线
+
+新增 5 项测试（`tests/core/test_duckdb_projection.py`：scores 按 experiment_id 聚合 / events 按类型计数 / trials 按 batch 计 N / 投影与 SQLite 直查一致 / 缺依赖抛 DuckDBUnavailable）。duckdb 未安装时整体 skip。基线待全量回归后统一回填。
