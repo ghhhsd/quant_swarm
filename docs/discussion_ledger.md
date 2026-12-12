@@ -225,11 +225,13 @@
 - **结论（用户 2026-12-12 23:38）**：**维持存全量**。用户先定「不存全量、改存窗口子集」，随后回退——「算了，全量和子集差距不大，还是全量把」。Q26 原结论恢复有效；不再以「发事件」作依据，存储口径与校验范围照 Q26：「窗口只决定校验哪些分区，不改变存储口径」。
 - **代码事实**：当前工作树没有 checksum 校验、没有 `DataChangedError`、没有数据变更事件（2026-12-12 grep 复核）；以上均为 §9 规划，不是已运行行为。
 - **出处**：用户 23:36「改回只存重放窗口内分区的 checksum 子集」+ 23:38「算了，全量和子集差距不大，还是全量把」；Q26 结论 + Q9 裁决 + 评审稿 §9.1/§9.4。
+- **后续定性（Q34，23:50）**：本问题作为「复制 190KB 全量清单 vs 复制几 KB 子集」的**存储取舍**被判定为伪问题——Q33 已证磁盘 `_SUCCESS` 现成全量 checksum，Q9 又取消事件，复制清单的动作本身未必存在；实质问题（实验记录存什么基准、校验哪些分区）下沉到 Q32（落点/形式）+ Q30（校验范围）。原「维持存全量」不再作为独立决策保留。
 
 ### Q32 checksum 清单存在哪里？ — `PARTIAL`
 - **问题（用户 23:38）**：「checksum 清单存在哪里啊？」——§9 只写「实验记录里存」，未落到具体字段 / 表 / 文件。
 - **代码事实（先于假设）**：当前工作树**没有任何 checksum 清单**，也没有 checksum 校验 / `DataChangedError`。事实源是 `events.db`：`events.payload` 为 JSON 文本（`sqlite_event_log.py:53-61`），且 payload 进哈希链（`chain_verifier.py:16-23`）。现有 `BACKTESTED` payload 只有一个字符串 `data_version_hash`（`orchestrator.py:1128-1136`），没有清单字段；`RESEARCH_MODE_ENTERED` payload 每次运行写一次，带 `artifact_id` / `provenance`（`research_mode.py:44-49`）。
-- **建议落点（未拍板）**：挂在 **run 级事件的 `events.payload`**（建议 `RESEARCH_MODE_ENTERED`，新增 `checksums` 排序清单 + `builder_version`），不放 `BACKTESTED`——后者每因子一条，190KB × N 会重复膨胀；事件 payload 本身进哈希链，符合「事件流是事实源」。
+- **建议落点（未拍板）**：挂在 **run 级事件的 `events.payload`**（建议 `RESEARCH_MODE_ENTERED`，新增 `builder_version` + 重放基线二选一），不放 `BACKTESTED`——后者每因子一条，清单 × N 会重复膨胀；事件 payload 本身进哈希链，符合「事件流是事实源」。
+- **Q34 收窄（23:50）**：Q31 判伪后，真问题从"存全量/子集"上移为两问：①**基线形态**——存单值 `fused_fingerprint`（按窗口算，磁盘分区变化时重算对比）还是 `(分区,checksum)` 清单（逐分区校验、能定位到具体分区）；②落点字段。Q33 已证磁盘 `_SUCCESS` 有现成 checksum，故"是否再复制一份"是 Q32 的核心，而非"复制多少"。
 - **待决**：用户确认落点 / 字段名后，回填评审稿 §9.5 第 4 步（`resolve_data_version_hash` 从该字段读清单 + builder_version）。
 - **出处**：用户提问（2026-12-12 23:38）+ 本轮对 `sqlite_event_log.py` / `chain_verifier.py` / `orchestrator.py` / `research_mode.py` 的逐行核查；评审稿 §9.1/§9.4/§9.5。
 
@@ -243,10 +245,20 @@
 - **对 Q32 的影响**：磁盘上已存在全量 checksum 清单；Q31「实验记录存全量」是否还要在事件 payload 再复制一份、还是只存派生 hash / 引用，Q32 保持 `PARTIAL` 待用户拍板。
 - **出处**：用户提问（2026-12-12 23:38）+ 本轮实跑核查（`_SUCCESS` JSON、sha256 重算、全分区 schema 扫描）。
 
+### Q34 Q31 是不是伪问题？ — `CONCLUDED`
+- **问题（用户 23:50）**：「那 Q31 不就是伪问题吗」——承接 Q33（磁盘 `_SUCCESS` 已有全量 checksum）与 Q9（不发事件），质疑 Q31 纠结的"实验记录存全量 vs 子集"是否有意义。
+- **代码事实（先于结论）**：
+  - 磁盘每个分区 `_SUCCESS` 都带 checksum（`atomic_replace.py:256-259,315-329`）；全量写入的一个 batch 含所有分区，故每个分区 `_SUCCESS` 都是全量清单（Q33 实测 2915 份、约 1.46GB），增量 batch 只含 1~2 分区。重放校验可直接读盘。
+  - `write_partitioned` 预检禁止覆盖已存在分区（`atomic_replace.py:297-302`），`append_partitioned` 跳过已存在分区（`parquet_source.py:218-221`）——正常流程历史分区不可变，checksum 不变。
+  - 事件 payload 无 checksum 字段（`orchestrator.py:1128-1136` 仅 `data_version_hash` 单字符串）；§9.1 已定义 `fused_fingerprint = sha256(排序(分区,checksum))` 单值 hash，却同时写"存清单而非单一 hash"——两者互斥。
+- **结论**：**是，Q31 是伪问题**。精确说，伪的是"实验记录复制全量 190KB vs 子集几 KB"这个取舍：磁盘已有现成 checksum、Q9 无事件消费者、单值指纹无清单粒度，190KB 复制成本根本不发生。Q31 原「维持存全量」裁决作废。
+- **剩下的真问题是 Q32**：重放报错要拿"实验当时基线"对比"当前 checksum"；若实验记录什么都不存，重放读到的就是当前值、无法检测改写。Q32 待定的是存单值指纹还是 `(分区,checksum)` 清单，不是"存多少"；§9.1「单一 hash vs 清单」的内部矛盾需与 Q32 一并消解。
+- **出处**：用户提问（2026-12-12 23:50）+ 本轮对 `atomic_replace.py:297-302,315-329`、`parquet_source.py:218-221`、`orchestrator.py:1128-1136` 的核查 + Q33 实测。
+
 ---
 
 ## 统计（截至 2026-12-12）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q33（28 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q33、Q34（29 项）
 - `PARTIAL`：Q3、Q10、Q13、Q32（4 项）
 - `TODO`：Q12（1 项）
