@@ -430,6 +430,8 @@ quant_swarm/
 
 **架构决策记录见 `docs/adr/`**：关键架构决策（真相源、裁判隔离、数据源纪律、六条纪律、数据解耦、版本口径）以 ADR 形式沉淀，作为「为什么这么做」的单一真相源。设计文档描述「怎么做」，ADR 描述「为什么」。版本口径由 `docs/version_truth.json` 单一真相源统一（`CURRENT_VERSION:` 标记受 `tests/core/test_version_truth.py` 断言防漂移），测试基线由 `docs/test_baseline.json` 单一真相源统一（`CURRENT_BASELINE:` 标记受 `tests/core/test_doc_baseline.py` 断言防漂移）。
 
+**讨论问题台账见 `docs/discussion_ledger.md`**：设计 / 评审讨论中碰到的每个问题都登记于此，有结论标 `CONCLUDED` 并附出处，无结论标 `TODO`/`PARTIAL` 并写清待决点，防止问题在讨论中丢失。每批收尾时回看：解决的问题回填结论，新碰到的问题追加。
+
 ## 许可
 
 MIT（见 `pyproject.toml`）。

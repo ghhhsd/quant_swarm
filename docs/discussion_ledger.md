@@ -1,0 +1,95 @@
+# 讨论问题台账（Discussion Ledger）
+
+> **项目规则（用户 2026-12-12 明确要求）**：把每次设计 / 评审讨论中碰到的问题都登记在这里，
+> 有结论就写结论并标注出处，没有结论就标 TODO 并写清卡在哪里，**防止问题在来回讨论中丢失**。
+>
+> 维护约定：
+> - 新讨论产生的问题 → 追加到「问题清单」末尾，分配下一个 `Q#`，不覆盖旧条目。
+> - 问题后续有结论 → 把状态改为 `CONCLUDED`，补结论与出处，保留原问题文字。
+> - 每条必须有：状态、问题原文概述、结论或待决点、出处（日期 / commit / 文件行号 / 用户决策）。
+> - 无出处的断言不登记（遵循项目规则：答案须有引用出处或基于已有数据的推理）。
+
+## 状态口径
+
+| 标记 | 含义 |
+| --- | --- |
+| `CONCLUDED` | 已拍板，附结论与依据 |
+| `PARTIAL` | 部分明确，剩余边界待对齐或尚未落地 |
+| `TODO` | 未结论，写明待决点 |
+
+---
+
+## 问题清单
+
+### Q1 不同 agent 角色需要切换 LLM provider 吗？ — `CONCLUDED`
+- **结论**：需要，但切换不是随意的——按角色切只走冻结路由表；provider + 服务端实际版本进指纹；禁止静默 fallback；降级产物不计 N、不得 promotion；评分跨 config 段不可比；裁判 / 确定性角色无 provider。
+- **出处**：用户提问「不同agent角色需要切换llm provider吗…先自己想一遍，再读第三方想法，最后综合」（会话摘要）；结论见 `.workbuddy/memory/MEMORY.md` 设计红线「provider 纪律（v6.0）」与 `README.md` 版本演进 v6.0。
+- **落地**：已实现（v6.0）。
+
+### Q2 tool 层治理应采用什么设计？ — `CONCLUDED`
+- **结论**：pure/effectful 二分；effectful 三选一重放语义；调用必落事件；聚合工具内部试验数由系统派生进 N（工具不得自报）；实现哈希 + 依赖 + 数据快照进指纹；参数级 PIT/holdout invariant；TOOL_INFRA 失败不计 N；MCP 请求响应落事件流、外部禁隐状态。
+- **出处**：用户提问「先给出本项目tool的设计评价，再参考第三方评价给出最终评价和修改方案，最后按方案修改代码」（会话摘要）；结论见 MEMORY.md「工具纪律（v6.1）」与 README.md v6.1。
+- **落地**：已实现（v6.1）。
+
+### Q3 给第三方评审的设计文档及其附录 — `PARTIAL`
+- **已做**：产出详尽设计评审文档 + 一页附录（三方评价整合），结论是治理纪律严密、可进入实施（会话摘要）。
+- **待核**：当前工作树中 **不存在** `docs/design_for_review.md`，`git log --all -- '*design_for_review*'` 亦无记录——该文件的实际去向 / 是否被改名或从未提交，需下一会话核实，不要凭摘要断定它仍在。
+- **出处**：会话摘要「整理成一页附录接进 design_for_review.md」；本轮 `find`/`git log` 核实结果。
+
+### Q4 阶段 3 范围如何界定？ — `CONCLUDED`
+- **结论**：范围为「探索态 provenance 接双态门控 + N 计数守卫」与「产物 catalog + 保留/回收」。
+- **出处**：用户明确指定（会话摘要）；实现见 `ResearchMode` 双态门控、`ArtifactCatalog`；基线 1292；commit `0062690`。
+
+### Q5 多进程写入数据链如何解决？ — `CONCLUDED`
+- **结论**：采用**文件锁**统一协调（用户选择），覆盖三处跨进程竞态：parquet 分区提交的预检→rename、append 增量判不存在→写入、artifact write-once 的 exists→mkdir。统一底座 `quant_ingest/file_lock.py`（零 quant_swarm 依赖）。Windows 两个实测陷阱：用 `LK_NBLCK` + 手动重试替代 `LK_LOCK`；锁文件用 `O_CREAT|O_EXCL` 独占创建 + `open('rb')` 只读打开。`AtomicFileCommitter.lock()` 用 RLock 支持进程内可重入。
+- **出处**：用户选择「文件锁」（会话摘要）；实现见 `src/quant_ingest/file_lock.py`、`atomic_replace.py`、`parquet_source.py:206-210`、`artifact_store.py`；设计见 `docs/data_research_decoupling_design.md` §12；commit `0921ab8`；基线 1300。
+
+### Q6 重放方案的代价1、代价2 是否成立？ — `CONCLUDED`
+- **结论**：成立。代价根源是「fused 表已变更就无法取回老数据」——`data_version_hash` 只是**变更检测信号**，不是快照；任何声称"钉住 hash 即可重放"的说法都隐含了一个未被维护的快照层。要真正复现旧结果必须额外维护快照。
+- **出处**：用户追问「fuse表已经变更了，你怎么获取的老数据？」（会话摘要）；AI 修正结论见本轮上下文。
+
+### Q7 数据口径变更后，旧结果是否需要能复现？ — `CONCLUDED`
+- **结论（用户决策）**：不需要。口径变更是数据提供者导致的，项目只需知道「数据有变更、旧结果无法复现」即可，不维护历史快照。
+- **出处**：用户「数据口径变更后,旧结果不需要能复现…我们只需要知道数据有变更无法复现即可」（会话摘要）。这是 Q6/Q8 的上位决策。
+
+### Q8 fuse 表每日新增会影响 hash 吗？ — `CONCLUDED`
+- **结论**：取决于算哪一种 hash，两者口径不同：
+  - **整表内容 hash**（`compute_version_hash_v2` / `artifact_store.write`）：会变。它把整张传入 df 逐行流式哈希，manifest 还含 `row_count`、`date_range`（`manifest_v2.py:69-71, 158-195`），新增一天 → 行数、日期范围、内容全变 → hash 必变。
+  - **增量批次 hash**（`append_partitioned` 的 `DATA_APPENDED`）：不会因历史分区改写而变。它只对本次写入的 `to_write` 分区 concat 后算 hash（`parquet_source.py:237-245`），已存在的历史分区被跳过、不进哈希（`218-221`），全跳过时发 `APPEND_NOOP`（`223-229`）。
+  - **推论**：若 `DATA_VERSION_CHANGED` 绑在整表 hash 上，每日正常增量都会误报「不可复现」；判据应换成「是否改写了历史分区」。
+- **出处**：本轮对 `manifest_v2.py`、`parquet_source.py`、`artifact_store.py` 的逐行核查与回答（2026-12-12）。
+
+### Q9 数据变更事件显式发一条，发在哪里？ — `PARTIAL`
+- **已讨论的落点**：事件落 `events.db` 的 `events` 表；事件名登记在 `src/quant_swarm/core/events.py`；由组合根 `scripts/run_research.py` 检测 fused hash 变化后 append；建议 payload 含 `source_id` / `previous_hash` / `current_hash` / `detected_at`。
+- **未定 / 未落地**：
+  - `core/events.py` 当前 **没有** `DATA_VERSION_CHANGED` 常量（本轮 grep 确认），事件名尚未拍板。
+  - payload 字段未最终定稿。
+  - 触发判据待 Q11 对齐后才可实现（本轮 Q8 推论：应绑「历史分区被改写」，不绑整表 hash）。
+- **出处**：会话摘要「显式发一条，发在哪里？」及 AI 建议；本轮 grep 核实。
+
+### Q10 quant_ingest 是否过度设计、能否收敛？ — `PARTIAL`
+- **现状**：用户质疑复杂度，主张链路收敛为「数据源 → fused → quant_swarm」。讨论出的收敛方向：保留填 fused 的能力（九个源适配器、`fuse_sources.py`、`build_fused_all.py`、`append_partitioned`），删除产物治理层（`artifact_store` / `catalog` / `manifest_v2` / `atomic_replace` / `file_lock` / 双态门控 / 回收），新增 `fused parquet → Panel` 只读薄适配（形如 `load_fused_panel(root, version_hash=None)`）。
+- **未定**：是「先写完整收敛设计文档评审」还是「直接按这版动手」——AI 已提问，用户尚未拍板。
+- **出处**：会话摘要用户质疑 + AI 收敛方案；当前项目实际链路为 `fused → build_panel_artifact → store.open() → Panel`（会话摘要核实）。
+
+### Q11 哪些动作算「口径变更」的边界？ — `TODO`
+- **待决**：`append_partitioned` 的正常增量（新交易日追加）是否算口径变更？`write_partitioned` 全量重建、`build_fused_*` 重建、历史分区修复脚本是否算？边界不定，Q9 的 `DATA_VERSION_CHANGED` 就无法实现。
+- **当前倾向（未拍板）**：正常增量不算；改写历史分区才算。
+- **出处**：本轮回答末尾「先就'哪些动作算口径变更'再对齐一下边界」的提问（2026-12-12）。
+
+### Q12 JSONL `event_log.py` 是否下线？ — `TODO`
+- **待决**：`core/event_log/event_log.py`（JSONL）目前仅服务 backup/observability 旧备份读取，是否下线待定；历史 `events.jsonl` 不迁移。
+- **出处**：`.workbuddy/memory/2026-12-12.md` 阶段 3 续接摘要。
+
+### Q13 白纸 v1/v2 审计发现的问题是否全部闭环？ — `PARTIAL`
+- **已闭环**：10 项改动清单（事实源收口→锚点接入→口径一等列→三态推广→假桩 harness→DuckDB→run 生命周期→成本反馈→裁判隔离→ADR）已全部完成，commit `58ef87a` … `a95e140`，基线 1360。
+- **待复核**：审计曾记录文档漂移（如 v2 §9「单写者假设」与代码「多写者 BEGIN IMMEDIATE」口径不一致、`test_sqlite_event_log.py:15` 注释与实现不符、v2 §0/§6 基线数字冲突），需确认是否已在后续文档同步中回写。
+- **出处**：`.workbuddy/memory/2026-12-12.md`「白纸 v1/v2 未作项核查」与「白纸 10 项改动清单推进」段落。
+
+---
+
+## 统计（截至 2026-12-12）
+
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8（7 项）
+- `PARTIAL`：Q3、Q9、Q10、Q13（4 项）
+- `TODO`：Q11、Q12（2 项）
