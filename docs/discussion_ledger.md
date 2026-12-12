@@ -307,7 +307,7 @@
 - **结论**：§3/§6 "不做过滤"是 Q25 之前的残留旧文字，与已裁决口径冲突，须改为"不做 join / 网格 / 标准化（fused 构建已做），ST/股票池过滤由 `drop_st` 可选参数承担"；§6 签名补 `st_intervals` / `universe_df` 来源说明（ST 数据来自专门 ST 表，不是"只读 fused 单表"，此为 Q25 已接受的例外）。
 - **出处**：用户 00:11「继续评审」+ 本轮对 §3:70、§6:156-167、`universe_source.py:363-437`、`st_intervals.py:13-19` 的核查；Q20/Q25/Q31。
 
-### Q39 A′ 删产物层后，caliber 过滤字段与 provenance 的载体未落地 — `PARTIAL`（声明层已补齐；重放校验端未消费过滤口径）
+### Q39 A′ 删产物层后，caliber 过滤字段与 provenance 的载体未落地 — `CONCLUDED`（声明承载 + 重放校验消费，两缺口均闭合）
 - **问题**：用户 00:44「A′ 删产物层后，这五个输入还能获取吗？」——逐项对照 `derive_version` 五字段与 §5.2 换载体表，发现两处缺口。
 - **代码事实（先于假设）**：
   - 当前 `caliber`（`panel_artifact.py:83-94`）含 `base_source_id`/`aux_source_ids`/`st_filter`/`universe_filter`/`window_start`/`window_end` 六项，进 version 身份的意图是"同源不同过滤必不同版本"（`panel_artifact.py:38-39`）。
@@ -318,6 +318,9 @@
 - **待拍板**：① 基线 payload 是否补存 `drop_st` / universe 口径（否则同窗不同过滤不可区分）；② `provenance` 字段是删除还是改由 `ResearchRun.mode` 派生填入。
 - **出处**：用户 00:44 提问 + 本轮对 §5.2:117-122、§6:162、§9.4:220-222、`panel_artifact.py:38-39,83-94` 的逐行核查；Q17/Q32/Q35/Q38。
 - **A′ 落地进展（2026-12-13）**：② provenance 已由 `RunIdentity.provenance` 从 mode 派生并进 `RESEARCH_MODE_ENTERED`；① `drop_st`/`universe` 已进同一声明（`run_identity.py:67-95`）与 `identity_fingerprint`。**剩余边界**：`load_fused_panel` 重放校验只比对 fused 指纹 + builder_version（`fused_panel.py:157-175`），不消费声明里的过滤口径 → 同窗不同 `drop_st` 的数据指纹相同（声明指纹不同，但数据侧校验不拦）。待拍板：重放校验是否把 `drop_st`/universe 纳入 `DataChangedError` 判据。
+- **用户拍板（2026-12-13 02:21）**：用户回「消费过滤口径」。因用户 02:20 新增的未提交测试恰好断言"数据指纹层同窗不同过滤同值、由声明层区分"（与纳入判据方向相反），先澄清；用户明确选择**「重放校验消费（改写新测试）」**。
+- **结论（补批落地）**：新增 `compute_filter_fingerprint(drop_st, universe)`（16 字符短 hash）；`load_fused_panel` 增 `universe_label` / `expected_filter_fingerprint`，基线非空且不符 → `DataChangedError`（message 标"过滤口径已变更"）；组合根增 `--drop-st` / `--universe` / `--expected-filter-fingerprint`，本次口径填进 `RunIdentity` 声明并打印指纹供下次钉基线；原测试改写为 6 段断言（数据指纹同值 / 不传基线不拦截 / 基线一致通过 / drop_st 不符抛错 / universe 不符抛错 / 声明层可区分）。**64 字符 fused 数据指纹口径不变**：数据层答"输入变没变"，过滤口径层答"这次跑的是哪种口径"。全量 1386 passed / 7 skipped / 0 failed。
+- **出处**：用户 02:21 拍板（AskUserQuestion 选项「重放校验消费」）+ `fused_panel.py` 过滤校验段、`scripts/run_research.py` CLI 与打印段、`tests/core/test_fused_panel.py::test_filter_baseline_replay_rejects_different_filters`。
 
 ### Q40 顶层收敛：一次运行 = 一条身份声明，替代逐字段找载体 — `CONCLUDED`（第一步已实施；下游引用留 A′ 切主链路）
 - **用户诉求（00:50）**：「回到顶部，我们是做什么需要这些字段，从顶层出发可以怎么做」——停止逐字段（Q36/Q37/Q39）打补丁。
@@ -354,6 +357,6 @@
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q40、Q41、Q42（38 项）
-- `PARTIAL`：Q3、Q13、Q39（3 项）
+- `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42（39 项）
+- `PARTIAL`：Q3、Q13（2 项）
 - `TODO`：Q12（1 项）

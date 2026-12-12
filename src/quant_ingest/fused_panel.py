@@ -106,6 +106,23 @@ def compute_fused_fingerprint(
     ).hexdigest()
 
 
+def compute_filter_fingerprint(drop_st: bool, universe: str = "") -> str:
+    """过滤口径指纹（Q39）：`drop_st` + 股票池标识的单值 hash。
+
+    fused 指纹只覆盖窗口内分区 checksum（Q32），不含过滤口径；同窗不同
+    `drop_st`/universe 会得到相同数据指纹却产出不同 Panel。本指纹把过滤
+    口径单独编码，重放时与基线比对，不符抛 `DataChangedError`（语义与
+    builder 变更同类："输入或变换逻辑变了"）。
+
+    16 字符短 hash，风格与 `ResearchRun.fingerprint` /
+    `identity_fingerprint` 一致；不改变 64 字符的 fused 数据指纹口径。
+    """
+    payload = {"drop_st": bool(drop_st), "universe": str(universe or "")}
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()[:16]
+
+
 def load_fused_panel(
     root: str | Path,
     *,
@@ -116,6 +133,8 @@ def load_fused_panel(
     drop_st: bool = True,
     st_intervals: Optional[pl.DataFrame] = None,
     universe_df: Optional[pl.DataFrame] = None,
+    universe_label: str = "",
+    expected_filter_fingerprint: Optional[str] = None,
     mode: ResearchMode = ResearchMode.FORMAL,
     contract=None,
 ) -> Panel:
@@ -131,6 +150,10 @@ def load_fused_panel(
           DataChangedError（数据没变但变换逻辑变了也不可复现）。
     drop_st / st_intervals / universe_df：ST/股票池过滤（Q38，唯一非冗余
           变换，消除幸存者偏差）。st_intervals 缺省时从 root 下 ST 表加载。
+    universe_label / expected_filter_fingerprint：过滤口径基线（Q39）。
+          universe_label 是本次股票池标识，与 RunIdentity.universe 同源；
+          expected_filter_fingerprint 是重放基线指纹，非空且不符 →
+          DataChangedError。不传则保持旧行为（不校验过滤口径）。
     mode：统计身份（必填，keyword-only）；provenance 由 mode 派生（Q39②），
           填进 panel 供研究侧门控读取。
 
@@ -172,6 +195,24 @@ def load_fused_panel(
                      f"{str(builder_version).strip()}，当前 "
                      f"{FUSED_PANEL_BUILDER_VERSION}；数据未变但变换逻辑变了，"
                      "无法保证重放结果一致"),
+        )
+
+    # 过滤口径校验（Q39）：fused 指纹不含过滤口径，同窗不同 drop_st/universe
+    # 会得到相同数据指纹却不同 Panel。基线指纹不符即中止，语义与 builder
+    # 变更同类（"输入或变换逻辑变了"），不试图复现。
+    current_filter = compute_filter_fingerprint(drop_st, universe_label)
+    if expected_filter_fingerprint is not None and \
+            str(expected_filter_fingerprint).strip() and \
+            str(expected_filter_fingerprint).strip() != current_filter:
+        raise DataChangedError(
+            expected_fingerprint=current,
+            actual_fingerprint=current,
+            window=(str(start_date), str(end_date)),
+            message=("过滤口径已变更：期望 "
+                     f"{str(expected_filter_fingerprint).strip()}，当前 "
+                     f"{current_filter}（drop_st={drop_st}, "
+                     f"universe={universe_label!r}）；"
+                     "同窗不同过滤不可视为同一次重放"),
         )
 
     # 读 fused parquet（闭区间日期过滤）。直接走 ParquetDataSource.load_lazy，
@@ -228,5 +269,6 @@ __all__ = [
     "FUSED_PANEL_BUILDER_VERSION",
     "DEFAULT_BASE_SOURCE_ID",
     "compute_fused_fingerprint",
+    "compute_filter_fingerprint",
     "load_fused_panel",
 ]

@@ -1,4 +1,4 @@
-"""A′ 薄适配 + 窗口指纹的可失败断言（Q6/Q7/Q8/Q11/Q27/Q32/Q35/Q38）。
+"""A′ 薄适配 + 窗口指纹的可失败断言（Q6/Q7/Q8/Q11/Q27/Q32/Q35/Q38/Q39）。
 
 纪律：断言先于实现、含负向对照。所有 fixture 用 IngestPipeline 把合成数据
 写进 layout 的 fused 分区（含 _SUCCESS），再走 load_fused_panel——与真实
@@ -7,8 +7,8 @@
 覆盖：
 - 指纹 stability / 窗口隔离 / 每日新增不误报 / 窗口内改写检出；
 - load_fused_panel 身份派生（artifact_id=指纹）、provenance 由 mode 派生；
-- 负向：版本不符抛 DataChangedError、builder 变更抛错、窗口 None 拒收、
-  无 _SUCCESS 分区拒收；
+- 负向：版本不符抛 DataChangedError、builder 变更抛错、过滤口径基线不符
+  抛错、窗口 None 拒收、无 _SUCCESS 分区拒收；不传过滤基线保持旧行为；
 - DataChangedError payload 与并发只发一次声明的兼容（Q40 不回归）。
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ import pytest
 
 from quant_ingest import (
     DataLayout, IngestPipeline, SyntheticDataConfig, SyntheticDataGenerator,
-    compute_fused_fingerprint, load_fused_panel,
+    compute_fused_fingerprint, compute_filter_fingerprint, load_fused_panel,
     FUSED_PANEL_BUILDER_VERSION,
 )
 from quant_panel import DataChangedError, Provenance, ResearchMode
@@ -143,6 +143,59 @@ def test_panel_artifact_id_is_fused_fingerprint(tmp_path, tmp_event_log):
         mode=ResearchMode.FORMAL,
     )
     assert panel.artifact_id == compute_fused_fingerprint(fused, *WIN)
+
+
+def test_filter_baseline_replay_rejects_different_filters(
+        tmp_path, tmp_event_log):
+    """Q39 裁决（2026-12-13）：重放校验消费过滤口径。
+
+    数据指纹仍只覆盖窗口内 fused 分区 checksum（Q32），同窗不同过滤数据
+    指纹同值；但重放声明过滤口径基线后，drop_st / universe 不符必须抛
+    DataChangedError，不能当作同一次重放。声明层同时保留区分能力。
+    """
+    from quant_swarm.core.run_identity import RunIdentity
+
+    _, fused = _fused_layout(tmp_path, tmp_event_log)
+    kwargs = dict(start_date=WIN[0], end_date=WIN[1],
+                  mode=ResearchMode.FORMAL)
+    fp = compute_fused_fingerprint(fused, *WIN)
+    baseline = compute_filter_fingerprint(True, "")
+
+    # ① 数据指纹层：同窗不同过滤必然同值（Q32 口径不变）
+    with_filter = load_fused_panel(str(tmp_path), drop_st=True, **kwargs)
+    without_filter = load_fused_panel(str(tmp_path), drop_st=False, **kwargs)
+    assert with_filter.artifact_id == fp
+    assert without_filter.artifact_id == fp
+
+    # ② 负向对照：不传基线时保持旧行为（不因过滤口径不同而拦截）
+    assert load_fused_panel(str(tmp_path), drop_st=False, **kwargs).artifact_id == fp
+
+    # ③ 重放基线一致 → 通过
+    assert load_fused_panel(
+        str(tmp_path), drop_st=True,
+        expected_filter_fingerprint=baseline, **kwargs,
+    ).artifact_id == fp
+
+    # ④ drop_st 基线不符 → 抛错
+    with pytest.raises(DataChangedError, match="过滤口径已变更"):
+        load_fused_panel(
+            str(tmp_path), drop_st=False,
+            expected_filter_fingerprint=baseline, **kwargs,
+        )
+
+    # ⑤ universe 口径不符 → 抛错
+    with pytest.raises(DataChangedError, match="过滤口径已变更"):
+        load_fused_panel(
+            str(tmp_path), drop_st=True, universe_label="pool_A",
+            expected_filter_fingerprint=baseline, **kwargs,
+        )
+
+    # ⑥ 声明层仍可区分（组合根把本次口径填进同一声明）
+    common = dict(mode=ResearchMode.FORMAL, window_start=WIN[0],
+                  window_end=WIN[1], data_fingerprint=fp)
+    a = RunIdentity.create(drop_st=True, **common)
+    b = RunIdentity.create(drop_st=False, **common)
+    assert a.identity_fingerprint() != b.identity_fingerprint()
 
 
 def test_panel_provenance_from_mode(tmp_path, tmp_event_log):

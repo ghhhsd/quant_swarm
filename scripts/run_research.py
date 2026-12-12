@@ -8,9 +8,10 @@ A′ 切主链路（2026-12-13）：生产主线从 fused parquet 直接读 Pane
     # 真实 fused 主链路（窗口必填，钉死历史）
     python scripts/run_research.py --start-date 2025-01-01 --end-date 2025-12-31
 
-    # 重放：显式声明基线指纹 + builder 版本，不符则 DataChangedError
+    # 重放：显式声明基线指纹 + builder 版本 + 过滤口径，不符则 DataChangedError
     python scripts/run_research.py --start-date 2025-01-01 --end-date 2025-12-31 \
-        --version-hash <fingerprint> --builder-version fused-panel-1
+        --version-hash <fingerprint> --builder-version fused-panel-1 \
+        --drop-st true --universe '' --expected-filter-fingerprint <filter_fp>
 
     # 合成数据（离线/确定性，不写产物、不入 fused）
     python scripts/run_research.py --synthetic --n-days 400 --n-assets 20
@@ -31,7 +32,7 @@ from quant_panel import (  # noqa: E402
 )
 from quant_ingest import (  # noqa: E402
     DataLayout, PanelBuilder, SyntheticDataConfig, SyntheticDataGenerator,
-    load_fused_panel, FUSED_PANEL_BUILDER_VERSION,
+    load_fused_panel, FUSED_PANEL_BUILDER_VERSION, compute_filter_fingerprint,
 )
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
 from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
@@ -67,6 +68,12 @@ def main() -> None:
                     help="重放基线指纹（Q32）；不符抛 DataChangedError")
     ap.add_argument("--builder-version", default=None,
                     help="重放基线构建器版本（Q27）；缺省用当前版本")
+    ap.add_argument("--drop-st", choices=["true", "false"], default="true",
+                    help="本次 ST 过滤口径（Q39）；重放须与基线一致")
+    ap.add_argument("--universe", default="",
+                    help="本次股票池标识（Q39），与 RunIdentity.universe 同源")
+    ap.add_argument("--expected-filter-fingerprint", default=None,
+                    help="重放基线过滤口径指纹（Q39）；不符抛 DataChangedError")
     ap.add_argument("--data-root", default=None, help="数据根目录（默认 DataLayout()）")
     ap.add_argument("--synthetic", action="store_true", help="用合成数据离线跑（不写盘）")
     ap.add_argument("--n-days", type=int, default=400)
@@ -79,6 +86,11 @@ def main() -> None:
     event_log = create_event_log(args.event_log)
     mode = (ResearchMode.EXPLORATORY if args.exploratory
             else ResearchMode.FORMAL)
+    # Q39：过滤口径由本次运行参数声明，与其指纹一并进顶层身份；重放时
+    # --expected-filter-fingerprint 用上一次打印的 filter_fingerprint 钉死。
+    drop_st = args.drop_st == "true"
+    universe = args.universe
+    filter_fp = compute_filter_fingerprint(drop_st, universe)
 
     if args.synthetic:
         panel, window, fingerprint = _build_synthetic_panel(args)
@@ -96,6 +108,9 @@ def main() -> None:
                 version_hash=args.version_hash,
                 builder_version=(args.builder_version
                                  or FUSED_PANEL_BUILDER_VERSION),
+                drop_st=drop_st,
+                universe_label=universe,
+                expected_filter_fingerprint=args.expected_filter_fingerprint,
                 mode=mode,
             )
         except DataChangedError as exc:
@@ -107,6 +122,9 @@ def main() -> None:
 
     print(f"数据面板: shape={panel.shape()} artifact_id={fingerprint[:16]} "
           f"provenance={panel.provenance.value} window={window}")
+    print(f"过滤口径: drop_st={drop_st} universe={universe!r} "
+          f"filter_fingerprint={filter_fp}"
+          "（重放传 --expected-filter-fingerprint 钉死）")
 
     # 顶层 run 身份（Q40）：一次顶层运行一个 run_id，下传所有入口；
     # data_fingerprint 由 fused 指纹填充（Q36 统一），窗口/构建器版本进声明，
@@ -116,6 +134,8 @@ def main() -> None:
         window_start=window[0], window_end=window[1],
         data_fingerprint=fingerprint,
         builder_version=builder,
+        drop_st=drop_st,
+        universe=universe,
     )
     print(f"run_id: {identity.run_id}")
 

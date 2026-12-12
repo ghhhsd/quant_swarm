@@ -90,7 +90,7 @@ from quant_ingest.universe_source import (
 # A′ 薄适配：fused 单表 → Panel（替代产物层主链路，Q32/Q36/Q38）
 from quant_ingest.fused_panel import (
     FUSED_PANEL_BUILDER_VERSION, DEFAULT_BASE_SOURCE_ID,
-    compute_fused_fingerprint, load_fused_panel,
+    compute_fused_fingerprint, compute_filter_fingerprint, load_fused_panel,
 )
 # fused → Panel 的 pivot / ST 区间读取（fused_panel 内部复用）
 from quant_ingest.panel_builder import PanelBuilder
@@ -147,7 +147,8 @@ __all__ = [
     "UniverseRecord", "filter_universe",
     # A′ 薄适配：fused → Panel（无产物层）
     "FUSED_PANEL_BUILDER_VERSION", "DEFAULT_BASE_SOURCE_ID",
-    "compute_fused_fingerprint", "load_fused_panel",
+    "compute_fused_fingerprint", "compute_filter_fingerprint",
+    "load_fused_panel",
     # fused → Panel 基础件（A′ 无产物层）
     "PanelBuilder",
     "load_st_intervals", "ST_INTERVALS_PATH", "ST_FTSHARE_PATH",
