@@ -4,9 +4,8 @@ import pytest
 from quant_swarm.core.data import (
     DataLayout, IngestPipeline, ColumnMapping,
     TUSHARE_PRICE_MAPPING, DEFAULT_DATA_ROOT,
-    generate_synthetic_data,
+    generate_synthetic_data, ParquetArtifactStore, build_panel_artifact,
 )
-from quant_swarm.orchestration import load_panel_from_parquet, build_orchestrator_panel
 from quant_swarm.orchestration.contract import ResearchContext
 
 
@@ -100,38 +99,43 @@ def test_ingest_computes_returns_from_close(tmp_event_log, tmp_path):
     assert loaded["returns"].null_count() < loaded.height  # 首日 NaN 正常
 
 
-# --- 主链路桥接 ---
+# --- 生产侧产物 ---
 
-def test_load_panel_from_parquet(tmp_event_log, tmp_path):
+def _artifact(layout, *, event_log, name="panel_price"):
+    store = ParquetArtifactStore(layout, event_log=event_log)
+    artifact = build_panel_artifact(store, name=name, base_source_id="price")
+    return artifact, store.open(name, artifact.version)
+
+
+def test_build_panel_artifact(tmp_event_log, tmp_path):
     layout, result = _ingest(tmp_path, event_log=tmp_event_log)
-    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
-    assert loaded.source_id == "price"
-    assert loaded.n_dates == 150
-    assert loaded.n_assets == 12
-    assert loaded.data_version_hash
-    assert loaded.panel.shape() == (150, 12)
+    artifact, panel = _artifact(layout, event_log=tmp_event_log)
+    assert artifact.n_dates == 150
+    assert artifact.n_assets == 12
+    assert artifact.content_hash
+    assert panel.shape() == (150, 12)
+    assert panel.artifact_id == artifact.version
 
 
-def test_build_orchestrator_panel(tmp_event_log, tmp_path):
+def test_open_requires_pinned_version(tmp_event_log, tmp_path):
     layout, _ = _ingest(tmp_path, event_log=tmp_event_log)
-    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
-    panel, vhash = build_orchestrator_panel(loaded)
-    assert panel is loaded.panel
-    assert vhash == loaded.data_version_hash
+    artifact, panel = _artifact(layout, event_log=tmp_event_log)
+    assert panel.provenance.value == "published"
+    assert artifact.version
 
 
 def test_contract_accepts_data_version_hash(tmp_event_log, tmp_path):
     layout, _ = _ingest(tmp_path, event_log=tmp_event_log)
-    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
-    # data_version_hash 是新增契约键，必须被接受（不抛 UnknownContextFieldError）
+    artifact, panel = _artifact(layout, event_log=tmp_event_log)
+    # data_version_hash 是契约键，必须被接受（不抛 UnknownContextFieldError）
     rc = ResearchContext.from_kwargs({
-        "panel": loaded.panel,
-        "data_version_hash": loaded.data_version_hash,
+        "panel": panel,
+        "data_version_hash": artifact.content_hash,
         "round_idx": 1,
         "batch_id": "b1",
     })
     d = rc.to_dict()
-    assert d["data_version_hash"] == loaded.data_version_hash
+    assert d["data_version_hash"] == artifact.content_hash
 
 
 # --- v5.11: 字符串日期导入（FTShare 等 API 源返回 string 而非 Date）---

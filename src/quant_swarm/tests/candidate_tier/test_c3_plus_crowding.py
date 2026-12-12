@@ -18,7 +18,7 @@ from quant_swarm.candidate_tier.c3_plus_crowding import (
     CrowdingGate,
 )
 from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.data import PanelBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 
 

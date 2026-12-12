@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import Dict, Any, List, Optional
 
-from quant_swarm.core.data import DATA_CONTRACT
+from quant_panel import DATA_CONTRACT
 from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
 
 

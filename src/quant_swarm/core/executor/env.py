@@ -11,7 +11,7 @@
 from typing import Dict, Set, Any, Optional
 import numpy as np
 
-from quant_swarm.core.data import DEFAULT_DATA_CONTRACT
+from quant_panel import DEFAULT_DATA_CONTRACT
 from quant_swarm.core.dsl.functions import FUNCTION_SIGNATURES
 
 

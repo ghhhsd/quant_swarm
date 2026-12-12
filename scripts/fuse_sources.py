@@ -33,7 +33,7 @@ from quant_swarm.core.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"
 
-# 六源清单（与 orchestration/data_loading.py 的 DEFAULT_MULTI_SOURCE 一致）
+# 六源清单（融合后主链路只认 fused 单表，见 core/data/panel_artifact.py）
 BASE_SOURCE_ID = "tencent_price"
 AUX_SOURCE_IDS = [
     "baostock_valuation",

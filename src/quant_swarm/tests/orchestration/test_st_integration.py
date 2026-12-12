@@ -1,25 +1,24 @@
-"""v6.24：巨潮 ST 区间表接入 L1 加载主链路的端到端测试。
+"""v6.24：ST 区间表接入生产侧产物构建的端到端测试。
 
 关键点：
 1. ST 表存在时自动启用，无需调用方记得传参——否则回测仍按 ±10% 撮合 ST 段。
-2. 过滤前后 data_version_hash 必须不同，否则回测指纹无法区分两种数据口径。
+2. 过滤前后必须是不同产物版本，否则回测指纹无法区分两种数据口径。
 3. 显式传空表可关闭自动加载（诊断/对照实验用）。
 """
 import numpy as np
 import polars as pl
 
 from quant_swarm.core.data import (
-    DataLayout, IngestPipeline, generate_synthetic_data,
-)
-from quant_swarm.orchestration.data_loading import (
-    load_panel_from_parquet, load_panel_multi_source, load_st_intervals,
+    DataLayout, IngestPipeline, ParquetArtifactStore,
+    build_panel_artifact, generate_synthetic_data, load_st_intervals,
 )
 
 
 def _setup(tmp_path, *, event_log):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     df = generate_synthetic_data(120, 10, seed=7)
-    IngestPipeline(layout, event_log=event_log).ingest_dataframe(df, source_id="price")
+    IngestPipeline(layout, event_log=event_log).ingest_dataframe(
+        df, source_id="price")
     return layout, df
 
 
@@ -40,6 +39,13 @@ def _write_intervals(layout, asset, start, end):
             "flag": pl.Utf8,
         },
     ).write_parquet(d / "data.parquet")
+
+
+def _artifact(layout, *, event_log, name="panel_x", **kwargs):
+    store = ParquetArtifactStore(layout, event_log=event_log)
+    artifact = build_panel_artifact(store, name=name,
+                                    base_source_id="price", **kwargs)
+    return artifact, store.open(name, artifact.version)
 
 
 def test_load_st_intervals_missing_returns_none(tmp_path):
@@ -78,8 +84,8 @@ def test_ftshare_intervals_take_priority(tmp_path):
     assert iv.columns == ["asset", "start_date", "end_date", "flag"]
 
 
-def test_st_intervals_auto_filter_multi_source(tmp_event_log, tmp_path):
-    """ST 表落盘后，多源主链路应自动把该标的整段剔除。"""
+def test_st_intervals_auto_filter(tmp_event_log, tmp_path):
+    """ST 表落盘后，产物构建应自动把该标的整段剔除。"""
     layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
@@ -88,21 +94,21 @@ def test_st_intervals_auto_filter_multi_source(tmp_event_log, tmp_path):
     iv = load_st_intervals(layout)
     assert iv is not None and iv.height == 1
 
-    loaded = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
-    assert loaded.n_assets == 9  # 10 - 1 只 ST
-    assert asset not in loaded.panel.assets
+    artifact, panel = _artifact(layout, event_log=tmp_event_log)
+    assert artifact.n_assets == 9  # 10 - 1 只 ST
+    assert asset not in panel.assets
 
 
-def test_st_intervals_change_version_hash(tmp_event_log, tmp_path):
-    """过滤前后的回测指纹必须不同，否则无法区分口径。"""
+def test_st_intervals_change_artifact_version(tmp_event_log, tmp_path):
+    """过滤前后的产物版本必须不同，否则无法区分口径。"""
     layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
 
-    before = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
+    before, _ = _artifact(layout, event_log=tmp_event_log)
     _write_intervals(layout, asset, all_dates[0], all_dates[-1])
-    after = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
-    assert after.data_version_hash != before.data_version_hash
+    after, _ = _artifact(layout, event_log=tmp_event_log)
+    assert after.version != before.version
 
 
 def test_explicit_empty_intervals_disables_st_filter(tmp_event_log, tmp_path):
@@ -112,23 +118,10 @@ def test_explicit_empty_intervals_disables_st_filter(tmp_event_log, tmp_path):
     all_dates = sorted(df["date"].unique().to_list())
     _write_intervals(layout, asset, all_dates[0], all_dates[-1])
 
-    loaded = load_panel_multi_source(
-        "price", layout=layout, st_intervals=pl.DataFrame(),
-    event_log=tmp_event_log)
-    assert loaded.n_assets == 10
-    assert asset in loaded.panel.assets
-
-
-def test_single_source_loader_also_applies_st(tmp_event_log, tmp_path):
-    """单源加载器行为保持一致：ST 表存在即过滤。"""
-    layout, df = _setup(tmp_path, event_log=tmp_event_log)
-    asset = sorted(df["asset"].unique().to_list())[0]
-    all_dates = sorted(df["date"].unique().to_list())
-    _write_intervals(layout, asset, all_dates[0], all_dates[-1])
-
-    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
-    assert loaded.n_assets == 9
-    assert asset not in loaded.panel.assets
+    artifact, panel = _artifact(layout, event_log=tmp_event_log,
+                                st_intervals=pl.DataFrame())
+    assert artifact.n_assets == 10
+    assert asset in panel.assets
 
 
 def test_st_intervals_partial_period_keeps_other_dates(tmp_event_log, tmp_path):
@@ -138,12 +131,12 @@ def test_st_intervals_partial_period_keeps_other_dates(tmp_event_log, tmp_path):
     all_dates = sorted(df["date"].unique().to_list())
     _write_intervals(layout, asset, all_dates[10], all_dates[20])
 
-    loaded = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
-    assert loaded.n_assets == 10  # 标的仍在
-    assert loaded.n_dates == len(all_dates)
+    artifact, panel = _artifact(layout, event_log=tmp_event_log)
+    assert artifact.n_assets == 10  # 标的仍在
+    assert artifact.n_dates == len(all_dates)
     # 该标的恰好在区间内 11 天为 NaN，其余标的无缺失
-    close = loaded.panel.fields["close"]
-    idx = list(loaded.panel.assets).index(asset)
+    close = panel.fields["close"]
+    idx = list(panel.assets).index(asset)
     assert int(np.isnan(close[:, idx]).sum()) == 11
     others = [i for i in range(10) if i != idx]
     assert int(np.isnan(close[:, others]).sum()) == 0

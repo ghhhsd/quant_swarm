@@ -13,7 +13,7 @@ from quant_swarm.ablation import (
 )
 from quant_swarm.ablation.regime_split import classify_market_regimes
 from quant_swarm.core.data import generate_synthetic_data
-from quant_swarm.core.backtest import PanelBuilder
+from quant_swarm.core.data import PanelBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 
 

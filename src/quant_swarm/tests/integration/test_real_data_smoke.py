@@ -20,24 +20,29 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_d7_end_to_end_real_data(tmp_path):
+    from quant_swarm.core.data import (
+        DataLayout, ParquetArtifactStore, build_panel_artifact,
+        DEFAULT_BASE_SOURCE_ID,
+    )
     from quant_swarm.core.event_log import create_event_log
     from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 
-    # 组合根显式创建唯一 SQLite 事实源；测试用 tmp_path 隔离，不污染仓库 events.db。
+    # 组合根：显式创建唯一 SQLite 事实源；生产侧物化产物，研究侧钉版本打开。
     event_log = create_event_log(tmp_path / "d7_smoke.db")
-    result = run_min_kernel(
-        n_days=1200, n_assets=50,
-        data_source="l1_multi", verbose=False,
-        event_log=event_log,
+    store = ParquetArtifactStore(DataLayout(), event_log=event_log)
+    artifact = build_panel_artifact(
+        store, name="panel_real", base_source_id=DEFAULT_BASE_SOURCE_ID,
     )
+    panel = store.open("panel_real", artifact.version)
+
+    result = run_min_kernel(panel, verbose=False, event_log=event_log)
     after = event_log.query("round_started")
 
     # 端到端跑完
-    assert result["data_source"] == "l1_multi"
-    assert result["data_version_hash"], "真实数据版本哈希缺失"
+    assert result["artifact_id"] == artifact.version
     kr = result["kernel_result"]
     assert kr.n_tested > 0 and kr.n_admitted > 0
-    assert result["panel"] is not None
+    assert result["panel"] is panel
 
     # 事件可回查：本次运行在显式注入的事实源中落了 round_started 事件
     assert after, "端到端未落本次运行的 round_started 事件"

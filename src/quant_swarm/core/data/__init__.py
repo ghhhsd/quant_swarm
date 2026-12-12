@@ -78,6 +78,16 @@ from quant_swarm.core.data.universe_source import (
     UniverseDataSource, IndustryDataSource, DividendDataSource,
     UniverseRecord, filter_universe,
 )
+# 解耦边界：生产侧产物构建与只读打开（研究侧只拿到 quant_panel 的抽象）
+from quant_swarm.core.data.panel_builder import PanelBuilder
+from quant_swarm.core.data.artifact_store import ParquetArtifactStore
+from quant_swarm.core.data.panel_artifact import (
+    build_panel_artifact, BUILDER_VERSION as PANEL_BUILDER_VERSION,
+    DEFAULT_BASE_SOURCE_ID,
+)
+from quant_swarm.core.data.st_intervals import (
+    load_st_intervals, ST_INTERVALS_PATH, ST_FTSHARE_PATH,
+)
 
 __all__ = [
     # 契约
@@ -122,4 +132,8 @@ __all__ = [
     # v6.23 新增：股票池/行业/股息静态数据源
     "UniverseDataSource", "IndustryDataSource", "DividendDataSource",
     "UniverseRecord", "filter_universe",
+    # 解耦边界：产物构建 / 只读打开
+    "PanelBuilder", "ParquetArtifactStore",
+    "build_panel_artifact", "PANEL_BUILDER_VERSION", "DEFAULT_BASE_SOURCE_ID",
+    "load_st_intervals", "ST_INTERVALS_PATH", "ST_FTSHARE_PATH",
 ]

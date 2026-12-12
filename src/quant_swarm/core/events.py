@@ -317,6 +317,10 @@ PARAMS_COMMIT_SKIPPED = "params_commit_skipped"
 SEMANTIC_PROBE_VERDICT = "semantic_probe_verdict"
 SEMANTIC_PROBE_ERROR = "semantic_probe_error"
 
+# 数据产物边界：生产侧写入 / 研究侧打开（解耦边界可审计）
+ARTIFACT_WRITTEN = "artifact_written"
+ARTIFACT_OPENED = "artifact_opened"
+
 FLOW_EVENTS = (
     DIRECTION_SELECTED, NARRATIVE_PROPOSED, PROXY_SCREENED,
     L2_ENCODED, CODEGEN_FAILED, BACKTESTED, STAGE_UPGRADED,

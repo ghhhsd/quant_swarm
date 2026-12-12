@@ -1,20 +1,20 @@
-"""v5.12 冷启动切到 L1 多源：显式 opt-in 行为测试。
+"""冷启动：组合根在生产侧物化产物，研究侧只吃钉版本的 Panel。
 
-设计决策（方案 A）：run_min_kernel 默认仍合成数据（确定性/可重复），
-只有显式传 data_source="l1_multi" 才走六源多源加载；无 L1 数据时抛错
-（不静默回退，避免"有数据 vs 无数据"环境相关的非确定行为）。
+设计决策：研究入口不再持有任何数据来源参数——"用哪张表、什么口径"由组合根
+在生产侧决定并固化进产物身份。无 L1 数据时构建直接失败（不静默回退合成）。
 """
 import polars as pl
 import pytest
 
 from quant_swarm.core.data import (
-    DataLayout, IngestPipeline, generate_synthetic_data,
+    DataLayout, IngestPipeline, ParquetArtifactStore,
+    build_panel_artifact, generate_synthetic_data,
+    DEFAULT_BASE_SOURCE_ID,
 )
 from quant_swarm.orchestration.run_min_kernel import run_min_kernel
-from quant_swarm.orchestration import DEFAULT_MULTI_SOURCE
 
 
-def _ingest_six_source(tmp_path, *, event_log):
+def _ingest_fused(tmp_path, *, event_log):
     """用合成数据模拟 fused 单表落盘（v5.13 起主链路只读 fused）。"""
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     base = generate_synthetic_data(120, 10, seed=7)
@@ -39,44 +39,38 @@ def _ingest_six_source(tmp_path, *, event_log):
         }),
         on=["date", "asset"], how="left",
     )
-    IngestPipeline(layout, event_log=event_log).ingest_dataframe(fused, source_id="fused")
+    IngestPipeline(layout, event_log=event_log).ingest_dataframe(
+        fused, source_id="fused")
     return layout
 
 
-def test_default_is_synthetic(tmp_event_log, ):
-    """默认 data_source 仍是合成数据，n_assets 由参数控制（不隐式探测 L1）。"""
-    result = run_min_kernel(n_days=120, n_assets=10, verbose=False, event_log=tmp_event_log)
-    assert result["data_source"] == "synthetic"
-    assert result["panel"].shape() == (120, 10)
+def _store(layout, *, event_log):
+    return ParquetArtifactStore(layout, event_log=event_log)
 
 
-def test_l1_multi_without_data_raises(tmp_path):
-    """显式 l1_multi 但无 L1 数据 → 抛错，不静默回退合成。"""
+def test_missing_source_raises(tmp_path, tmp_event_log):
+    """L1 无数据时构建必须失败，不静默回退合成数据。"""
     layout = DataLayout(str(tmp_path)).ensure_dirs()  # 空 layout，无任何源
     with pytest.raises(Exception):
-        run_min_kernel(data_source="l1_multi", layout=layout, verbose=False)
+        build_panel_artifact(_store(layout, event_log=tmp_event_log),
+                             name="panel_x",
+                             base_source_id=DEFAULT_BASE_SOURCE_ID)
 
 
-def test_l1_multi_loads_real_fused_source(tmp_event_log, tmp_path):
-    """fused 单表落盘后，data_source="l1_multi" 走真实单表加载。"""
-    layout = _ingest_six_source(tmp_path, event_log=tmp_event_log)
-    result = run_min_kernel(event_log=tmp_event_log, 
-        data_source="l1_multi", layout=layout, verbose=False,
-    )
-    assert result["data_source"] == "l1_multi"
-    # fused 基准有 10 资产 × 120 天
+def test_cold_start_runs_on_fused_artifact(tmp_event_log, tmp_path):
+    """fused 落盘 → 生产侧物化产物 → 研究侧钉版本打开并跑最小内核。"""
+    layout = _ingest_fused(tmp_path, event_log=tmp_event_log)
+    store = _store(layout, event_log=tmp_event_log)
+    artifact = build_panel_artifact(store, name="panel_fused",
+                                    base_source_id=DEFAULT_BASE_SOURCE_ID)
+    panel = store.open("panel_fused", artifact.version)
+
+    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+    assert result["panel"] is panel
     assert result["panel"].shape() == (120, 10)
-    # 数据版本哈希已回传（真实数据指纹）
-    assert result["data_version_hash"]
+    assert result["artifact_id"] == artifact.version
 
 
-def test_unknown_data_source_raises(tmp_event_log, tmp_path):
-    """未知 data_source 必须抛错。"""
-    with pytest.raises(ValueError):
-        run_min_kernel(data_source="bogus", verbose=False, event_log=tmp_event_log)
-
-
-def test_default_multi_source_is_fused():
-    """DEFAULT_MULTI_SOURCE 固定为 fused 单源（v5.13 起），保持不可缩。"""
-    assert DEFAULT_MULTI_SOURCE["base"] == "fused"
-    assert DEFAULT_MULTI_SOURCE["aux"] == []
+def test_default_base_source_is_fused():
+    """主链路默认基准源固定为 fused 单表（v5.13 起），保持不可缩。"""
+    assert DEFAULT_BASE_SOURCE_ID == "fused"

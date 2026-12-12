@@ -15,6 +15,7 @@ from quant_swarm.core.backtest.panel import PanelData
 from quant_swarm.core.backtest.factor_eval import FactorEvaluator
 from quant_swarm.core.backtest.positions import PositionBuilder
 from quant_swarm.core.backtest.result import FactorBacktestResult, BatchBacktestResult
+from quant_swarm.core.backtest.tradable import ensure_tradable_mask
 from quant_swarm.core.cost import (
     CostModel, get_scenario, CostScenarioName,
 )
@@ -29,7 +30,7 @@ class BatchBacktester:
                  long_threshold: float = 1.0,
                  short_threshold: float = -1.0,
                  neutralize_industry: bool = False):
-        self.panel = panel
+        self.panel = ensure_tradable_mask(panel)
         self.evaluator = FactorEvaluator(panel)
         self.position_builder = PositionBuilder(long_threshold, short_threshold)
         self.neutralize_industry = neutralize_industry

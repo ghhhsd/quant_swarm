@@ -1,62 +1,30 @@
 """
-最小内核 + 组合层 PnL。
+最小内核 + 组合层 PnL（研究侧入口）。
+
+研究侧只接受 Panel：数据来源、口径、过滤、落盘路径全部由组合根在生产侧
+决定并固化为产物；本入口对产物身份与探索态做门控，不做任何数据整形。
 """
-from typing import Optional
+from quant_panel import Panel, assert_countable
 
 from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-from quant_swarm.core.data import (
-    SyntheticDataGenerator, SyntheticDataConfig, SignalConfig, DataLayout,
-)
-from quant_swarm.core.backtest import PanelBuilder
-from quant_swarm.core.threshold_commit import ThresholdCommitter, ThresholdDerivation
-from quant_swarm.core.stats import SearchBatchCounter
+from quant_swarm.core.backtest import ensure_tradable_mask
 from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l5_vag import VaGGate
 
 
-def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
-                   verbose: bool = True,
-                   data_source: str = "synthetic",
-                   layout: Optional[DataLayout] = None,
-                   data_version_hash: Optional[str] = None,
-                   base_source_id: Optional[str] = None,
+def run_min_kernel(panel: Panel, verbose: bool = True,
                    *, event_log: SqliteEventLog) -> dict:
     """
     最小内核 + 组合层 PnL。
 
-    data_source（v5.12）：
-      - "synthetic"（默认）：合成数据，保持确定性、可重复（测试/离线）。
-      - "l1_multi"：从 L1 六源真实数据加载（load_panel_multi_source），
-        需先增量拉取数据落盘。无 L1 数据时抛错（不静默回退，避免环境相关行为）。
-    layout：L1 数据布局（data_source="l1_multi" 时生效，默认 D:\\quant_data）。
-    data_version_hash：回传 L1 数据版本哈希（供回测指纹/审计）。
-    base_source_id：l1_multi 时覆盖基准源，默认 fused（30 只）；
-        传 "fused_all" 可用 5,583 只全市场价量表（深度字段仅 30 只覆盖）。
+    panel 必须由 `PanelReader.open(name, version)` 钉版本打开：
+    探索态或无产物身份的面板会被 `assert_countable` 拒绝（不得计入 N）。
+    可交易性掩码是研究侧的撮合假设，由本入口按需推导，产物不固化。
     """
-
-
-    if data_source == "l1_multi":
-        from quant_swarm.orchestration.data_loading import load_panel_multi_source, DEFAULT_MULTI_SOURCE
-        layout = layout or DataLayout()
-        loaded = load_panel_multi_source(
-            base_source_id=base_source_id or DEFAULT_MULTI_SOURCE["base"],
-            aux_source_ids=list(DEFAULT_MULTI_SOURCE["aux"]),
-            layout=layout,
-            event_log=event_log,
-        )
-        panel = loaded.panel
-        if data_version_hash is None:
-            data_version_hash = loaded.data_version_hash
-    elif data_source == "synthetic":
-        config = SyntheticDataConfig(n_days=n_days, n_assets=n_assets)
-        df = SyntheticDataGenerator(config).generate()
-        panel = PanelBuilder().build(df)
-    else:
-        raise ValueError(
-            f"未知 data_source: {data_source!r}（可选 'synthetic' / 'l1_multi'）"
-        )
+    assert_countable(panel)
+    panel = ensure_tradable_mask(panel)
 
     # L0
     gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS, event_log=event_log)
@@ -92,14 +60,8 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
         "panel": panel,
         "gov": gov,
         "gate": gate,
-        "data_source": data_source,
-        "data_version_hash": data_version_hash,
-        # v5.12 续：把最小内核产出的候选因子向上游传递，
+        "artifact_id": panel.artifact_id,
+        # 把最小内核产出的候选因子向上游传递，
         # 让 shadow/ablation 消费真实候选而非硬编码占位。
         "candidates": list(getattr(result, "candidates", [])),
     }
-
-
-if __name__ == "__main__":
-    from quant_swarm.core.event_log.bootstrap import create_event_log
-    run_min_kernel(event_log=create_event_log())

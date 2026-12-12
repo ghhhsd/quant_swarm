@@ -16,7 +16,7 @@ from quant_swarm.core.executor.testset import (
     RESOURCE_ABUSE_CASES, LEGIT_CASES,
 )
 from quant_swarm.core.dsl.functions import ALLOWED_FUNCS
-from quant_swarm.core.data import DATA_CONTRACT
+from quant_panel import DATA_CONTRACT
 
 
 @dataclass

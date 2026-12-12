@@ -11,7 +11,8 @@ import polars as pl
 import pytest
 
 from quant_swarm.core.data import DEFAULT_DATA_CONTRACT, DATA_CONTRACT
-from quant_swarm.core.backtest import PanelBuilder, PanelData
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.data import PanelBuilder
 from quant_swarm.core.features import (
     FEATURE_LIBRARY, FeatureBuilder,
 )

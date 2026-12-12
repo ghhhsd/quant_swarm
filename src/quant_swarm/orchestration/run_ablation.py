@@ -3,6 +3,8 @@
 """
 import numpy as np
 
+from quant_panel import Panel
+
 from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 from quant_swarm.ablation import (
     EfficacyBudgetRegistry, EfficacyBudget, MarketRegime,
@@ -14,21 +16,11 @@ from quant_swarm.ablation.regime_split import classify_market_regimes
 from quant_swarm.core.event_log import SqliteEventLog
 
 
-def run_ablation(n_days: int = 1200, n_assets: int = 50,
-                 data_source: str = "synthetic",
-                 layout=None,
-                 *, event_log: SqliteEventLog) -> dict:
-    """消融（含功效预算）。
-
-    data_source / layout：透传给 run_min_kernel（见其 docstring，v5.12）。
-    """
-
+def run_ablation(panel: Panel, *, event_log: SqliteEventLog) -> dict:
+    """消融（含功效预算）。只接受钉版本打开的产物面板。"""
 
     print("=== 1. 准备环境 ===")
-    kernel_result = run_min_kernel(
-        n_days, n_assets, verbose=False,
-        data_source=data_source, layout=layout, event_log=event_log,
-    )
+    kernel_result = run_min_kernel(panel, verbose=False, event_log=event_log)
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
 
@@ -114,8 +106,3 @@ def run_ablation(n_days: int = 1200, n_assets: int = 50,
     )
     print(report.summary())
     return {"report": report, "panel": panel}
-
-
-if __name__ == "__main__":
-    from quant_swarm.core.event_log.bootstrap import create_event_log
-    run_ablation(event_log=create_event_log())

@@ -1,0 +1,193 @@
+# 数据接入与因子研究彻底解耦（设计稿）
+
+> 状态：阶段 1 已落地（中立包 + 产物物化 + 研究侧改造 + §6 断言全绿）。
+> 实施顺序固定为「设计 → 可失败断言 → 代码」。
+> 关联：`docs/greenfield_architecture_layers.md` §A1（v1 提出解耦）、
+> `docs/greenfield_architecture_layers_v2.md` §3 分歧 3（口径进主键）、
+> `docs/event_log_convergence_plan.md`（组合根显式注入纪律）。
+
+## 0. 结论与全局判据
+
+**边界定在「不可变、已对齐、自描述的数据产物（artifact）」上**，而不是定在某个类、
+某层目录或某个 source_id 字符串上。研究侧只依赖一个中立包 `quant_panel`
+（契约 / Panel / Artifact 元数据 / 只读 Reader 抽象）；生产侧实现产物写入与读取；
+组合根（scripts / `__main__` / 测试 fixture）是唯一同时接触两侧的地方，负责构造
+Reader 并显式注入。研究侧**必须钉版本**，不提供 `latest`——只要还读一个会被 ETL
+改写的指针，解耦就又漏回去。
+
+全局判据（每条都必须有可失败断言，见 §6）：
+
+1. 研究侧模块 import 生产侧包即失败；
+2. `quant_panel` 对 `quant_swarm` 零依赖；
+3. 生产侧不得 import 研究侧；
+4. 产物 write-once，同版本重复写即失败；未钉版本打开即失败；
+5. 研究入口不接受数据源字符串/落盘布局，只接受 Panel；
+6. 探索态产物不得计入 N、不得进基线、不得晋升；
+7. 研究侧拿到的对象不暴露路径、源身份、join 能力。
+
+## 1. 现状耦合点（证据）
+
+| 耦合点 | 位置 | 性质 |
+|---|---|---|
+| 研究侧桥接层知道物理布局、路径、写入侧管线 | `orchestration/data_loading.py`：`DataLayout`、`layout.source_parquet_dir()`、`IngestPipeline`（写入侧类拿来读）、硬编码 `("parquet","st_intervals_ftshare","data.parquet")` | 研究侧依赖 ETL 内部结构 |
+| 研究侧执行 ETL 职责 | 同上：`MultiSourceAligner` 多源 join、`MultiIndexManager` 网格补全、`filter_universe` 幸存者/ST 过滤、版本指纹计算 | 职责错位 |
+| 研究入口自己造数据 | `orchestration/run_min_kernel.py`：`data_source="synthetic"` 内置 `SyntheticDataGenerator` + `PanelBuilder` pivot | 研究侧持有生产侧实现 |
+| 研究入口知道落盘布局 | 同上：`layout` / `base_source_id` 参数、`DataLayout` import | 接口泄漏 |
+| 研究侧依赖生产侧包 | `core/backtest/panel.py`、`core/dsl/{compat,dsl_checker,functions}.py`、`core/executor/{env,metrics}.py`、`main_tier/l1_favor/facts.py`、`main_tier/l6_skillstore/content_hash.py` 均 `from quant_swarm.core.data import ...` | 包级依赖方向错误 |
+| 抓取实现与契约同包导出 | `core/data/__init__.py` 同时导出 wudao/tencent/ftshare/zhitu/baostock/eastmoney 与契约/对齐/落盘 | 研究侧 import 即拖入抓取实现 |
+| 源身份靠字符串对齐 | `FUSED_SOURCE_ID = "fused"`、ST 路径常量 | 隐式契约 |
+
+## 2. 三包结构与依赖方向
+
+```
+                quant_panel（中立，零 quant_swarm 依赖，可独立发包）
+                   ↑                              ↑
+        生产侧（ingestion）                  研究侧（research）
+  core/data/**（阶段 2 迁出为 quant_ingest）   orchestration / candidate_tier /
+  抓取源 · 落盘布局 · 导入管线 · 对齐 ·        main_tier / ablation /
+  网格 · universe/ST 过滤 · 合成数据 producer   core.backtest / core.dsl /
+                                               core.executor / core.features / core.stats
+                   ↑                              ↑
+                   └──────── 组合根（scripts / __main__ / 测试 fixture）────────┘
+                        构造 Writer/Reader 并显式注入；唯一允许同时接触两侧的位置
+```
+
+- 生产侧不得 import 研究侧；研究侧不得 import 生产侧；两侧都只 import `quant_panel`。
+- 研究侧拿到的是 `PanelReader` 抽象与 `Panel` 值对象，**不是**生产侧实体类。
+- 与事件日志白纸化一致的纪律：不隐式回退、不静默造对象、缺注入即 `TypeError`。
+
+> 说明：这里的 Reader 抽象**不是**迁移缝。它是两个独立包之间唯一的接口，且研究侧
+> 只能拿到只读能力（无路径、无源、无 join），不存在「可绕过 / 可静默降级」的路径。
+
+## 3. 中立包 `quant_panel` 的内容
+
+| 模块 | 内容 | 来源 |
+|---|---|---|
+| `contract.py` | `FieldSpec` / `CaliberField` / `DataContract`（`primary_key()` 含口径、`content_hash()` 含口径）/ `DEFAULT_DATA_CONTRACT` / `get_field_types` / 缺失策略常量 | 从 `core/data/contract.py` 迁出 |
+| `panel.py` | `Panel`：fields / dates / assets / contract_hash / artifact_id / tradable_mask / industry；`get()` / `shape()` / `slice()` | 从 `core/backtest/panel.py` 的 `PanelData` 迁出 |
+| `artifact.py` | `ArtifactId`、`DataArtifact` 元数据、`QualityManifest`、`Provenance`（published / exploratory） | 新增 |
+| `reader.py` | `PanelReader` 抽象（`open` / `list_versions`）、错误类型 | 新增 |
+
+不含任何 IO 实现、任何数据源、任何落盘布局。`PanelBuilder`（long→wide pivot）
+**不进中立包**：pivot 是数据整形，属生产侧。
+
+### 3.1 `PanelReader` 抽象
+
+```python
+class PanelReader(ABC):
+    @abstractmethod
+    def open(self, name: str, version: str, *,
+             columns: Optional[Sequence[str]] = None,
+             start_date: Optional[str] = None,
+             end_date: Optional[str] = None) -> Panel: ...
+
+    @abstractmethod
+    def list_versions(self, name: str) -> Tuple[str, ...]: ...
+```
+
+- `version` 是必填位置参数：**没有 `latest`、没有默认值**，未钉版本即 `TypeError`。
+- 只提供列投影与日期范围；**不提供** join、过滤口径、按 PIT 过滤、读路径、读源。
+- 返回 `Panel` 不含 path / source_id / 布局字段。
+
+### 3.2 产物元数据
+
+```python
+@dataclass(frozen=True)
+class DataArtifact:
+    name: str                 # 逻辑名（如 "equity_daily_panel"）
+    version: str              # 由身份派生，不可手写
+    caliber: Tuple[Tuple[str, str], ...]   # 口径集合（adjust_mode/source_id/pit_date/coverage…）
+    contract_hash: str
+    content_hash: str         # 面板内容级哈希
+    builder_version: str      # 生产侧构建器版本
+    n_rows: int
+    n_dates: int
+    n_assets: int
+    date_range: Tuple[str, str]
+    pit_columns: Tuple[str, ...]          # 知识时间戳列（announce_date / pit_date）
+    provenance: Provenance               # published / exploratory
+    quality: QualityManifest             # 覆盖率 / 缺失率 / 已知永久缺口
+```
+
+身份 = `(name, caliber, content_hash, builder_version)`；`version` 由身份派生，
+因此**口径变更必然产生新版本**，不存在「同版本内容不同」。
+
+## 4. 产物规则
+
+1. **write-once**：同 `(name, version)` 重复写入抛 `ArtifactImmutable`；产物目录
+   `artifacts/<name>/<version>/` 落盘后不再改写。
+2. **交付形态**：已多源 join、已补网格、已做幸存者/ST 过滤、已按契约对齐的
+   分析就绪面板；存储用 long parquet，pivot 由生产侧 Reader 完成。
+3. **PIT by construction**：知识时间戳（`announce_date` / `pit_date`）是一等列，
+   前视偏差在生产侧消除；Reader 不提供「按 PIT 过滤」语义，研究侧无法自行修补
+   或破坏 PIT。
+4. **质量随产物交付**：字段覆盖率、缺失率、已知永久缺口（如 `ev_ebitda` 等）写进
+   `QualityManifest`；研究侧只消费声明，不自行校验数据源。
+5. **溯源边界**：沿用既有决策（2026-11-29）——外部数据溯源由用户负责，产物即真相。
+6. **口径切换**：切换口径 = 新产物 + 新 `experiment_id` + 切评分段（锚点纪律），
+   不是原地改写，也不是「当前激活视图」。
+
+## 5. 研究侧规则
+
+- 研究入口（`run_min_kernel` / `run_shadow` / `run_ablation` / `run_full`）只接受
+  `panel: Panel`；删除 `data_source` / `layout` / `base_source_id` / `n_days` /
+  `n_assets` 等「数据从哪来」参数。
+- 研究侧禁止：跨源 join、ST/universe 过滤、选口径、读路径、pivot、import 生产侧。
+- **可交易性掩码归研究侧**：`tradable_mask` 是撮合假设（涨跌停/停牌/一字板），
+  不是数据事实；产物不固化它，由研究侧 `ensure_tradable_mask` 按当前撮合假设
+  幂等推导——换撮合假设不需要重算产物，也不会让同一产物在不同假设下被误认为同源。
+- 合成数据是**生产侧的一种 producer**，由组合根产出产物后注入；研究入口不再内置
+  合成数据生成。
+- 探索通道：临时 join / 试新字段必须标 `provenance=exploratory`，不得计入 N、
+  不得进基线、不得晋升（复用 `run_mode` / `assert_execution_countable` 思路）。
+  要进正式研究，走「提需求 → 生产侧产出新产物」。
+
+## 6. 可失败断言清单（测试先行，必须先红）
+
+| # | 断言 | 负向对照 |
+|---|---|---|
+| A1 | 研究侧模块不得 import `quant_swarm.core.data`（AST 扫描全仓研究侧目录） | 构造一个 import 生产侧的假研究模块，必须被检出 |
+| A2 | `quant_panel` 不得 import `quant_swarm`（零依赖） | 在 `quant_panel` 假模块里 import `quant_swarm`，必须被检出 |
+| A3 | 生产侧模块不得 import 研究侧包 | 同上反向 |
+| A4 | 产物 write-once：同 `(name, version)` 二次写入抛 `ArtifactImmutable` | 不抛即失败 |
+| A5 | 未钉版本打开即失败（`open` 无 version 默认值；Reader 实现拒绝空版本） | 省略 version 必须 `TypeError` |
+| A6 | 研究入口签名不含数据源字符串/布局参数（`inspect.signature` 断言） | 出现 `data_source` / `layout` / `base_source_id` 即失败 |
+| A7 | `Panel` / `PanelReader` 返回对象不暴露 path / source_id / join 能力 | 出现这些属性即失败 |
+| A8 | 探索态产物不得计入 N（研究侧计数守卫拒绝 exploratory） | 传入探索态产物必须被拒 |
+| A9 | Reader 产出的 `Panel.contract_hash` 与产物元数据一致；口径变更 → 版本变更 | 改口径复用旧版本必须失败 |
+
+## 7. 迁移映射
+
+| 现有组件 | 归属 | 处置 |
+|---|---|---|
+| `core/data/contract.py` | `quant_panel.contract` | 迁出；原文件留薄 shim（仅生产侧与历史测试可用，研究侧禁止 import） |
+| `core/backtest/panel.py` 的 `PanelData` | `quant_panel.panel.Panel` | 迁出；原文件留薄 shim |
+| `PanelBuilder`（pivot） | 生产侧 | 从 `core/backtest/` 移到生产侧，研究侧不再持有 |
+| `core/data/{*_source,ingest,layout,aligner,index_manager,universe_source,parquet_source,manifest,dtype_contract,registry,version,synthetic}` | 生产侧 | 阶段 2 物理迁出为 `quant_ingest` |
+| `orchestration/data_loading.py` | 生产侧 + 研究侧薄封装 | 已删除：产物构建（join/网格/过滤/指纹/质量）落到 `core/data/panel_artifact.py` + `core/data/artifact_store.py`；研究侧只经注入的 Reader 拿 Panel |
+| `run_min_kernel` / `run_shadow` / `run_ablation` / `run_full` | 研究侧 | 已改：只接受 `panel`（`assert_countable` + `ensure_tradable_mask`）；数据获取移到组合根 |
+| `scripts/*` | 组合根 | 构造 Writer/Reader 并注入；新增 `scripts/run_research.py` |
+
+## 8. 实施阶段
+
+- **阶段 1（已完成）**：`quant_panel` 中立包（契约 + Panel + Artifact + Reader 抽象）
+  → 生产侧产物写入/读取实现（含现有 join/网格/ST 过滤/指纹逻辑迁入）→ 研究侧入口
+  与数据加载改造为「只认 Panel / 只用注入的 Reader」→ §6 断言全绿 → 全量回归零回归。
+- **阶段 2**：生产侧物理迁出为独立包 `quant_ingest`，scripts 改 import；
+  `core/data` 薄 shim 只服务历史测试。
+- **阶段 3**：探索态 provenance 接入双态门控与 N 计数守卫；产物 catalog 与保留/回收策略。
+
+## 9. 代价与明确不做
+
+代价（架构上要认的账）：
+
+- 每个口径组合一份物化面板：存储上升、口径变更要重算；
+- 研究敏捷性下降：新字段必须走生产侧产出新产物；
+- 需要产物目录与保留策略。
+
+明确不做：
+
+- 不做研究侧 SQL / 任意查询层（会重新耦合物理 schema）；
+- 不做 `latest` / 「当前激活视图」作为研究入口；
+- 不做隐式回退（产物缺失、口径不符、版本未钉一律硬失败）；
+- 不做研究侧对生产侧的兼容 shim（研究侧必须直接 import `quant_panel`）。

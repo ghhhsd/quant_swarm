@@ -20,7 +20,7 @@ v1 采用保守策略：仅屏蔽「无数据 + 一字板」两类最确定的�
 from typing import Optional
 import numpy as np
 
-from quant_swarm.core.backtest.panel import PanelData
+from quant_panel import Panel
 
 
 # A 股主板涨跌停幅度（ST 股 5% 留作后续扩展）
@@ -29,7 +29,7 @@ _LIMIT_PCT = 0.10
 _LIMIT_TOL = 0.001
 
 
-def build_tradable_mask(panel: PanelData) -> np.ndarray:
+def build_tradable_mask(panel: Panel) -> np.ndarray:
     """
     从面板构建可交易性掩码。
 
@@ -64,6 +64,13 @@ def build_tradable_mask(panel: PanelData) -> np.ndarray:
         mask &= ~suspended
 
     return mask
+
+
+def ensure_tradable_mask(panel: Panel) -> Panel:
+    """幂等填充可交易性掩码（研究侧撮合假设，产物不固化）。"""
+    if panel.tradable_mask is None:
+        panel.tradable_mask = build_tradable_mask(panel)
+    return panel
 
 
 def _is_one_word_limit(

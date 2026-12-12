@@ -12,7 +12,7 @@ DSL 检查门面（三层组合）。
 """
 from typing import Optional
 
-from quant_swarm.core.data import DEFAULT_DATA_CONTRACT
+from quant_panel import DEFAULT_DATA_CONTRACT
 from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 from quant_swarm.core.dsl.ast_layer import check_ast

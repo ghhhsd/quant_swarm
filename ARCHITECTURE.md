@@ -44,10 +44,10 @@
                     │  路 B：研究执行（在线，会调 LLM）│
                     └──────────────────────────────┘
 
-  orchestration/data_loading.py  ←── 把 Parquet 读成内存里的 Panel
+  scripts/run_research.py（组合根） ←── 生产侧物化产物 → 研究侧钉版本打开 Panel
               │
               ▼
-  orchestration/run_min_kernel.py  ←── 用户从这里触发
+  orchestration/run_min_kernel.py  ←── 研究入口（只接受 Panel）
               │
               ▼
   orchestration/orchestrator.py
@@ -94,14 +94,14 @@ D:\quant_data\parquet\fused_all\      ← 路 B 从这里读
 
 ```
 ① 用户触发
-   python -m quant_swarm.orchestration.run_min_kernel
-   （或 run_full / run_single_round）
+   python scripts/run_research.py
+   （组合根：生产侧物化产物 → 研究侧钉版本打开 → run_full）
         │
         ▼
 ② src/quant_swarm/orchestration/run_min_kernel.py
-   ├─ data_source="synthetic" → SyntheticDataGenerator 造数据
-   └─ data_source="l1_multi"  → data_loading.load_panel_multi_source()
-                                读 parquet/fused_all → PanelBuilder → Panel
+   只接受 panel: Panel（assert_countable 拒绝探索态/匿名面板）
+   数据来源由组合根决定：core/data/build_panel_artifact（真实 L1）或
+   core/data/SyntheticDataGenerator（合成）→ ParquetArtifactStore 物化
    然后：GovernanceLayer 开局记预算 → 建 VaGGate
         │
         ▼
@@ -226,13 +226,13 @@ events.jsonl（append-only 哈希链）
 | 文件 | 管什么 |
 |---|---|
 | ★ `orchestrator.py` | **总编排器**。定义 12 个 Saga 阶段、熔断、舱壁、补偿、降级策略。全项目最核心的文件 |
-| ★ `run_min_kernel.py` | **主入口①**。最小内核：加载数据 → 建 L0 治理 → 跑一轮 → 算组合 PnL |
+| ★ `run_min_kernel.py` | **主入口①**。最小内核：只吃 Panel → 建 L0 治理 → 跑一轮 → 算组合 PnL |
 | `run_full.py` | **主入口②**。串起三个阶段：`run_min_kernel` → `run_shadow` → `run_ablation` |
 | `run_shadow.py` | **主入口③**。候选层 shadow mode 并行跑（C1.5/C3+/C5.5/C6） |
 | `run_ablation.py` | **主入口④**。消融实验 + 功效预算 |
 | `run_single_round.py` | **主入口⑤**。单轮演化 |
 | ★ `contract.py` | 入口参数强类型校验。拼错一个键名就抛错，不让它悄悄流进上下文 |
-| ★ `data_loading.py` | **两条路的交汇点**。把 `D:\quant_data` 的 Parquet 读成内存 Panel |
+| ★ `core/data/artifact_store.py` + `panel_artifact.py` | **两条路的交汇点（生产侧）**。把 `D:\quant_data` 的 Parquet 物化成 write-once 产物，研究侧只经 `PanelReader` 钉版本打开 |
 | `factor_yield_pipeline.py` | 因子→收益的显式数据流（可单独跑） |
 | `paper_trading_stub.py` | 模拟盘桩子，真前向验证的起点 |
 
@@ -621,10 +621,12 @@ orchestration/orchestrator.py : run_research_cycle()
 
 **③ 数据源路由（读哪个数据）**
 ```
-core/data/registry.py          数据源注册表
-orchestration/data_loading.py  DEFAULT_MULTI_SOURCE = {"base": "fused", "aux": []}
+core/data/registry.py                    数据源注册表
+core/data/panel_artifact.py              DEFAULT_BASE_SOURCE_ID = "fused"
+scripts/run_research.py                  组合根：--source / --aux / --version
 ```
-改 `DEFAULT_MULTI_SOURCE` 就能换基准数据源（比如换成 `fused_all` 用全市场 5583 只）。
+换基准数据源 = 在组合根传 `--source`（如 `fused_all` 全市场 5583 只），
+产物身份随之变化，研究侧不感知。
 
 ### 3.3 核心状态管理入口
 

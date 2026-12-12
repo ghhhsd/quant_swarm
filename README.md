@@ -6,6 +6,7 @@
 > 本文件描述**当前设计与实现状态**。设计正文见
 > `docs/factor_mining_implementation_plan.md`（最新章节 CURRENT_VERSION: §58 / CURRENT_VERSION: v6.24）。
 > 数据接入实施细节见 `docs/data_fill_strategy.md`（v6.24）。
+> 数据接入与因子研究彻底解耦见 `docs/data_research_decoupling_design.md`（阶段 1 已落地：中立包 `quant_panel` + 生产侧产物物化 + 研究侧只吃钉版本 Panel + 15 条可失败断言）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
 > 包版本号见 `pyproject.toml`，与本文件的设计版本号是两个不同口径。
 
@@ -228,7 +229,7 @@ uv run pytest
 
 > v6.22 起：import 已统一为 `quant_swarm.core.xxx` 标准前缀（此前须 `cd src/quant_swarm` 才能解析无前缀的 `core.xxx`），现在**从项目根直接 `pytest` 即可**，无需 cd。
 
-当前基线：CURRENT_BASELINE: **1252 passed / 7 skipped / 0 failed**。7 项跳过 = 2 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行）+ 5 项真机冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 且加载 `.env`）。真相源见 `docs/test_baseline.json`，由 `tests/core/test_doc_baseline.py` 断言防漂移。
+当前基线：CURRENT_BASELINE: **1263 passed / 7 skipped / 0 failed**。7 项跳过 = 2 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行）+ 5 项真机冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 且加载 `.env`）。真相源见 `docs/test_baseline.json`，由 `tests/core/test_doc_baseline.py` 断言防漂移。
 
 ## 目录结构
 
@@ -396,15 +397,18 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 当前基线：CURRENT_BASELINE: 1252 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过） |
+| 数据接入与因子研究彻底解耦 | 已实现（2026-12-12，阶段 1）：边界定在「不可变、已对齐、自描述的数据产物」上——中立包 `quant_panel`（契约 / Panel / Artifact / 只读 `PanelReader` 抽象，零 `quant_swarm` 依赖）、生产侧 `ParquetArtifactStore`（write-once、版本由 `(name, caliber, content_hash, builder_version)` 派生、无 latest）+ `build_panel_artifact`（join/网格/ST 过滤全在生产侧）、研究侧入口 `run_min_kernel/run_shadow/run_ablation/run_full` 只接受 Panel 并由 `assert_countable` 拒绝探索态/匿名面板；`orchestration/data_loading.py` 已删除，可交易性掩码改由研究侧 `ensure_tradable_mask` 推导；组合根 `scripts/run_research.py` + 测试 fixture 显式注入。15 条可失败断言见 `tests/architecture/test_data_research_boundary.py` |
+| 测试基线 | 当前基线：CURRENT_BASELINE: 1263 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过） |
 
 ## 未实现项与明确不做的事
 
 **尚未完成**
 
+- **数据接入与因子研究彻底解耦（阶段 2/3）**：阶段 1 已落地（见上方实现表与 `docs/data_research_decoupling_design.md`）。剩余：生产侧 `quant_swarm.core.data` 迁出为独立包 `quant_ingest`（阶段 2）、研究侧对生产侧的隐式假设清理与探索通道细化（阶段 3）。
+
 - **Docker 沙箱隔离**（v6.14 已实现代码）：`DockerExecutor` 已从桩实现为真实容器执行，`FactorEvaluator`/主链路已接入隔离求值（`SANDBOX_EXECUTOR_MODE=docker` opt-in），gVisor（runsc）主链路已真机验证（v6.17，容器内 `/proc/version` 4.19.0-gvisor 铁证）+ 批量求值冷启动 N→1（v6.18）。
 - LightGBM 为可选依赖，未安装时 2 项测试跳过。
-- **多源数据对齐与真实数据接入**（v5.4–v5.12 已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`load_panel_from_parquet`/`load_panel_multi_source`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource`、`FTShareDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额 + 财报 PIT 历史已落盘**，v5.11 补齐 `market_cap`（FTShare 1,673 日）与 703 日长周期资金流，v5.12 把六源 join 端到端接进 Orchestrator 冷启动（`load_panel_multi_source` + `run_min_kernel(data_source="l1_multi")` 显式 opt-in）并修复稀疏上市组合 NaN（收益聚合 `np.nansum`），全链路（L1 因子生成/统计门/消融/shadow）在真实数据下端到端跑通（12 个 OOS 批次），消融功效目标下调到真实数据可达档位（mde=0.15/power=0.35）。六源 join 后 17 个特征中 15 个可用（`main_flow_intensity` 已解活）。仍未做：`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 三个永久缺字段（前者百度估值仅 5 指标无股息率、中者无接口、后者 2024-08-19 起官方停披露；均保持 NaN 不编造）。
+- **多源数据对齐与真实数据接入**（v5.4–v5.12 已就绪）：`MultiSourceAligner`、`FundamentalDataSource`、`FeatureResolver`、`DataLayout`/`IngestPipeline`/`build_panel_artifact`、`WudaoDataSource`、`TencentDataSource`、`BaostockDataSource`、`EastmoneyFlowDataSource`、`FTShareDataSource` 已实现；**6 年真实价量 + 估值/换手/成交额 + 财报 PIT 历史已落盘**，v5.11 补齐 `market_cap`（FTShare 1,673 日）与 703 日长周期资金流，v5.12 把六源 join 端到端接进冷启动并修复稀疏上市组合 NaN（收益聚合 `np.nansum`），全链路（L1 因子生成/统计门/消融/shadow）在真实数据下端到端跑通（12 个 OOS 批次），消融功效目标下调到真实数据可达档位（mde=0.15/power=0.35）。六源 join 后 17 个特征中 15 个可用（`main_flow_intensity` 已解活）。仍未做：`dividend_yield`/`ev_ebitda`/`northbound_net_flow` 三个永久缺字段（前者百度估值仅 5 指标无股息率、中者无接口、后者 2024-08-19 起官方停披露；均保持 NaN 不编造）。
 
 **v6.19 已完成的原未实现项**（2026-12-03）
 

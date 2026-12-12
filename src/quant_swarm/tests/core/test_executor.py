@@ -17,7 +17,7 @@ from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 def _make_panel(n_days=100, n_assets=10):
     from quant_swarm.core.data import DATA_CONTRACT
-    from quant_swarm.core.backtest import PanelBuilder
+    from quant_swarm.core.data import PanelBuilder
     df = generate_synthetic_data(n_days, n_assets, seed=42)
     return PanelBuilder().build(df)
 

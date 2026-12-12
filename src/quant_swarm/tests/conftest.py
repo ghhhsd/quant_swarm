@@ -42,8 +42,26 @@ def synthetic_data():
 @pytest.fixture
 def synthetic_panel(synthetic_data):
     """面板数据。"""
-    from quant_swarm.core.backtest import PanelBuilder
+    from quant_swarm.core.data import PanelBuilder
     return PanelBuilder().build(synthetic_data)
+
+
+@pytest.fixture
+def artifact_panel(tmp_path, tmp_event_log):
+    """组合根：生产侧物化产物 → 研究侧钉版本打开。"""
+    from quant_swarm.core.data import (
+        DataLayout, ParquetArtifactStore,
+        SyntheticDataGenerator, SyntheticDataConfig,
+    )
+    df = SyntheticDataGenerator(
+        SyntheticDataConfig(n_days=400, n_assets=20, seed=42)
+    ).generate()
+    store = ParquetArtifactStore(DataLayout(str(tmp_path)),
+                                 event_log=tmp_event_log)
+    artifact = store.write("panel_test", df,
+                           caliber={"source_id": "synthetic"},
+                           builder_version="test-1")
+    return store.open("panel_test", artifact.version)
 
 
 @pytest.fixture

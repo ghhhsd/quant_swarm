@@ -10,7 +10,8 @@
 """
 import numpy as np
 
-from quant_swarm.core.backtest import PanelData, PanelBuilder
+from quant_swarm.core.backtest import PanelData
+from quant_swarm.core.data import PanelBuilder
 from quant_swarm.core.event_log import SqliteEventLog
 
 
