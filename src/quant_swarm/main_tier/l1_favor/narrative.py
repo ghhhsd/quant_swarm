@@ -7,7 +7,7 @@ from typing import List, Optional, Dict, Any
 import hashlib
 import json
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import NARRATIVE_COMMITTED
 
@@ -71,8 +71,8 @@ class NarrativeCommitment:
 class NarrativeCommitter:
     """叙事预承诺器。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._committed: Dict[str, NarrativeCommitment] = {}
 
     def commit(self, narrative: Narrative) -> NarrativeCommitment:

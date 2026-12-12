@@ -8,11 +8,11 @@ from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l1_favor.failure import FailureType
 from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_gov(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=20, triggered_by="test")
     return gov, log

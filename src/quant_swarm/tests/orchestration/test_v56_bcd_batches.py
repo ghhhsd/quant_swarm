@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm import create_llm_client
 from quant_swarm.core.role_taxonomy import (
     RoleClass, role_class, is_referee, EVOLVABLE_ROLES, INVARIANT_ROLES,
@@ -89,7 +89,7 @@ def test_b2_codegen_prompt_contains_plan():
 # ---------------------------------------------------------------------------
 def test_b3_l7_write_cycle_runs_with_panel(tmp_path):
     """端到端：有回测数据时，grade → write cycle 真实产出 skill_graded 事件。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     llm = create_llm_client(
         event_log=log, stub_backend=StubLLMClient("stub", seed=1),
         snapshot_store=None)
@@ -116,7 +116,7 @@ def test_b3_l7_write_cycle_runs_with_panel(tmp_path):
 # ---------------------------------------------------------------------------
 def test_b4_compensation_registered_on_failure(tmp_path):
     """生产流水线关键节点已注册补偿：失败时写 saga_step_compensated。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     # 直接构造 SagaExecutor 验证补偿注册机制（生产节点在 orchestrator 里注册）
     from quant_swarm.orchestration.orchestrator import SagaExecutor
     saga = SagaExecutor(log)
@@ -142,7 +142,7 @@ def test_b4_compensation_registered_on_failure(tmp_path):
 def test_b5_unique_trace_id(tmp_path):
     """同一角色两次调用 trace_id 必须不同。"""
     from quant_swarm.main_tier.l2_agents.base_agent import AgentFailure
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     from quant_swarm.main_tier.l0_governance import GovernanceLayer
     from quant_swarm.core.config import KernelConfig
     gov = GovernanceLayer(KernelConfig(), event_log=log)
@@ -239,7 +239,7 @@ def test_d2_valid_context_passes():
 def test_d3_explicit_degradation_policy():
     """降级策略显式化：SKIP_AND_MARK 跳过失败节点继续执行。"""
     from quant_swarm.orchestration.orchestrator import SagaExecutor
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     saga = SagaExecutor(log, degradation=DegradationPolicy.SKIP_AND_MARK)
     ran = []
 
@@ -261,7 +261,7 @@ def test_d3_explicit_degradation_policy():
 def test_d4_halt_policy_still_raises():
     """严格模式：失败即抛（保持旧语义）。"""
     from quant_swarm.orchestration.orchestrator import SagaExecutor
-    saga = SagaExecutor(EventLog(":memory:"),
+    saga = SagaExecutor(SqliteEventLog(":memory:"),
                         degradation=DegradationPolicy.HALT_BATCH)
     saga.add_step("bad", lambda c: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError):

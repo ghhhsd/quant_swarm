@@ -32,12 +32,12 @@ SCHEMA = {
 
 
 def _client(tmp_path):
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
     from quant_swarm.core.llm import create_llm_client
 
     return create_llm_client(
         provider=os.environ.get("LLM_PROVIDER", "deepseek"),
-        event_log=EventLog(str(tmp_path / "events.jsonl")),
+        event_log=SqliteEventLog(str(tmp_path / "events.jsonl")),
     )
 
 

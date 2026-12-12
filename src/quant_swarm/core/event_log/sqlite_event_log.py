@@ -6,18 +6,19 @@
   不落盘、不进哈希）。验链只验 prev_hash / content_hash，**废弃 timestamp
   单调校验**——多写者下提交序 ≠ 时间序，timestamp 倒序是常态而非篡改。
 - **多写者**：`BEGIN IMMEDIATE` 写事务内回读权威链尾定 prev_hash。SQLite
-  写事务串行化即同步点，等价 v5.9「文件锁 + 锁内回读」，无需手工锁。
+  写事务串行化即同步点，等价 v5.9「文件锁 + 锁内回读」，跨连接/跨进程无需
+  手工锁；同一实例被多线程共用一条连接时，另由进程内写锁串行化。
 - **INSERT-only**：SQLite 无 GRANT，用基表触发器 `BEFORE UPDATE/DELETE`
   `RAISE(ABORT)` 拒绝篡改/删除。生产代码只经本类的 `append()` 写口。
 - **三张表**：events（事实源 append-only）、decisions / scores（派生投影，
   带 event_ref 外键，可全量重放重建，非事实源）。
 
-与既有 EventLog 的关系：这是**接口对齐的新组件**——对外提供与 EventLog
-相同的语义（append / query / query_latest / verify_chain / size / get_events /
-get_last_hash / create_checkpoint / restore_checkpoint / install_auto_checkpoint /
-read_chain_head / type_index_stats / drop_type_index），复用同一套 Event 对象、
-EventQuery 过滤逻辑、ChainVerifier 哈希、checkpoint 模块。底层换成 SQLite 三张表。
-迁移策略（v2 §7 渐进路径）：接口对齐 → 等价证明 → 逐模块替换调用方。
+白纸化后：本类是**唯一生产事实源**，生产组件直接依赖本类（无协议层、
+无缺参哨兵、无全局单例）。对外方法面为 append / query / query_latest /
+verify_chain / size / get_events / get_last_hash / create_checkpoint /
+restore_checkpoint / install_auto_checkpoint / read_chain_head /
+type_index_stats / drop_type_index，复用同一套 Event 对象、EventQuery 过滤
+逻辑、ChainVerifier 哈希、checkpoint 模块。事件日志实例由组合根显式创建并注入。
 """
 import json
 import sqlite3
@@ -111,6 +112,9 @@ class SqliteEventLog:
         # 语义与 EventLog 的 self.events 一致。链序=提交序（按 id）。
         self.events: List[Event] = self._load_events()
         self._memory_lock = threading.Lock()
+        # 写锁：跨连接/跨进程由 SQLite 写事务串行化，但**同一连接被多线程共用**
+        # 时 BEGIN IMMEDIATE/COMMIT 会交错，故同实例内再串行化一次。
+        self._write_lock = threading.Lock()
         # 倒排索引（P2-1 对齐 EventLog）：event_type -> List[Event] 可丢弃加速结构。
         self._type_index: Dict[str, List[Event]] = {}
         self._type_index_hits = 0
@@ -136,42 +140,52 @@ class SqliteEventLog:
         # BEGIN IMMEDIATE：SQLite 写事务串行化 = 同步点。
         # 事务内回读权威链尾，等价 v5.9 锁内回读。
         conn = self._conn
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            row = conn.execute(
-                "SELECT content_hash FROM events ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-            prev_hash = row[0] if row else SENTINEL_GENESIS
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT content_hash FROM events ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                prev_hash = row[0] if row else SENTINEL_GENESIS
 
-            import time
-            timestamp = time.time()
-            event = Event(
-                event_type=event_type,
-                payload=payload,
-                timestamp=timestamp,
-                prev_hash=prev_hash,
-                content_hash="",
-            )
-            content_hash = ChainVerifier.compute_hash(event)
-            object.__setattr__(event, "content_hash", content_hash)
+                import time
+                timestamp = time.time()
+                event = Event(
+                    event_type=event_type,
+                    payload=payload,
+                    timestamp=timestamp,
+                    prev_hash=prev_hash,
+                    content_hash="",
+                )
+                content_hash = ChainVerifier.compute_hash(event)
+                object.__setattr__(event, "content_hash", content_hash)
 
-            conn.execute(
-                "INSERT INTO events(event_type, payload, timestamp, prev_hash, content_hash) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (event.event_type,
-                 json.dumps(event.payload, ensure_ascii=False, sort_keys=True),
-                 event.timestamp, event.prev_hash, event.content_hash),
-            )
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+                conn.execute(
+                    "INSERT INTO events(event_type, payload, timestamp, prev_hash, content_hash) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (event.event_type,
+                     json.dumps(event.payload, ensure_ascii=False, sort_keys=True),
+                     event.timestamp, event.prev_hash, event.content_hash),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
-        self.events.append(event)
-        # 增量维护倒排索引（与 EventLog 同源，append 后立即可查）。
-        if self._type_index is None:
-            self._ensure_type_index()
-        self._type_index.setdefault(event.event_type, []).append(event)
+            with self._memory_lock:
+                self.events.append(event)
+                # 增量维护倒排索引（与 EventLog 同源，append 后立即可查）。
+                if self._type_index is None:
+                    self._ensure_type_index()
+                self._type_index.setdefault(event.event_type, []).append(event)
+
+        # 自动检查点（可选，默认关闭）：事件数跨过阈值才落盘 + 回收旧快照。
+        # 检查点失败不阻断事件写入（它是可丢弃的加速结构）。
+        if self._auto_checkpoint is not None:
+            try:
+                self._auto_checkpoint.maybe_checkpoint()
+            except CheckpointError:
+                pass
         return event
 
     def last_insert_id(self) -> int:
@@ -364,22 +378,24 @@ class SqliteEventLog:
     # ------------------------------------------------------------------
     def record_decision(self, event_ref: int, agent: str, action: str,
                         constraints_hit: Optional[List[str]] = None) -> None:
-        self._conn.execute(
-            "INSERT INTO decisions(event_ref, agent, action, constraints_hit) "
-            "VALUES (?, ?, ?, ?)",
-            (event_ref, agent, action,
-             json.dumps(constraints_hit or [])),
-        )
-        self._conn.commit()
+        with self._write_lock:
+            self._conn.execute(
+                "INSERT INTO decisions(event_ref, agent, action, constraints_hit) "
+                "VALUES (?, ?, ?, ?)",
+                (event_ref, agent, action,
+                 json.dumps(constraints_hit or [])),
+            )
+            self._conn.commit()
 
     def record_score(self, event_ref: int, experiment_id: str,
                      producer: str, value: float) -> None:
-        self._conn.execute(
-            "INSERT INTO scores(event_ref, experiment_id, producer, value) "
-            "VALUES (?, ?, ?, ?)",
-            (event_ref, experiment_id, producer, value),
-        )
-        self._conn.commit()
+        with self._write_lock:
+            self._conn.execute(
+                "INSERT INTO scores(event_ref, experiment_id, producer, value) "
+                "VALUES (?, ?, ?, ?)",
+                (event_ref, experiment_id, producer, value),
+            )
+            self._conn.commit()
 
     def record_anchored_score(self, event_ref: int,
                               anchor, producer: str, value: float) -> None:
@@ -405,9 +421,10 @@ class SqliteEventLog:
 
     def _truncate_derived(self) -> None:
         """清空派生表（模拟「投影损坏即重建」），events 事实源不动。"""
-        self._conn.execute("DELETE FROM decisions")
-        self._conn.execute("DELETE FROM scores")
-        self._conn.commit()
+        with self._write_lock:
+            self._conn.execute("DELETE FROM decisions")
+            self._conn.execute("DELETE FROM scores")
+            self._conn.commit()
 
 
 def _verify_chain_no_timestamp(events: List[Event]) -> List[str]:
@@ -433,41 +450,3 @@ def _verify_chain_no_timestamp(events: List[Event]) -> List[str]:
 
     return errors
 
-
-# 全局 SQLite 事实源单例（对应 EventLog 的 GLOBAL_EVENT_LOG）。
-# 默认落盘 events.db（SQLite 三表），供新代码/迁移后代码使用。
-# 与 GLOBAL_EVENT_LOG（events.jsonl）并存，二者互不替换——迁移策略
-# v2 §7 第 3 步「只新增不替换」：现有 EventLog 单例与其 90+ 调用方
-# 保持不变，本单例作为 SQLite 后端的独立入口。
-GLOBAL_SQLITE_EVENT_LOG = SqliteEventLog("events.db")
-
-
-class LazySqliteEventLog:
-    """惰性 SQLite 事实源单例（v2 §7 第 3b 步替换 GLOBAL_EVENT_LOG）。
-
-    与模块级 `SqliteEventLog("events.db")` 的区别：本类**首次访问才实例化**
-    底层的 SqliteEventLog，从而避免「import 即建库」的副作用——即 import
-    `quant_swarm.core.event_log` 这个包时，不会在当前工作目录立即创建
-    `events.db` 文件（GLOBAL_SQLITE_EVENT_LOG 是立即实例化，会建库）。
-
-    `__getattr__` 把一切属性访问（append/query/size/verify_chain/...）委托给
-    惰性实例化的 SqliteEventLog，对调用方完全透明。
-    """
-
-    def __init__(self, path: str = "events.db"):
-        self._path = path
-        self._instance: Optional[SqliteEventLog] = None
-        self._lock = threading.Lock()
-
-    def _get(self) -> SqliteEventLog:
-        if self._instance is None:
-            with self._lock:
-                if self._instance is None:
-                    self._instance = SqliteEventLog(self._path)
-        return self._instance
-
-    def __getattr__(self, name: str):
-        return getattr(self._get(), name)
-
-    def __repr__(self) -> str:
-        return f"<LazySqliteEventLog path={self._path} instantiated={self._instance is not None}>"

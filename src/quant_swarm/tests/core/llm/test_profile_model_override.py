@@ -109,11 +109,11 @@ def test_profile_model_reaches_audited_client_stub(tmp_path):
     通过桩后端验证：设置 REASONING_MODEL 后，narrator 调用落盘的 served_model
     应等于画像级 model（而非 deepseek 的 pinned_model=deepseek-chat）。
     """
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
     from quant_swarm.core.llm import create_llm_client
     from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = create_llm_client(
         event_log=log,
         enforce_role_routing=True,

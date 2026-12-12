@@ -11,20 +11,23 @@ from quant_swarm.ablation import (
     AblationOrchestrator,
 )
 from quant_swarm.ablation.regime_split import classify_market_regimes
-from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def run_ablation(n_days: int = 1200, n_assets: int = 50,
                  data_source: str = "synthetic",
-                 layout=None) -> dict:
+                 layout=None,
+                 *, event_log: SqliteEventLog) -> dict:
     """消融（含功效预算）。
 
     data_source / layout：透传给 run_min_kernel（见其 docstring，v5.12）。
     """
+
+
     print("=== 1. 准备环境 ===")
     kernel_result = run_min_kernel(
         n_days, n_assets, verbose=False,
-        data_source=data_source, layout=layout,
+        data_source=data_source, layout=layout, event_log=event_log,
     )
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
@@ -35,7 +38,7 @@ def run_ablation(n_days: int = 1200, n_assets: int = 50,
     # 下调功效目标到真实数据可达到的档位：mde=0.15（观测效应 -2.4~1.3 远超）、
     # power=0.35（12 批次 + winsorize 稳健 sd 下的功效上限 ~0.38）、
     # n_batches_min=4，让消融能跑完并产出 on/off 决策（非严格显著性）。
-    budget_registry = EfficacyBudgetRegistry(GLOBAL_EVENT_LOG)
+    budget_registry = EfficacyBudgetRegistry(event_log)
     budgets = {
         "C1.5_novelty": EfficacyBudget(
             layer="C1.5_novelty", mde=0.15, power=0.35,
@@ -57,7 +60,7 @@ def run_ablation(n_days: int = 1200, n_assets: int = 50,
         budget_registry.declare(budget)
 
     # 3) 状态注册
-    state_registry = LayerStateRegistry(GLOBAL_EVENT_LOG)
+    state_registry = LayerStateRegistry(event_log)
     for layer in budgets:
         state_registry.register(layer, LayerStatus.CANDIDATE)
 
@@ -100,7 +103,7 @@ def run_ablation(n_days: int = 1200, n_assets: int = 50,
         budget_registry=budget_registry,
         state_registry=state_registry,
         portfolio_config=PortfolioConfig(weighting="equal"),
-        event_log=GLOBAL_EVENT_LOG,
+        event_log=event_log,
     )
     report = orchestrator.run(
         candidates=candidates,
@@ -114,4 +117,5 @@ def run_ablation(n_days: int = 1200, n_assets: int = 50,
 
 
 if __name__ == "__main__":
-    run_ablation()
+    from quant_swarm.core.event_log.bootstrap import create_event_log
+    run_ablation(event_log=create_event_log())

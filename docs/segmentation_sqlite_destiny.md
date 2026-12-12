@@ -1,11 +1,11 @@
 # 分段能力在 SQLite 事实源下的归宿（设计定稿）
 
-> 状态：✅ 已实施（2026-12-12，第 3b 步完成）。backup.py / observability.py 已支持
-> .db 分支，GLOBAL_EVENT_LOG 已替换为惰性 SQLite 单例。
-> 语境：`SqliteEventLog` 已完成接口对齐 + 等价证明 + 单例新增（第 1/2/3a 步）。
-> 第 3b 步要把现有 `GLOBAL_EVENT_LOG = EventLog()` 换成 SQLite 后端，卡点是
-> `backup.py` / `observability.py` 两个模块依赖「分段落盘」的 `segment_*.jsonl`
-> 文件。本文裁定「分段」在 SQLite 下的归宿，作为 3b 的实施依据。
+> 状态：✅ 已实施（2026-12-12，第 3b 步完成）；同日后续批次已**彻底白纸化**：
+> `GLOBAL_EVENT_LOG` / `GLOBAL_SQLITE_EVENT_LOG` / 惰性代理全部删除，事件日志改为
+> 组件直接依赖 `SqliteEventLog` + 组合根 `create_event_log()` 显式注入（迁移期协议层已删）。本文中的「替换单例」
+> 措辞是 3b 当时的历史方案，最终形态以 `greenfield_architecture_layers_v2.md` §7.1
+> 「事件日志白纸化」为准。
+> 语境：`SqliteEventLog` 已完成接口对齐 + 等价证明 + 备份/观测接入（第 1/2/3a/3b 步）。
 > 关联：`event_log_convergence_plan.md`（方案 B 三阶段）、`greenfield_architecture_layers_v2.md`
 > §C（SQLite 事实源）、`storage_protocol.md` §8。
 
@@ -127,10 +127,10 @@ SQLite 下的正确实现（不复制段文件，复制整个数据库）：
      保留用于读历史骨架，则降级为「只读兼容」，不再作为主路径）。
 2. **改 `observability.py`**：`collect()` 增加 `.db` 分支，`n_segments` 映射
    为 `page_count`，`avg_segment_size_bytes` 映射为文件大小，验链用 `SqliteEventLog`。
-3. **替换单例**：`GLOBAL_EVENT_LOG = EventLog()` → 惰性 SQLite 单例（避免
-   import 即建库的副作用，见 `sqlite_event_log.py` 单例注释）。
-4. **TDD**：先写可失败断言（`.db` 备份/恢复/验链、观测指标映射），红→绿，
-   全量零回归，同步基线 + commit。
+3. **删除单例（最终形态）**：不替换、不保留任何全局事件日志；生产组件直接依赖
+   `SqliteEventLog`，由组合根 `create_event_log()` 创建唯一实例并显式传入。
+4. **TDD**：先写可失败断言（`.db` 备份/恢复/验链、观测指标映射、缺注入抛错），
+   红→绿，全量零回归，同步基线 + commit。
 5. **不删 `SegmentLog`**：沿用 `event_log_convergence_plan.md` §6.4 阶段 3 的
    既有裁定——保留为历史骨架，仅 `test_segment_log.py` 自测，不再是生产读写路径。
 
@@ -141,5 +141,5 @@ SQLite 下的正确实现（不复制段文件，复制整个数据库）：
 - [ ] `backup.py` 能对 `events.db` 做完整备份 + 验链恢复（等价原「分段备份恢复」）。
 - [ ] `observability.py` 能对 `events.db` 采集 SLO 指标（等价原「段数/段大小」）。
 - [ ] 负向对照：篡改 `.db` 内任意事件 / 删尾行，`verify_chain` 检出（等价原「段截断检测」）。
-- [ ] `GLOBAL_EVENT_LOG` 替换后，全量 pytest 零回归，基线只增不减。
+- [x] 全局事件日志删除、显式注入守卫落地后，全量 pytest 零回归，基线只增不减。
 - [ ] 全量测试中，不再有生产路径依赖 `segment_*.jsonl`（`SegmentLog` 仅测试自测）。

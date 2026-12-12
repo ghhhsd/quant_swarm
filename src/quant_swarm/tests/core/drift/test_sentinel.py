@@ -1,10 +1,10 @@
 """批次十：DriftSentinel 漂移检测验收。"""
 from quant_swarm.core.drift import DriftSentinel
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def test_high_user_share_triggers_drift_alert():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     for idx in range(4):
         log.append("narrative_intake_accepted", {
             "provenance": {"source": "user_directed"},
@@ -19,7 +19,7 @@ def test_high_user_share_triggers_drift_alert():
 
 
 def test_balanced_autonomous_intake_has_no_alert():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     families = ("momentum", "value", "volatility", "liquidity",
                 "higher_moment", "microstructure", "trend", "ml_synthesis",
                 "other")

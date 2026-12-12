@@ -20,7 +20,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.stats.trial_counter import ScreeningLevel, SearchBatchCounter
 from quant_swarm.core.tool.contract import (
     ToolContract, ToolResult, ToolPurity, ToolReplayPolicy,
@@ -53,11 +53,11 @@ class ToolExecutor:
 
     def __init__(self,
                  registry: ToolRegistry,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  trial_counter: Optional[SearchBatchCounter] = None,
                  pit_guard: Optional[PITGuard] = None):
         self.registry = registry
-        self.event_log = event_log or registry.event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.trial_counter = trial_counter
         self.pit_guard = pit_guard or PITGuard()
 

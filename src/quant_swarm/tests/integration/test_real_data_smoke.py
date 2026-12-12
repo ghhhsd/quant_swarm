@@ -19,18 +19,18 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_d7_end_to_end_real_data():
-    from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
+def test_d7_end_to_end_real_data(tmp_path):
+    from quant_swarm.core.event_log import create_event_log
     from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 
-    # 事件落全局 SQLite events.db（GLOBAL_EVENT_LOG 在 import 时绑定，不可替换）。
-    # 用调用前后 round_started 计数差，证明本次运行产生了可回查事件。
-    before = len(GLOBAL_EVENT_LOG.query("round_started"))
+    # 组合根显式创建唯一 SQLite 事实源；测试用 tmp_path 隔离，不污染仓库 events.db。
+    event_log = create_event_log(tmp_path / "d7_smoke.db")
     result = run_min_kernel(
         n_days=1200, n_assets=50,
         data_source="l1_multi", verbose=False,
+        event_log=event_log,
     )
-    after = GLOBAL_EVENT_LOG.query("round_started")
+    after = event_log.query("round_started")
 
     # 端到端跑完
     assert result["data_source"] == "l1_multi"
@@ -39,7 +39,7 @@ def test_d7_end_to_end_real_data():
     assert kr.n_tested > 0 and kr.n_admitted > 0
     assert result["panel"] is not None
 
-    # 事件可回查：本次运行新增 round_started 事件
-    assert len(after) > before, "端到端未落本次运行的 round_started 事件"
+    # 事件可回查：本次运行在显式注入的事实源中落了 round_started 事件
+    assert after, "端到端未落本次运行的 round_started 事件"
     started = after[-1]
     assert started.payload.get("round_idx") is not None

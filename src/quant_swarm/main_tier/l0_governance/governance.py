@@ -20,7 +20,7 @@ from quant_swarm.core.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThres
 from quant_swarm.core.stats import SearchBatchCounter
 from quant_swarm.core.threshold_commit import ThresholdDerivation, CommittedThreshold
 from quant_swarm.core.invariant import InvariantRegistry, InvariantViolation
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 from quant_swarm.core.events import FAILURE_RECORDED, QUOTA_RECLAIMED, ROUND_ENDED, ROUND_STARTED
@@ -31,11 +31,10 @@ class GovernanceLayer:
     def __init__(self,
                  config: KernelConfig = None,
                  thresholds: FrozenThresholds = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.config = config or KernelConfig()
         self.thresholds = thresholds or GLOBAL_THRESHOLDS
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
         self.quota = QuotaManager(
             token_per_round=self.config.token_budget_per_round,
             compute_per_round=self.config.compute_budget_per_round,
@@ -43,13 +42,14 @@ class GovernanceLayer:
         )
         self.failures = FailureTracker()
         # v5.6：让试验记账写入本 GovernanceLayer 的事件流，而非全局单例，
-        # 否则血统链断在 GLOBAL_EVENT_LOG 上，与门控/门控决策事件不同源。
+        # 否则血统链会断在全局事件日志上，与门控/门控决策事件不同源（现已禁止全局单例）。
         self.trials = TrialCounter(
             counter=SearchBatchCounter(event_log=self.event_log),
             quota=self.quota,
+            event_log=self.event_log,
         )
         self.threshold_lifecycle = L0ThresholdLifecycle(self.event_log)
-        self.invariants = InvariantRegistry(self.event_log)
+        self.invariants = InvariantRegistry(event_log=self.event_log)
         self.difficulty = DifficultySignal(self.event_log)
         self.round_idx = 0
 

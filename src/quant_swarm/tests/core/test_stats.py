@@ -9,8 +9,8 @@ from quant_swarm.core.stats import (
 )
 
 
-def test_trial_counter_batch():
-    counter = SearchBatchCounter()
+def test_trial_counter_batch(tmp_event_log, ):
+    counter = SearchBatchCounter(event_log=tmp_event_log)
     counter.record("batch_a", "f1", 0.5, 252)
     counter.record("batch_a", "f2", 0.3, 252)
     counter.record("batch_b", "f3", 0.4, 252)
@@ -19,8 +19,8 @@ def test_trial_counter_batch():
     assert counter.get_n("batch_c") == 0
 
 
-def test_trial_counter_monotonic():
-    counter = SearchBatchCounter()
+def test_trial_counter_monotonic(tmp_event_log, ):
+    counter = SearchBatchCounter(event_log=tmp_event_log)
     counter.record("batch_a", "f1", 0.5, 252)
     counter.record("batch_a", "f2", 0.3, 252)
     assert counter.get_n("batch_a") == 2
@@ -31,8 +31,8 @@ def test_trial_counter_monotonic():
     assert counter.get_n("batch_b") == 1
 
 
-def test_trial_counter_records():
-    counter = SearchBatchCounter()
+def test_trial_counter_records(tmp_event_log, ):
+    counter = SearchBatchCounter(event_log=tmp_event_log)
     counter.record("batch_a", "f1", 0.5, 252)
     counter.record("batch_a", "f2", 0.3, 252)
     records = counter.get_records("batch_a")

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.memory.factor_memory import FactorMemory, FactorState
 from quant_swarm.core.stats import ScreeningLevel, SearchBatchCounter
 from quant_swarm.core.llm.retry_policy import RetryPolicy
@@ -49,7 +49,7 @@ def _snapshot(mem):
 
 
 def test_projection_rebuildable_field_by_field(tmp_path):
-    log = EventLog(str(tmp_path / "rebuild.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "rebuild.jsonl"))
     _write_factor_events(log)
 
     # 黑板 A：构造时全量 rebuild
@@ -64,11 +64,11 @@ def test_projection_rebuildable_field_by_field(tmp_path):
 
 def test_projection_rebuild_is_falsifiable(tmp_path):
     """负向对照：删掉一条关键事件，重放结果必须变化（否则断言是空的）。"""
-    log_full = EventLog(str(tmp_path / "full.jsonl"))
+    log_full = SqliteEventLog(str(tmp_path / "full.jsonl"))
     _write_factor_events(log_full)
     full = _snapshot(FactorMemory(log_full))
 
-    log_less = EventLog(str(tmp_path / "less.jsonl"))
+    log_less = SqliteEventLog(str(tmp_path / "less.jsonl"))
     log_less.append("factor_state_transition", {
         "fid": "f1", "from_state": None, "to_state": "candidate",
     })
@@ -134,7 +134,7 @@ def _lifecycle(tmp_path):
     from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
         FactorLifecycleManager, IllegalTransitionError,
     )
-    return FactorLifecycleManager(EventLog(str(tmp_path / "fsm.jsonl"))), \
+    return FactorLifecycleManager(SqliteEventLog(str(tmp_path / "fsm.jsonl"))), \
         IllegalTransitionError
 
 
@@ -212,7 +212,7 @@ def test_orchestration_retry_increments_attempt_index_with_stable_fingerprint():
 # 同一幂等键（fingerprint + attempt_index / hid）重复执行不产生第二条记录。
 # ---------------------------------------------------------------------------
 def test_duplicate_hid_not_double_counted_in_n(tmp_path):
-    counter = SearchBatchCounter(EventLog(str(tmp_path / "idem.jsonl")))
+    counter = SearchBatchCounter(SqliteEventLog(str(tmp_path / "idem.jsonl")))
     for _ in range(3):
         counter.record("b1", "hid-1", ScreeningLevel.L2_ENCODED)
     assert counter.get_n("b1") == 1, "同一 hid 重复记账只计一次 N"
@@ -220,7 +220,7 @@ def test_duplicate_hid_not_double_counted_in_n(tmp_path):
 
 
 def test_duplicate_event_replay_is_idempotent(tmp_path):
-    log = EventLog(str(tmp_path / "idem_proj.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "idem_proj.jsonl"))
     log.append("factor_state_transition", {
         "fid": "f9", "from_state": None, "to_state": "candidate",
     })
@@ -274,7 +274,7 @@ def test_prompt_gate_rejects_invariant_target_and_logs(tmp_path):
     from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
     from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
-    log = EventLog(str(tmp_path / "referee.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "referee.jsonl"))
     registry = SkillRegistry(log)
     registry.register(Skill(
         metadata=SkillMetadata(
@@ -311,7 +311,7 @@ def test_prompt_gate_rejects_invariant_target_and_logs(tmp_path):
 def test_saga_skip_step_is_explicit_degradation(tmp_path):
     from quant_swarm.orchestration.orchestrator import SagaExecutor, _SkipStep
 
-    log = EventLog(str(tmp_path / "saga.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "saga.jsonl"))
     calls = []
 
     def step_ok(ctx):
@@ -338,7 +338,7 @@ def test_saga_skip_step_is_explicit_degradation(tmp_path):
 def test_saga_failure_triggers_registered_compensation(tmp_path):
     from quant_swarm.orchestration.orchestrator import SagaExecutor
 
-    log = EventLog(str(tmp_path / "saga_comp.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "saga_comp.jsonl"))
     compensated = []
 
     def compensate(ctx):
@@ -365,7 +365,7 @@ def test_saga_failure_triggers_registered_compensation(tmp_path):
 # 并发批次下 N 精确等于预期，无漏计/重计；idx 唯一且连续。
 # ---------------------------------------------------------------------------
 def test_concurrent_n_accounting_exact(tmp_path):
-    counter = SearchBatchCounter(EventLog(str(tmp_path / "concurrent.jsonl")))
+    counter = SearchBatchCounter(SqliteEventLog(str(tmp_path / "concurrent.jsonl")))
     n_threads = 16
     barrier = threading.Barrier(n_threads)
     errors = []

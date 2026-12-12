@@ -16,7 +16,6 @@ import pytest
 
 from quant_swarm.core.event_log import EventLog
 from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
-from quant_swarm.core.event_log import GLOBAL_SQLITE_EVENT_LOG, GLOBAL_EVENT_LOG
 
 
 def _append_sequence(log, n=50):
@@ -145,29 +144,34 @@ def test_checkpoint_roundtrip_parity(log):
 
 
 # ---------------------------------------------------------------------------
-# 7. 全局单例：3b 后 GLOBAL_EVENT_LOG 已替换为惰性 SQLite 后端
+# 7. 方法面一致：两种后端暴露同一套生产方法面，且无全局单例
 # ---------------------------------------------------------------------------
-def test_global_singletons_coexist():
-    """3b 后：GLOBAL_EVENT_LOG 是惰性 SQLite 后端，GLOBAL_SQLITE_EVENT_LOG
-    仍保留为立即实例化的 SQLite 单例（二者底层同源，都是 events.db）。"""
-    from quant_swarm.core.event_log import GLOBAL_SQLITE_EVENT_LOG, GLOBAL_EVENT_LOG
-    from quant_swarm.core.event_log.sqlite_event_log import (
-        LazySqliteEventLog, SqliteEventLog,
+def test_backends_expose_same_method_surface(tmp_path):
+    """白纸化：生产组件直接依赖 SqliteEventLog；旧 EventLog 降级为备份格式
+    读取器，但仍须保持同一套方法面，供备份/观测/检查点模块复用。"""
+    import quant_swarm.core.event_log as el
+
+    assert not hasattr(el, "GLOBAL_EVENT_LOG")
+    assert not hasattr(el, "GLOBAL_SQLITE_EVENT_LOG")
+
+    surface = (
+        "append", "query", "query_latest", "verify_chain",
+        "verify_chain_from_file", "size", "get_events", "get_last_hash",
+        "type_index_stats", "drop_type_index", "read_chain_head",
+        "install_auto_checkpoint", "create_checkpoint", "restore_checkpoint",
     )
-    # 3b：GLOBAL_EVENT_LOG 已是惰性 SQLite 后端（不再是 EventLog）
-    assert isinstance(GLOBAL_EVENT_LOG, LazySqliteEventLog)
-    assert isinstance(GLOBAL_SQLITE_EVENT_LOG, SqliteEventLog)
-    # 两者是不同对象，但底层后端同源（都指向 events.db）
-    assert GLOBAL_EVENT_LOG is not GLOBAL_SQLITE_EVENT_LOG
-    assert GLOBAL_EVENT_LOG._path == "events.db"
-    assert GLOBAL_SQLITE_EVENT_LOG.path.name == "events.db"
+    sqlite_log = SqliteEventLog(str(tmp_path / "port.db"))
+    legacy_log = EventLog(str(tmp_path / "port.jsonl"))
+    for name in surface:
+        assert callable(getattr(sqlite_log, name)), name
+        assert callable(getattr(legacy_log, name)), name
 
 
-def test_global_sqlite_singleton_append_query(tmp_path):
-    """SQLite 单例类实例可 append / query / 验链（用独立实例避免污染全局单例）。"""
+def test_sqlite_instance_append_query(tmp_path):
+    """白纸化后无全局单例：独立实例即可 append / query / 验链。"""
     from quant_swarm.core.event_log import SqliteEventLog
-    log = SqliteEventLog(str(tmp_path / "singleton.db"))
-    log.append("singleton_probe", {"x": 1})
+    log = SqliteEventLog(str(tmp_path / "instance.db"))
+    log.append("instance_probe", {"x": 1})
     assert log.size() >= 1
-    assert log.query("singleton_probe")
+    assert log.query("instance_probe")
     assert log.verify_chain() == []

@@ -2,7 +2,7 @@
 import numpy as np
 
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm import create_llm_client
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 from quant_swarm.orchestration.orchestrator import Orchestrator
@@ -31,7 +31,7 @@ class _PromptGateStub:
 
 
 def test_v54_events_and_user_provenance_reach_trial_ledger(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     llm = create_llm_client(
         event_log=log, stub_backend=StubLLMClient("stub", seed=3),
         snapshot_store=None,

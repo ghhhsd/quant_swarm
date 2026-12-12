@@ -21,7 +21,7 @@ from quant_swarm.core.config import GLOBAL_PROJECT_CRITERIA
 # 旧的 dict 式 PROJECT_SUCCESS_CRITERIA 已不存在。保留历史名以便兼容
 # 可能注入 dict 的测试。
 PROJECT_SUCCESS_CRITERIA = GLOBAL_PROJECT_CRITERIA
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import PROMOTION_DECISION_NO_CHANGE, SUCCESS_CRITERIA_FAILED, ZOMBIE_LAYER_ARCHIVED
 
@@ -66,10 +66,9 @@ class PromotionDecision:
 
 class PromotionProtocol:
     def __init__(self, state_registry: LayerStateRegistry,
-                 event_log: Optional[EventLog] = None):
+                 event_log: SqliteEventLog):
         self.state_registry = state_registry
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def evaluate(self, result: AblationResult,
                  budget: Optional[EfficacyBudget] = None,
                  cumulative_batches: int = 0) -> PromotionDecision:

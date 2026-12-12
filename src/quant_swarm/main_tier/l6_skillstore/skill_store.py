@@ -11,15 +11,15 @@ from quant_swarm.main_tier.l6_skillstore.event_sourcing import (
 )
 from quant_swarm.main_tier.l6_skillstore.content_hash import compute_skill_hash, llm_calls_hash
 from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import SKILL_ACCEPTED, SKILL_COMMITTED, SKILL_DRAFT, SKILL_REJECTED
 
 class SkillStore:
     """技能库（投影视图 + 状态机）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         # P0：状态机与投影都从同一事件流按同一顺序重建，重启后不分叉。
         self.state_machine = SkillStateMachine()
         self.state_machine.rebuild(self.event_log)

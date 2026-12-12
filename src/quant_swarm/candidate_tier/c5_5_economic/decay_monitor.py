@@ -7,7 +7,7 @@ from typing import List, Dict, Optional
 import numpy as np
 import time
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import DECAY_EVENT
 
@@ -43,10 +43,10 @@ class DecayMonitor:
 
     def __init__(self, ic_threshold: float = 0.0,
                  n_periods_below_zero: int = 3,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.ic_threshold = ic_threshold
         self.n_periods_below_zero = n_periods_below_zero
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._last_monitor: Dict[str, float] = {}
 
     def check(self, fid: str, rolling_ic: np.ndarray,

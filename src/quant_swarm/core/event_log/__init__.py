@@ -1,11 +1,12 @@
-"""Event Log 包入口（append-only + 哈希链）。
+"""Event Log 包入口（白纸化：SQLite 是唯一生产事实源 + 显式注入）。
 
-v5.5 修正：本文件原为空，但 core/__init__.py 与 core/config.py 都从此处
-导入 Event / EventLog / GLOBAL_EVENT_LOG，导致整个包导入失败、测试无法收集。
-现补齐 re-export。
+- 生产事实源只有 `SqliteEventLog`，由组合根 `create_event_log()` 创建并显式传入；
+- 组件直接依赖 `SqliteEventLog`，缺参即 TypeError——没有协议层、没有哨兵默认值、
+  没有全局单例兜底；
+- `EventLog`（JSONL）仅保留为旧备份格式读取器与兼容性测试夹具，不参与生产装配。
 """
 from quant_swarm.core.event_log.event import Event
-from quant_swarm.core.event_log.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log.event_log import EventLog
 from quant_swarm.core.event_log.query import EventQuery
 from quant_swarm.core.event_log.chain_verifier import ChainVerifier
 from quant_swarm.core.event_log.concurrency import EventLogLock, FileLock
@@ -14,15 +15,14 @@ from quant_swarm.core.event_log.checkpoint import (
     default_checkpoint_dir, verify_checkpoint, replay_from,
     AutoCheckpoint, StoredCheckpoint,
 )
-from quant_swarm.core.event_log.sqlite_event_log import (
-    SqliteEventLog, GLOBAL_SQLITE_EVENT_LOG,
-)
+from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+from quant_swarm.core.event_log.bootstrap import create_event_log
 
 __all__ = [
-    "Event", "EventLog", "GLOBAL_EVENT_LOG",
+    "Event", "EventLog",
     "EventQuery", "ChainVerifier", "EventLogLock", "FileLock",
     "Checkpoint", "CheckpointStore", "CheckpointError", "Projection",
     "default_checkpoint_dir", "verify_checkpoint", "replay_from",
     "AutoCheckpoint", "StoredCheckpoint",
-    "SqliteEventLog", "GLOBAL_SQLITE_EVENT_LOG",
+    "SqliteEventLog", "create_event_log",
 ]

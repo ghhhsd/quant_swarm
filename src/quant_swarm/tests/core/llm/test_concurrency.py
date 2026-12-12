@@ -139,7 +139,7 @@ def test_circuit_breaker_success_resets():
 # 完整链路：AuditedLLMClient 并发调用（桩后端）事件流一致性
 # ----------------------------------------------------------------------
 def test_audited_client_concurrent_consistency(tmp_path):
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
     from quant_swarm.core.llm import AuditedLLMClient, SnapshotStore
 
     class _Stub:
@@ -151,7 +151,7 @@ def test_audited_client_concurrent_consistency(tmp_path):
                 seed=1,
             )
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = AuditedLLMClient(
         event_log=log,
         snapshot_store=SnapshotStore(str(tmp_path / "snap")),

@@ -27,7 +27,7 @@ import polars as pl
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.parquet_source import ParquetDataSource
 from quant_swarm.core.data.layout import DataLayout
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import INGEST_COMPLETED
 
@@ -134,11 +134,10 @@ class IngestPipeline:
 
     def __init__(self, layout: DataLayout,
                  contract: Optional[DataContract] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.layout = layout
         self.contract = contract or DEFAULT_DATA_CONTRACT
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def ingest_csv(self, raw_path: str, source_id: str,
                    mapping: Optional[ColumnMapping] = None,
                    batch_id: Optional[str] = None) -> IngestResult:

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Set
 import threading
 import time
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 
 
@@ -86,8 +86,8 @@ class SearchBatchCounter:
     N 口径 = "凡被任何一层用统计结果筛过的叙事数"。
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._trials: Dict[str, List[TrialRecord]] = {}
         self._counted_hids: Dict[str, Set[str]] = {}
         self._acceptance_hids: Dict[str, Set[str]] = {}

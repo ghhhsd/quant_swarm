@@ -14,7 +14,7 @@ import json
 import time
 
 from quant_swarm.core.config import FamilyDefinition, FamilyRegistry
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 
 
@@ -45,13 +45,12 @@ class TaxonomyVersion:
 class TaxonomyRegistry:
     """冻结家族表 + 家族提案流。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  family_registry: Optional[FamilyRegistry] = None,
                  adr_ref: str = "legacy-v3.8",
                  approved_by: str = "system"):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-        self._family_registry = family_registry or FamilyRegistry(
-            event_log=self.event_log)
+        self.event_log = event_log
+        self._family_registry = family_registry or FamilyRegistry()
         self._families: Dict[str, FamilyDefinition] = dict(
             self._family_registry._families)
         self._version = TaxonomyVersion(

@@ -22,7 +22,7 @@ from quant_swarm.main_tier.l1_favor.narrative_gate import NarrativeGate, Narrati
 from quant_swarm.main_tier.l1_favor.factor_gate import FactorGate, FavorResult
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.core.llm import AuditedLLMClient
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class FavorLayer:
@@ -37,8 +37,8 @@ class FavorLayer:
                  semantic_probe_llm: AuditedLLMClient,
                  governance: GovernanceLayer,
                  codegen_llm: Optional[AuditedLLMClient] = None,
-                 event_log: Optional[EventLog] = None):
-        log = event_log or GLOBAL_EVENT_LOG
+                 *, event_log: SqliteEventLog):
+        log = event_log
         self.narrative_gate = NarrativeGate(log)
         self.factor_gate = FactorGate(
             semantic_probe_llm, governance,

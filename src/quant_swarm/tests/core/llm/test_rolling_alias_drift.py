@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm.config import Capabilities, ProviderConfig
 from quant_swarm.core.llm.model_lineage import ModelConfigRegistry
 
@@ -32,7 +32,7 @@ MODEL_CONFIG_CHANGED = "model_config_changed"
 
 
 def _log(tmp_path) -> EventLog:
-    return EventLog(":memory:" if tmp_path is None
+    return SqliteEventLog(":memory:" if tmp_path is None
                     else str(tmp_path / "events.jsonl"))
 
 

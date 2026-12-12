@@ -16,7 +16,7 @@ from quant_swarm.core.storage import (
     ManifestBuilderV2, compute_version_hash_v2, RetentionManager,
 )
 from quant_swarm.core.storage.retention import StorageTier
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 # =============================================================================
@@ -68,14 +68,14 @@ def test_stream_hash_content_sensitive():
     assert h1 != h2
 
 
-def test_stream_hash_matches_legacy_on_small_df():
+def test_stream_hash_matches_legacy_on_small_df(tmp_event_log, ):
     """流式哈希在小数据上与旧 write_json 语义等价（都是确定性函数）。
 
     不硬编码具体值，只断言 v1 与 v2 两个入口对同一 df 各自自洽，
     且列顺序不同会改变哈希。
     """
     df = _make_big_df(100)
-    b1 = ManifestBuilder()
+    b1 = ManifestBuilder(event_log=tmp_event_log)
     b2 = ManifestBuilderV2()
     m1 = b1.build(df, "abc", partition_key="date")
     m2 = b2.build(df, "abc", partition_key="date")
@@ -92,7 +92,7 @@ def test_stream_hash_matches_legacy_on_small_df():
 # P0-2 保留策略安全化
 # =============================================================================
 
-def test_retention_dry_run_does_not_delete(tmp_path):
+def test_retention_dry_run_does_not_delete(tmp_event_log, tmp_path):
     """dry_run=True（默认）不产生实际删除。"""
     data_dir = tmp_path / "data"
     data_dir.mkdir()
@@ -103,7 +103,7 @@ def test_retention_dry_run_does_not_delete(tmp_path):
     import os
     os.utime(old_file, (old_ts, old_ts))
 
-    mgr = RetentionManager(dry_run=True)  # 默认 dry_run=True
+    mgr = RetentionManager(dry_run=True, event_log=tmp_event_log)  # 默认 dry_run=True
     deleted = mgr.enforce(StorageTier.L1_MATERIALIZED, str(data_dir))
 
     # dry_run 下不删文件
@@ -114,7 +114,7 @@ def test_retention_dry_run_does_not_delete(tmp_path):
 
 def test_retention_deletes_with_event(tmp_path):
     """真实删除（dry_run=False）走事件流留痕。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     old_file = data_dir / "old.parquet"

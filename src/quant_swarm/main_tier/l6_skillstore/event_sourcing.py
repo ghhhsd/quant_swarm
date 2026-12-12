@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Any, Optional
 
 from quant_swarm.main_tier.l6_skillstore.state_machine import SkillState
-from quant_swarm.core.event_log import EventLog, Event
+from quant_swarm.core.event_log import Event, SqliteEventLog
 
 
 @dataclass
@@ -23,7 +23,7 @@ class SkillProjection:
 class SkillProjector:
     """技能投影器。"""
 
-    def __init__(self, event_log: EventLog):
+    def __init__(self, event_log: SqliteEventLog):
         self.event_log = event_log
         self.projection: Dict[str, SkillProjection] = {}
 

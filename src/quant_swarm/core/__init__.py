@@ -12,7 +12,9 @@ from quant_swarm.core.config import (
     assert_invariant_agent_prompts_unchanged,
     ConfigVersion, ConfigVersionManager,
 )
-from quant_swarm.core.event_log import Event, EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import (
+    Event, EventLog, SqliteEventLog,
+)
 from quant_swarm.core.invariant import (
     InvariantRegistry, InvariantViolation,
     compute_hash, canonicalize, canonical_json,
@@ -39,7 +41,7 @@ __all__ = [
     "assert_invariant_agent_prompts_unchanged",
     "ConfigVersion", "ConfigVersionManager",
     # event_log
-    "Event", "EventLog", "GLOBAL_EVENT_LOG",
+    "Event", "EventLog", "SqliteEventLog",
     # invariant
     "InvariantRegistry", "InvariantViolation",
     "compute_hash", "canonicalize", "canonical_json",

@@ -7,7 +7,7 @@ import polars as pl
 
 from quant_swarm.core.data import FTShareDataSource, FTShareFetchStats
 from quant_swarm.core.data.ftshare_source import _to_asset, load_api_key, _FIELD_MAP
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _fake_pages(kind, norm_count=2):
@@ -68,7 +68,7 @@ def test_field_map_has_required_fields():
     ("flow", "main_net_inflow"),
 ])
 def test_load_history_pagination_and_fields(tmp_path, kind, expected_col):
-    elog = EventLog(str(tmp_path / "events.jsonl"))
+    elog = SqliteEventLog(str(tmp_path / "events.jsonl"))
     src = FTShareDataSource(fetcher=_fake_pages(kind), event_log=elog)
     df = src.load_history(["600519", "000001"], kind=kind,
                           start="20201130", end="20261127")
@@ -85,7 +85,7 @@ def test_load_history_pagination_and_fields(tmp_path, kind, expected_col):
 
 
 def test_load_history_unknown_kind_raises(tmp_path):
-    elog = EventLog(str(tmp_path / "events.jsonl"))
+    elog = SqliteEventLog(str(tmp_path / "events.jsonl"))
     src = FTShareDataSource(fetcher=_fake_pages("valuation"), event_log=elog)
     with pytest.raises(Exception, match="未知 kind"):
         src.load_history(["600519"], kind="bad")
@@ -113,7 +113,7 @@ def test_rpc_tolerates_empty_notification_body(monkeypatch, tmp_path):
         def __exit__(self, *args):
             return False
 
-    elog = EventLog(str(tmp_path / "events.jsonl"))
+    elog = SqliteEventLog(str(tmp_path / "events.jsonl"))
     src = FTShareDataSource(api_key="dummy", event_log=elog)
     monkeypatch.setattr(
         "quant_swarm.core.data.ftshare_source.urllib.request.urlopen",

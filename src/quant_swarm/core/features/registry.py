@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from quant_swarm.core.features.library import FEATURE_LIBRARY, FeatureSpec
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import FEATURE_REGISTERED
 
@@ -27,8 +27,8 @@ class FeatureRegistration:
 class FeatureRegistry:
     """特征注册表。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._custom_features: dict = {}
 
     def register(self, spec: FeatureSpec,

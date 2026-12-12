@@ -16,7 +16,7 @@ from quant_swarm.candidate_tier.c1_5_novelty.mechanism import (
 from quant_swarm.candidate_tier.c1_5_novelty.heterogeneous import (
     HeterogeneousHypothesis, HypothesisSource,
 )
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import NOVELTY_SHADOW_DECISION, NOVELTY_SHADOW_SUMMARY, NOVELTY_THRESHOLDS_COMMITTED
 
@@ -67,8 +67,8 @@ class NoveltyThresholds:
 class NoveltyThresholdCommitter:
     """新颖性阈值 commit 器。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._committed: Optional[NoveltyThresholds] = None
         self._calibration: Dict[str, Any] = {}
 
@@ -132,7 +132,7 @@ class NoveltyGate:
                  semantic: Optional[SemanticDistance] = None,
                  ast_dist: Optional[ASTDistance] = None,
                  mechanism_validator: Optional[MechanismValidator] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.library = library
         self.th = thresholds
         assert self.th.frozen
@@ -140,8 +140,7 @@ class NoveltyGate:
         self.ast_dist = ast_dist or ASTDistance(use_tree_edit=False)
         self.mechanism_validator = mechanism_validator or MechanismValidator(
             event_log)
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def evaluate(self, hyp: HeterogeneousHypothesis) -> NoveltyDecision:
         lib_codes = [f.code for f in self.library.get_all()]
         sem_d, sem_nearest, _ = self.semantic.nearest(hyp.code, lib_codes)

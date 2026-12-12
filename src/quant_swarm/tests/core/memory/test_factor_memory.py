@@ -9,11 +9,11 @@
 import pytest
 
 from quant_swarm.core.memory import FactorMemory, FactorState
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_memory(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return FactorMemory(log), log
 
 

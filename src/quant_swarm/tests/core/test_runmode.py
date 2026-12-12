@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.runmode import (
     RunMode, RuntimeMode, ModeViolationError,
     assert_mode_consistent, enter_mode,
@@ -95,7 +95,7 @@ def test_real_ready_ok():
 # 3. 模式进入事件（可审计）
 # ---------------------------------------------------------------------------
 def test_enter_mode_writes_auditable_event(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     mode = RuntimeMode(mode=RunMode.STUB, note="harness")
     ev = enter_mode(mode, log, run_id="run-1")
     assert ev.event_type == flow_events.RUN_MODE_ENTERED
@@ -106,7 +106,7 @@ def test_enter_mode_writes_auditable_event(tmp_path):
 
 def test_enter_mode_fingerprint_in_hash_chain(tmp_path):
     """模式指纹进 content_hash——事后改声明会被哈希链检出。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     ev = enter_mode(RuntimeMode(mode=RunMode.REAL,
                                 providers=frozenset({"deepseek"})), log)
     assert "fingerprint" in ev.payload
@@ -122,7 +122,7 @@ def test_factory_explicit_stub_mode_ok(tmp_path):
     )
     from quant_swarm.core.llm.fake_llm_stubs import ProgrammableStubLLM
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = create_llm_client(
         event_log=log,
         mode=RuntimeMode(mode=RunMode.STUB),
@@ -139,7 +139,7 @@ def test_factory_explicit_mode_violation_rejected(tmp_path):
     from quant_swarm.core.llm import create_llm_client, RunMode, RuntimeMode
     from quant_swarm.core.llm.fake_llm_stubs import ProgrammableStubLLM
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     with pytest.raises(ModeViolationError):
         create_llm_client(
             event_log=log,
@@ -154,7 +154,7 @@ def test_factory_no_mode_backward_compatible(tmp_path):
     """不传 mode 保持旧行为（向后兼容，1200+ 既有调用不破）。"""
     from quant_swarm.core.llm import create_llm_client
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = create_llm_client(event_log=log, enforce_role_routing=False)
     assert client is not None
     # 不写模式事件（隐式旧行为）

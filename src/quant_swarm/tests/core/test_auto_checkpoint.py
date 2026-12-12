@@ -10,13 +10,13 @@
 import pytest
 
 from quant_swarm.core.event_log import (
-    CheckpointError, EventLog, AutoCheckpoint,
+    CheckpointError, AutoCheckpoint, SqliteEventLog,
 )
 from quant_swarm.core.session.manager import SessionManager
 
 
-def _log(tmp_path, name="events.jsonl"):
-    return EventLog(str(tmp_path / name))
+def _log(tmp_path, name="events.db"):
+    return SqliteEventLog(str(tmp_path / name))
 
 
 def _seed_session(log, n_rounds=3):

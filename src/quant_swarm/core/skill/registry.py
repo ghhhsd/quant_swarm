@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 
 from quant_swarm.core.skill.schema import Skill
 from quant_swarm.core.skill.validator import SkillValidator, ValidationResult
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import SKILL_REGISTERED
 
@@ -38,9 +38,9 @@ class SkillRegistry:
     """
 
     def __init__(self,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  validator: Optional[SkillValidator] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.validator = validator or SkillValidator()
         self._skills: Dict[str, Skill] = {}
 

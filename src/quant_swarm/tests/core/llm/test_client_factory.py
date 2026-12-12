@@ -17,29 +17,29 @@ from quant_swarm.core.llm import (
 )
 
 
-def test_factory_defaults_to_audited_client():
+def test_factory_defaults_to_audited_client(tmp_event_log, ):
     with patch.dict(os.environ, {}, clear=True):
-        client = create_llm_client()
+        client = create_llm_client(event_log=tmp_event_log)
     assert isinstance(client, AuditedLLMClient)
 
 
-def test_llm_provider_env_selects_default():
+def test_llm_provider_env_selects_default(tmp_event_log, ):
     with patch.dict(os.environ, {"LLM_PROVIDER": "deepseek"}, clear=True):
-        client = create_llm_client()
+        client = create_llm_client(event_log=tmp_event_log)
     assert client.default_provider == "deepseek"
 
 
-def test_explicit_provider_overrides_env():
+def test_explicit_provider_overrides_env(tmp_event_log, ):
     with patch.dict(os.environ, {"LLM_PROVIDER": "openai"}, clear=True):
-        client = create_llm_client(provider="qwen")
+        client = create_llm_client(provider="qwen", event_log=tmp_event_log)
     assert client.providers is not None
     # 显式 provider 经 get_provider_config 校验通过即构造成功
     assert isinstance(client, AuditedLLMClient)
 
 
-def test_unknown_provider():
+def test_unknown_provider(tmp_event_log):
     with pytest.raises(ValueError, match="未知 provider"):
-        create_llm_client(provider="unknown")
+        create_llm_client(provider="unknown", event_log=tmp_event_log)
 
 
 def test_all_providers_configured():

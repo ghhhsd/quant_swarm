@@ -6,15 +6,15 @@ import polars as pl
 
 from quant_swarm.core.data.source import DataSource, DataSourceError
 from quant_swarm.core.data.version import DataVersion
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import DATA_SOURCE_REGISTERED
 
 class DataSourceRegistry:
     """数据源注册表。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._sources: Dict[str, DataSource] = {}
         self._versions: Dict[str, List[DataVersion]] = {}
 

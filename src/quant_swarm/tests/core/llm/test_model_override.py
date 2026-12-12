@@ -17,7 +17,7 @@ from quant_swarm.core.llm import (
     ProviderConfig, Capabilities, get_provider_config, RequestFingerprint,
     AuditedLLMClient,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm.snapshot_store import SnapshotStore
 
 
@@ -100,7 +100,7 @@ def test_override_reaches_stub_served_model(tmp_path):
     with patch.dict(os.environ, {"DEEPSEEK_MODEL": "deepseek-reasoner"},
                     clear=True):
         client = AuditedLLMClient(
-            event_log=EventLog(str(tmp_path / "events.jsonl")),
+            event_log=SqliteEventLog(str(tmp_path / "events.jsonl")),
             snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
             stub_backend=_Stub(),
         )

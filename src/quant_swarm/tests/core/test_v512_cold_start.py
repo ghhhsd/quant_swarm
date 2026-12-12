@@ -14,7 +14,7 @@ from quant_swarm.orchestration.run_min_kernel import run_min_kernel
 from quant_swarm.orchestration import DEFAULT_MULTI_SOURCE
 
 
-def _ingest_six_source(tmp_path):
+def _ingest_six_source(tmp_path, *, event_log):
     """用合成数据模拟 fused 单表落盘（v5.13 起主链路只读 fused）。"""
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     base = generate_synthetic_data(120, 10, seed=7)
@@ -39,13 +39,13 @@ def _ingest_six_source(tmp_path):
         }),
         on=["date", "asset"], how="left",
     )
-    IngestPipeline(layout).ingest_dataframe(fused, source_id="fused")
+    IngestPipeline(layout, event_log=event_log).ingest_dataframe(fused, source_id="fused")
     return layout
 
 
-def test_default_is_synthetic():
+def test_default_is_synthetic(tmp_event_log, ):
     """默认 data_source 仍是合成数据，n_assets 由参数控制（不隐式探测 L1）。"""
-    result = run_min_kernel(n_days=120, n_assets=10, verbose=False)
+    result = run_min_kernel(n_days=120, n_assets=10, verbose=False, event_log=tmp_event_log)
     assert result["data_source"] == "synthetic"
     assert result["panel"].shape() == (120, 10)
 
@@ -57,10 +57,10 @@ def test_l1_multi_without_data_raises(tmp_path):
         run_min_kernel(data_source="l1_multi", layout=layout, verbose=False)
 
 
-def test_l1_multi_loads_real_fused_source(tmp_path):
+def test_l1_multi_loads_real_fused_source(tmp_event_log, tmp_path):
     """fused 单表落盘后，data_source="l1_multi" 走真实单表加载。"""
-    layout = _ingest_six_source(tmp_path)
-    result = run_min_kernel(
+    layout = _ingest_six_source(tmp_path, event_log=tmp_event_log)
+    result = run_min_kernel(event_log=tmp_event_log, 
         data_source="l1_multi", layout=layout, verbose=False,
     )
     assert result["data_source"] == "l1_multi"
@@ -70,10 +70,10 @@ def test_l1_multi_loads_real_fused_source(tmp_path):
     assert result["data_version_hash"]
 
 
-def test_unknown_data_source_raises(tmp_path):
+def test_unknown_data_source_raises(tmp_event_log, tmp_path):
     """未知 data_source 必须抛错。"""
     with pytest.raises(ValueError):
-        run_min_kernel(data_source="bogus", verbose=False)
+        run_min_kernel(data_source="bogus", verbose=False, event_log=tmp_event_log)
 
 
 def test_default_multi_source_is_fused():

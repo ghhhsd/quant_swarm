@@ -26,7 +26,7 @@ from typing import Dict, List, Optional
 import polars as pl
 
 from quant_swarm.core.data.index_manager import MultiIndexManager
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import MULTI_SOURCE_ALIGNED
 
@@ -61,11 +61,11 @@ class MultiSourceAligner:
         self,
         time_field: str = "date",
         asset_field: str = "asset",
-        event_log: Optional[EventLog] = None,
+        *, event_log: SqliteEventLog,
     ):
         self.time_field = time_field
         self.asset_field = asset_field
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._index_manager = MultiIndexManager(
             time_field=time_field, asset_field=asset_field,
             event_log=self.event_log,

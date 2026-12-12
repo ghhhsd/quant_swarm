@@ -29,6 +29,7 @@ import polars as pl
 
 from quant_swarm.core.data import DataLayout, IngestPipeline
 from quant_swarm.core.data.aligner import MultiSourceAligner
+from quant_swarm.core.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"
 
@@ -54,9 +55,9 @@ def load_fused_inputs(layout: DataLayout, pipeline: IngestPipeline,
 
 
 def fuse(layout: DataLayout, base: pl.DataFrame,
-         aux: Dict[str, pl.DataFrame]) -> pl.DataFrame:
+         aux: Dict[str, pl.DataFrame], event_log) -> pl.DataFrame:
     """六源 → 融合长表。"""
-    aligner = MultiSourceAligner()
+    aligner = MultiSourceAligner(event_log=event_log)
     result = aligner.align(base, aux)
     df = result.df
     print(f"融合完成：{df.height} 行, {df['asset'].n_unique()} 只, "
@@ -76,13 +77,14 @@ def main() -> int:
     args = parser.parse_args()
 
     layout = DataLayout().ensure_dirs()
-    pipeline = IngestPipeline(layout)
+    event_log = SqliteEventLog(str(layout.events_dir / "fuse_sources_events.db"))
+    pipeline = IngestPipeline(layout, event_log=event_log)
 
     # 融合时读全量（增量场景下，旧 fused 分区已在，新源数据 join 后按
     # 分区判断哪些日期是新交易日）。
     inputs = load_fused_inputs(layout, pipeline, args.start, args.end)
     base = inputs.pop("base")
-    fused_df = fuse(layout, base, inputs)
+    fused_df = fuse(layout, base, inputs, event_log)
 
     if args.dry_run:
         print("--dry-run：不落盘")
@@ -90,7 +92,7 @@ def main() -> int:
 
     from quant_swarm.core.data.parquet_source import ParquetDataSource
     parquet_dir = layout.source_parquet_dir(FUSED_SOURCE_ID)
-    source = ParquetDataSource(str(parquet_dir))
+    source = ParquetDataSource(str(parquet_dir), event_log=event_log)
 
     if args.incremental:
         # 追加式：只写不存在的日期分区

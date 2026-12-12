@@ -1,5 +1,5 @@
 """批次九：Taxonomy 冻结与家族提案验收。"""
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.intake import (
     NarrativeIntake,
     NarrativeMode,
@@ -10,7 +10,7 @@ from quant_swarm.core.taxonomy import TaxonomyRegistry
 
 
 def test_unknown_family_is_proposal_not_silently_admitted():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     taxonomy = TaxonomyRegistry(event_log=log)
     assert taxonomy.resolve("momentum")[1] == "accepted"
 
@@ -32,7 +32,7 @@ def test_unknown_family_is_proposal_not_silently_admitted():
 
 
 def test_user_production_unknown_family_rejected_acceptance_allowed():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     taxonomy = TaxonomyRegistry(event_log=log)
     user = UserNarrativeIntake(event_log=log, taxonomy=taxonomy)
     intake = NarrativeIntake(event_log=log, user_intake=user, explorer=None)

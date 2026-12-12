@@ -11,7 +11,7 @@
 import numpy as np
 
 from quant_swarm.core.backtest import PanelData, PanelBuilder
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
@@ -38,7 +38,7 @@ def test_minimal_kernel_candidates_sharpe_finite():
     from quant_swarm.core.config import GLOBAL_KERNEL
 
     panel = _make_sparse_listing_panel()
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
 
     from quant_swarm.main_tier.l0_governance import GovernanceLayer
     from quant_swarm.core.config import GLOBAL_THRESHOLDS
@@ -55,7 +55,7 @@ def test_minimal_kernel_candidates_sharpe_finite():
         return b.build(codes).net_sharpe
 
     gate = VaGGate(gov, _sharpe, event_log=log)
-    kernel = MinimalKernel(panel, GLOBAL_KERNEL, log)
+    kernel = MinimalKernel(panel, GLOBAL_KERNEL, event_log=log)
     kernel.attach_gate(gate)
     result = kernel.run(round_idx=1)
 
@@ -71,7 +71,7 @@ def test_economic_gate_sparse_scenario_sharpe_finite():
     from quant_swarm.candidate_tier.c5_5_economic import EconomicGate
 
     panel = _make_sparse_listing_panel()
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     gate = EconomicGate(panel, min_stress_sharpe=0.1,
                         min_sharpe_threshold=0.3, event_log=log)
 

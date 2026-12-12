@@ -21,7 +21,7 @@ import numpy as np
 
 from quant_swarm.main_tier.l3_evolution.factor import Factor
 from quant_swarm.core.backtest import PanelData, FactorEvaluator
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ML_SYNTHESIS_COMPLETED
 
@@ -56,13 +56,12 @@ class MLSynthesizer:
                  max_depth: int = 5,
                  learning_rate: float = 0.05,
                  min_samples_train: int = 500,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.n_estimators = n_estimators
         self.max_depth = max_depth
         self.learning_rate = learning_rate
         self.min_samples_train = min_samples_train
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def synthesize(self, factors: List[Factor],
                    panel: PanelData,
                    forward_returns: np.ndarray,

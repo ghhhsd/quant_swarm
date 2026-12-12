@@ -18,7 +18,7 @@ import numpy as np
 
 from quant_swarm.main_tier.l3_evolution.factor import Factor
 from quant_swarm.core.stats.newey_west import newey_west_t_test
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import SUBSET_SELECTED
 
@@ -52,13 +52,12 @@ class SubsetSelector:
                  portfolio_returns_fn: Optional[Callable[[List[str]], np.ndarray]] = None,
                  min_gain: float = 0.02,
                  max_size: int = 20,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.portfolio_sharpe_fn = portfolio_sharpe_fn
         self.portfolio_returns_fn = portfolio_returns_fn
         self.min_gain = min_gain
         self.max_size = max_size
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def select(self, candidates: List[Factor],
                initial_fids: Optional[List[str]] = None,
                candidate_codes: Optional[Dict[str, str]] = None

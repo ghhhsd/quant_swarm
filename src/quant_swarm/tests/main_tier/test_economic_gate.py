@@ -2,7 +2,7 @@
 import pytest
 import numpy as np
 from quant_swarm.main_tier.l5_vag.economic_gate import EconomicGate
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_data(positive=True):
@@ -19,7 +19,7 @@ def _make_data(positive=True):
 
 def test_economic_gate_pass(tmp_path):
     """正收益通过。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gate = EconomicGate(event_log=log)
     gross, positions, turnover = _make_data(positive=True)
     result = gate.evaluate(
@@ -33,7 +33,7 @@ def test_economic_gate_pass(tmp_path):
 
 def test_economic_gate_reject_negative_sharpe(tmp_path):
     """负收益被拒。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gate = EconomicGate(min_stress_sharpe=0.3, event_log=log)
     gross, positions, turnover = _make_data(positive=False)
     result = gate.evaluate(
@@ -46,7 +46,7 @@ def test_economic_gate_reject_negative_sharpe(tmp_path):
 
 def test_economic_gate_capacity_utilization(tmp_path):
     """容量利用率超标被拒。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gate = EconomicGate(max_capacity_utilization=0.5, event_log=log)
     gross, positions, turnover = _make_data(positive=True)
     # 用巨大 AUM 触发容量利用率超标

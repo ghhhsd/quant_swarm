@@ -103,10 +103,10 @@ def test_approval_protocol_rejected_by_pm(tmp_path):
     assert len(result["records"]) == 2
 
 
-def test_slow_loop_shadow(tmp_path):
+def test_slow_loop_shadow(tmp_event_log, tmp_path):
     audit_path = str(tmp_path / "audit.jsonl")
     approval_path = str(tmp_path / "approval.jsonl")
-    slow = SlowLoop(
+    slow = SlowLoop(event_log=tmp_event_log, 
         forward_tester=ForwardTester(min_obs=30),
         auditor=DualBlindAuditor(
             audit_ratio=0.2, min_audit=2, audit_log_path=audit_path),

@@ -25,7 +25,7 @@ from quant_swarm.main_tier.l7_agent_evolution.shared_memory import SharedMemory
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l1_favor.narrative import Narrative, NarrativeCommitment
 from quant_swarm.main_tier.l1_favor.failure import FailureType
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import RUNTIME_LOOP_COMPLETED
 
@@ -73,7 +73,7 @@ class RuntimeEngine:
                  tool_layer: ToolLayer,
                  output_governor: OutputGovernor,
                  shared_memory: SharedMemory,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  max_iterations: int = 10):
         # v5.5：本引擎为 v3.4 遗留骨架（_call_llm 未接真实 LLM），
         # 运行时不接入主链路；实际编排走 orchestration.Orchestrator。
@@ -86,7 +86,7 @@ class RuntimeEngine:
         self.tools = tool_layer
         self.governor = output_governor
         self.memory = shared_memory
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.max_iterations = max_iterations
 
     def run(self, narrative: Narrative,

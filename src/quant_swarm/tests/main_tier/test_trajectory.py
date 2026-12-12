@@ -4,12 +4,12 @@ import time
 from quant_swarm.main_tier.l3_evolution import (
     TrajectoryRecorder, TrajectoryStep,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def test_trajectory_basic(tmp_path):
     """基本轨迹记录。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     # 模拟事件
     log.append("narrative_committed", {"hid": "h_001", "narrative_hash": "abc"})
     time.sleep(0.01)
@@ -30,7 +30,7 @@ def test_trajectory_basic(tmp_path):
 
 def test_trajectory_failure_detection(tmp_path):
     """失败步骤检测。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     log.append("narrative_committed", {"hid": "h_002"})
     time.sleep(0.01)
     log.append("factor_gate_failed", {
@@ -46,7 +46,7 @@ def test_trajectory_failure_detection(tmp_path):
 
 def test_get_failed_trajectories(tmp_path):
     """获取所有失败轨迹。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     log.append("narrative_committed", {"hid": "h_ok"})
     time.sleep(0.01)
     log.append("vag_decision", {
@@ -68,7 +68,7 @@ def test_get_failed_trajectories(tmp_path):
 
 def test_extract_segment(tmp_path):
     """提取轨迹段。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     log.append("narrative_committed", {"hid": "h_003"})
     time.sleep(0.01)
     log.append("favor_passed", {"hid": "h_003"})
@@ -83,7 +83,7 @@ def test_extract_segment(tmp_path):
 
 def test_invalidate_index(tmp_path):
     """索引失效后可重建。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     log.append("narrative_committed", {"hid": "h_001"})
 
     recorder = TrajectoryRecorder(log)

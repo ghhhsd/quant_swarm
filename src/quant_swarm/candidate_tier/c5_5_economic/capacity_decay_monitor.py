@@ -20,7 +20,7 @@ import numpy as np
 from quant_swarm.core.cost.capacity import (
     CapacityEstimator, CapacityTier, TIER_MONITOR_FREQUENCY_DAYS,
 )
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import CAPACITY_DECAY_EVENT
 
@@ -52,10 +52,10 @@ class CapacityDecayMonitor:
     def __init__(self,
                  capacity_decay_threshold: float = 0.2,  # 20% 收缩
                  capacity_util_threshold: float = 0.8,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.capacity_decay_threshold = capacity_decay_threshold
         self.capacity_util_threshold = capacity_util_threshold
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._previous_capacity: Dict[str, float] = {}
         self.estimator = CapacityEstimator(min_sharpe_threshold=0.3)
 

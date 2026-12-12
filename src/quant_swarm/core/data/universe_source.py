@@ -24,7 +24,7 @@ import polars as pl
 from quant_swarm.core.data.source import DataSource, DataSourceError
 from quant_swarm.core.data.baostock_source import _to_bs_code, _to_asset, _parse_date
 from quant_swarm.core.data.cninfo_source import build_st_mask
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import (
     UNIVERSE_FETCHED, INDUSTRY_FETCHED, DIVIDEND_FETCHED,
@@ -80,7 +80,7 @@ class UniverseDataSource(DataSource):
     """
 
     def __init__(self,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  basic_fetcher: Optional[Callable] = None,
                  auto_login: bool = True):
         super().__init__(event_log=event_log)
@@ -166,7 +166,7 @@ class IndustryDataSource(DataSource):
     """
 
     def __init__(self,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  industry_fetcher: Optional[Callable] = None,
                  auto_login: bool = True):
         super().__init__(event_log=event_log)
@@ -235,7 +235,7 @@ class DividendDataSource(DataSource):
     """
 
     def __init__(self,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  dividend_fetcher: Optional[Callable] = None,
                  auto_login: bool = True):
         super().__init__(event_log=event_log)

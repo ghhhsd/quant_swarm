@@ -39,11 +39,13 @@ from quant_swarm.core.data.ftshare_source import (  # noqa: E402
 from quant_swarm.core.data.cninfo_source import (  # noqa: E402
     classify_title,
 )
+from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
 
 BATCH = 50
 # 独立路径：旧的巨潮重拉任务仍在后台运行，避免它完成后覆盖本表。
 OUT = Path(r"D:\quant_data\parquet\st_intervals_ftshare\data.parquet")
 RAW = Path(r"D:\quant_data\raw\st_ftshare")
+EVENTS_DB = Path(r"D:\quant_data\events\fetch_st_ftshare_events.db")
 
 
 def to_date(v) -> Optional[date]:
@@ -96,7 +98,8 @@ def main() -> int:
     if args.limit:
         codes = codes[:args.limit]
 
-    source = FTShareDataSource()
+    EVENTS_DB.parent.mkdir(parents=True, exist_ok=True)
+    source = FTShareDataSource(event_log=SqliteEventLog(str(EVENTS_DB)))
     source._ensure_session()
 
     RAW.mkdir(parents=True, exist_ok=True)

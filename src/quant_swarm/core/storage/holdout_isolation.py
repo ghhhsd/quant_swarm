@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Dict, Any
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import HOLDOUT_ACCESS
 
@@ -45,14 +45,13 @@ class HoldoutVault:
 
     def __init__(self, holdout_dir: str,
                  allowed_requesters: Optional[list] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.holdout_dir = Path(holdout_dir)
         self.holdout_dir.mkdir(parents=True, exist_ok=True)
         self.allowed_requesters = set(
             allowed_requesters or ["final_eval", "audit"]
         )
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def read(self, partition: str, requester: str) -> Optional[Any]:
         """
         读取 holdout 分区。

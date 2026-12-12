@@ -18,7 +18,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Callable
 import numpy as np
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import PROXY_CLASSIFIER_TRAINED, STAGE_UPGRADED
 
@@ -59,12 +59,12 @@ class ProxyScreener:
                  min_subsample_ic: float = 0.01,
                  classifier_threshold: float = 0.6,
                  min_samples_for_classifier: int = 500,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.dedup_threshold = dedup_threshold
         self.min_subsample_ic = min_subsample_ic
         self.classifier_threshold = classifier_threshold
         self.min_samples_for_classifier = min_samples_for_classifier
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         # 分类器（冷启动期不存在）
         self._classifier = None
         self._n_samples_seen = 0

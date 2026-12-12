@@ -25,7 +25,7 @@ from quant_swarm.core.data import (
 from quant_swarm.core.data.aligner import MultiSourceAligner
 from quant_swarm.core.backtest import PanelData, PanelBuilder
 from quant_swarm.core.data.index_manager import MultiIndexManager
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import MULTI_SOURCE_PANEL_LOADED, REAL_PANEL_LOADED
 
@@ -96,7 +96,7 @@ def load_panel_from_parquet(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     contract=None,
-    event_log: Optional[EventLog] = None,
+    *, event_log: SqliteEventLog,
     universe_df: Optional[pl.DataFrame] = None,
     st_intervals: Optional[pl.DataFrame] = None,
 ) -> LoadedPanel:
@@ -119,7 +119,6 @@ def load_panel_from_parquet(
     """
     layout = layout or DataLayout()
     contract = contract or DEFAULT_DATA_CONTRACT
-    event_log = event_log or GLOBAL_EVENT_LOG
 
     pipeline = IngestPipeline(layout, contract=contract, event_log=event_log)
     df = pipeline.load_parquet(source_id, start_date, end_date)
@@ -182,7 +181,7 @@ def load_panel_multi_source(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     contract=None,
-    event_log: Optional[EventLog] = None,
+    *, event_log: SqliteEventLog,
     universe_df: Optional[pl.DataFrame] = None,
     st_intervals: Optional[pl.DataFrame] = None,
 ) -> LoadedPanel:
@@ -209,7 +208,6 @@ def load_panel_multi_source(
     """
     layout = layout or DataLayout()
     contract = contract or DEFAULT_DATA_CONTRACT
-    event_log = event_log or GLOBAL_EVENT_LOG
 
     pipeline = IngestPipeline(layout, contract=contract, event_log=event_log)
 

@@ -163,7 +163,10 @@ class PromptGate:
             from quant_swarm.core.tool.registry import ToolRegistry
             # 用一个空的 ToolRegistry（只验证 required_tools 存在性会失败，
             # 因为真实 Tool 未注册；这里只验证 Skill 存在 + 能构造 prompt）
-            executor = SkillExecutor(self._skill_registry, ToolRegistry())
+            executor = SkillExecutor(
+                self._skill_registry,
+                ToolRegistry(event_log=self._event_log),
+            )
             result = executor.execute(
                 learning.target_skill,
                 learnings=learning.content,

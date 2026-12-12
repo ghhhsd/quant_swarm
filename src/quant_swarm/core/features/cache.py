@@ -25,7 +25,7 @@ import json
 import numpy as np
 
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import FEATURE_CACHE_HIT, FEATURE_CACHE_MISS, FEATURE_CACHE_SAVED
 
@@ -53,11 +53,10 @@ class FeatureCache:
     """
 
     def __init__(self, cache_dir: str = ".feature_cache",
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def _compute_panel_hash(self, panel: PanelData) -> str:
         """
         计算面板哈希。

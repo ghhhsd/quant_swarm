@@ -8,8 +8,8 @@ from quant_swarm.core.config import FrozenThresholds
 
 
 def test_commit_with_derivation(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     derivation = ThresholdDerivation(
         budget_n=50, acceptable_fdr=0.10, acceptable_dsr=0.95,
@@ -21,8 +21,8 @@ def test_commit_with_derivation(tmp_path):
 
 
 def test_second_commit_rejected(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     d = ThresholdDerivation(50, 0.10, 0.95)
     committer.commit(FrozenThresholds(), d)
@@ -31,9 +31,9 @@ def test_second_commit_rejected(tmp_path):
 
 
 def test_hash_includes_derivation(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log1 = EventLog(str(tmp_path / "e1.jsonl"))
-    log2 = EventLog(str(tmp_path / "e2.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log1 = SqliteEventLog(str(tmp_path / "e1.jsonl"))
+    log2 = SqliteEventLog(str(tmp_path / "e2.jsonl"))
     th = FrozenThresholds()
     c1 = ThresholdCommitter(log1)
     c2 = ThresholdCommitter(log2)
@@ -43,8 +43,8 @@ def test_hash_includes_derivation(tmp_path):
 
 
 def test_governance_context_logged(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     committer.commit(
         FrozenThresholds(),

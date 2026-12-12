@@ -15,7 +15,7 @@ import threading
 import time
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.intake.schema import (
     BudgetAllocation,
     NarrativeMode,
@@ -77,11 +77,11 @@ class UserNarrativeRequest:
 class UserNarrativeIntake:
     """把用户自然语言提交转换成统一 NarrativeRecord。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  gate: Optional[NarrativeGate] = None,
                  taxonomy: Optional[Any] = None,
                  post_hoc_detector: Optional[Any] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.gate = gate or NarrativeGate(self.event_log)
         self.taxonomy = taxonomy
         self.detector = post_hoc_detector
@@ -192,10 +192,10 @@ class UserNarrativeIntake:
 class AutonomousExplorer:
     """自主通道：消费 ResearchPolicy，调用 Narrator 生成叙事。"""
 
-    def __init__(self, narrator: Any, event_log: Optional[EventLog] = None,
+    def __init__(self, narrator: Any, event_log: SqliteEventLog,
                  post_hoc_detector: Optional[Any] = None):
         self.narrator = narrator
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.detector = post_hoc_detector
 
     def run(self, policy_result: Any, batch_id: str,
@@ -232,12 +232,12 @@ class AutonomousExplorer:
 class NarrativeIntake:
     """双入口汇合器：用户叙事 + 自主探索 → 统一 NarrativeRecord 列表。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  user_intake: Optional[UserNarrativeIntake] = None,
                  explorer: Optional[AutonomousExplorer] = None,
                  limiter: Optional[IntakeRateLimiter] = None,
                  post_hoc_detector: Optional[Any] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.user_intake = user_intake
         self.explorer = explorer
         self.limiter = limiter or IntakeRateLimiter()

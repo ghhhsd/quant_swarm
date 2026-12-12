@@ -20,7 +20,7 @@ import time
 from quant_swarm.main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment,
 )
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import HYPOTHESIS_POOL_ADDED, HYPOTHESIS_POOL_EVICTED, HYPOTHESIS_POOL_TAKEN
 
@@ -50,9 +50,9 @@ class HypothesisPool:
     """
 
     def __init__(self, max_size: int = 100,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.max_size = max_size
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._entries: Dict[str, HypothesisEntry] = {}
         # 从事件流重建（v3.6 持久化方案）
         self._rebuild_from_event_log()

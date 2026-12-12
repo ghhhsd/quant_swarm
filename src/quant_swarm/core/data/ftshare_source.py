@@ -29,7 +29,7 @@ import polars as pl
 
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import FTSHARE_FETCHED
 
@@ -129,12 +129,12 @@ class FTShareDataSource(DataSource):
         base_url: str = DEFAULT_FTSHARE_URL,
         api_key: Optional[str] = None,
         contract: Optional[DataContract] = None,
-        event_log: Optional[EventLog] = None,
+        *, event_log: SqliteEventLog,
         fetcher: Optional[Callable] = None,
         request_interval: float = 0.4,
         max_retries: int = 3,
     ):
-        super().__init__(contract, event_log)
+        super().__init__(contract, event_log=event_log)
         self.base_url = base_url
         self.api_key = api_key or load_api_key()
         self.fetcher = fetcher

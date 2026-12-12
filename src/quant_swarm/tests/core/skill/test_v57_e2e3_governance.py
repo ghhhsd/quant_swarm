@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.skill import (
     ConflictPair, LearningScope, ScopeContext, ScopedLearning,
     assert_no_regression, compare_to_baseline, detect_conflict,
@@ -37,7 +37,7 @@ SKILLS_ROOT = Path(__file__).resolve().parents[3] / "skills"
 
 
 def _log(tmp_path):
-    return EventLog(str(tmp_path / "e23_events.jsonl"))
+    return SqliteEventLog(str(tmp_path / "e23_events.jsonl"))
 
 
 def _registry(log):

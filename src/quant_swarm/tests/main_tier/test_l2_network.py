@@ -19,11 +19,11 @@ from quant_swarm.main_tier.l1_favor import (
 )
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_network(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=20, triggered_by="test")
     return MultiAgentNetwork(
@@ -100,7 +100,7 @@ def test_reject_hid_mismatch(tmp_path):
 
 def test_heterogeneous_warning(tmp_path, capsys):
     """异构警告。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=20)
     same_client = StubLLMClient("same", seed=1)

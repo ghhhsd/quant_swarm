@@ -3,7 +3,7 @@
 """
 from typing import List, Callable, Optional
 from quant_swarm.main_tier.l5_vag.result import MarginalResult
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.stats.newey_west import newey_west_t_test
 
 
@@ -20,13 +20,12 @@ class MarginalGainChecker:
                  weighting: str = "equal",
                  fdr_alpha: float = 0.05,
                  use_fdr: bool = False,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.threshold = threshold
         self.weighting = weighting
         self.fdr_alpha = fdr_alpha
         self.use_fdr = use_fdr
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def marginal_gain_pvalue(self,
                              portfolio_returns_fn: Callable[[List[str]], object],
                              existing_codes: List[str],

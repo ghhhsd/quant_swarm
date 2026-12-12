@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm import create_llm_client
 from quant_swarm.core.memory.factor_memory import FactorMemory
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
@@ -45,7 +45,7 @@ class _AllowAllGate:
 
 
 def _orchestrator(tmp_path, panel, gate=None, factor_memory=None):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     llm = create_llm_client(
         event_log=log,
         stub_backend=StubLLMClient("stub", seed=1),
@@ -93,9 +93,9 @@ def test_cold_start_full_pipeline(tmp_path):
 def test_promotion_updates_factor_memory(tmp_path):
     """转正因子进因子池，成为下一轮去重参照。"""
     panel = _panel()
-    fm = FactorMemory(event_log=EventLog(str(tmp_path / "fm.jsonl")))
+    fm = FactorMemory(event_log=SqliteEventLog(str(tmp_path / "fm.jsonl")))
     # 用同一个 log 保证投影与编排同源
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     llm = create_llm_client(
         event_log=log,
         stub_backend=StubLLMClient("stub", seed=1),

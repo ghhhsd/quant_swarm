@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 import time
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 # 状态枚举统一到 core.memory，避免投影层与本层的枚举漂移。
 from quant_swarm.core.memory.factor_memory import FactorState
@@ -112,8 +112,8 @@ class FactorLifecycleManager:
         )
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._states: Dict[str, FactorLifecycleRecord] = {}
 
     def _transition(self, fid: str, new_state: FactorState,

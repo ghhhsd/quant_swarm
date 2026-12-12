@@ -14,7 +14,7 @@ from quant_swarm.candidate_tier.c6_slow_loop.dual_blind_audit import (
 from quant_swarm.candidate_tier.c6_slow_loop.approval import (
     ApprovalProtocol, ApprovalRecord,
 )
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import SLOW_LOOP_SHADOW_ROUND
 
@@ -50,11 +50,11 @@ class SlowLoop:
                  forward_tester: Optional[ForwardTester] = None,
                  auditor: Optional[DualBlindAuditor] = None,
                  approval: Optional[ApprovalProtocol] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.forward_tester = forward_tester or ForwardTester()
         self.auditor = auditor or DualBlindAuditor()
         self.approval = approval or ApprovalProtocol()
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.round_idx = 0
 
     def run_round(self,

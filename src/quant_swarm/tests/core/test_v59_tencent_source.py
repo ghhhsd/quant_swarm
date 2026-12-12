@@ -35,16 +35,16 @@ def _mock_fetch(rows_by_code):
     return fetcher
 
 
-def _mk_src(rows_by_code, **kwargs):
-    return TencentDataSource(fetcher=_mock_fetch(rows_by_code), **kwargs)
+def _mk_src(rows_by_code, *, event_log, **kwargs):
+    return TencentDataSource(event_log=event_log, fetcher=_mock_fetch(rows_by_code), **kwargs)
 
 
 # ---------------------------------------------------------------------------
 
-def test_ohlc_order_parsing():
+def test_ohlc_order_parsing(tmp_event_log, ):
     """关键：腾讯是 O,C,H,L 顺序，不是 OHLC。"""
     rows = [_row("2025-01-02", 10, 12, 15, 9, 1000)]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     df = src.load_history(["600519"], start="2025-01-01", end="2025-01-03")
     assert df.height == 1
     assert df["open"][0] == 10.0
@@ -53,29 +53,29 @@ def test_ohlc_order_parsing():
     assert df["low"][0] == 9.0
 
 
-def test_volume_unit_main_board():
+def test_volume_unit_main_board(tmp_event_log, ):
     """主板成交量是手 → ×100 转股。"""
     rows = [_row("2025-01-02", 10, 10, 10, 10, 100)]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     df = src.load_history(["600519"], start="2025-01-01", end="2025-01-03")
     assert df["volume"][0] == 10000.0  # 100 手 × 100
 
 
-def test_volume_unit_star_market():
+def test_volume_unit_star_market(tmp_event_log, ):
     """科创板成交量已是股 → 不乘 100。"""
     rows = [_row("2025-01-02", 10, 10, 10, 10, 100)]
-    src = _mk_src({"688256": rows})
+    src = _mk_src({"688256": rows}, event_log=tmp_event_log)
     df = src.load_history(["688256"], start="2025-01-01", end="2025-01-03")
     assert df["volume"][0] == 100.0
 
 
-def test_returns_from_adjusted_close():
+def test_returns_from_adjusted_close(tmp_event_log, ):
     """returns 由复权 close 日环比算（小数）。"""
     rows = [
         _row("2025-01-02", 10, 10, 10, 10, 100),
         _row("2025-01-03", 10, 11, 11, 10, 100),  # +10%
     ]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     df = src.load_history(["600519"], start="2025-01-01", end="2025-01-05")
     assert df.height == 2
     assert df["returns"][0] is None or df["returns"][0] != df["returns"][0]  # NaN
@@ -101,27 +101,27 @@ def test_make_segments_invalid_range():
         _make_segments("2026-01-01", "2020-01-01")
 
 
-def test_qfq_negative_price_assert():
+def test_qfq_negative_price_assert(tmp_event_log, ):
     """qfq 负价断言：等差复权失真时抛错。"""
     rows = [_row("2025-01-02", -5, -3, -2, -6, 100)]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     with pytest.raises(DataSourceError, match="非正值"):
         src.load_history(["600519"], start="2025-01-01", end="2025-01-03",
                          adjust="qfq")
 
 
-def test_empty_data_skipped():
+def test_empty_data_skipped(tmp_event_log, ):
     """空数据（次新股无覆盖）返回空，不误判为风控。"""
-    src = _mk_src({"688825": []})
+    src = _mk_src({"688825": []}, event_log=tmp_event_log)
     df = src.load_history(["688825"], start="2025-01-01", end="2025-01-03")
     assert df.height == 0
 
 
-def test_segment_dedup():
+def test_segment_dedup(tmp_event_log, ):
     """分段拼接时重叠日期去重。"""
     # mock fetcher 对每段都返回相同日期（模拟边界重叠）
     rows = [_row("2025-01-02", 10, 10, 10, 10, 100)]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     df = src.load_history(["600519"], start="2025-01-01", end="2026-06-01")
     # 多段返回相同日期 → 去重后只剩 1 行
     assert df.height == 1
@@ -139,9 +139,9 @@ def test_symbol_and_asset_prefix():
     assert _to_asset("688256") == "688256.SH"
 
 
-def test_version_hash_stable():
+def test_version_hash_stable(tmp_event_log, ):
     rows = [_row("2025-01-02", 10, 10, 10, 10, 100)]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     df = src.load_history(["600519"], start="2025-01-01", end="2025-01-03")
     h1 = src.get_version_hash(df)
     h2 = src.get_version_hash(df)
@@ -149,10 +149,10 @@ def test_version_hash_stable():
     assert len(h1) == 16
 
 
-def test_turnover_is_nan():
+def test_turnover_is_nan(tmp_event_log, ):
     """腾讯日线无换手率 → turnover 为 NaN。"""
     rows = [_row("2025-01-02", 10, 10, 10, 10, 100)]
-    src = _mk_src({"600519": rows})
+    src = _mk_src({"600519": rows}, event_log=tmp_event_log)
     df = src.load_history(["600519"], start="2025-01-01", end="2025-01-03")
     assert "turnover" in df.columns
     assert df["turnover"][0] is None or df["turnover"][0] != df["turnover"][0]

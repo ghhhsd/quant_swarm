@@ -9,7 +9,7 @@ from quant_swarm.core.data.universe_source import (
 )
 
 
-def test_universe_source_basic():
+def test_universe_source_basic(tmp_event_log, ):
     """股票基本资料：上市日/退市日/ST 状态解析。"""
     def basic_fetcher(bs_code):
         if bs_code == "sh.600519":
@@ -22,7 +22,7 @@ def test_universe_source_basic():
         return {"code": bs_code, "ipoDate": "2000-01-01",
                 "outDate": "2020-06-30", "status": "0", "code_name": "退市股"}
 
-    src = UniverseDataSource(basic_fetcher=basic_fetcher, auto_login=False)
+    src = UniverseDataSource(basic_fetcher=basic_fetcher, auto_login=False, event_log=tmp_event_log)
     df = src.load_universe(["600519", "000001", "000002"])
 
     assert df.height == 3
@@ -44,12 +44,12 @@ def test_universe_source_detect_st():
     assert UniverseDataSource._detect_st("贵州茅台") is False
 
 
-def test_industry_source():
+def test_industry_source(tmp_event_log, ):
     """行业分类：申万一级行业解析。"""
     def industry_fetcher(bs_code):
         return {"sh.600519": "食品饮料", "sz.000001": "银行"}.get(bs_code, "")
 
-    src = IndustryDataSource(industry_fetcher=industry_fetcher,
+    src = IndustryDataSource(event_log=tmp_event_log, industry_fetcher=industry_fetcher,
                              auto_login=False)
     df = src.load_industry(["600519", "000001"])
 
@@ -60,7 +60,7 @@ def test_industry_source():
     assert bank[df.columns.index("industry")] == "银行"
 
 
-def test_dividend_source():
+def test_dividend_source(tmp_event_log, ):
     """股息：每股现金分红解析（PIT 用除权日）。"""
     # 模拟 baostock query_dividend_data 返回结构
     fields = ["code", "dividOperateDate", "dividCashPsBeforeTax"]
@@ -75,7 +75,7 @@ def test_dividend_source():
         }
         return fields, data.get(year, [])
 
-    src = DividendDataSource(dividend_fetcher=dividend_fetcher,
+    src = DividendDataSource(event_log=tmp_event_log, dividend_fetcher=dividend_fetcher,
                              auto_login=False)
     df = src.load_dividend(["600519"], years=2)
 
@@ -86,7 +86,7 @@ def test_dividend_source():
     assert "date" in df.columns
 
 
-def test_dividend_source_skips_zero_cash():
+def test_dividend_source_skips_zero_cash(tmp_event_log, ):
     """零现金分红（送股不送钱）应被跳过。"""
     fields = ["code", "dividOperateDate", "dividCashPsBeforeTax"]
 
@@ -99,7 +99,7 @@ def test_dividend_source_skips_zero_cash():
         }
         return fields, data.get(year, [])
 
-    src = DividendDataSource(dividend_fetcher=dividend_fetcher,
+    src = DividendDataSource(event_log=tmp_event_log, dividend_fetcher=dividend_fetcher,
                              auto_login=False)
     df = src.load_dividend(["600519"], years=2)
     # 只有 10.0 那笔保留

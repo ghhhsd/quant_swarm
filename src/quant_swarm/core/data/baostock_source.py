@@ -28,7 +28,7 @@ import polars as pl
 
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import BAOSTOCK_DAILY_FETCHED, BAOSTOCK_FUNDAMENTAL_FETCHED
 
@@ -148,12 +148,12 @@ class BaostockDataSource(DataSource):
     def __init__(
         self,
         contract: Optional[DataContract] = None,
-        event_log: Optional[EventLog] = None,
+        *, event_log: SqliteEventLog,
         daily_fetcher: Optional[Callable] = None,
         profit_fetcher: Optional[Callable] = None,
         auto_login: bool = True,
     ):
-        super().__init__(contract, event_log)
+        super().__init__(contract, event_log=event_log)
         # fetcher 签名：
         #   daily_fetcher(code, start, end) -> (fields, rows)
         #   profit_fetcher(code, year, quarter) -> (fields, rows)  财报主表

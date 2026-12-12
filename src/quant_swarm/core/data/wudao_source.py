@@ -26,7 +26,7 @@ import polars as pl
 
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.source import DataSource, DataSourceError
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import WUDAO_PARTIAL_FETCH, WUDAO_QUOTA_EXHAUSTED
 
@@ -84,9 +84,9 @@ class WudaoDataSource(DataSource):
 
     def __init__(self, base_url: str, api_key: str,
                  contract: Optional[DataContract] = None,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  fetcher=None):
-        super().__init__(contract, event_log)
+        super().__init__(contract, event_log=event_log)
         self.base_url = base_url
         self.api_key = api_key
         # 可注入 fetcher（测试用），签名：fetcher(method, params) -> dict
@@ -345,8 +345,10 @@ def fetch_kline_to_long(
     base_url: str, api_key: str, codes: List[str],
     days: int = 150, adjust: str = "qfq",
     contract: Optional[DataContract] = None,
+    *, event_log: SqliteEventLog,
 ) -> Tuple[pl.DataFrame, WudaoDataSource]:
     """便捷入口：拉取并返回 (长表, 数据源实例)。"""
-    src = WudaoDataSource(base_url, api_key, contract=contract)
+    src = WudaoDataSource(base_url, api_key, contract=contract,
+                          event_log=event_log)
     df = src.load_kline(codes, days=days, adjust=adjust)
     return df, src

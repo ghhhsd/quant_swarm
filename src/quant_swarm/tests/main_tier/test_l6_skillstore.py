@@ -20,7 +20,7 @@ from quant_swarm.main_tier.l6_skillstore import (
     FastLoop, SlowLoop, BlindAuditor, SlowLoopResult,
 )
 from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_llm_calls(n=2):
@@ -75,7 +75,7 @@ def test_state_machine_idempotent():
 
 
 def test_event_sourcing_rebuild(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     store = SkillStore(event_log=log)
     calls = _make_llm_calls(2)
     store.draft("f1", "ts_mean(returns, 20)", {"dsr": 0.95}, calls)
@@ -90,7 +90,7 @@ def test_event_sourcing_rebuild(tmp_path):
 
 
 def test_projection_consistency(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     store = SkillStore(event_log=log)
     calls = _make_llm_calls(2)
     store.draft("f1", "code1", {}, calls)
@@ -101,7 +101,7 @@ def test_projection_consistency(tmp_path):
 
 
 def test_fast_loop_produces_draft_only(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     store = SkillStore(event_log=log)
     fast = FastLoop(store)
 
@@ -128,7 +128,7 @@ def test_fast_loop_produces_draft_only(tmp_path):
 
 
 def test_slow_loop_audit(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     store = SkillStore(event_log=log)
     calls = _make_llm_calls(2)
     for i in range(20):

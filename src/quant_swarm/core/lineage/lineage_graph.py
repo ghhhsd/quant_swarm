@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Set
 import networkx as nx
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class NodeType(str, Enum):
@@ -36,8 +36,8 @@ class LineageNode:
 class LineageGraph:
     """跨层血统图。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._graph = nx.DiGraph()
         self.rebuild()
 

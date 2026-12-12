@@ -20,7 +20,7 @@ from quant_swarm.core.config import FrozenThresholds
 from quant_swarm.core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
 )
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 @dataclass(frozen=True)
@@ -100,9 +100,9 @@ class GradingThresholdManager:
     两套 commit 互不污染。
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
+    def __init__(self, event_log: SqliteEventLog):
         self._committer = ThresholdCommitter(
-            event_log=event_log or GLOBAL_EVENT_LOG)
+            event_log=event_log)
 
     def commit_grading(
             self,

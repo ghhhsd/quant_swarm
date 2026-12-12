@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 from quant_swarm.main_tier.l3_evolution.factor import Factor
 from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ELITE_ADMITTED, ELITE_EVICTED
 
@@ -21,11 +21,11 @@ class ElitePool:
     def __init__(self, tree: EvolutionTree,
                  max_size: int = 50,
                  family_quota: Optional[Dict[str, int]] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.tree = tree
         self.max_size = max_size
         self.family_quota = family_quota or dict(DEFAULT_FAMILY_QUOTA)
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.factors: Dict[str, Factor] = {}
         self.family_counts: Dict[str, int] = {}
 

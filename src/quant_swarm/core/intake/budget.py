@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 import math
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 from quant_swarm.core.intake.schema import BudgetAllocation, PolicyInputsSnapshot
 
@@ -77,9 +77,8 @@ class BudgetSplit:
 class PolicyInputBuilder:
     """从冻结配置 + 事件投影构造政策输入快照。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
     def build(self, ctx: Dict[str, Any]) -> PolicyInputsSnapshot:
         family_counts = dict(ctx.get("pool_family_counts") or {})
         if not family_counts:

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 from enum import Enum
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class TrajectoryStep(str, Enum):
@@ -127,8 +127,8 @@ class TrajectoryRecorder:
             failed_events = trajectory.get_step_events(...)
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         # 反向索引：fid → 事件列表（懒构建）
         self._index: Optional[Dict[str, List[TrajectoryEvent]]] = None
 

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
 if TYPE_CHECKING:
     from quant_swarm.core.runmode import RuntimeMode
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm.adapter import OpenAICompatibleAdapter
 from quant_swarm.core.llm.budget_guard import BudgetGuard
 from quant_swarm.core.llm.cache import LLMCache
@@ -66,7 +66,7 @@ class AuditedLLMClient:
     """统一内核。"""
 
     def __init__(self,
-                 event_log: Optional[EventLog] = None,
+                 event_log: SqliteEventLog,
                  snapshot_store: Optional[SnapshotStore] = None,
                  rate_limiter: Optional[RateLimiter] = None,
                  circuit_breaker: Optional[CircuitBreaker] = None,
@@ -93,7 +93,7 @@ class AuditedLLMClient:
         - 裁判 / 确定性 / 骨架角色无 provider，直接拒绝调用。
         - model_config_registry 观测服务端实际版本，变更写 model_config_changed。
         """
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.snapshot_store = snapshot_store or SnapshotStore()
         self.rate_limiter = rate_limiter or RateLimiter()
         self.circuit_breaker = circuit_breaker or CircuitBreaker()
@@ -612,8 +612,8 @@ def _detect_real_deps_ready(providers: "FrozenSet[str]") -> bool:
 
 
 def create_llm_client(provider: Optional[str] = None,
-                      event_log: Optional[EventLog] = None,
                       *,
+                      event_log: SqliteEventLog,
                       enforce_role_routing: bool = True,
                       mode: "Optional[RuntimeMode]" = None,
                       real_deps_ready: Optional[bool] = None,
@@ -645,7 +645,7 @@ def create_llm_client(provider: Optional[str] = None,
         )
         assert_mode_consistent(mode, has_stub_backend=has_stub,
                                real_deps_ready=ready)
-        active_log = event_log or GLOBAL_EVENT_LOG
+        active_log = event_log
         enter_mode(mode, active_log)
 
     return AuditedLLMClient(

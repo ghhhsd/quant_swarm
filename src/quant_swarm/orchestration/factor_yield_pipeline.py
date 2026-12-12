@@ -37,7 +37,7 @@ from quant_swarm.core.portfolio.regime_aware_weighting import (
     RegimeAwareWeighting, apply_lifecycle_weights,
 )
 from quant_swarm.orchestration.paper_trading_stub import PaperTradingStub
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import YIELD_PIPELINE_COMPLETED, YIELD_PIPELINE_REJECTED
 
@@ -64,7 +64,10 @@ class FactorYieldPipeline:
     因子→收益数据流。
 
     用法：
-        pipeline = FactorYieldPipeline()
+        pipeline = FactorYieldPipeline(
+            economic_gate=EconomicGate(panel, event_log=event_log),
+            event_log=event_log,
+        )
         result = pipeline.run(
             fid="h_001",
             gross_returns=...,
@@ -81,14 +84,19 @@ class FactorYieldPipeline:
                  lifecycle_manager: Optional[FactorLifecycleManager] = None,
                  regime_weighting: Optional[RegimeAwareWeighting] = None,
                  paper_stub: Optional[PaperTradingStub] = None,
-                 event_log: Optional[EventLog] = None):
-        self.economic_gate = economic_gate or EconomicGate()
-        self.capacity_monitor = capacity_monitor or CapacityDecayMonitor()
-        self.lifecycle = lifecycle_manager or FactorLifecycleManager()
+                 *, event_log: SqliteEventLog):
+        self.event_log = event_log
+        # 经济门依赖 panel，必须在组合根显式装配；不得在此隐式造一个空门。
+        if economic_gate is None:
+            raise ValueError("economic_gate 必须由组合根显式注入（依赖 panel）")
+        self.economic_gate = economic_gate
+        self.capacity_monitor = capacity_monitor or CapacityDecayMonitor(
+            event_log=self.event_log)
+        self.lifecycle = lifecycle_manager or FactorLifecycleManager(
+            event_log=self.event_log)
         self.regime_weighting = regime_weighting or RegimeAwareWeighting()
-        self.paper_stub = paper_stub or PaperTradingStub()
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.paper_stub = paper_stub or PaperTradingStub(
+            event_log=self.event_log)
     def run(self, fid: str,
             gross_returns: np.ndarray,
             positions: np.ndarray,

@@ -7,7 +7,7 @@ from typing import Dict, List, Optional
 import hashlib
 import time
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import LAYER_REGISTERED, LAYER_STATE_TRANSITION
 
@@ -53,8 +53,8 @@ class StateTransition:
 class LayerStateRegistry:
     """层状态注册表。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self.current_state: Dict[str, LayerStatus] = {}
         self.history: Dict[str, List[StateTransition]] = {}
         self._idempotency_keys: Dict[str, set] = {}

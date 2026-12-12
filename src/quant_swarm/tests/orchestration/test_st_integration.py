@@ -16,10 +16,10 @@ from quant_swarm.orchestration.data_loading import (
 )
 
 
-def _setup(tmp_path):
+def _setup(tmp_path, *, event_log):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     df = generate_synthetic_data(120, 10, seed=7)
-    IngestPipeline(layout).ingest_dataframe(df, source_id="price")
+    IngestPipeline(layout, event_log=event_log).ingest_dataframe(df, source_id="price")
     return layout, df
 
 
@@ -78,9 +78,9 @@ def test_ftshare_intervals_take_priority(tmp_path):
     assert iv.columns == ["asset", "start_date", "end_date", "flag"]
 
 
-def test_st_intervals_auto_filter_multi_source(tmp_path):
+def test_st_intervals_auto_filter_multi_source(tmp_event_log, tmp_path):
     """ST 表落盘后，多源主链路应自动把该标的整段剔除。"""
-    layout, df = _setup(tmp_path)
+    layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
     _write_intervals(layout, asset, all_dates[0], all_dates[-1])
@@ -88,57 +88,57 @@ def test_st_intervals_auto_filter_multi_source(tmp_path):
     iv = load_st_intervals(layout)
     assert iv is not None and iv.height == 1
 
-    loaded = load_panel_multi_source("price", layout=layout)
+    loaded = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
     assert loaded.n_assets == 9  # 10 - 1 只 ST
     assert asset not in loaded.panel.assets
 
 
-def test_st_intervals_change_version_hash(tmp_path):
+def test_st_intervals_change_version_hash(tmp_event_log, tmp_path):
     """过滤前后的回测指纹必须不同，否则无法区分口径。"""
-    layout, df = _setup(tmp_path)
+    layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
 
-    before = load_panel_multi_source("price", layout=layout)
+    before = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
     _write_intervals(layout, asset, all_dates[0], all_dates[-1])
-    after = load_panel_multi_source("price", layout=layout)
+    after = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
     assert after.data_version_hash != before.data_version_hash
 
 
-def test_explicit_empty_intervals_disables_st_filter(tmp_path):
+def test_explicit_empty_intervals_disables_st_filter(tmp_event_log, tmp_path):
     """显式传空区间表应关闭自动加载（对照实验）。"""
-    layout, df = _setup(tmp_path)
+    layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
     _write_intervals(layout, asset, all_dates[0], all_dates[-1])
 
     loaded = load_panel_multi_source(
         "price", layout=layout, st_intervals=pl.DataFrame(),
-    )
+    event_log=tmp_event_log)
     assert loaded.n_assets == 10
     assert asset in loaded.panel.assets
 
 
-def test_single_source_loader_also_applies_st(tmp_path):
+def test_single_source_loader_also_applies_st(tmp_event_log, tmp_path):
     """单源加载器行为保持一致：ST 表存在即过滤。"""
-    layout, df = _setup(tmp_path)
+    layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
     _write_intervals(layout, asset, all_dates[0], all_dates[-1])
 
-    loaded = load_panel_from_parquet("price", layout=layout)
+    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
     assert loaded.n_assets == 9
     assert asset not in loaded.panel.assets
 
 
-def test_st_intervals_partial_period_keeps_other_dates(tmp_path):
+def test_st_intervals_partial_period_keeps_other_dates(tmp_event_log, tmp_path):
     """只覆盖部分日期的区间：标的保留，仅区间内格子被剔除。"""
-    layout, df = _setup(tmp_path)
+    layout, df = _setup(tmp_path, event_log=tmp_event_log)
     asset = sorted(df["asset"].unique().to_list())[0]
     all_dates = sorted(df["date"].unique().to_list())
     _write_intervals(layout, asset, all_dates[10], all_dates[20])
 
-    loaded = load_panel_multi_source("price", layout=layout)
+    loaded = load_panel_multi_source("price", layout=layout, event_log=tmp_event_log)
     assert loaded.n_assets == 10  # 标的仍在
     assert loaded.n_dates == len(all_dates)
     # 该标的恰好在区间内 11 天为 NaN，其余标的无缺失

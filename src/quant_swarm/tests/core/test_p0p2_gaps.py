@@ -5,11 +5,13 @@
 - P1：事件作用域隔离（哈希链内）
 - P2：PromptStore.retract 与内容去重、弃用标记
 """
+import json
+import sqlite3
 import warnings
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.memory.factor_memory import FactorMemory, FactorState
 from quant_swarm.core.lineage.lineage_graph import LineageGraph
 from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
@@ -39,7 +41,7 @@ def _calls():
 # ---------------------------------------------------------------- P0-1
 def test_factor_memory_rebuilds_in_append_order_not_event_type(tmp_path):
     """promote 后再 retired，最终必须是 RETIRED（旧实现按类型顺序会错）。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     log.append("promoted", {"fid": "f1", "expression": "x"})
     log.append("factor_state_transition", {
         "fid": "f1", "from_state": "active", "to_state": "retired",
@@ -51,7 +53,7 @@ def test_factor_memory_rebuilds_in_append_order_not_event_type(tmp_path):
 
 def test_lineage_graph_rebuilds_in_append_order(tmp_path):
     """血统图状态覆盖同样按 append 顺序，最后一条为 retired。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     log.append("promoted", {"fid": "f1"})
     log.append("factor_state_transition", {
         "fid": "f1", "from_state": "active", "to_state": "retired",
@@ -63,7 +65,7 @@ def test_lineage_graph_rebuilds_in_append_order(tmp_path):
 # ---------------------------------------------------------------- P0-2
 def test_skill_store_state_machine_rebuild_after_restart(tmp_path):
     """重启后状态机必须是 COMMITTED，不能退回 DRAFT 重写倒退事件。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     store = SkillStore(event_log=log)
     store.draft("f1", "code", {}, _calls())
     store.accept("f1", "ok")
@@ -80,7 +82,7 @@ def test_skill_store_state_machine_rebuild_after_restart(tmp_path):
 # ---------------------------------------------------------------- P0-3
 def test_weight_change_is_eventized_and_projected(tmp_path):
     """retire 归零与容量降权都写事件，FactorMemory 投影可见。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     lc = FactorLifecycleManager(event_log=log)
     lc.register("f1")
     lc.promote("f1")
@@ -95,7 +97,7 @@ def test_weight_change_is_eventized_and_projected(tmp_path):
 
 def test_weight_only_change_writes_dedicated_event(tmp_path):
     """状态不变仅降权（容量衰减）也要落事件。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     lc = FactorLifecycleManager(event_log=log)
     lc.register("f1")
     lc.promote("f1")
@@ -111,7 +113,7 @@ def test_weight_only_change_writes_dedicated_event(tmp_path):
 # ---------------------------------------------------------------- P1
 def test_event_scope_is_hashed_and_filtered(tmp_path):
     """作用域写入 payload 保留键，进哈希链、可按作用域隔离查询。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     log.append("memory_recorded", {"layer": "session"},
                scope={"session_id": "s1", "user_id": "u1"})
     log.append("memory_recorded", {"layer": "session"},
@@ -119,17 +121,31 @@ def test_event_scope_is_hashed_and_filtered(tmp_path):
 
     assert len(log.query("memory_recorded", scope={"session_id": "s1"})) == 1
     assert len(log.query("memory_recorded", scope={"user_id": "u1"})) == 2
-    # 作用域进哈希链：篡改 payload 内 _scope 会被 verify_chain 抓到
+    # 作用域进哈希链：篡改落库的 _scope 会被 verify_chain 抓到
     ev = log.query("memory_recorded", scope={"session_id": "s1"})[0]
     assert ev.scope == {"session_id": "s1", "user_id": "u1"}
     assert not log.verify_chain()
-    ev.payload["_scope"]["session_id"] = "hacked"
+
+    # 越权直写：触发器是 INSERT-only 的第一道防线，哈希链是兜底
+    conn = sqlite3.connect(str(tmp_path / "e.jsonl"))
+    conn.execute("DROP TRIGGER events_no_update")
+    row_id, payload_json = conn.execute(
+        "SELECT id, payload FROM events WHERE event_type='memory_recorded' "
+        "ORDER BY id LIMIT 1").fetchone()
+    payload = json.loads(payload_json)
+    payload["_scope"]["session_id"] = "hacked"
+    conn.execute(
+        "UPDATE events SET payload=? WHERE id=?",
+        (json.dumps(payload, ensure_ascii=False, sort_keys=True), row_id))
+    conn.commit()
+    conn.close()
+
     assert log.verify_chain()  # 链被破坏 → 检出
 
 
 # ---------------------------------------------------------------- P2
 def test_prompt_store_retract_and_dedup(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     store = PromptStore(event_log=log)
     role = next(iter(store._learnings))
     h = store.append(role, "learn-a")

@@ -40,6 +40,7 @@ import polars as pl
 
 from quant_swarm.core.data import DataLayout
 from quant_swarm.core.data.parquet_source import ParquetDataSource
+from quant_swarm.core.event_log import SqliteEventLog
 
 # 契约 21 字段（与 fused 一致，date/asset 为索引）
 CONTRACT = [
@@ -95,7 +96,8 @@ def _clear_partitions(out_dir: Path) -> int:
 
 
 def build_unified(layout: DataLayout, promote: bool = False,
-                  rebuild: bool = False, codes=None) -> int:
+                  rebuild: bool = False, codes=None,
+                  *, event_log) -> int:
     # 1) 12y hfq 价量基底
     cache = layout.raw_dir / "tencent_12y"
     files = sorted(cache.glob("*.parquet"))
@@ -184,7 +186,8 @@ def build_unified(layout: DataLayout, promote: bool = False,
     if rebuild:
         n = _clear_partitions(out_dir)
         print(f"--rebuild：已清理 {sid} 的 {n} 个旧分区")
-    ParquetDataSource(str(out_dir)).write_partitioned(out, batch_id=f"{sid}_hfq")
+    ParquetDataSource(str(out_dir), event_log=event_log).write_partitioned(
+        out, batch_id=f"{sid}_hfq")
 
     print(f"已写入 L1: {out_dir}")
     print(f"shape={out.shape} assets={out['asset'].n_unique()} "
@@ -200,8 +203,11 @@ def main() -> int:
     ap.add_argument("--codes", type=str, default=None)
     args = ap.parse_args()
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "unify_fused_hfq_events.db"))
     codes = args.codes.split(",") if args.codes else None
-    return build_unified(layout, args.promote, args.rebuild, codes)
+    return build_unified(layout, args.promote, args.rebuild, codes,
+                         event_log=event_log)
 
 
 if __name__ == "__main__":

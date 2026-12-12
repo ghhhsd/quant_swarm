@@ -244,7 +244,7 @@ events.jsonl（append-only 哈希链）
 
 | 文件 | 管什么 |
 |---|---|
-| ★ `event_log.py` | `EventLog.append()`：加锁、算哈希、追加写盘。全局单例 `GLOBAL_EVENT_LOG` 就在这里 |
+| ★ `sqlite_event_log.py` | `SqliteEventLog.append()`：WAL + INSERT-only + 哈希链，唯一生产事实源；实例由组合根显式注入 |
 | ★ `event.py` | 一条事件的不可变数据结构，含 `prev_hash` / `content_hash`（哈希链的原子） |
 | `chain_verifier.py` | 从第一条重放校验哈希链，被篡改就抛错 |
 | `checkpoint.py` | 检查点：把"重放到第 N 条"的结果存下来加速，**但明确不是真相源** |
@@ -632,7 +632,7 @@ orchestration/data_loading.py  DEFAULT_MULTI_SOURCE = {"base": "fused", "aux": [
 
 | 入口 | 文件 | 管什么 | 是不是真相源 |
 |---|---|---|---|
-| **① 事件流** | `core/event_log/event_log.py`<br>`GLOBAL_EVENT_LOG`（全局单例） | 系统发生的**所有**状态变更，append-only | ✅ **唯一真相源** |
+| **① 事件流** | `core/event_log/sqlite_event_log.py`<br>`bootstrap.create_event_log()` 组合根显式注入 `SqliteEventLog` | 系统发生的**所有**状态变更，append-only | ✅ **唯一真相源** |
 | **② 冻结配置** | `core/config.py`<br>`GLOBAL_KERNEL` / `GLOBAL_THRESHOLDS` | 阈值、核参数、家族分类，运行期不可改 | ✅ 只读真相源 |
 | **③ 会话状态** | `core/session/manager.py` | 跨轮对话记忆、上下文窗口 | ❌ 事件流的投影 |
 | **④ 因子记忆** | `core/memory/factor_memory.py` | 现有因子及其状态 | ❌ 事件流的投影 |

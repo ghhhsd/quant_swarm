@@ -13,7 +13,7 @@ from quant_swarm.candidate_tier.c5_5_economic.capacity import (
 )
 from quant_swarm.core.backtest import FactorEvaluator, PanelData
 from quant_swarm.core.cost import CostModel, get_scenario as _get_scenario
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ECONOMIC_SHADOW_DECISION, ECONOMIC_SHADOW_SUMMARY
 
@@ -68,12 +68,12 @@ class EconomicGate:
     def __init__(self, panel: PanelData,
                  min_stress_sharpe: float = 0.1,
                  min_sharpe_threshold: float = 0.3,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.panel = panel
         self.min_stress_sharpe = min_stress_sharpe
         self.capacity_estimator = CapacityEstimator(
             min_sharpe_threshold=min_sharpe_threshold)
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.evaluator = FactorEvaluator(panel)
 
     def _compute_returns(self, code: str) -> Tuple[np.ndarray, np.ndarray]:

@@ -7,7 +7,7 @@ import numpy as np
 import random
 
 from quant_swarm.core.config import GLOBAL_KERNEL, KernelConfig
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.stats import SearchBatchCounter
 from quant_swarm.core.backtest import (
     PanelData, FactorEvaluator, PositionBuilder, generate_oos_batches,
@@ -51,10 +51,10 @@ class MinimalKernel:
 
     def __init__(self, panel: PanelData,
                  config: KernelConfig = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.panel = panel
         self.config = config or GLOBAL_KERNEL
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._gate = None
         self.evaluator = FactorEvaluator(panel)
         self.position_builder = PositionBuilder()

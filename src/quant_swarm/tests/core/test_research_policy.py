@@ -6,11 +6,11 @@ from quant_swarm.main_tier.l3_evolution.research_policy import (
 from quant_swarm.main_tier.l3_evolution.elite_pool import ElitePool
 from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
 from quant_swarm.main_tier.l3_evolution.factor import Factor
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_pool(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     tree = EvolutionTree(log)
     pool = ElitePool(tree=tree, event_log=log)
     # 添加一些 momentum 因子

@@ -7,7 +7,7 @@ from quant_swarm.main_tier.l3_evolution import (
     Factor, EvolutionTree, MLSynthesizer,
 )
 from quant_swarm.candidate_tier.c7_ml_synthesis import MLSynthesisGate
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_env():
@@ -19,10 +19,10 @@ def _make_env():
     return panel, forward_returns
 
 
-def test_synthesis_insufficient_factors():
+def test_synthesis_insufficient_factors(tmp_event_log, ):
     """因子数不足时拒绝。"""
     panel, fr = _make_env()
-    synth = MLSynthesizer()
+    synth = MLSynthesizer(event_log=tmp_event_log)
     result = synth.synthesize(
         factors=[Factor("f1", "momentum", "ts_mean(returns, 20)", 2)],
         panel=panel, forward_returns=fr,

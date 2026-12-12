@@ -41,7 +41,7 @@ import polars as pl
 
 from quant_swarm.core.data import DataLayout, IngestPipeline
 from quant_swarm.core.data.tencent_source import TencentDataSource
-from quant_swarm.core.event_log.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 SINA_FINANCE_REPORT_URL = (
     "https://quotes.sina.cn/cn/api/openapi.php/"
@@ -191,8 +191,9 @@ def _tencent_close_fetcher(src: TencentDataSource) -> Callable[[str, str, str], 
     return fetch
 
 
-def _load_ftshare_market_caps(layout: DataLayout) -> pl.DataFrame:
-    pipeline = IngestPipeline(layout)
+def _load_ftshare_market_caps(layout: DataLayout,
+                             event_log: SqliteEventLog) -> pl.DataFrame:
+    pipeline = IngestPipeline(layout, event_log=event_log)
     try:
         return pipeline.load_parquet(TARGET_SOURCE_ID)
     except Exception:
@@ -202,11 +203,11 @@ def _load_ftshare_market_caps(layout: DataLayout) -> pl.DataFrame:
 
 
 def calibrate(layout: DataLayout, codes: List[str],
-              event_log: EventLog) -> Dict[str, float]:
+              event_log: SqliteEventLog) -> Dict[str, float]:
     """用 FTShare 重叠期标定每只股票的面值/口径系数。"""
     src = TencentDataSource(event_log=event_log, request_interval=0.3, max_retries=2)
     close_fetcher = _tencent_close_fetcher(src)
-    ft = _load_ftshare_market_caps(layout)
+    ft = _load_ftshare_market_caps(layout, event_log)
     coefs: Dict[str, float] = {}
     for i, code in enumerate(codes):
         try:
@@ -245,11 +246,11 @@ def calibrate(layout: DataLayout, codes: List[str],
 
 
 def verify(layout: DataLayout, codes: List[str], coefs: Dict[str, float],
-           event_log: EventLog) -> None:
+           event_log: SqliteEventLog) -> None:
     """重叠期数值校验：构造市值 vs FTShare，输出误差分布。"""
     src = TencentDataSource(event_log=event_log, request_interval=0.2, max_retries=2)
     close_fetcher = _tencent_close_fetcher(src)
-    ft = _load_ftshare_market_caps(layout)
+    ft = _load_ftshare_market_caps(layout, event_log)
     errs = []
     for code in codes:
         coef = coefs.get(code)
@@ -289,7 +290,7 @@ def verify(layout: DataLayout, codes: List[str], coefs: Dict[str, float],
 
 
 def build(layout: DataLayout, codes: List[str], coefs: Dict[str, float],
-          event_log: EventLog, start: str, end: str,
+          event_log: SqliteEventLog, start: str, end: str,
           dry_run: bool) -> pl.DataFrame:
     """构造早期市值 → append 到 ftshare_valuation 的不存在分区。"""
     src = TencentDataSource(event_log=event_log, request_interval=0.25, max_retries=2)
@@ -307,7 +308,7 @@ def build(layout: DataLayout, codes: List[str], coefs: Dict[str, float],
             except Exception:
                 continue
     if not all_dates:
-        pipeline = IngestPipeline(layout)
+        pipeline = IngestPipeline(layout, event_log=event_log)
         try:
             price = pipeline.load_parquet("tencent_price", start, end)
             all_dates = sorted({str(d) for d in price["date"].to_list()})
@@ -365,7 +366,7 @@ def main() -> int:
 
     layout = DataLayout().ensure_dirs()
     codes = args.codes.split(",") if args.codes else DEFAULT_CODES
-    event_log = EventLog(str(layout.events_dir / "market_cap_events.jsonl"))
+    event_log = SqliteEventLog(str(layout.events_dir / "market_cap_events.db"))
 
     coefs = _load_coefficients(layout)
     if args.calibrate or not coefs:

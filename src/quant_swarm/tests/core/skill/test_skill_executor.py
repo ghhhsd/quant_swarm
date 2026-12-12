@@ -10,11 +10,11 @@ import pytest
 
 from quant_swarm.core.skill import SkillExecutor, SkillRegistry, Skill, SkillMetadata
 from quant_swarm.core.tool import ToolRegistry, ToolContract, ToolPermission
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_env(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     skill_registry = SkillRegistry(log)
     tool_registry = ToolRegistry(log)
     return skill_registry, tool_registry, log

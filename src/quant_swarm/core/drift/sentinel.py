@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 
 
@@ -43,10 +43,10 @@ class DriftMetrics:
 class DriftSentinel:
     """从事件流计算漂移指标；超阈值时写 drift_alert。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  thresholds: Optional[Dict[str, float]] = None,
                  n_families: int = 9):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.thresholds = dict(DEFAULT_DRIFT_THRESHOLDS)
         if thresholds:
             self.thresholds.update(thresholds)

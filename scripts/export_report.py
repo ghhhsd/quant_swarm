@@ -65,8 +65,8 @@ def _format_final_states(final_states: dict) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="导出消融报告")
-    parser.add_argument("--path", default="events.jsonl",
-                        help="事件流文件路径")
+    parser.add_argument("--path", default="events.db",
+                        help="SQLite 事实源路径（旧 .jsonl 仅作兼容读取）")
     parser.add_argument("--output", default="report.md",
                         help="输出 Markdown 文件路径")
     args = parser.parse_args()
@@ -76,8 +76,9 @@ def main():
         print(f"[ERROR] 事件流文件不存在: {path}")
         return 1
 
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(path))
+    from quant_swarm.core.event_log import EventLog, SqliteEventLog
+    # 生产默认只读 SQLite 事实源；.jsonl 分支仅用于读取历史备份，不是 DI 回退。
+    log = SqliteEventLog(str(path)) if path.suffix == ".db" else EventLog(str(path))
 
     # 查找最新的 cross_cutting_report
     reports = log.query("cross_cutting_report")

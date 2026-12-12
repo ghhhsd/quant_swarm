@@ -10,10 +10,10 @@ from quant_swarm.orchestration import load_panel_from_parquet, build_orchestrato
 from quant_swarm.orchestration.contract import ResearchContext
 
 
-def _ingest(tmp_path, n_days=150, n_assets=12, seed=7):
+def _ingest(tmp_path, n_days=150, n_assets=12, seed=7, *, event_log):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     df = generate_synthetic_data(n_days, n_assets, seed=seed)
-    result = IngestPipeline(layout).ingest_dataframe(df, source_id="price")
+    result = IngestPipeline(layout, event_log=event_log).ingest_dataframe(df, source_id="price")
     return layout, result
 
 
@@ -67,7 +67,7 @@ def test_column_mapping_no_match_raises():
 
 # --- IngestPipeline ---
 
-def test_ingest_csv_and_load_parquet(tmp_path):
+def test_ingest_csv_and_load_parquet(tmp_event_log, tmp_path):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     df = generate_synthetic_data(120, 10, seed=1)
     rename = {
@@ -78,7 +78,7 @@ def test_ingest_csv_and_load_parquet(tmp_path):
     csv_path = layout.raw_dir / "price.csv"
     df.rename(rename).write_csv(str(csv_path))
 
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=tmp_event_log)
     result = pipeline.ingest_csv(str(csv_path), source_id="price")
     assert result.n_rows == df.height
     assert result.n_partitions > 0
@@ -89,22 +89,22 @@ def test_ingest_csv_and_load_parquet(tmp_path):
     assert "returns" in loaded.columns  # 由 close 日环比自动计算
 
 
-def test_ingest_computes_returns_from_close(tmp_path):
+def test_ingest_computes_returns_from_close(tmp_event_log, tmp_path):
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     df = generate_synthetic_data(120, 10, seed=2)
     # 去掉 returns 列，验证 ingest 用 close 日环比补 returns
     df = df.drop("returns")
-    result = IngestPipeline(layout).ingest_dataframe(df, source_id="price")
-    loaded = IngestPipeline(layout).load_parquet("price")
+    result = IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(df, source_id="price")
+    loaded = IngestPipeline(layout, event_log=tmp_event_log).load_parquet("price")
     assert "returns" in loaded.columns
     assert loaded["returns"].null_count() < loaded.height  # 首日 NaN 正常
 
 
 # --- 主链路桥接 ---
 
-def test_load_panel_from_parquet(tmp_path):
-    layout, result = _ingest(tmp_path)
-    loaded = load_panel_from_parquet("price", layout=layout)
+def test_load_panel_from_parquet(tmp_event_log, tmp_path):
+    layout, result = _ingest(tmp_path, event_log=tmp_event_log)
+    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
     assert loaded.source_id == "price"
     assert loaded.n_dates == 150
     assert loaded.n_assets == 12
@@ -112,17 +112,17 @@ def test_load_panel_from_parquet(tmp_path):
     assert loaded.panel.shape() == (150, 12)
 
 
-def test_build_orchestrator_panel(tmp_path):
-    layout, _ = _ingest(tmp_path)
-    loaded = load_panel_from_parquet("price", layout=layout)
+def test_build_orchestrator_panel(tmp_event_log, tmp_path):
+    layout, _ = _ingest(tmp_path, event_log=tmp_event_log)
+    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
     panel, vhash = build_orchestrator_panel(loaded)
     assert panel is loaded.panel
     assert vhash == loaded.data_version_hash
 
 
-def test_contract_accepts_data_version_hash(tmp_path):
-    layout, _ = _ingest(tmp_path)
-    loaded = load_panel_from_parquet("price", layout=layout)
+def test_contract_accepts_data_version_hash(tmp_event_log, tmp_path):
+    layout, _ = _ingest(tmp_path, event_log=tmp_event_log)
+    loaded = load_panel_from_parquet("price", layout=layout, event_log=tmp_event_log)
     # data_version_hash 是新增契约键，必须被接受（不抛 UnknownContextFieldError）
     rc = ResearchContext.from_kwargs({
         "panel": loaded.panel,
@@ -169,7 +169,7 @@ def test_coerce_invalid_string_date_becomes_null():
 def test_ingest_api_style_string_dates_end_to_end(tmp_path):
     """FTShare 风格（string 日期 + 字符串数值 + 专用映射）能完整落盘读回。"""
     import polars as pl
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
 
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     raw = pl.DataFrame({
@@ -182,7 +182,7 @@ def test_ingest_api_style_string_dates_end_to_end(tmp_path):
         "trade_date": "date", "stock_code": "asset",
         "total_market_cap": "market_cap", "pe_ttm": "pe_ratio",
     })
-    elog = EventLog(str(tmp_path / "events" / "probe.jsonl"))
+    elog = SqliteEventLog(str(tmp_path / "events" / "probe.jsonl"))
     pipeline = IngestPipeline(layout, event_log=elog)
     result = pipeline.ingest_dataframe(
         raw, source_id="ft_val", mapping=mapping, batch_id="ft_val_probe",

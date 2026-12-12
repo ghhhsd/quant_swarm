@@ -18,11 +18,11 @@ from quant_swarm.main_tier.l0_governance.threshold_lifecycle import L0ThresholdL
 from quant_swarm.main_tier.l0_governance.difficulty_signal import SearchSideAdjustment
 from quant_swarm.main_tier.l1_favor.failure import FailureType
 from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_gov(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return GovernanceLayer(KernelConfig(), event_log=log), log
 
 

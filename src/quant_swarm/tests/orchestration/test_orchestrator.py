@@ -12,12 +12,12 @@ import time
 from quant_swarm.orchestration.orchestrator import (
     Orchestrator, SagaExecutor, CircuitBreaker, Bulkhead, StepStatus,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def test_saga_success(tmp_path):
     """Saga 正常执行。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     saga = SagaExecutor(log)
     execution_order = []
     saga.add_step("step1", lambda ctx: execution_order.append("s1") or ctx)
@@ -30,7 +30,7 @@ def test_saga_success(tmp_path):
 
 def test_saga_compensation_appends_not_deletes(tmp_path):
     """Saga 失败时追加补偿事件（不删原事件）。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     saga = SagaExecutor(log)
     compensations = []
     saga.add_step(
@@ -80,7 +80,7 @@ def test_bulkhead():
 
 def test_orchestrator_explicit_pipeline(tmp_path):
     """Orchestrator 保留 L0–L7 科研管线为显式节点。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     orch = Orchestrator(event_log=log)
     # 验证管线节点是显式的（不是 run_gate 黑盒）
     result = orch.run_research_cycle("session_001", {"fid": "f1"})
@@ -89,9 +89,9 @@ def test_orchestrator_explicit_pipeline(tmp_path):
     # （桩实现不写事件，但可以验证 run_research_cycle 正常返回）
 
 
-def test_get_bulkhead_per_agent():
+def test_get_bulkhead_per_agent(tmp_event_log, ):
     """每个 Agent 角色独立 Bulkhead。"""
-    orch = Orchestrator()
+    orch = Orchestrator(event_log=tmp_event_log)
     bh1 = orch.get_bulkhead("codegen")
     bh2 = orch.get_bulkhead("debate_bull")
     assert bh1 is not bh2
@@ -101,7 +101,7 @@ def test_get_bulkhead_per_agent():
 
 def test_add_step_requires_explicit_compensation_declaration(tmp_path):
     """A1 负向对照：未显式声明补偿的步骤被 assert_compensation_declared 拦截。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     saga = SagaExecutor(log)
     # 有补偿的步骤：通过
     saga.add_step("with_comp", lambda ctx: ctx, compensation=lambda ctx: None)
@@ -119,7 +119,7 @@ def test_add_step_requires_explicit_compensation_declaration(tmp_path):
 def test_no_compensation_sentinel_normalizes(tmp_path):
     """A1：NO_COMPENSATION 哨兵归一化为 no_compensation=True。"""
     from quant_swarm.orchestration.orchestrator import NO_COMPENSATION
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     saga = SagaExecutor(log)
     saga.add_step("pure", lambda ctx: ctx, compensation=NO_COMPENSATION)
     # 归一化后 assert_compensation_declared 应通过，且 step 的 compensation 为 None
@@ -130,7 +130,7 @@ def test_no_compensation_sentinel_normalizes(tmp_path):
 
 def test_ensure_defaults_constructs_session_manager(tmp_path):
     """A3：_ensure_defaults 默认构造 SessionManager（会话记忆进入生产链路）。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     orch = Orchestrator(event_log=log)
     assert orch.session_manager is None
     orch._ensure_defaults({})
@@ -144,7 +144,7 @@ def test_ensure_defaults_constructs_session_manager(tmp_path):
 def test_ensure_defaults_restores_from_checkpoint_when_present(tmp_path):
     """A3：存在 session_default checkpoint 时，走恢复路径。"""
     from quant_swarm.core.session.manager import SessionManager
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     # 先建 checkpoint（模拟上一轮冷启动后落盘）
     sm = SessionManager(log)
     s = sm.create_session("u1", "research")
@@ -170,7 +170,7 @@ def test_cold_start_rolling_alias_reconcile_skips_without_keys(
     monkeypatch.delenv("DASHSCOPE_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     orch = Orchestrator(event_log=log)
     # 不应抛异常（对账是增强治理，非冷启动硬前提）
     orch._ensure_defaults({})
@@ -193,7 +193,7 @@ def test_cold_start_rolling_alias_reconcile_runs_with_keys(
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
 
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     orch = Orchestrator(event_log=log)
 
     called = []

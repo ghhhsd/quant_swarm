@@ -26,7 +26,7 @@ from quant_swarm.core.cost import (
 )
 from quant_swarm.core.cost.capacity import CapacityEstimator, CapacityTier
 from quant_swarm.core.stats.newey_west import newey_west_t_test
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ECONOMIC_GATE_EVALUATED
 
@@ -83,11 +83,11 @@ class EconomicGate:
                  min_stress_sharpe: float = 0.0,
                  max_capacity_utilization: float = 0.8,
                  fdr_alpha: float = 0.10,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.min_stress_sharpe = min_stress_sharpe
         self.max_capacity_utilization = max_capacity_utilization
         self.fdr_alpha = fdr_alpha
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.capacity_estimator = CapacityEstimator(
             min_sharpe_threshold=0.3)
         self.sensitivity = SensitivityAnalyzer()

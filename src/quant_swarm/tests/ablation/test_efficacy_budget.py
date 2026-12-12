@@ -12,7 +12,7 @@ from quant_swarm.ablation import (
     EfficacyBudget, EfficacyBudgetRegistry, BudgetViolation,
     EffectSize, classify_effect_size,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def test_effect_size_classification():
@@ -31,7 +31,7 @@ def test_required_batches():
 
 
 def test_budget_declare_once(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = EfficacyBudgetRegistry(log)
     budget = EfficacyBudget(layer="test", mde=0.15)
     committed = registry.declare(budget)

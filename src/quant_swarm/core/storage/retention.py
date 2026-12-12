@@ -15,7 +15,7 @@ from pathlib import Path
 import time
 
 from quant_swarm.core.storage.tier_contract import StorageTier
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import DATA_RETIRED, FACTS_ARCHIVED
 
@@ -74,9 +74,9 @@ class RetentionManager:
     """
 
     def __init__(self, dry_run: bool = True,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.dry_run = dry_run
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._affected: List[str] = []
 
     def enforce(self, tier: StorageTier, path: str) -> List[str]:

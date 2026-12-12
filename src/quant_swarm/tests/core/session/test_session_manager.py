@@ -12,11 +12,11 @@ import pytest
 from quant_swarm.core.session import (
     SessionManager, SessionProjection, SessionState,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_manager(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return SessionManager(log), log
 
 
@@ -222,7 +222,7 @@ def test_concurrent_append_memory_no_drift(tmp_path):
     """
     import threading
 
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     manager = SessionManager(log)
     s = manager.create_session("u1", "research")
     n_threads = 8
@@ -255,7 +255,7 @@ def test_concurrent_state_transition_projection_matches_replay(tmp_path):
     """
     import threading
 
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     manager = SessionManager(log)
 
     def _create_attach_close(sid, uid):

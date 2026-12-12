@@ -98,12 +98,12 @@ def test_illegal_mode_rejected():
 # 3. 端到端：喂 trial_counter 自动不计 N
 # ---------------------------------------------------------------------------
 def test_stub_trial_mode_not_counted_in_n(tmp_path):
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
 
     stub_result = ExecutorResult(ok=True, mode="subprocess", run_mode="stub")
     real_result = ExecutorResult(ok=True, mode="subprocess", run_mode="real")
 
-    counter = SearchBatchCounter(event_log=EventLog(str(tmp_path / "e.jsonl")))
+    counter = SearchBatchCounter(event_log=SqliteEventLog(str(tmp_path / "e.jsonl")))
     # execution_trial_mode 直接产出合规的 mode，调用方无需判断世界
     counter.record("b", "stub-hid", ScreeningLevel.BACKTESTED,
                    net_sharpe=99.0, n_obs=100,
@@ -121,10 +121,10 @@ def test_stub_trial_mode_not_counted_in_n(tmp_path):
 
 
 def test_real_trial_mode_counted(tmp_path):
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
 
     real_result = ExecutorResult(ok=True, mode="subprocess", run_mode="real")
-    counter = SearchBatchCounter(event_log=EventLog(str(tmp_path / "e.jsonl")))
+    counter = SearchBatchCounter(event_log=SqliteEventLog(str(tmp_path / "e.jsonl")))
     counter.record("b", "h", ScreeningLevel.BACKTESTED,
                    net_sharpe=0.5, n_obs=100,
                    mode=execution_trial_mode(real_result))

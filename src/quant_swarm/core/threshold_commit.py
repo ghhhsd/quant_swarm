@@ -14,7 +14,7 @@ import json
 import time
 
 from quant_swarm.core.config import FrozenThresholds
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import THRESHOLD_COMMITTED
 
@@ -70,8 +70,8 @@ class CommittedThreshold:
 class ThresholdCommitter:
     """阈值 commit 器。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._committed: Optional[CommittedThreshold] = None
 
     def commit(self,

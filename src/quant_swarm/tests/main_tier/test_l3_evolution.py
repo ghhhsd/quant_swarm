@@ -17,11 +17,11 @@ from quant_swarm.main_tier.l3_evolution import (
     Factor, EvolutionEngine,
 )
 from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_engine(tmp_path, **kwargs):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return EvolutionEngine(event_log=log, **kwargs)
 
 

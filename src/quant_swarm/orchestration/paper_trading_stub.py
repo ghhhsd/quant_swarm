@@ -22,7 +22,7 @@ from typing import List, Optional, Dict, Any
 import numpy as np
 import time
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import PAPER_TRADING_COMPLETED
 
@@ -68,11 +68,10 @@ class PaperTradingStub:
     def __init__(self,
                  initial_capital: float = 1e7,
                  commission_bps: float = 5.0,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.initial_capital = initial_capital
         self.commission_bps = commission_bps
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def run(self, fid: str,
             signals: np.ndarray,
             prices: np.ndarray,

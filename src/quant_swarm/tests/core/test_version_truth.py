@@ -31,6 +31,13 @@ def test_pyproject_version_matches_truth():
     assert check_package_version_consistency() == []
 
 
+def test_package_dunder_version_matches_truth():
+    """正向：`quant_swarm.__version__` 与真相源一致（防 `__init__` 漂移）。"""
+    import quant_swarm
+
+    assert quant_swarm.__version__ == load_truth()["package_version"]
+
+
 def test_design_version_aligned_with_package():
     """正向：设计版本与包版本大版本对齐。"""
     assert check_design_version_alignment() == []

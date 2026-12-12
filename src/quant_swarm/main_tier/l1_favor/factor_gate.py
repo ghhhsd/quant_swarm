@@ -31,7 +31,7 @@ from quant_swarm.main_tier.l1_favor.failure import FailureType, FailureTrace
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.core.llm import AuditedLLMClient, Priority
 from quant_swarm.main_tier.l2_agents.llm_client import as_audited_client
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import FACTOR_GATE_FAILED, FACTOR_GATE_PASSED, SEMANTIC_PROBE_ERROR, SEMANTIC_PROBE_VERDICT
 
@@ -82,8 +82,8 @@ class FactorGate:
                  governance: GovernanceLayer,
                  causal_isolation_llm: Optional[AuditedLLMClient] = None,
                  codegen_llm: Optional[AuditedLLMClient] = None,
-                 event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+                 *, event_log: SqliteEventLog):
+        self.event_log = event_log
         # 兼容旧调用方传入 StubLLMClient：统一包装为审计客户端
         semantic_probe_llm = as_audited_client(semantic_probe_llm, self.event_log)
         codegen_llm = (as_audited_client(codegen_llm, self.event_log)

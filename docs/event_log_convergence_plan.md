@@ -18,7 +18,7 @@
 
 ## 2. 调用方分布（决定收敛方向）
 
-- **EventLog**：被 orchestrator / ablation / candidate_tier / main_tier / core 等 100+ 生产模块引用，`GLOBAL_EVENT_LOG` 是主链路唯一事实源入口。
+- **EventLog**：历史上被 orchestrator / ablation / candidate_tier / main_tier / core 等 100+ 生产模块引用；`GLOBAL_EVENT_LOG` 曾是主链路唯一入口。**该形态已废止**——2026-12-12 事件日志白纸化后，生产唯一后端是 `SqliteEventLog`，组件直接依赖该实体类并由组合根显式注入（迁移期协议层已删），无全局单例。
 - **SegmentLog**：仅被 `backup.py`、`observability.py` 及测试引用，且都当「读取/备份」工具用；**没有任何生产链路往 `segment_*.jsonl` append**。
 
 结论：EventLog 是唯一在生产写数据的实现，SegmentLog 是「能力存在但未接入」的长期存储骨架。

@@ -1,7 +1,7 @@
 """批次八：生产 N / acceptance N / effective N / post_hoc 记账验收。"""
 from types import SimpleNamespace
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.intake import NarrativeMode, NarrativeSource, Provenance
 from quant_swarm.core.stats import (
     PostHocDetector,
@@ -11,7 +11,7 @@ from quant_swarm.core.stats import (
 
 
 def test_effective_n_collapses_high_correlation_cluster():
-    counter = SearchBatchCounter(event_log=EventLog(":memory:"))
+    counter = SearchBatchCounter(event_log=SqliteEventLog(":memory:"))
     for idx in range(3):
         counter.record(
             "b1", f"h{idx}", ScreeningLevel.BACKTESTED,
@@ -23,7 +23,7 @@ def test_effective_n_collapses_high_correlation_cluster():
 
 
 def test_acceptance_and_post_hoc_do_not_enter_production_n():
-    counter = SearchBatchCounter(event_log=EventLog(":memory:"))
+    counter = SearchBatchCounter(event_log=SqliteEventLog(":memory:"))
     counter.record("b1", "prod", ScreeningLevel.BACKTESTED, 0.1, 100)
     counter.record(
         "b1", "accept", ScreeningLevel.BACKTESTED, 0.1, 100,
@@ -39,7 +39,7 @@ def test_acceptance_and_post_hoc_do_not_enter_production_n():
 
 
 def test_post_hoc_detector_hard_and_soft_paths():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     detector = PostHocDetector(event_log=log)
     record = SimpleNamespace(
         hid="new_1",

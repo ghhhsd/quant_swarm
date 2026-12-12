@@ -21,7 +21,7 @@ from quant_swarm.main_tier.l5_vag.result import GateDecision
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l1_favor import NarrativeCommitment
 from quant_swarm.main_tier.l1_favor.failure import FailureType
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 from quant_swarm.core.judge_lineage import JudgeLineage
 
@@ -35,7 +35,7 @@ class VaGGate:
                  oos_train_window: int = 500,
                  oos_window: int = 252,
                  oos_step: int = 63,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  diversity_gate: Optional[DiversityGate] = None):
         self.gov = governance
         self.portfolio_sharpe_fn = portfolio_sharpe_fn
@@ -43,7 +43,7 @@ class VaGGate:
         self.oos_train_window = oos_train_window
         self.oos_window = oos_window
         self.oos_step = oos_step
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         # v5.x：入库侧防冗余门（子集有效秩 / 共拥挤 / 结构近重复）。
         self.diversity_gate = diversity_gate or DiversityGate(
             event_log=self.event_log,

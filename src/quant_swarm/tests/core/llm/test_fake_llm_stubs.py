@@ -90,8 +90,8 @@ def test_distribution_regression_stub_drifts_distribution():
 
 def _make_client(stub, tmp_path):
     from quant_swarm.core.llm import AuditedLLMClient
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "audit.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "audit.jsonl"))
     return AuditedLLMClient(event_log=log, stub_backend=stub), log
 
 

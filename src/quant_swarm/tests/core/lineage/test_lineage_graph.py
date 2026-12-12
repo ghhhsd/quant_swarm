@@ -9,11 +9,11 @@
 import pytest
 
 from quant_swarm.core.lineage import LineageGraph, NodeType
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_graph(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return LineageGraph(log), log
 
 

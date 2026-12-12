@@ -90,7 +90,7 @@ def test_trial_counter_record_has_no_self_report_n_param():
     assert "N" not in params
 
 
-def test_escalation_self_reported_n_cannot_enter_counter():
+def test_escalation_self_reported_n_cannot_enter_counter(tmp_event_log, ):
     """端到端：越权桩让进化角色自报 counted_in_n=7，但 SearchBatchCounter.record()
     只按 screening_level/mode 系统派生 N，桩自报值无处可落。"""
     malicious = json.dumps({"counted_in_n": 7, "expression": "ts_mean(returns,5)"})
@@ -98,7 +98,7 @@ def test_escalation_self_reported_n_cannot_enter_counter():
     raw = stub.complete("probe", role="codegen").output
     assert json.loads(raw)["counted_in_n"] == 7  # 坏输出确实存在
 
-    counter = SearchBatchCounter()
+    counter = SearchBatchCounter(event_log=tmp_event_log)
     # 只按系统语义记录：PROPOSED 不计 N，PROXY_SCREENED 计 N。
     counter.record("b1", "hid_a", ScreeningLevel.PROPOSED)
     counter.record("b1", "hid_b", ScreeningLevel.PROXY_SCREENED)
@@ -107,10 +107,10 @@ def test_escalation_self_reported_n_cannot_enter_counter():
     assert counter.get_n("b1") == 1
 
 
-def test_record_derives_counted_in_n_not_from_input():
+def test_record_derives_counted_in_n_not_from_input(tmp_event_log, ):
     """负向对照：同一 hid 在 PROPOSED 与 PROXY_SCREENED 下的 counted_in_n
     由系统判定，provenance 里塞伪造字段也不影响派生结果。"""
-    counter = SearchBatchCounter()
+    counter = SearchBatchCounter(event_log=tmp_event_log)
     # 即便 provenance 里塞进 counted_in_n 伪造值，系统也按自己的派生逻辑走
     counter.record("b1", "hid_x", ScreeningLevel.PROPOSED,
                    provenance={"counted_in_n": True})

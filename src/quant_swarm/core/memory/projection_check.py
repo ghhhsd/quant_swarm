@@ -7,7 +7,7 @@ verify_projection：按抽样周期对同一事件流做全量重放，与增量
 from typing import Any, Callable, Optional
 import hashlib
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 
 
@@ -27,7 +27,7 @@ def state_checksum(state: Any) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def verify_projection(projection: Any, event_log: Optional[EventLog] = None,
+def verify_projection(projection: Any, event_log: SqliteEventLog,
                       *, every_n_events: int = 100,
                       check_last_seq: Optional[int] = None,
                       rebuild_fn: Optional[Callable[[], None]] = None,
@@ -42,7 +42,7 @@ def verify_projection(projection: Any, event_log: Optional[EventLog] = None,
 
     不一致时：写 projection_checksum_mismatch 事件，并（默认）强制 rebuild。
     """
-    log = event_log or getattr(projection, "event_log", GLOBAL_EVENT_LOG)
+    log = event_log
     incremental_seq = getattr(projection, "last_seq", None)
     if incremental_seq is None:
         return True
@@ -79,7 +79,7 @@ def verify_projection(projection: Any, event_log: Optional[EventLog] = None,
     return not mismatched
 
 
-def _rebuild_fresh(projection: Any, log: EventLog) -> Any:
+def _rebuild_fresh(projection: Any, log: SqliteEventLog) -> Any:
     """构造同类投影并对同一事件流全量重建。"""
     try:
         cls = type(projection)

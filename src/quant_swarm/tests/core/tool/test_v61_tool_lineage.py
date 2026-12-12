@@ -13,7 +13,7 @@
 import pytest
 
 from quant_swarm.core import events as ev
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.stats.trial_counter import SearchBatchCounter
 from quant_swarm.core.tool import (
     PITGuard, ToolContract, ToolExecutor, ToolPermission, ToolPurity,
@@ -23,7 +23,7 @@ from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def _setup(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return log, ToolRegistry(log), SearchBatchCounter(log)
 
 
@@ -52,7 +52,7 @@ def test_default_is_effectful_and_unreplayable(tmp_path):
     assert tool.purity == ToolPurity.EFFECTFUL
     assert tool.replay_policy == ToolReplayPolicy.UNREPLAYABLE
     registry.register(tool)
-    executed = EventLog(str(tmp_path / "events.jsonl"))
+    executed = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registered = [e for e in executed.events
                   if e.event_type == "tool_registered"][0]
     assert registered.payload["purity"] == "effectful"
@@ -294,4 +294,4 @@ def test_tool_events_keep_hash_chain_intact(tmp_path):
     registry.register(_contract(internal_trials=2))
     ex = ToolExecutor(registry, event_log=log, trial_counter=counter)
     ex.execute("t", {"x": 1}, trace_id="chain")
-    assert EventLog(str(path)).verify_chain_from_file() == []
+    assert SqliteEventLog(str(path)).verify_chain_from_file() == []

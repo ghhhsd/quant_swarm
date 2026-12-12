@@ -45,11 +45,11 @@ def _base_df() -> pl.DataFrame:
     })
 
 
-def test_empty_fundamental_keeps_full_contract():
+def test_empty_fundamental_keeps_full_contract(tmp_event_log, ):
     """带 schema 的空财报表 → 21 列一行不少（可失败断言）。"""
     from fetch_incremental import _empty_fundamental
 
-    aligned = MultiSourceAligner().align(_base_df(), {
+    aligned = MultiSourceAligner(event_log=tmp_event_log).align(_base_df(), {
         "baostock_valuation": pl.DataFrame(),
         "ftshare_valuation": pl.DataFrame(),
         "baostock_fundamental_pit": _empty_fundamental(),
@@ -67,9 +67,9 @@ def test_empty_fundamental_keeps_full_contract():
         assert aligned[c].null_count() == aligned.height, f"{c} 应全空"
 
 
-def test_negative_plain_empty_df_drops_fund_cols():
+def test_negative_plain_empty_df_drops_fund_cols(tmp_event_log, ):
     """负向对照：无 schema 的空表确实会丢 5 个财报列（证明断言有效）。"""
-    aligned = MultiSourceAligner().align(_base_df(), {
+    aligned = MultiSourceAligner(event_log=tmp_event_log).align(_base_df(), {
         "baostock_fundamental_pit": pl.DataFrame(),
     }).df
 

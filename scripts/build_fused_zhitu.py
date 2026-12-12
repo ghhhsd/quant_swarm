@@ -45,6 +45,7 @@ import polars as pl
 from quant_swarm.core.data import DataLayout, IngestPipeline
 from quant_swarm.core.data.aligner import MultiSourceAligner
 from quant_swarm.core.data.parquet_source import ParquetDataSource
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.data.zhitu_source import ZhituDataSource
 
 DEFAULT_CODES = [
@@ -59,13 +60,13 @@ RAW_KIND = "zhitu_12y"
 NEW_SOURCE_ID = "fused_zhitu"
 
 
-def fetch_zhitu_raw(codes, years, layout, interval=0.25):
+def fetch_zhitu_raw(codes, years, layout, event_log, interval=0.25):
     """智兔 raw 断点续拉：价量与财报分别缓存。"""
     price_dir = layout.raw_dir / RAW_KIND / "price"
     fund_dir = layout.raw_dir / RAW_KIND / "fundamental"
     price_dir.mkdir(parents=True, exist_ok=True)
     fund_dir.mkdir(parents=True, exist_ok=True)
-    src = ZhituDataSource(request_interval=interval)
+    src = ZhituDataSource(request_interval=interval, event_log=event_log)
     fetched_price = fetched_fund = failed = 0
     for i, code in enumerate(codes):
         pcache = price_dir / f"{code}.parquet"
@@ -148,8 +149,8 @@ def _clear_partitions(out_dir: Path) -> int:
     return n
 
 
-def build_fused(codes, years, layout, promote=False, start=None, end=None,
-                rebuild=False):
+def build_fused(codes, years, layout, event_log, promote=False, start=None,
+                end=None, rebuild=False):
     price_df, fund_df = load_raw_frames(codes, layout)
     if price_df.height == 0:
         print("无智兔价量缓存，先运行 --fetch-only 或去掉 --fetch-only")
@@ -162,13 +163,13 @@ def build_fused(codes, years, layout, promote=False, start=None, end=None,
         end_d = date.fromisoformat(end)
         price_df = price_df.filter(pl.col("date") <= end_d)
 
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=event_log)
     aux = load_aux_from_l1(layout, pipeline, start, end)
     # 财报 PIT 表（智兔 plrq 作 announce_date）
     if fund_df.height:
         aux["zhitu_fundamental_pit"] = fund_df
 
-    aligner = MultiSourceAligner()
+    aligner = MultiSourceAligner(event_log=event_log)
     fused = aligner.align(price_df, aux).df
     print(f"融合完成：{fused.height} 行，{fused['asset'].n_unique()} 只，"
           f"{fused['date'].n_unique()} 天，{len(fused.columns)} 字段")
@@ -179,7 +180,7 @@ def build_fused(codes, years, layout, promote=False, start=None, end=None,
     if rebuild:
         n = _clear_partitions(out_dir)
         print(f"--rebuild：已清理 {sid} 的 {n} 个旧分区")
-    source = ParquetDataSource(str(out_dir))
+    source = ParquetDataSource(str(out_dir), event_log=event_log)
     source.write_partitioned(fused, batch_id=f"{sid}_zhitu")
     print(f"已写入 L1: {out_dir}")
     return 0
@@ -199,15 +200,17 @@ def main() -> int:
     args = parser.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fused_zhitu_events.db"))
     codes = args.codes.split(",") if args.codes else DEFAULT_CODES
     print(f"智兔融合：{len(codes)} 只，目标 {args.years} 年，"
           f"promote={args.promote}")
 
     if not args.fetch_only:
-        fetch_zhitu_raw(codes, args.years, layout)
+        fetch_zhitu_raw(codes, args.years, layout, event_log)
     if args.fetch_only:
         return 0
-    return build_fused(codes, args.years, layout, args.promote,
+    return build_fused(codes, args.years, layout, event_log, args.promote,
                        args.start, args.end, args.rebuild)
 
 

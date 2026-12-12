@@ -9,13 +9,13 @@ from quant_swarm.core.data import SyntheticDataGenerator, SyntheticDataConfig
 from quant_swarm.core.backtest import PanelBuilder
 from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
 from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l5_vag import VaGGate
 
 
 def test_min_kernel_pipeline(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
 
     # 1) 数据
     config = SyntheticDataConfig(n_days=600, n_assets=30, seed=42)
@@ -39,7 +39,7 @@ def test_min_kernel_pipeline(tmp_path):
 
     # 5) 最小内核
     from quant_swarm.ablation.minimal_kernel import MinimalKernel
-    kernel = MinimalKernel(panel, GLOBAL_KERNEL, log)
+    kernel = MinimalKernel(panel, GLOBAL_KERNEL, event_log=log)
     kernel.attach_gate(gate)
     result = kernel.run(round_idx=1)
 

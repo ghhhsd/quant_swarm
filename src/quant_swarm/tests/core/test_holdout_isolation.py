@@ -2,7 +2,7 @@
 import pytest
 import polars as pl
 from quant_swarm.core.storage import HoldoutVault, setup_physical_isolation
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_df():
@@ -11,7 +11,7 @@ def _make_df():
 
 def test_authorized_access(tmp_path):
     """授权访问。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     vault = HoldoutVault(str(tmp_path / "holdout"),
                          allowed_requesters=["final_eval"],
                          event_log=log)
@@ -27,7 +27,7 @@ def test_authorized_access(tmp_path):
 
 def test_unauthorized_access(tmp_path):
     """未授权访问被拒。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     vault = HoldoutVault(str(tmp_path / "holdout"),
                          allowed_requesters=["final_eval"],
                          event_log=log)
@@ -37,7 +37,7 @@ def test_unauthorized_access(tmp_path):
 
 def test_empty_requester_rejected(tmp_path):
     """空/非字符串 requester 被拒（v6.24：防伪造）。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     vault = HoldoutVault(str(tmp_path / "holdout"),
                          allowed_requesters=["final_eval"],
                          event_log=log)
@@ -47,7 +47,7 @@ def test_empty_requester_rejected(tmp_path):
 
 def test_access_logged(tmp_path):
     """访问写事件。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     vault = HoldoutVault(str(tmp_path / "holdout"),
                          allowed_requesters=["final_eval"],
                          event_log=log)

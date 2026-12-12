@@ -27,7 +27,7 @@ import polars as pl
 
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.source import DataSource, DataSourceError
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import TENCENT_HISTORY_FETCHED
 
@@ -84,11 +84,11 @@ class TencentDataSource(DataSource):
     """
 
     def __init__(self, contract: Optional[DataContract] = None,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  fetcher=None,
                  request_interval: float = 0.35,
                  max_retries: int = 2):
-        super().__init__(contract, event_log)
+        super().__init__(contract, event_log=event_log)
         # fetcher(code, start, end, adjust) -> list[list]（测试用，避免联网）
         self.fetcher = fetcher
         self.last_stats: Optional[FetchStats] = None
@@ -378,7 +378,7 @@ def _make_segments(start: str, end: str) -> List[tuple]:
 def fetch_history_to_long(
     codes: List[str], years: float = 6.0, adjust: str = "qfq",
     contract: Optional[DataContract] = None,
-    event_log: Optional[EventLog] = None,
+    *, event_log: SqliteEventLog,
     verbose: bool = False,
 ) -> tuple:
     """便捷入口：返回 (长表, 数据源实例)。"""

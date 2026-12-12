@@ -31,6 +31,7 @@ if _SRC not in sys.path:
 
 from quant_swarm.core.data import DataLayout  # noqa: E402
 from quant_swarm.core.data.parquet_source import ParquetDataSource  # noqa: E402
+from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
 
 OUT_ID = "fused_all"
 BASE_GLOB = "date=*/*.parquet"
@@ -151,6 +152,8 @@ def main() -> int:
     args = ap.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fused_all_events.db"))
     base_lf = pl.scan_parquet(str(layout.source_parquet_dir(args.base) / BASE_GLOB))
     deep = load_deep(layout, args.deep_source)
 
@@ -168,7 +171,7 @@ def main() -> int:
         return 0
 
     out_dir = layout.source_parquet_dir(args.out)
-    source = ParquetDataSource(str(out_dir))
+    source = ParquetDataSource(str(out_dir), event_log=event_log)
     total_rows = 0
     total_assets: set[str] = set()
 

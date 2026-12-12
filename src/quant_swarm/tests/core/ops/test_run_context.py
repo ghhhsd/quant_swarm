@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm.cost_tracker import CostTracker
 from quant_swarm.core.ops import RunContext, close_context
 from quant_swarm.core.runmode import RuntimeMode, RunMode
@@ -27,14 +27,14 @@ def _real_mode() -> RuntimeMode:
 # 1. 三态语义（禁止静默 0/None）
 # ---------------------------------------------------------------------------
 def test_real_no_calls_cost_is_missing(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(_real_mode(), log, run_id="r1")
     cost = ctx.cost()
     assert isinstance(cost, Missing), "无调用必须是 Missing，不能静默 0"
 
 
 def test_stub_cost_is_unavailable(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(RuntimeMode(mode=RunMode.STUB), log, run_id="r1")
     ctx.record_call("deepseek", 1000, 500, role="narrator")
     cost = ctx.cost()
@@ -43,7 +43,7 @@ def test_stub_cost_is_unavailable(tmp_path):
 
 
 def test_real_with_calls_cost_is_some(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(_real_mode(), log, run_id="r1")
     ctx.record_call("deepseek", 1000, 500, role="narrator")
     cost = ctx.cost()
@@ -52,7 +52,7 @@ def test_real_with_calls_cost_is_some(tmp_path):
 
 
 def test_trace_tristate(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(_real_mode(), log, run_id="r1")
     assert isinstance(ctx.trace(), Missing), "无 span 必须 Missing"
     ctx.record_call("deepseek", 10, 10)
@@ -64,7 +64,7 @@ def test_trace_tristate(tmp_path):
 # ---------------------------------------------------------------------------
 def test_cost_is_per_run_not_global_daily(tmp_path):
     """注入一个已有全局累计的 tracker，本次运行成本仍只算自己的。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     tracker = CostTracker()
     tracker.record("deepseek", 1_000_000, 1_000_000)  # 全局先记一大笔
     global_total = tracker.total_spent_today()
@@ -82,7 +82,7 @@ def test_cost_is_per_run_not_global_daily(tmp_path):
 # 3. close 事件 + 摘要
 # ---------------------------------------------------------------------------
 def test_close_writes_event_with_summary(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     mode = _real_mode()
     ctx = RunContext(mode, log, run_id="run-x")
     ctx.record_call("deepseek", 100, 50, role="narrator")
@@ -106,7 +106,7 @@ def test_close_writes_event_with_summary(tmp_path):
 
 
 def test_stub_close_cost_state_unavailable(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(RuntimeMode(mode=RunMode.STUB), log, run_id="s1")
     ctx.record_call("deepseek", 100, 50)
     summary = ctx.close()
@@ -116,7 +116,7 @@ def test_stub_close_cost_state_unavailable(tmp_path):
 
 def test_close_twice_rejected(tmp_path):
     """重复 close 必须拒绝（负向对照，防事件重复落地）。"""
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(_real_mode(), log, run_id="r1")
     ctx.close()
     with pytest.raises(RuntimeError, match="已 close"):
@@ -124,7 +124,7 @@ def test_close_twice_rejected(tmp_path):
 
 
 def test_call_after_close_rejected(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(_real_mode(), log, run_id="r1")
     ctx.close()
     with pytest.raises(RuntimeError, match="已 close"):
@@ -135,7 +135,7 @@ def test_call_after_close_rejected(tmp_path):
 # 4. 委托整合：span 只引用 event_ref（OTel 红线）
 # ---------------------------------------------------------------------------
 def test_span_references_event_ref(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     ctx = RunContext(_real_mode(), log, run_id="r1")
     span_id = ctx.record_call("deepseek", 10, 10,
                               role="narrator", event_ref="evt-42")

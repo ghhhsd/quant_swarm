@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import NEAR_DUPLICATE_NARRATIVE, SAME_FAMILY_ADMITTED_BEFORE_USER_NARRATIVE, SAME_NARRATIVE_HASH
 
@@ -45,9 +45,9 @@ class PostHocAssessment:
 class PostHocDetector:
     """从事件流判定叙事是否为事后解释。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  near_duplicate_threshold: float = 0.85):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.threshold = float(near_duplicate_threshold)
 
     def assess(self, record: Any) -> Dict[str, Any]:

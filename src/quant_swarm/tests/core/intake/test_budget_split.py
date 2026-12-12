@@ -1,5 +1,5 @@
 """批次七：预算拆分与政策输入快照。"""
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.intake import BudgetSplit, NarrativeSource, PolicyInputBuilder
 
 
@@ -17,7 +17,7 @@ def test_budget_split_preserves_v54_invariants():
 
 
 def test_policy_input_builder_writes_snapshot_event():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     builder = PolicyInputBuilder(event_log=log)
     snapshot = builder.build({
         "pool_family_counts": {"momentum": 3},

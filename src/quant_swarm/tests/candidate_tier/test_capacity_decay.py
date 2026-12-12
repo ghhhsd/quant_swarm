@@ -4,12 +4,12 @@ import numpy as np
 from quant_swarm.candidate_tier.c5_5_economic.capacity_decay_monitor import (
     CapacityDecayMonitor,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def test_capacity_healthy(tmp_path):
     """容量健康。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     monitor = CapacityDecayMonitor(event_log=log)
     rng = np.random.default_rng(42)
     returns = rng.normal(0.002, 0.01, 100)
@@ -19,7 +19,7 @@ def test_capacity_healthy(tmp_path):
 
 def test_capacity_reject(tmp_path):
     """容量不足被拒。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     monitor = CapacityDecayMonitor(event_log=log)
     rng = np.random.default_rng(42)
     returns = rng.normal(-0.001, 0.01, 100)  # 负收益
@@ -29,7 +29,7 @@ def test_capacity_reject(tmp_path):
 
 def test_capacity_utilization_watch(tmp_path):
     """容量利用率超标 → watch。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     monitor = CapacityDecayMonitor(
         capacity_util_threshold=0.5, event_log=log,
     )

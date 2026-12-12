@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class FactorState(str, Enum):
@@ -38,8 +38,8 @@ class FactorStateRecord:
 class FactorMemory:
     """因子记忆（事件流投影）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._records: Dict[str, FactorStateRecord] = {}
         self.rebuild()
 

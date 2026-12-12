@@ -32,6 +32,7 @@ sys.path.insert(0, _SRC)
 from quant_swarm.core.data import (
     WudaoDataSource, DataLayout, IngestPipeline,
 )
+from quant_swarm.core.event_log import SqliteEventLog
 
 BASE_URL = "https://stock.quicktiny.cn/api/mcp"
 API_KEY = os.environ.get(
@@ -63,7 +64,10 @@ def main():
         i = sys.argv.index("--source-id")
         source_id = sys.argv[i + 1]
 
-    src = WudaoDataSource(BASE_URL, API_KEY)
+    layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_wudao_price_events.db"))
+    src = WudaoDataSource(BASE_URL, API_KEY, event_log=event_log)
     print(f"开始拉取 {len(codes)} 只股票 × {days} 天（单只逐拉）...")
     df = src.load_kline(codes, days=days, adjust="qfq", per_stock=True)
 
@@ -76,8 +80,7 @@ def main():
           f"{df['date'].n_unique()} 天，"
           f"日期 {df['date'].min()} -> {df['date'].max()}")
 
-    layout = DataLayout().ensure_dirs()
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=event_log)
     result = pipeline.ingest_dataframe(
         df, source_id=source_id, batch_id=f"wudao_{days}d",
     )

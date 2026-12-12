@@ -30,6 +30,7 @@ from quant_swarm.core.data.baostock_source import BaostockDataSource
 from quant_swarm.core.data.ftshare_source import FTShareDataSource
 from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
 from quant_swarm.core.data.parquet_source import ParquetDataSource
+from quant_swarm.core.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"
 
@@ -117,9 +118,10 @@ def _today_str() -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
-def fetch_incremental(days: int = 10, dry_run: bool = False) -> int:
+def fetch_incremental(days: int = 10, dry_run: bool = False,
+                      *, event_log) -> int:
     layout = DataLayout().ensure_dirs()
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=event_log)
     start = _days_ago_str(days + 3)  # 多留 3 天缓冲，覆盖停牌/节假日
     end = _today_str()
 
@@ -127,16 +129,18 @@ def fetch_incremental(days: int = 10, dry_run: bool = False) -> int:
 
     # 1) 拉取各源增量
     print("[1/4] 拉腾讯价量增量...")
-    tencent = TencentDataSource(request_interval=0.8, max_retries=2)
+    tencent = TencentDataSource(request_interval=0.8, max_retries=2,
+                               event_log=event_log)
     price_df = tencent.load_history(DEFAULT_CODES, start=start,
                                     end=end, adjust="qfq")
 
     print("[2/4] 拉 baostock 估值增量...")
-    baostock = BaostockDataSource()
+    baostock = BaostockDataSource(event_log=event_log)
     val_df = baostock.load_history_series(DEFAULT_CODES, start=start, end=end)
 
     print("[3/4] 拉 FTShare 估值/资金流增量...")
-    ftshare = FTShareDataSource(request_interval=0.4)
+    ftshare = FTShareDataSource(request_interval=0.4,
+                               event_log=event_log)
     ft_val = ftshare.load_history(DEFAULT_CODES, kind="valuation",
                                   start=start.replace("-", ""),
                                   end=end.replace("-", ""))
@@ -145,7 +149,8 @@ def fetch_incremental(days: int = 10, dry_run: bool = False) -> int:
                                    end=end.replace("-", ""))
 
     print("[4/4] 拉东财资金流增量（120 天上限；非 fused 融合输入）...")
-    em = EastmoneyFlowDataSource(request_interval=0.6)
+    em = EastmoneyFlowDataSource(request_interval=0.6,
+                                 event_log=event_log)
     try:
         em_flow = em.load_history(DEFAULT_CODES, years=0.4)
     except Exception as exc:
@@ -169,7 +174,8 @@ def fetch_incremental(days: int = 10, dry_run: bool = False) -> int:
     # v6.5：新交易日单日精确重拉 + 覆盖率断言（在多日区间结果上替换）
     price_df = refetch_new_days(
         price_df, existing_dates, DEFAULT_CODES,
-        lambda: TencentDataSource(request_interval=0.8, max_retries=2),
+        lambda: TencentDataSource(request_interval=0.8, max_retries=2,
+                                 event_log=event_log),
     )
 
     def _filter_new(df: pl.DataFrame) -> pl.DataFrame:
@@ -192,7 +198,7 @@ def fetch_incremental(days: int = 10, dry_run: bool = False) -> int:
         return 0
 
     # 3) 融合（以价量为基准，其余 left join）
-    aligner = MultiSourceAligner()
+    aligner = MultiSourceAligner(event_log=event_log)
     fused_new = aligner.align(price_df, {
         "baostock_valuation": val_df,
         "ftshare_valuation": ft_val,
@@ -207,7 +213,7 @@ def fetch_incremental(days: int = 10, dry_run: bool = False) -> int:
         print(f"[dry-run] 将追加 {fused_new.height} 行（{fused_new['date'].n_unique()} 新日期）")
         return 0
 
-    source = ParquetDataSource(str(fused_dir))
+    source = ParquetDataSource(str(fused_dir), event_log=event_log)
     source.append_partitioned(fused_new, batch_id="fused_daily_incr")
     print(f"增量追加完成：{fused_new.height} 行，"
           f"{fused_new['date'].n_unique()} 个新交易日")
@@ -219,7 +225,10 @@ def main() -> int:
     parser.add_argument("--days", type=int, default=10)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    return fetch_incremental(args.days, args.dry_run)
+    layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_incremental_events.db"))
+    return fetch_incremental(args.days, args.dry_run, event_log=event_log)
 
 
 if __name__ == "__main__":

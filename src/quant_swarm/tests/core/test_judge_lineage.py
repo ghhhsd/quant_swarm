@@ -16,7 +16,7 @@ from quant_swarm.core import (
     CrossJudgeSegmentError, UnapprovedJudgeChangeError,
     FrozenThresholds,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _alt_thresholds(**kw) -> FrozenThresholds:
@@ -25,7 +25,7 @@ def _alt_thresholds(**kw) -> FrozenThresholds:
 
 
 def test_judge_lineage_cold_start_no_change(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     jl = JudgeLineage()
     anchor = jl.observe(FrozenThresholds(), event_log=log)
     assert anchor is None  # 冷启动不是变更
@@ -35,7 +35,7 @@ def test_judge_lineage_cold_start_no_change(tmp_path):
 
 
 def test_judge_lineage_same_threshold_no_change(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     jl = JudgeLineage()
     jl.observe(FrozenThresholds(), event_log=log)
     anchor = jl.observe(FrozenThresholds(), event_log=log)  # 同值
@@ -44,7 +44,7 @@ def test_judge_lineage_same_threshold_no_change(tmp_path):
 
 
 def test_judge_lineage_change_segments(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     jl = JudgeLineage()
     jl.observe(FrozenThresholds(), event_log=log)
     changed = _alt_thresholds(fdr_alpha=0.05)  # 阈值变了
@@ -105,7 +105,7 @@ def test_audit_judge_change_requires_approval():
 
 
 def test_audit_judge_change_ok(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     prev = FrozenThresholds()
     nxt = _alt_thresholds(fdr_alpha=0.05)
     out = audit_judge_change(

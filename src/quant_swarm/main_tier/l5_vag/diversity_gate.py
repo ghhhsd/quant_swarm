@@ -22,7 +22,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import DIVERSITY_REJECTED
 
@@ -57,13 +57,12 @@ class DiversityGate:
                  max_return_correlation: float = 0.85,
                  min_effective_rank_ratio: float = 0.5,
                  max_condition_number: float = 10.0,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.min_structural_distance = min_structural_distance
         self.max_return_correlation = max_return_correlation
         self.min_effective_rank_ratio = min_effective_rank_ratio
         self.max_condition_number = max_condition_number
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def check(self,
               candidate_code: str,
               candidate_returns: Optional[np.ndarray],

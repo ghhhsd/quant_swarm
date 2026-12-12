@@ -35,43 +35,44 @@ def _write_partitions(root, dates, dtype):
         }).write_parquet(target / "data.parquet")
 
 
-def _source(root):
-    return ParquetDataSource(str(root), contract=DEFAULT_DATA_CONTRACT)
+def _source(root, *, event_log):
+    return ParquetDataSource(str(root), contract=DEFAULT_DATA_CONTRACT,
+                             event_log=event_log)
 
 
-def test_date_partition_with_string_bounds(tmp_path):
+def test_date_partition_with_string_bounds(tmp_event_log, tmp_path):
     _write_partitions(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"], "date")
-    df = _source(tmp_path).load_lazy(
+    df = _source(tmp_path, event_log=tmp_event_log).load_lazy(
         start_date="2026-12-02", end_date="2026-12-02"
     ).collect()
     assert df.height == 1
     assert df["date"][0] == dt.date(2026, 12, 2)
 
 
-def test_date_partition_with_date_bounds(tmp_path):
+def test_date_partition_with_date_bounds(tmp_event_log, tmp_path):
     _write_partitions(tmp_path, ["2026-12-01", "2026-12-02"], "date")
-    df = _source(tmp_path).load_lazy(
+    df = _source(tmp_path, event_log=tmp_event_log).load_lazy(
         start_date=dt.date(2026, 12, 2)
     ).collect()
     assert df.height == 1
 
 
-def test_date_partition_no_bounds_returns_all(tmp_path):
+def test_date_partition_no_bounds_returns_all(tmp_event_log, tmp_path):
     _write_partitions(tmp_path, ["2026-12-01", "2026-12-02", "2026-12-03"], "date")
-    df = _source(tmp_path).load_lazy().collect()
+    df = _source(tmp_path, event_log=tmp_event_log).load_lazy().collect()
     assert df.height == 3
 
 
-def test_date_partition_out_of_range_is_empty(tmp_path):
+def test_date_partition_out_of_range_is_empty(tmp_event_log, tmp_path):
     _write_partitions(tmp_path, ["2026-12-01"], "date")
-    df = _source(tmp_path).load_lazy(start_date="2030-01-01").collect()
+    df = _source(tmp_path, event_log=tmp_event_log).load_lazy(start_date="2030-01-01").collect()
     assert df.height == 0
 
 
-def test_string_partition_still_works(tmp_path):
+def test_string_partition_still_works(tmp_event_log, tmp_path):
     """分区键为字符串时，字符串边界必须仍然生效（不因修复而退化）。"""
     _write_partitions(tmp_path, ["2026-12-01", "2026-12-02"], "string")
-    df = _source(tmp_path).load_lazy(
+    df = _source(tmp_path, event_log=tmp_event_log).load_lazy(
         start_date="2026-12-02", end_date="2026-12-02"
     ).collect()
     assert df.height == 1

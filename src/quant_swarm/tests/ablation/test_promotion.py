@@ -10,11 +10,11 @@ from quant_swarm.ablation import (
     PortfolioConfig,
 )
 from quant_swarm.ablation.promotion import compute_zombie_threshold
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_registry(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return LayerStateRegistry(log), log
 
 

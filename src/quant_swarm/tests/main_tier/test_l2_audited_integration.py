@@ -9,7 +9,7 @@
 import pytest
 
 from quant_swarm.core.config import KernelConfig, AGENT_CAPABILITIES
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm import create_llm_client, SnapshotStore
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
@@ -32,7 +32,7 @@ def _grant_capability():
 
 
 def _make_agent(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=10, triggered_by="test")
     stub = StubLLMClient("stub", seed=1)

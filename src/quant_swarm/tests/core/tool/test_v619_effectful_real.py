@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.stats.trial_counter import SearchBatchCounter
 from quant_swarm.core.tool import (
     ToolContract, ToolExecutor, ToolPermission, ToolPurity, ToolReplayPolicy,
@@ -30,7 +30,7 @@ from quant_swarm.main_tier.l1_favor.failure import FailureType
 
 
 def _setup(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return log, ToolRegistry(log), SearchBatchCounter(log)
 
 

@@ -4,7 +4,7 @@ from quant_swarm.main_tier.l6_skillstore import HypothesisPool
 from quant_swarm.main_tier.l1_favor import (
     NarrativeGate, Narrative, Direction, DecayPattern,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_narrative(hid="h_001"):
@@ -20,7 +20,7 @@ def _make_narrative(hid="h_001"):
 
 def test_add_and_take(tmp_path):
     """添加和取用。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     pool = HypothesisPool(event_log=log)
     ng = NarrativeGate(log)
     n = _make_narrative()
@@ -38,7 +38,7 @@ def test_add_and_take(tmp_path):
 
 def test_dedup(tmp_path):
     """同 narrative_hash 不重复添加。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     pool = HypothesisPool(event_log=log)
     ng = NarrativeGate(log)
     n = _make_narrative()
@@ -53,7 +53,7 @@ def test_dedup(tmp_path):
 
 def test_eviction(tmp_path):
     """容量超限时淘汰。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     pool = HypothesisPool(max_size=2, event_log=log)
     ng = NarrativeGate(log)
 
@@ -67,7 +67,7 @@ def test_eviction(tmp_path):
 
 def test_rebuild_from_event_log(tmp_path):
     """从事件流重建。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     pool1 = HypothesisPool(event_log=log)
     ng = NarrativeGate(log)
     n = _make_narrative()
@@ -82,7 +82,7 @@ def test_rebuild_from_event_log(tmp_path):
 
 def test_stats(tmp_path):
     """统计。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     pool = HypothesisPool(event_log=log)
     ng = NarrativeGate(log)
 

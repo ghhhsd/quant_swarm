@@ -18,20 +18,23 @@ from quant_swarm.candidate_tier.c5_5_economic import EconomicGate
 from quant_swarm.candidate_tier.c6_slow_loop import (
     SlowLoop, ForwardTester, DualBlindAuditor, ApprovalProtocol,
 )
-from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def run_shadow(n_days: int = 1200, n_assets: int = 50,
                data_source: str = "synthetic",
-               layout=None) -> dict:
+               layout=None,
+               *, event_log: SqliteEventLog) -> dict:
     """候选层 shadow 汇总。
 
     data_source / layout：透传给 run_min_kernel（见其 docstring，v5.12）。
     """
+
+
     print("=== 1. 最小内核跑通 ===")
     kernel_result = run_min_kernel(
         n_days, n_assets, verbose=False,
-        data_source=data_source, layout=layout,
+        data_source=data_source, layout=layout, event_log=event_log,
     )
     panel = kernel_result["panel"]
     gov = kernel_result["gov"]
@@ -46,14 +49,14 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50,
     library = KnownFactorLibrary()
     sem = SemanticDistance()
     ast_dist = ASTDistance()
-    committer = NoveltyThresholdCommitter(GLOBAL_EVENT_LOG)
+    committer = NoveltyThresholdCommitter(event_log)
     sem_thr, ast_thr = committer.calibrate_from_library(
         library, sem, ast_dist, percentile=10.0)
     th = committer.commit(sem_thr, ast_thr, note="从学术库标定")
     novelty_gate = NoveltyGate(
         library=library, thresholds=th,
         semantic=sem, ast_dist=ast_dist,
-        event_log=GLOBAL_EVENT_LOG,
+        event_log=event_log,
     )
     gen = HeterogeneousGenerator(seed=42)
     known_codes = [f.code for f in library.get_all()]
@@ -65,7 +68,7 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50,
     print(f"[C1.5 shadow] {c1_summary}")
 
     # C3+ shadow：消费真实候选（而非硬编码表达式）
-    crowd_gate = CrowdingGate(panel)
+    crowd_gate = CrowdingGate(panel, event_log=event_log)
     crowd_codes = {
         c["fid"]: c["code"] for c in candidates[:2]
     } or {"candidate_0": "ts_mean(returns, 20)"}
@@ -74,7 +77,7 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50,
           f"flagged={crowd_decision.flagged}")
 
     # C5.5 shadow：同样消费真实候选
-    econ_gate = EconomicGate(panel)
+    econ_gate = EconomicGate(panel, event_log=event_log)
     econ_decisions = []
     econ_candidates = candidates[:3] or [
         {"fid": "candidate_0", "code": "ts_mean(returns, 20)"}
@@ -90,6 +93,7 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50,
         forward_tester=ForwardTester(confidence=0.95, min_obs=30),
         auditor=DualBlindAuditor(audit_ratio=0.10, min_audit=3),
         approval=ApprovalProtocol(),
+        event_log=event_log,
     )
     rng = np.random.default_rng(42)
     watch_list = candidates or [
@@ -119,8 +123,8 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50,
             metric=float(candidate.get("net_sharpe", 0.0)),
         )
         shadow.write(record.fid, record)
-        GLOBAL_EVENT_LOG.append(SHADOW_STARTED, record.to_event_payload())
-        GLOBAL_EVENT_LOG.append(SHADOW_ENDED, {
+        event_log.append(SHADOW_STARTED, record.to_event_payload())
+        event_log.append(SHADOW_ENDED, {
             **record.to_event_payload(),
             "decision": "shadow_completed",
         })
@@ -137,4 +141,5 @@ def run_shadow(n_days: int = 1200, n_assets: int = 50,
 
 
 if __name__ == "__main__":
-    run_shadow()
+    from quant_swarm.core.event_log.bootstrap import create_event_log
+    run_shadow(event_log=create_event_log())

@@ -21,7 +21,7 @@ from quant_swarm.candidate_tier.c3_plus_crowding.external_proxy import (
 )
 from quant_swarm.core.backtest import PanelData
 from quant_swarm.core.config import GLOBAL_THRESHOLDS
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import CROWDING_SHADOW_DECISION, CROWDING_SHADOW_SUMMARY
 
@@ -62,12 +62,12 @@ class CrowdingGate:
                  max_internal_overlap: float = 0.70,
                  sample_days: int = 63,
                  crowding_reject_threshold: Optional[float] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.panel = panel
         self.extractor = PositionExtractor(panel, sample_days=sample_days)
         self.internal_checker = InternalOverlapChecker(max_internal_overlap)
         self.external_extractor = ExternalProxyExtractor()
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._external_cache: Optional[ExternalProxyReport] = None
         # v3.8：共拥挤拒绝阈值
         self.crowding_reject_threshold = (

@@ -16,10 +16,10 @@ import time
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog, EventQuery
+from quant_swarm.core.event_log import EventLog, EventQuery, SqliteEventLog
 
 
-def _append_bulk(log: EventLog, n: int, types=("type_a", "type_b", "type_c")):
+def _append_bulk(log, n: int, types=("type_a", "type_b", "type_c")):
     """批量追加 n 条事件，类型轮转分布。"""
     for i in range(n):
         log.append(types[i % len(types)], {"i": i, "bucket": i % 5})
@@ -29,7 +29,7 @@ def _append_bulk(log: EventLog, n: int, types=("type_a", "type_b", "type_c")):
 # 1. 正向：按类型查询命中索引，结果与全量扫描一致
 # ---------------------------------------------------------------------------
 def test_type_query_matches_linear_scan():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     _append_bulk(log, 300)
 
     for t in ("type_a", "type_b", "type_c", "type_missing"):
@@ -42,7 +42,7 @@ def test_type_query_matches_linear_scan():
 # 2. 正向：索引确实被命中（用命中计数探测，防止静默退化为线性扫描）
 # ---------------------------------------------------------------------------
 def test_type_query_hits_index():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     _append_bulk(log, 300)
 
     before = log.type_index_stats()["hits"]
@@ -56,7 +56,7 @@ def test_type_query_hits_index():
 # 3. 正向：组合查询（filter/scope/时间）在索引候选子集内正确过滤
 # ---------------------------------------------------------------------------
 def test_composite_query_on_indexed_candidates():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     _append_bulk(log, 300)
 
     # 只按类型 + filter：候选集 = type_a 全集，再按 bucket 过滤
@@ -73,7 +73,7 @@ def test_composite_query_on_indexed_candidates():
 
 
 def test_scope_query_on_indexed_candidates():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     for i in range(10):
         log.append("memory_recorded", {"x": i}, scope={"session_id": f"s{i % 2}"})
     s0 = log.query("memory_recorded", scope={"session_id": "s0"})
@@ -82,7 +82,7 @@ def test_scope_query_on_indexed_candidates():
 
 
 def test_time_range_query_on_indexed_candidates():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     for i in range(10):
         log.append("tick", {"i": i})
         time.sleep(0.001)
@@ -100,7 +100,7 @@ def test_time_range_query_on_indexed_candidates():
 # 4. 正向：无类型参数的查询（仅时间/filter）仍正确（不走类型索引）
 # ---------------------------------------------------------------------------
 def test_query_without_type_still_correct():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     _append_bulk(log, 100)
     all_events = log.query()
     assert len(all_events) == 100
@@ -113,11 +113,11 @@ def test_query_without_type_still_correct():
 # 5. 正向：重载后索引重建正确（持久化 + 分段模式均覆盖）
 # ---------------------------------------------------------------------------
 def test_index_rebuild_on_reload(tmp_path):
-    path = str(tmp_path / "idx.jsonl")
-    log1 = EventLog(path)
+    path = str(tmp_path / "idx.db")
+    log1 = SqliteEventLog(path)
     _append_bulk(log1, 100)
 
-    log2 = EventLog(path)
+    log2 = SqliteEventLog(path)
     assert log2.query("type_a") == log1.query("type_a")
     assert log2.query("type_b") == log1.query("type_b")
 
@@ -136,7 +136,7 @@ def test_index_rebuild_in_segment_mode(tmp_path):
 # 6. 负向对照：索引是纯加速结构——清空/重建索引后结果仍与事实源一致
 # ---------------------------------------------------------------------------
 def test_index_is_droppable_acceleration_structure():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     _append_bulk(log, 100)
 
     correct = log.query("type_a")
@@ -149,7 +149,7 @@ def test_index_is_droppable_acceleration_structure():
 # 7. 负向对照：索引不进入 content_hash——篡改索引不影响事实源验链
 # ---------------------------------------------------------------------------
 def test_index_outside_hash_chain():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     _append_bulk(log, 10)
 
     # 篡改索引内容（不该影响事实源）
@@ -164,7 +164,7 @@ def test_index_outside_hash_chain():
 # 8. 负向对照：append 后索引立即可查（同源，不存在"索引落后于事实源"）
 # ---------------------------------------------------------------------------
 def test_index_tracks_append_immediately():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     assert log.query("fresh") == []
     log.append("fresh", {"a": 1})
     assert len(log.query("fresh")) == 1

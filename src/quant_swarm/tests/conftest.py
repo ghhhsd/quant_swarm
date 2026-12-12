@@ -25,8 +25,8 @@ if _SRC.exists() and str(_SRC) not in sys.path:
 @pytest.fixture
 def tmp_event_log(tmp_path):
     """临时事件日志。"""
-    from quant_swarm.core.event_log import EventLog
-    return EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    return SqliteEventLog(str(tmp_path / "events.db"))
 
 
 @pytest.fixture
@@ -61,4 +61,5 @@ def gov(tmp_event_log):
 def committed_gate(gov):
     """已 commit 的 VaG 门控（组合 Sharpe 用桩函数）。"""
     from quant_swarm.main_tier.l5_vag import VaGGate
-    return VaGGate(gov, portfolio_sharpe_fn=lambda codes: 0.5)
+    return VaGGate(gov, portfolio_sharpe_fn=lambda codes: 0.5,
+                   event_log=gov.event_log)

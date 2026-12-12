@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 import hashlib
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 CONTEXT_COMPACTED = "context_compacted"
 SYSTEM_PROMPT_IMMUTABLE = "system_prompt_and_contract"
@@ -56,9 +56,9 @@ class AssembledContext:
 class ContextAssembler:
     """按 role + mode 组装上下文，压缩走显式事件。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  max_tokens: int = 8000):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.max_tokens = max_tokens
 
     # ------------------------------------------------------------------
@@ -152,7 +152,7 @@ class ContextAssembler:
     # 显式压缩事件（供 SessionManager.inject_memory 等复用）
     # ------------------------------------------------------------------
     @staticmethod
-    def record_compaction(event_log: EventLog, *, session_id: str = "",
+    def record_compaction(event_log: SqliteEventLog, *, session_id: str = "",
                           agent_role: str = "", before_items=None,
                           after_items=None, before_hash: str = "",
                           after_hash: str = "", dropped=None,

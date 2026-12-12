@@ -13,7 +13,7 @@ import numpy as np
 from quant_swarm.main_tier.l3_evolution.research_policy import PolicyWeights
 from quant_swarm.ablation.efficacy_budget import EfficacyBudget
 from quant_swarm.ablation.power_analysis import PowerAnalyzer, PowerResult
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import POLICY_ABLATION_RUN
 
@@ -40,10 +40,9 @@ class ResearchPolicyAblation:
     """
 
     def __init__(self, regime_window: tuple,
-                 event_log: Optional[EventLog] = None):
+                 event_log: SqliteEventLog):
         self.regime_window = regime_window  # 冻结的 regime 窗口
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def run(self, weight_configs: Dict[str, PolicyWeights],
             portfolio_sharpe_fn: Callable[[PolicyWeights], float]
             ) -> PolicyAblationResult:

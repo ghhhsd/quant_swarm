@@ -28,6 +28,7 @@ if _SRC not in sys.path:
 from quant_swarm.core.data.adjust import apply_adjust, build_factors  # noqa: E402
 from quant_swarm.core.data import DataLayout  # noqa: E402
 from quant_swarm.core.data.parquet_source import ParquetDataSource  # noqa: E402
+from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
 
 EARLY_DIR = Path(r"D:\quant_data\raw\ths_early_history")
 DUMP_DIR = Path(r"D:\quant_data\raw\ths_dump\2026-12-04")
@@ -127,8 +128,11 @@ def main() -> int:
     adj, meta = build(prices, events)
     print(f"[build] {meta}")
 
-    out = DataLayout().ensure_dirs().source_parquet_dir(OUT_ID)
-    source = ParquetDataSource(str(out))
+    layout = DataLayout().ensure_dirs()
+    out = layout.source_parquet_dir(OUT_ID)
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "market_daily_full_events.db"))
+    source = ParquetDataSource(str(out), event_log=event_log)
     years = sorted(adj.select(pl.col("date").dt.year().alias("y"))
                    .unique()["y"].to_list())
     for i, y in enumerate(years):

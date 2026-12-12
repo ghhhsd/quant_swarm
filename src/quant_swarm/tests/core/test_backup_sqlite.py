@@ -6,7 +6,7 @@
 3. drill_restore 对 .db 做「删尾行/篡改」故障注入，验链检出
 4. observability.collect 对 events.db 采集 SLO（page_count/文件大小/验链耗时）
 5. 负向对照：篡改 .db 内任意事件，verify_chain 检出
-6. 惰性单例：GLOBAL_EVENT_LOG 为 SqliteEventLog 后端，且 import 不建库
+6. 白纸化：全局事件日志符号已删除，事件日志必须显式注入
 """
 import json
 import sqlite3
@@ -105,28 +105,28 @@ def test_sqlite_verify_detects_content_tamper(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 6. 惰性单例：GLOBAL_EVENT_LOG 为 SQLite 后端，import 不建库
+# 6. 白纸化：无全局事件日志，显式注入才可用
 # ---------------------------------------------------------------------------
-def test_global_event_log_is_sqlite_backend():
-    from quant_swarm.core.event_log import GLOBAL_EVENT_LOG
-    from quant_swarm.core.event_log.event_log import EventLog
-    from quant_swarm.core.event_log.sqlite_event_log import (
-        LazySqliteEventLog, SqliteEventLog,
-    )
-    # GLOBAL_EVENT_LOG 是惰性 SQLite 代理，底层是 SqliteEventLog，不再是 EventLog
-    assert isinstance(GLOBAL_EVENT_LOG, LazySqliteEventLog)
-    assert not isinstance(GLOBAL_EVENT_LOG, EventLog)
-    # 首次访问才实例化底层 SqliteEventLog
-    underlying = GLOBAL_EVENT_LOG._get()
-    assert isinstance(underlying, SqliteEventLog)
+def test_global_event_log_symbols_removed():
+    import quant_swarm.core.event_log as el
+
+    assert not hasattr(el, "GLOBAL_EVENT_LOG")
+    assert not hasattr(el, "GLOBAL_SQLITE_EVENT_LOG")
+    assert not hasattr(el, "LazySqliteEventLog")
 
 
-def test_global_singleton_lazy_no_side_effect(tmp_path, monkeypatch):
-    """import 时不应在 cwd 创建 events.db（惰性单例）。"""
-    from pathlib import Path as _Path
-    cwd = _Path.cwd()
-    monkeypatch.chdir(tmp_path)
-    # 重新 import 会命中已加载模块缓存，故直接断言：惰性单例尚未实例化时，
-    # 不会在 tmp_path 创建 events.db（除非被访问）。
-    # 这里验证「未访问单例前，目录无 events.db」。
-    assert not (tmp_path / "events.db").exists()
+def test_event_log_requires_explicit_injection(tmp_path):
+    import quant_swarm.core.event_log as el
+
+    # 协议层与缺参哨兵已删除：没有可被隐式兜底的路径
+    assert not hasattr(el, "EventLogLike")
+    assert not hasattr(el, "REQUIRED_EVENT_LOG")
+    assert not hasattr(el, "require_event_log")
+
+    from quant_swarm.core.invariant.registry import InvariantRegistry
+
+    with pytest.raises(TypeError):
+        InvariantRegistry()
+
+    log = SqliteEventLog(str(tmp_path / "explicit.db"))
+    assert InvariantRegistry(event_log=log).event_log is log

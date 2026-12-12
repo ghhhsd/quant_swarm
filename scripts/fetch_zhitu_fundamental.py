@@ -24,6 +24,7 @@ sys.path.insert(0, _SRC)
 
 from quant_swarm.core.data import DataLayout
 from quant_swarm.core.data.zhitu_source import ZhituDataSource
+from quant_swarm.core.event_log import SqliteEventLog
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",
@@ -45,11 +46,14 @@ def main() -> int:
     args = ap.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_zhitu_fundamental_events.db"))
     fund_dir = layout.raw_dir / RAW_KIND / "fundamental"
     fund_dir.mkdir(parents=True, exist_ok=True)
 
     codes = (args.codes.split(",") if args.codes else DEFAULT_CODES)
-    src = ZhituDataSource(request_interval=args.interval)
+    src = ZhituDataSource(request_interval=args.interval,
+                          event_log=event_log)
     fetched = failed = skipped = 0
     for i, code in enumerate(codes):
         fcache = fund_dir / f"{code}.parquet"

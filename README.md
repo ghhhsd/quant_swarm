@@ -108,7 +108,7 @@
 | **血统可追踪因子进化** | LineageGraph（networkx）+ RequestFingerprint + 快照 + agent-hop trace | 已实现：L2 → L7 贯通；provider 与服务端实际版本均进指纹；每跳一个 span，只携带 event_ref |
 | **Provider 路由血统** | `core/llm/routing.py` + `model_lineage.py` | 已实现：冻结角色表 + 表哈希进快照；版本变更派生新 eval_anchor；失败只挂起不切换；降级产物隔离 |
 | **工具层副作用血统** | `core/tool/contract.py` + `fingerprint.py` + `pit_guard.py` + `executor.py` | 已实现：purity 二分与三选一重放语义；调用事件化；聚合工具计 N；实现哈希进指纹；参数级 PIT；MCP 边界 |
-| **白纸重构（v2 渐进迁移）** | `core/event_log/sqlite_event_log.py` + `core/tristate.py` + `core/experiment_anchor.py` + `core/llm/fake_llm_stubs.py` + `core/runmode.py` + `core/ops/run_context.py` | 全部 5 阶段主干落地：SQLite 三表事实源、三态语义、实验锚点、口径进主键、四类假 LLM 桩端到端约束、STUB/REAL 显式双态门控、一次运行的调度/成本/trace 门面。真机 HTTP 冒烟 D1–D7 已实测通过（2026-12-12，`REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 门控，不进默认基线；服务端版本漂移 `qwen3.7-plus→qwen-plus` 进 eval_anchor 实证）。进度见 `docs/greenfield_architecture_layers_v2.md` §7.1 |
+| **白纸重构（v2 渐进迁移）** | `core/event_log/{sqlite_event_log.py,bootstrap.py}` + `core/tristate.py` + `core/experiment_anchor.py` + `core/llm/fake_llm_stubs.py` + `core/runmode.py` + `core/ops/run_context.py` | 全部 5 阶段主干落地：SQLite 三表事实源、三态语义、实验锚点、口径进主键、四类假 LLM 桩端到端约束、STUB/REAL 显式双态门控、一次运行的调度/成本/trace 门面。事件日志已彻底白纸化：全局单例、`event_log or GLOBAL_EVENT_LOG` 迁移缝与协议层（`EventLogLike` / 缺参哨兵 / `require_event_log`）全删，组件直接依赖 `SqliteEventLog`，缺注入即 `TypeError`，组合根 `create_event_log()` 唯一建库；JSONL `EventLog` 降级为旧备份读取器。真机 HTTP 冒烟 D1–D7 已实测通过（2026-12-12，门控不进默认基线；服务端版本漂移 `qwen3.7-plus→qwen-plus` 进 eval_anchor 实证）。进度见 `docs/greenfield_architecture_layers_v2.md` §7.1 |
 | **统计纯函数层独立发包** | 顶层 `quant_stats/`（自带 `pyproject.toml`）+ `core/stats/` 薄 shim | 已实现：DSR/BH-FDR/PBO/MP 去噪/Newey-West/p 值抽为零 `quant_swarm` 依赖的独立包，可单独 `pip wheel`；既有 `from quant_swarm.core.stats import X` 零改动；7 项独立性/同一性测试防漂移 |
 | **显式双态门控 + 运维门面** | `core/runmode.py` + `core/ops/run_context.py` + `main_tier/l4_sandbox/sandbox.py` | 已实现：STUB/REAL 两态显式声明（禁裸字符串/禁静默混用，不一致抛 ModeViolationError），模式指纹进事件；执行层延伸——ExecutorResult 携带 run_mode+指纹、SandboxLayer 全路径打标、STUB 执行结果自动不计 N（不得 promotion）；RunContext 用三态表达成本/trace 缺失、STUB 成本 Unavailable 不计真机账、close 落 run_context_closed 事件；37 项测试 |
 
@@ -228,7 +228,7 @@ uv run pytest
 
 > v6.22 起：import 已统一为 `quant_swarm.core.xxx` 标准前缀（此前须 `cd src/quant_swarm` 才能解析无前缀的 `core.xxx`），现在**从项目根直接 `pytest` 即可**，无需 cd。
 
-当前基线：CURRENT_BASELINE: **1251 passed / 7 skipped / 0 failed**。7 项跳过 = 2 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行）+ 5 项真机冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 且加载 `.env`）。真相源见 `docs/test_baseline.json`，由 `tests/core/test_doc_baseline.py` 断言防漂移。
+当前基线：CURRENT_BASELINE: **1252 passed / 7 skipped / 0 failed**。7 项跳过 = 2 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行）+ 5 项真机冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` / `REAL_DATA_SMOKE=1` 且加载 `.env`）。真相源见 `docs/test_baseline.json`，由 `tests/core/test_doc_baseline.py` 断言防漂移。
 
 ## 目录结构
 
@@ -236,15 +236,17 @@ uv run pytest
 quant_swarm/
 ├── README.md                      本文件
 ├── pyproject.toml                 依赖 + 测试配置（无 console_scripts 入口，运维脚本见 scripts/）
-├── src/                           包根（事件流运行时数据落于此，如 events.jsonl）
+├── src/                           包根（生产事实源落为 events.db；events.jsonl 仅旧备份）
 │
 ├── src/quant_swarm/
 │   ├── core/                      基础设施
 │   │   ├── config.py              不变核心 + 冻结阈值 + 全局配置 + 族体系
 │   │   ├── events.py              事件常量与 FLOW_EVENTS
 │   │   ├── role_taxonomy.py       角色四分法（可进化 / 不可变裁判，v5.6）
-│   │   ├── event_log/             append-only 事件日志（哈希链 + 并发锁）
-│   │   │   ├── event_log.py       写入/查询/检查点封装
+│   │   ├── event_log/             append-only SQLite 事实源（哈希链 + INSERT-only）
+│   │   │   ├── sqlite_event_log.py  唯一生产后端（events 三表 + WAL）
+│   │   │   ├── bootstrap.py       组合根唯一建库入口 create_event_log()
+│   │   │   ├── event_log.py       旧 JSONL 备份格式读取器（非生产 DI 目标）
 │   │   │   ├── checkpoint.py      v5.8 检查点与增量投影
 │   │   │   └── chain_verifier.py  哈希链校验
 │   │   ├── context/               v5.5 ContextAssembler（可重算上下文 + 显式压缩）
@@ -394,7 +396,7 @@ quant_swarm/
 | 扩池实测（v6.5） | 已实现：100 只实验表 × 236,284 行在 `fused_100_exp`，主表 `fused` 恢复 30 只；四源 raw 100/100、智兔财报 99/100；实测 Sharpe 30 只 0.760 vs 100 只 0.686（新增 70 只市值/资金流 0% 覆盖），**不盲目扩池** |
 | 增量融合 schema 修复 | 已实现（v6.5）：`fetch_incremental.py` 传带 schema 空财报表，避免 5 列丢失；修补 2 个已坏分区；3 项可失败断言（含负向对照 + 已落盘分区契约） |
 | 增量新交易日覆盖度修复 | 已实现（v6.5，2026-12-02）：`refetch_new_days()` 对新交易日单日精确重拉腾讯价量（避开多日区间漏标的），落盘前 90% 覆盖率断言，残缺即拒写；3 项可失败断言（含负向对照 + 回退分支） |
-| 测试基线 | 当前基线：CURRENT_BASELINE: 1251 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 单例 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过） |
+| 测试基线 | 当前基线：CURRENT_BASELINE: 1252 passed / 7 skipped / 0 failed（7 skip = 2 lightgbm + 5 真机门控；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项；7 skip = 2 项可选 lightgbm 未安装 + 5 项真机冒烟门控默认跳过） |
 
 ## 未实现项与明确不做的事
 

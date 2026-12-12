@@ -3,10 +3,12 @@
 G1 Saga 三态与通行记录 / G2 事件流写序列化点 / G3 补偿不冲销 N /
 G4 裁判三票串行短路 / G5 agent-hop trace 只挂 event_ref。
 """
+import sqlite3
+
 import numpy as np
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.events import (
     AGENT_HOP_COMPLETED, AGENT_HOP_STARTED,
     REFEREE_SHORT_CIRCUIT, REFEREE_VOTE_CAST,
@@ -26,7 +28,7 @@ from quant_swarm.orchestration.orchestrator import (
 
 
 def _log(tmp_path, name="events.jsonl"):
-    return EventLog(str(tmp_path / name))
+    return SqliteEventLog(str(tmp_path / name))
 
 
 def _panel(seed=11, T=60, A=4):
@@ -123,29 +125,35 @@ def test_pipeline_records_edges_and_skip_reasons(tmp_path):
 # ----------------------------------------------------------------------
 def test_two_log_instances_keep_one_hash_chain(tmp_path):
     path = str(tmp_path / "shared.jsonl")
-    a = EventLog(path)
-    b = EventLog(path)      # 构造时文件为空，内存链尾仍是 GENESIS
+    a = SqliteEventLog(path)
+    b = SqliteEventLog(path)      # 构造时文件为空，内存链尾仍是 GENESIS
 
     a.append("e1", {"i": 1})
     b.append("e2", {"i": 2})
     a.append("e3", {"i": 3})
 
-    chain = EventLog(path).verify_chain_from_file()
+    chain = SqliteEventLog(path).verify_chain_from_file()
     assert chain == [], f"多实例共写断链: {chain}"
-    events = EventLog(path).get_events()
+    events = SqliteEventLog(path).get_events()
     assert events[1].prev_hash == events[0].content_hash
     assert events[2].prev_hash == events[1].content_hash
 
 
 def test_tampered_chain_is_detected(tmp_path):
     """负向对照：prev_hash 被改写必须被链校验抓到。"""
-    path = tmp_path / "tampered.jsonl"
-    path.write_text('{"event_type":"e0","payload":{},"timestamp":1.0,'
-                    '"prev_hash":"GENESIS","content_hash":"abc"}\n'
-                    '{"event_type":"e1","payload":{},"timestamp":2.0,'
-                    '"prev_hash":"WRONG","content_hash":"def"}\n',
-                    encoding="utf-8")
-    assert EventLog(str(path)).verify_chain_from_file()
+    path = tmp_path / "tampered.db"
+    log = SqliteEventLog(str(path))
+    log.append("e0", {})
+    log.append("e1", {})
+
+    # 越权直写：触发器挡 UPDATE，哈希链兜底篡改
+    conn = sqlite3.connect(str(path))
+    conn.execute("DROP TRIGGER events_no_update")
+    conn.execute("UPDATE events SET prev_hash='WRONG' WHERE id=2")
+    conn.commit()
+    conn.close()
+
+    assert SqliteEventLog(str(path)).verify_chain_from_file()
 
 
 # ----------------------------------------------------------------------

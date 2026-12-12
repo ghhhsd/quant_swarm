@@ -33,7 +33,7 @@ import polars as pl
 
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import EASTMONEY_FLOW_FETCHED
 
@@ -121,12 +121,12 @@ class EastmoneyFlowDataSource(DataSource):
     def __init__(
         self,
         contract: Optional[DataContract] = None,
-        event_log: Optional[EventLog] = None,
+        *, event_log: SqliteEventLog,
         fetcher: Optional[Callable] = None,
         request_interval: float = 0.6,
         max_retries: int = 2,
     ):
-        super().__init__(contract, event_log)
+        super().__init__(contract, event_log=event_log)
         self.fetcher = fetcher
         self.request_interval = request_interval
         self.max_retries = max_retries

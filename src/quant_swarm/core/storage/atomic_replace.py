@@ -22,7 +22,7 @@ from typing import List, Optional, Dict, Any
 
 import polars as pl
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import TWO_PHASE_COMMIT_COMPLETED, TWO_PHASE_COMMIT_FAILED
 
@@ -86,13 +86,12 @@ class AtomicFileCommitterBase:
 
     def __init__(self, target_dir: str,
                  staging_dir: Optional[str] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.target_dir = Path(target_dir)
         self.target_dir.mkdir(parents=True, exist_ok=True)
         self.staging_dir = Path(staging_dir or (self.target_dir / ".staging"))
         self.staging_dir.mkdir(parents=True, exist_ok=True)
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def stage(self, batch_id: Optional[str] = None) -> "StagingContext":
         """创建 staging 上下文。"""
         run_id = batch_id or f"run_{uuid.uuid4().hex[:12]}"
@@ -161,7 +160,7 @@ class StagingContext:
     """Staging 上下文（with 语句使用）。"""
 
     def __init__(self, run_id: str, staging_path: Path,
-                 target_dir: Path, event_log: EventLog):
+                 target_dir: Path, event_log: SqliteEventLog):
         self.run_id = run_id
         self.staging_path = staging_path
         self.target_dir = target_dir

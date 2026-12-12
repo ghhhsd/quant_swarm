@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Set
 import polars as pl
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import INDEX_STANDARDIZED
 
@@ -48,10 +48,10 @@ class MultiIndexManager:
     def __init__(self,
                  time_field: str = "date",
                  asset_field: str = "asset",
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.time_field = time_field
         self.asset_field = asset_field
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         # 上一次标准化时的资产集合（用于检测增删）
         self._last_assets: Optional[Set[str]] = None
 

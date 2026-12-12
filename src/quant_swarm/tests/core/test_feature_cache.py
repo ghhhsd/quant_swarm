@@ -4,7 +4,7 @@ import numpy as np
 from quant_swarm.core.data import generate_synthetic_data
 from quant_swarm.core.backtest import PanelBuilder
 from quant_swarm.core.features import FeatureBuilder, FeatureCache
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_panel():
@@ -12,10 +12,10 @@ def _make_panel():
     return PanelBuilder().build(df)
 
 
-def test_cache_miss_then_hit(tmp_path):
+def test_cache_miss_then_hit(tmp_event_log, tmp_path):
     """首次 miss，二次 hit。"""
     panel = _make_panel()
-    cache = FeatureCache(cache_dir=str(tmp_path / "cache"))
+    cache = FeatureCache(event_log=tmp_event_log, cache_dir=str(tmp_path / "cache"))
     builder = FeatureBuilder(panel, cache=cache)
 
     # 首次：miss
@@ -28,10 +28,10 @@ def test_cache_miss_then_hit(tmp_path):
                           fp2.features["skewness_20"], equal_nan=True)
 
 
-def test_cache_invalidation_on_panel_change(tmp_path):
+def test_cache_invalidation_on_panel_change(tmp_event_log, tmp_path):
     """面板变化时缓存失效。"""
     panel1 = _make_panel()
-    cache = FeatureCache(cache_dir=str(tmp_path / "cache"))
+    cache = FeatureCache(event_log=tmp_event_log, cache_dir=str(tmp_path / "cache"))
     builder1 = FeatureBuilder(panel1, cache=cache)
     builder1.build_with_cache(["amihud"])
 
@@ -42,10 +42,10 @@ def test_cache_invalidation_on_panel_change(tmp_path):
     assert "amihud" in fp.features
 
 
-def test_cache_clear(tmp_path):
+def test_cache_clear(tmp_event_log, tmp_path):
     """清空缓存。"""
     panel = _make_panel()
-    cache = FeatureCache(cache_dir=str(tmp_path / "cache"))
+    cache = FeatureCache(event_log=tmp_event_log, cache_dir=str(tmp_path / "cache"))
     builder = FeatureBuilder(panel, cache=cache)
     builder.build_with_cache(["skewness_20", "amihud"])
     n_cleared = cache.clear()

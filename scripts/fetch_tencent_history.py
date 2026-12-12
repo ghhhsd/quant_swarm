@@ -30,6 +30,7 @@ import polars as pl
 
 from quant_swarm.core.data import TencentDataSource, DataLayout, IngestPipeline
 from quant_swarm.core.backtest.oos_slice import generate_oos_batches
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 DEFAULT_CODES = [
@@ -41,11 +42,12 @@ DEFAULT_CODES = [
 ]
 
 
-def fetch_phase(codes, years, interval, layout):
+def fetch_phase(codes, years, interval, layout, event_log):
     """阶段1：逐只拉取并缓存到 raw/。"""
     raw_dir = layout.raw_dir / "tencent"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    src = TencentDataSource(request_interval=interval, max_retries=2)
+    src = TencentDataSource(request_interval=interval, max_retries=2,
+                           event_log=event_log)
     fetched, failed = 0, []
     for i, code in enumerate(codes):
         cache = raw_dir / f"{code}.parquet"
@@ -73,7 +75,7 @@ def fetch_phase(codes, years, interval, layout):
     return failed
 
 
-def finalize_phase(layout, source_id="tencent_price"):
+def finalize_phase(layout, event_log, source_id="tencent_price"):
     """阶段2：合并 raw 缓存 → 一次性落 L1。"""
     raw_dir = layout.raw_dir / "tencent"
     files = sorted(raw_dir.glob("*.parquet"))
@@ -92,7 +94,7 @@ def finalize_phase(layout, source_id="tencent_price"):
     print(f"OOS 批次：{len(batches)} 个"
           + ("（足够样本外验证）" if len(batches) >= 5 else "（偏少）"))
 
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=event_log)
     result = pipeline.ingest_dataframe(
         df, source_id=source_id, batch_id="tencent_full",
     )
@@ -110,18 +112,21 @@ def main():
     args = parser.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_tencent_history_events.db"))
     codes = args.codes.split(",") if args.codes else DEFAULT_CODES
 
     if args.finalize:
-        return finalize_phase(layout)
+        return finalize_phase(layout, event_log)
 
-    failed = fetch_phase(codes, args.years, args.interval, layout)
+    failed = fetch_phase(codes, args.years, args.interval, layout,
+                         event_log)
     # 只有当本轮无失败、且已缓存覆盖全部目标代码时才落盘，避免分区冲突
     raw_dir = layout.raw_dir / "tencent"
     cached = {f.stem for f in raw_dir.glob("*.parquet")}
     if not failed and cached.issuperset(set(codes)):
         print("全部拉取完成，落盘 L1：")
-        return finalize_phase(layout)
+        return finalize_phase(layout, event_log)
     print(f"缓存 {len(cached)}/{len(codes)} 只，尚未齐全；"
           f"待全部缓存后运行 --finalize 落盘（重跑本命令自动续拉）")
     return 0

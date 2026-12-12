@@ -33,6 +33,7 @@ from quant_swarm.core.data.tencent_source import TencentDataSource
 from quant_swarm.core.data.baostock_source import BaostockDataSource
 from quant_swarm.core.data.ftshare_source import FTShareDataSource
 from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
+from quant_swarm.core.event_log import SqliteEventLog
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",
@@ -50,11 +51,13 @@ def _target_start(years: int) -> str:
     return (date.today() - timedelta(days=int(years * 365.25))).isoformat()
 
 
-def fetch_price(codes, years, layout, fetch_only, interval=0.8) -> int:
+def fetch_price(codes, years, layout, fetch_only, event_log,
+                interval=0.8) -> int:
     """价量（腾讯）：自动分段，断点续拉。"""
     raw_dir = layout.raw_dir / "tencent_12y"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    src = TencentDataSource(request_interval=interval, max_retries=2)
+    src = TencentDataSource(request_interval=interval, max_retries=2,
+                           event_log=event_log)
     fetched = failed = 0
     for i, code in enumerate(codes):
         cache = raw_dir / f"{code}.parquet"
@@ -86,11 +89,12 @@ def fetch_price(codes, years, layout, fetch_only, interval=0.8) -> int:
     return 0
 
 
-def fetch_valuation(codes, years, layout, fetch_only, interval=0.6) -> int:
+def fetch_valuation(codes, years, layout, fetch_only, event_log,
+                    interval=0.6) -> int:
     """估值（baostock）：turnover/pe/pb/ps，全历史。"""
     raw_dir = layout.raw_dir / "baostock_val_12y"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    src = BaostockDataSource()
+    src = BaostockDataSource(event_log=event_log)
     fetched = failed = 0
     for i, code in enumerate(codes):
         cache = raw_dir / f"{code}.parquet"
@@ -110,11 +114,11 @@ def fetch_valuation(codes, years, layout, fetch_only, interval=0.6) -> int:
     return 0
 
 
-def fetch_fundamental(codes, years, layout, fetch_only) -> int:
+def fetch_fundamental(codes, years, layout, fetch_only, event_log) -> int:
     """财报（baostock）：roe/gross_margin/营收增速，季频 PIT。"""
     raw_dir = layout.raw_dir / "baostock_fund_12y"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    src = BaostockDataSource()
+    src = BaostockDataSource(event_log=event_log)
     fetched = failed = 0
     for i, code in enumerate(codes):
         cache = raw_dir / f"{code}.parquet"
@@ -134,12 +138,13 @@ def fetch_fundamental(codes, years, layout, fetch_only) -> int:
     return 0
 
 
-def fetch_flow(codes, years, layout, fetch_only, interval=0.4) -> int:
+def fetch_flow(codes, years, layout, fetch_only, event_log,
+               interval=0.4) -> int:
     """资金流：FTShare（703 天）+ 东财（120 天上限）。尽力而为。"""
     raw_dir = layout.raw_dir / "flow_12y"
     raw_dir.mkdir(parents=True, exist_ok=True)
     # FTShare 资金流（约 2 年深度）
-    src = FTShareDataSource(request_interval=interval)
+    src = FTShareDataSource(request_interval=interval, event_log=event_log)
     start = _target_start(max(years, 3)).replace("-", "")
     fetched = failed = 0
     for i, code in enumerate(codes):
@@ -171,6 +176,8 @@ def main() -> int:
     args = parser.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_12y_history_events.db"))
     codes = args.codes.split(",") if args.codes else DEFAULT_CODES
     kinds = KINDS if args.kind == "all" else [args.kind]
 
@@ -179,13 +186,17 @@ def main() -> int:
 
     for kind in kinds:
         if kind == "price":
-            fetch_price(codes, args.years, layout, args.fetch_only)
+            fetch_price(codes, args.years, layout, args.fetch_only,
+                        event_log)
         elif kind == "valuation":
-            fetch_valuation(codes, args.years, layout, args.fetch_only)
+            fetch_valuation(codes, args.years, layout, args.fetch_only,
+                            event_log)
         elif kind == "fundamental":
-            fetch_fundamental(codes, args.years, layout, args.fetch_only)
+            fetch_fundamental(codes, args.years, layout, args.fetch_only,
+                              event_log)
         elif kind == "flow":
-            fetch_flow(codes, args.years, layout, args.fetch_only)
+            fetch_flow(codes, args.years, layout, args.fetch_only,
+                       event_log)
 
     # v5.14：市值构造（新浪股本 × 不复权价），补 ftshare_valuation 的
     # 2014~2019 早期分区。系数已缓存则复用，无缓存时自动标定。
@@ -200,8 +211,8 @@ def main() -> int:
             from build_market_cap import (
                 _load_coefficients, build, calibrate,
             )
-            from quant_swarm.core.event_log.event_log import EventLog
-            event_log = EventLog(str(layout.events_dir / "market_cap_events.jsonl"))
+            from quant_swarm.core.event_log import SqliteEventLog
+            event_log = SqliteEventLog(str(layout.events_dir / "market_cap_events.db"))
             coefs = _load_coefficients(layout)
             if not coefs:
                 coefs = calibrate(layout, codes, event_log)

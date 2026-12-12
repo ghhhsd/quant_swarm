@@ -23,8 +23,8 @@ from quant_swarm.core.invariant import (
 from quant_swarm.core.config import INVARIANT_CORE
 
 
-def test_deep_copy():
-    registry = InvariantRegistry()
+def test_deep_copy(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     core1 = registry.get(log_access=False)
     core2 = registry.get(log_access=False)
     assert core1 is not core2
@@ -33,8 +33,8 @@ def test_deep_copy():
     assert core2["risk_breaker"]["max_drawdown"] == 0.20
 
 
-def test_version_hash():
-    registry = InvariantRegistry()
+def test_version_hash(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     assert registry.get_version() == "ic-1.0.0"
     assert len(registry.get_hash()) == 64
     info = registry.get_version_info()
@@ -62,14 +62,14 @@ def test_hash_list_order():
     assert compute_hash(core_a) != compute_hash(core_b)
 
 
-def test_assert_unchanged_ok():
-    registry = InvariantRegistry()
+def test_assert_unchanged_ok(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     candidate = registry.get(log_access=False)
     registry.assert_unchanged(candidate)
 
 
-def test_assert_unchanged_value_tamper():
-    registry = InvariantRegistry()
+def test_assert_unchanged_value_tamper(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     candidate = registry.get(log_access=False)
     candidate["risk_breaker"]["max_leverage"] = 10.0
     with pytest.raises(InvariantViolation) as exc_info:
@@ -77,8 +77,8 @@ def test_assert_unchanged_value_tamper():
     assert "max_leverage" in str(exc_info.value.diff_result)
 
 
-def test_assert_unchanged_type_tamper():
-    registry = InvariantRegistry()
+def test_assert_unchanged_type_tamper(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     candidate = registry.get(log_access=False)
     candidate["risk_breaker"]["max_drawdown"] = "0.20"
     with pytest.raises(InvariantViolation):
@@ -109,8 +109,8 @@ def test_diff_missing_extra():
 
 
 def test_access_logged(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = InvariantRegistry(event_log=log)
     registry.get(governance_context={"requester": "L0", "round": 3})
     events = log.query("invariant_accessed")
@@ -119,8 +119,8 @@ def test_access_logged(tmp_path):
 
 
 def test_violation_logged(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = InvariantRegistry(event_log=log)
     candidate = registry.get(log_access=False)
     candidate["risk_breaker"]["max_leverage"] = 10.0
@@ -131,23 +131,23 @@ def test_violation_logged(tmp_path):
     assert events[0].payload["expected_hash"] != events[0].payload["actual_hash"]
 
 
-def test_version_verify():
-    registry = InvariantRegistry()
+def test_version_verify(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     assert registry.verify_version()
     registry._core["risk_breaker"]["max_drawdown"] = 0.99
     assert not registry.verify_version()
 
 
-def test_get_section():
-    registry = InvariantRegistry()
+def test_get_section(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     rb = registry.get_section("risk_breaker")
     assert "max_drawdown" in rb
     rb["max_drawdown"] = 0.99
     assert registry.get_section("risk_breaker")["max_drawdown"] == 0.20
 
 
-def test_is_unchanged():
-    registry = InvariantRegistry()
+def test_is_unchanged(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     candidate = registry.get(log_access=False)
     assert registry.is_unchanged(candidate)
     candidate["risk_breaker"]["max_leverage"] = 10.0

@@ -36,7 +36,7 @@ import polars as pl
 
 from quant_swarm.core.data.contract import DataContract, DEFAULT_DATA_CONTRACT
 from quant_swarm.core.data.source import DataSource, DataSourceError, _coerce_contract_dtypes
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ZHITU_HISTORY_FETCHED
 DEFAULT_BASE_URL = "https://api.zhituapi.com"
@@ -80,11 +80,11 @@ class ZhituDataSource(DataSource):
     def __init__(self, token: str = DEFAULT_TOKEN,
                  base_url: str = DEFAULT_BASE_URL,
                  contract: Optional[DataContract] = None,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  fetcher: Optional[Callable[[str, dict], list]] = None,
                  request_interval: float = 0.2,
                  max_retries: int = 2):
-        super().__init__(contract, event_log)
+        super().__init__(contract, event_log=event_log)
         self.token = token
         self.base_url = base_url.rstrip("/")
         # fetcher(path, params) -> list[dict]；测试注入，签名与 _get 一致

@@ -12,14 +12,14 @@ from quant_swarm.core.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
 )
 from quant_swarm.core.config import FrozenThresholds
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class L0ThresholdLifecycle:
     """L0 阈值生命周期管理（唯一保留的薄包装）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._committer = ThresholdCommitter(self.event_log)
         self._round_idx = 0
 

@@ -89,8 +89,8 @@ def _make_fetcher(handler):
     return fetcher
 
 
-def _mk_src(handler):
-    return WudaoDataSource(
+def _mk_src(handler, *, event_log):
+    return WudaoDataSource(event_log=event_log, 
         base_url="http://mock", api_key="k",
         fetcher=_make_fetcher(handler),
     )
@@ -109,8 +109,8 @@ def test_normalize_asset():
     assert _normalize_asset("000001.SZ") == "000001.SZ"
 
 
-def test_single_stock_normalize_and_unit_scale():
-    src = _mk_src(lambda args: _make_single_kline("600519", n_days=10))
+def test_single_stock_normalize_and_unit_scale(tmp_event_log, ):
+    src = _mk_src(lambda args: _make_single_kline("600519", n_days=10), event_log=tmp_event_log)
     df = src.load_kline(["600519"], days=10, adjust="qfq", per_stock=True)
 
     assert df.height == 10
@@ -127,9 +127,9 @@ def test_single_stock_normalize_and_unit_scale():
     assert df["date"].dtype == pl.Date
 
 
-def test_batch_normalize():
+def test_batch_normalize(tmp_event_log, ):
     src = _mk_src(lambda args: _make_batch_kline(
-        args.get("codes", []), n_days=5))
+        args.get("codes", []), n_days=5), event_log=tmp_event_log)
     df = src.load_kline(["600519", "000001"], days=5, per_stock=False)
 
     assert df["asset"].n_unique() == 2
@@ -137,13 +137,13 @@ def test_batch_normalize():
     assert set(df["asset"].unique()) == {"600519.SH", "000001.SZ"}
 
 
-def test_per_stock_uses_code_parameter():
+def test_per_stock_uses_code_parameter(tmp_event_log, ):
     """单股逐拉模式必须用 code 参数（而非 codes），避免预算截断。"""
     seen = []
     def handler(args):
         seen.append(args)
         return _make_single_kline(args.get("code", ""), n_days=3)
-    src = _mk_src(handler)
+    src = _mk_src(handler, event_log=tmp_event_log)
     src.load_kline(["600519", "000001"], days=3, per_stock=True)
 
     assert len(seen) == 2
@@ -152,13 +152,13 @@ def test_per_stock_uses_code_parameter():
     assert seen[1]["code"] == "000001"
 
 
-def test_days_over_limit_raises():
-    src = _mk_src(lambda args: _make_single_kline("600519", n_days=1))
+def test_days_over_limit_raises(tmp_event_log, ):
+    src = _mk_src(lambda args: _make_single_kline("600519", n_days=1), event_log=tmp_event_log)
     with pytest.raises(DataSourceError):
         src.load_kline(["600519"], days=151, per_stock=True)
 
 
-def test_quota_exhausted_graceful_degrade():
+def test_quota_exhausted_graceful_degrade(tmp_event_log, ):
     """额度耗尽时保留已拉到的数据，不抛异常。"""
     call_count = {"n": 0}
     def handler(args):
@@ -181,7 +181,7 @@ def test_quota_exhausted_graceful_degrade():
             "content": [{"type": "text", "text": json.dumps(result)}],
         }}
 
-    src = WudaoDataSource(base_url="http://mock", api_key="k",
+    src = WudaoDataSource(event_log=tmp_event_log, base_url="http://mock", api_key="k",
                           fetcher=fetcher)
     df = src.load_kline(["600519", "000002", "000003"],
                         days=5, per_stock=True)
@@ -191,7 +191,7 @@ def test_quota_exhausted_graceful_degrade():
     assert df["asset"][0] == "600519.SH"
 
 
-def test_non_contract_fields_excluded():
+def test_non_contract_fields_excluded(tmp_event_log, ):
     """非契约字段（如 volumeRatio）不进入输出。"""
     def handler(args):
         data = _make_single_kline("600519", n_days=3)
@@ -199,14 +199,14 @@ def test_non_contract_fields_excluded():
         for r in data["data"]["rows"]:
             r["volume_ratio"] = 1.5
         return data
-    src = _mk_src(handler)
+    src = _mk_src(handler, event_log=tmp_event_log)
     df = src.load_kline(["600519"], days=3, per_stock=True)
     assert "volume_ratio" not in df.columns
     assert "volume_ratio" not in df.columns
 
 
-def test_version_hash_stable():
-    src = _mk_src(lambda args: _make_single_kline("600519", n_days=5))
+def test_version_hash_stable(tmp_event_log, ):
+    src = _mk_src(lambda args: _make_single_kline("600519", n_days=5), event_log=tmp_event_log)
     df = src.load_kline(["600519"], days=5, per_stock=True)
     h1 = src.get_version_hash(df)
     h2 = src.get_version_hash(df)

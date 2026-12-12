@@ -12,11 +12,11 @@
 import pytest
 
 from quant_swarm.core.stats import SearchBatchCounter, ScreeningLevel
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_counter(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     return SearchBatchCounter(log), log
 
 

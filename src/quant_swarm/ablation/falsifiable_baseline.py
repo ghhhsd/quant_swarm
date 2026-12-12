@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 import numpy as np
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.ablation.minimal_kernel import KernelResult, MinimalKernel
 
 from quant_swarm.core.events import FALSIFIABLE_BASELINE_BUILT
@@ -50,10 +50,9 @@ class BaselineBuilder:
     """可证伪基准构建器。"""
 
     def __init__(self, kernel: MinimalKernel,
-                 event_log: Optional[EventLog] = None):
+                 event_log: SqliteEventLog):
         self.kernel = kernel
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+        self.event_log = event_log
     def build(self, n_rounds: int = 5) -> FalsifiableBaseline:
         overall_sharpes = []
         regime_sharpes: Dict[str, List[float]] = {}

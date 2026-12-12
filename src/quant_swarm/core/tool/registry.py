@@ -4,7 +4,7 @@ from typing import Dict, List, Optional
 
 from quant_swarm.core.tool.contract import ToolContract
 from quant_swarm.core.tool.fingerprint import tool_impl_hash
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core import events as flow_events
 
 
@@ -18,8 +18,8 @@ class ToolRegistration:
 class ToolRegistry:
     """Tool 注册表。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._tools: Dict[str, ToolContract] = {}
 
     def register(self, tool: ToolContract) -> ToolRegistration:

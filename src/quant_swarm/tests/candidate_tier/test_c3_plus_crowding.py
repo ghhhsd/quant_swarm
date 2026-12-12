@@ -19,11 +19,11 @@ from quant_swarm.candidate_tier.c3_plus_crowding import (
 )
 from quant_swarm.core.data import generate_synthetic_data
 from quant_swarm.core.backtest import PanelBuilder
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_gate(tmp_path, sample_days=63):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     df = generate_synthetic_data(300, 50, seed=42)
     panel = PanelBuilder().build(df)
     gate = CrowdingGate(panel, max_internal_overlap=0.70,

@@ -3,12 +3,12 @@ import pytest
 from quant_swarm.core.stats.trial_counter import (
     SearchBatchCounter, ScreeningLevel, TrialRecord,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def test_proposed_not_counted(tmp_path):
     """PROPOSED 不计入 N。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROPOSED)
     assert counter.get_n("batch_001") == 0
@@ -16,7 +16,7 @@ def test_proposed_not_counted(tmp_path):
 
 def test_proxy_screened_counted(tmp_path):
     """PROXY_SCREENED 计入 N。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROXY_SCREENED,
                    proxy_score=0.8)
@@ -25,7 +25,7 @@ def test_proxy_screened_counted(tmp_path):
 
 def test_l2_encoded_counted(tmp_path):
     """L2_ENCODED 计入 N。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.L2_ENCODED)
     assert counter.get_n("batch_001") == 1
@@ -33,7 +33,7 @@ def test_l2_encoded_counted(tmp_path):
 
 def test_dedup_counted_once(tmp_path):
     """同一 hid 多个层级只计一次。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROXY_SCREENED)
     counter.record("batch_001", "h_001", ScreeningLevel.L2_ENCODED)
@@ -43,7 +43,7 @@ def test_dedup_counted_once(tmp_path):
 
 def test_n_by_level(tmp_path):
     """按层级统计。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROPOSED)
     counter.record("batch_001", "h_002", ScreeningLevel.PROXY_SCREENED)
@@ -57,7 +57,7 @@ def test_n_by_level(tmp_path):
 
 def test_proxy_rejected_counted(tmp_path):
     """代理打分拒绝也计入 N（因为看了统计结果）。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROXY_SCREENED,
                    proxy_score=0.01)  # 被拒
@@ -67,7 +67,7 @@ def test_proxy_rejected_counted(tmp_path):
 
 def test_proposed_not_counted(tmp_path):
     """PROPOSED 不计入 N。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROPOSED)
     assert counter.get_n("batch_001") == 0
@@ -75,7 +75,7 @@ def test_proposed_not_counted(tmp_path):
 
 def test_proxy_screened_counted(tmp_path):
     """PROXY_SCREENED 计入 N。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROXY_SCREENED,
                    proxy_score=0.8)
@@ -84,7 +84,7 @@ def test_proxy_screened_counted(tmp_path):
 
 def test_l2_encoded_counted(tmp_path):
     """L2_ENCODED 计入 N。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.L2_ENCODED)
     assert counter.get_n("batch_001") == 1
@@ -92,7 +92,7 @@ def test_l2_encoded_counted(tmp_path):
 
 def test_dedup_counted_once(tmp_path):
     """同一 hid 多个层级只计一次。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROXY_SCREENED)
     counter.record("batch_001", "h_001", ScreeningLevel.L2_ENCODED)
@@ -102,7 +102,7 @@ def test_dedup_counted_once(tmp_path):
 
 def test_n_by_level(tmp_path):
     """按层级统计。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROPOSED)
     counter.record("batch_001", "h_002", ScreeningLevel.PROXY_SCREENED)
@@ -116,7 +116,7 @@ def test_n_by_level(tmp_path):
 
 def test_proxy_rejected_counted(tmp_path):
     """代理打分拒绝也计入 N（因为看了统计结果）。"""
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     counter = SearchBatchCounter(log)
     counter.record("batch_001", "h_001", ScreeningLevel.PROXY_SCREENED,
                    proxy_score=0.01)  # 被拒

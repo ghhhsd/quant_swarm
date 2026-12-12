@@ -7,7 +7,7 @@ from quant_swarm.core.features import (
     FEATURE_LIBRARY, FEATURE_NAMES, FeatureBuilder, FeaturePanel,
     FeatureRegistry, FeatureSpec,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_panel():
@@ -58,7 +58,7 @@ def test_feature_builder_unknown():
 
 
 def test_feature_registry_register(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = FeatureRegistry(log)
     spec = FeatureSpec(
         name="custom_feature",
@@ -73,7 +73,7 @@ def test_feature_registry_register(tmp_path):
 
 
 def test_feature_registry_no_overwrite_builtin(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = FeatureRegistry(log)
     spec = FeatureSpec(
         name="skewness_20",

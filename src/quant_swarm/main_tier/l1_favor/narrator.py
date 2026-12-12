@@ -18,7 +18,7 @@ from typing import List, Optional, Dict, Any
 import json
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm import AuditedLLMClient, Priority
 from quant_swarm.core.research.research_policy import ResearchPolicyResult
 from quant_swarm.main_tier.l1_favor.narrative import (
@@ -46,11 +46,11 @@ class Narrator:
     def __init__(self,
                  llm: AuditedLLMClient,
                  governance=None,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  gate: Optional[NarrativeGate] = None):
         self.llm = llm
         self.gov = governance
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.gate = gate or NarrativeGate(self.event_log)
 
     def propose(self, policy_result: ResearchPolicyResult,

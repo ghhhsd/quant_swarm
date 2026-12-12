@@ -24,9 +24,9 @@ def _make_df():
     })
 
 
-def test_commit_success(tmp_path):
+def test_commit_success(tmp_event_log, tmp_path):
     """提交成功。"""
-    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"))
+    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"), event_log=tmp_event_log)
     df = _make_df()
     partitions = df.partition_by("date", as_dict=True)
 
@@ -42,9 +42,9 @@ def test_commit_success(tmp_path):
     assert len(list((tmp_path / "data" / ".staging").iterdir())) == 0
 
 
-def test_commit_rollback(tmp_path):
+def test_commit_rollback(tmp_event_log, tmp_path):
     """异常时清理 staging。"""
-    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"))
+    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"), event_log=tmp_event_log)
     df = _make_df()
 
     with pytest.raises(RuntimeError):
@@ -55,9 +55,9 @@ def test_commit_rollback(tmp_path):
     assert not (tmp_path / "data" / "date=2018-01-01").exists()
 
 
-def test_partition_exists_only_if_committed(tmp_path):
+def test_partition_exists_only_if_committed(tmp_event_log, tmp_path):
     """判定分区存在的唯一标准是提交标记。"""
-    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"))
+    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"), event_log=tmp_event_log)
     partition_dir = tmp_path / "data" / "date=2018-01-01"
     partition_dir.mkdir(parents=True)
     (partition_dir / "data.parquet").write_bytes(b"fake")
@@ -65,9 +65,9 @@ def test_partition_exists_only_if_committed(tmp_path):
     assert not committer.is_partition_committed("date=2018-01-01")
 
 
-def test_commit_marker_loaded(tmp_path):
+def test_commit_marker_loaded(tmp_event_log, tmp_path):
     """提交标记可加载。"""
-    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"))
+    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"), event_log=tmp_event_log)
     df = _make_df()
     with committer.stage("batch_001") as staging:
         staging.write_partition(
@@ -96,13 +96,13 @@ def test_no_2pc_label_in_module():
     assert hasattr(mod, "AtomicFileCommitter")
 
 
-def test_commit_precheck_no_partial_state(tmp_path):
+def test_commit_precheck_no_partial_state(tmp_event_log, tmp_path):
     """v5.3 P1-1：批量提交中某分区目标已存在时，正式目录零污染。
 
     构造两个分区，其中第一个分区已在正式目录存在，第二个是新的。
     预检应在任何 rename 前发现冲突并抛错，正式目录里不应出现第二个分区。
     """
-    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"))
+    committer = AtomicFileCommitter(target_dir=str(tmp_path / "data"), event_log=tmp_event_log)
     df = _make_df()
 
     # 预先在正式目录放置 date=2018-01-01 分区（模拟已提交）

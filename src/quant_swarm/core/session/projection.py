@@ -1,15 +1,15 @@
 """Session 投影（v5.1：从事件流重建）。"""
 from typing import Dict, Optional
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.session.schema import Session, SessionState
 
 
 class SessionProjection:
     """Session 投影。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._sessions: Dict[str, Session] = {}
 
     def rebuild(self) -> None:

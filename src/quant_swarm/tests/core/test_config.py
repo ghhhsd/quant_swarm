@@ -37,8 +37,8 @@ def test_invariant_core_defined():
     assert INVARIANT_CORE["version"] == "ic-1.0.0"
 
 
-def test_invariant_registry_uses_unique_hash():
-    registry = InvariantRegistry()
+def test_invariant_registry_uses_unique_hash(tmp_event_log, ):
+    registry = InvariantRegistry(event_log=tmp_event_log)
     core = registry.get(log_access=False)
     assert compute_hash(core) == registry.get_hash()
 
@@ -53,8 +53,8 @@ def test_frozen_thresholds_validation():
 
 
 def test_threshold_commit_with_derivation(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     th = FrozenThresholds()
     derivation = ThresholdDerivation(
@@ -70,8 +70,8 @@ def test_threshold_commit_with_derivation(tmp_path):
 
 
 def test_threshold_commit_once(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     th = FrozenThresholds()
     d = ThresholdDerivation(50, 0.10, 0.95)
@@ -100,8 +100,8 @@ def test_kernel_validation():
 
 
 def test_config_version_manager(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     mgr = ConfigVersionManager(log)
     mgr.register_initial(INVARIANT_CORE, FrozenThresholds(), KernelConfig())
 
@@ -117,8 +117,8 @@ def test_config_version_manager(tmp_path):
 
 
 def test_config_version_invariant_unchanged(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     mgr = ConfigVersionManager(log)
     mgr.register_initial(INVARIANT_CORE, FrozenThresholds(), KernelConfig())
     errors = mgr.verify_no_invariant_change()

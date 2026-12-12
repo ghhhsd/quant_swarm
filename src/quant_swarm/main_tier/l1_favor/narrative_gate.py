@@ -15,7 +15,7 @@ from quant_swarm.main_tier.l1_favor.narrative import (
     Narrative, NarrativeCommitment, NarrativeCommitter,
 )
 from quant_swarm.main_tier.l1_favor.failure import FailureType, FailureTrace
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import NARRATIVE_GATE_FAILED, NARRATIVE_GATE_PASSED
 
@@ -45,8 +45,8 @@ class NarrativeGateResult:
 class NarrativeGate:
     """叙事门。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self.committer = NarrativeCommitter(self.event_log)
 
     def commit(self, narrative: Narrative) -> NarrativeGateResult:

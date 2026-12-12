@@ -11,7 +11,7 @@ from quant_swarm.core.backtest import PanelBuilder
 from quant_swarm.core.threshold_commit import ThresholdCommitter, ThresholdDerivation
 from quant_swarm.core.stats import SearchBatchCounter
 from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l5_vag import VaGGate
 
@@ -21,7 +21,8 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
                    data_source: str = "synthetic",
                    layout: Optional[DataLayout] = None,
                    data_version_hash: Optional[str] = None,
-                   base_source_id: Optional[str] = None) -> dict:
+                   base_source_id: Optional[str] = None,
+                   *, event_log: SqliteEventLog) -> dict:
     """
     最小内核 + 组合层 PnL。
 
@@ -34,6 +35,8 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
     base_source_id：l1_multi 时覆盖基准源，默认 fused（30 只）；
         传 "fused_all" 可用 5,583 只全市场价量表（深度字段仅 30 只覆盖）。
     """
+
+
     if data_source == "l1_multi":
         from quant_swarm.orchestration.data_loading import load_panel_multi_source, DEFAULT_MULTI_SOURCE
         layout = layout or DataLayout()
@@ -41,6 +44,7 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
             base_source_id=base_source_id or DEFAULT_MULTI_SOURCE["base"],
             aux_source_ids=list(DEFAULT_MULTI_SOURCE["aux"]),
             layout=layout,
+            event_log=event_log,
         )
         panel = loaded.panel
         if data_version_hash is None:
@@ -55,7 +59,7 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
         )
 
     # L0
-    gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS)
+    gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS, event_log=event_log)
     gov.start_round(budget_n=20, triggered_by="run_min_kernel")
 
     # 门控
@@ -66,11 +70,11 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
         builder = PortfolioBuilder(panel, config)
         return builder.build(codes).net_sharpe
 
-    gate = VaGGate(gov, portfolio_sharpe_fn)
+    gate = VaGGate(gov, portfolio_sharpe_fn, event_log=event_log)
 
     # 最小内核
     from quant_swarm.ablation.minimal_kernel import MinimalKernel
-    kernel = MinimalKernel(panel, GLOBAL_KERNEL)
+    kernel = MinimalKernel(panel, GLOBAL_KERNEL, event_log=event_log)
     kernel.attach_gate(gate)
     result = kernel.run(round_idx=1)
 
@@ -97,4 +101,5 @@ def run_min_kernel(n_days: int = 1200, n_assets: int = 50,
 
 
 if __name__ == "__main__":
-    run_min_kernel()
+    from quant_swarm.core.event_log.bootstrap import create_event_log
+    run_min_kernel(event_log=create_event_log())

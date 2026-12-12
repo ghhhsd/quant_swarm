@@ -18,7 +18,7 @@ import threading
 import time
 
 from quant_swarm.core.session.schema import Session, MemoryContext, SessionState
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import MEMORY_RECORDED, SESSION_CLOSED, SESSION_CREATED, SESSION_ID_MISMATCH, SESSION_RESUMED, MEMORY_MISSING_ROLE
 # 记忆层标识（写入 memory_recorded 事件的 layer 字段）
@@ -37,9 +37,9 @@ class ReplayState:
 class SessionManager:
     """Session 管理器（事件流投影 + 三层记忆）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  restore_from_checkpoint: Optional[str] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._sessions: Dict[str, Session] = {}
         # session_id → agent_role → working memory
         self._working_memory: Dict[str, Dict[str, List[Dict]]] = {}

@@ -30,7 +30,7 @@
   复现。此处按可复算的 233 钉死，不写「约」。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- CURRENT_BASELINE: 1251 passed / 7 skipped（`README.md:228`、`docs/test_baseline.json`；7 skip = 2 lightgbm + 5 真机门控），
+- CURRENT_BASELINE: 1252 passed / 7 skipped（`README.md:231`、`docs/test_baseline.json`；7 skip = 2 lightgbm + 5 真机门控），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 
@@ -297,7 +297,7 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 
 | 阶段 | 状态 | 落点 |
 |---|---|---|
-| 1 地基：SQLite 事实源（三表） | ✅ 已落地 | `core/event_log/sqlite_event_log.py`（events/decisions/scores 三表、INSERT-only 触发器、链序=提交序） |
+| 1 地基：SQLite 事实源（三表） | ✅ 已落地 | `core/event_log/sqlite_event_log.py`（events/decisions/scores 三表、INSERT-only 触发器、链序=提交序）；`bootstrap.py` 是唯一组合根工厂，生产组件直接依赖 `SqliteEventLog`（迁移期协议层/缺参哨兵已删），`GLOBAL_EVENT_LOG`/`GLOBAL_SQLITE_EVENT_LOG`/惰性代理已删除 |
 | 1 地基：三态语义 | ✅ 已落地 | `core/tristate.py`（`Some[T]`/`Missing`/`Unavailable`，`unwrap` 显式取值） |
 | 1 地基：实验锚点 | ✅ 已落地 | `core/experiment_anchor.py`（`ExperimentAnchor.experiment_id`、`AnchoredScore` 无锚点拒收、跨锚点比较抛错） |
 | 1 地基：口径字段进主键 | ✅ 已落地 | `core/data/contract.py` 增 `CaliberField` + `DataContract.caliber_fields`/`primary_key()`/`content_hash`（含口径），切口径即换契约哈希 |
@@ -305,7 +305,25 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 | 2 纯函数层 | ✅ 已落地 | 纯函数内核抽至顶层 `quant_stats/`（DSR/BH-FDR/PBO/MP 去噪/NW/p 值），零 `quant_swarm` 依赖、自带 `pyproject.toml` 可单独 `pip wheel`；`core/stats/` 留薄 shim 转发，7 项独立性/同一性测试防漂移 |
 | 3 编排 + DSL→AST→沙箱 | ✅ 双态门控已落地（含执行层延伸） | `core/dsl/`（AST/semantic/contract 三层）+ `core/executor/`（Docker 强隔离）+ `core/runmode.py`（STUB/REAL 显式双态，禁止裸字符串/静默混用，模式指纹进事件）；`create_llm_client(mode=...)` 接入门控；执行层延伸：`ExecutorResult` 携带 run_mode+指纹、`SandboxLayer(runtime_mode=...)` 全路径打标、`assert_execution_countable`/`execution_trial_mode` 守卫使 STUB 结果自动不计 N（对齐 v6.0 降级产物纪律）；27 项测试 |
 | 4 四类假 LLM 桩 harness | 🔶 端到端约束已接 | `core/llm/fake_llm_stubs.py`（四类桩）+ 端到端约束拦截测试：越权桩→裁判不产分数/N 系统派生；未来函数桩→PITGuard 拦截；数据污染桩→口径进主键（改口径=换契约） |
-| 5 真机接入/调度/成本/观测 trace | 🔶 运维门面已落地，真机冒烟待 key | `core/ops/run_context.py`（一次运行的调度/成本/trace 边界，三态表达成本缺失、STUB 成本 Unavailable 不计真机账、close 写 run_context_closed 事件），整合既有 CostTracker/Tracer 不重造；10 项测试。真机 HTTP 冒烟见 `real_llm_onboarding_plan.md`（需 provider key，不进默认基线） |
+| 5 真机接入/调度/成本/观测 trace | ✅ 运维门面 + 真机冒烟已落地 | `core/ops/run_context.py`（一次运行的调度/成本/trace 边界，三态表达成本缺失、STUB 成本 Unavailable 不计真机账、close 写 run_context_closed 事件），整合既有 CostTracker/Tracer 不重造；10 项测试。真机 HTTP 冒烟 D1–D7 已实测通过（门控，不进默认基线），见 `real_llm_onboarding_plan.md` |
+
+**事件日志白纸化（2026-12-12）**：阶段 3b 只把全局单例的后端换成 SQLite，仍保留
+`event_log or GLOBAL_EVENT_LOG` 的迁移期 DI 缝。本次彻底删除该缝：
+
+- `GLOBAL_EVENT_LOG` / `GLOBAL_SQLITE_EVENT_LOG` / `LazySqliteEventLog` 全部移除，
+  `core/event_log/__init__.py` 不再导出任何全局事实源；
+- 迁移期为兼容旧代码引入的协议层一并删除（`protocol.py` 的 `EventLogLike` /
+  `REQUIRED_EVENT_LOG` 缺参哨兵 / `require_event_log()` 守卫 / `MissingEventLogError`
+  均不再存在）。生产组件**直接依赖 `SqliteEventLog` 实体类**，`event_log` 是必填参数
+  （前面已有带默认值参数时为 keyword-only），没注入就是 `TypeError`——没有协议可绕、
+  没有哨兵可漏，**不回退、不降级、不静默造库**；
+- 唯一建库入口是组合根的 `create_event_log(path="events.db")`，一次运行创建一个
+  `SqliteEventLog` 并向下显式传递；`run_full` / `run_min_kernel` / `run_shadow` /
+  `run_ablation` 的 `__main__` 入口各自显式创建，测试用 tmp_path 隔离；
+- `EventLog`（JSONL）只保留为**旧备份格式读取器**（`backup.py` / `observability.py`
+  与兼容性测试夹具），不再是生产 DI 目标；
+- 顺带修正的行为缺口：`SqliteEventLog.append` 补回自动检查点钩子（JSONL 版有、
+  SQLite 版漏掉），使两后端方法面与行为一致。
 
 > 「🔶 部分/端到端约束已接」含义：四类桩已能可编程注入坏输出，且「坏输出被上层
 > 约束（裁判不产分数 / N 系统派生 / PIT / 口径进主键）拦截」的端到端断言已接上

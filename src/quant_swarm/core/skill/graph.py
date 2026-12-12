@@ -16,7 +16,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 import time
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.skill.schema import Skill
 from quant_swarm.core.tool.registry import ToolRegistry
 
@@ -49,8 +49,8 @@ class SkillGraph:
         g.assert_acyclic()   # 有环 → 抛 SkillGraphError + 写事件
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._edges: Dict[str, Set[str]] = {}
 
     def add_edge(self, caller: str, callee: str) -> None:
@@ -119,13 +119,13 @@ def assert_no_implicit_skill_calls(skill: Skill) -> None:
 
 def check_skill_tools(
         skill: Skill, tool_registry: ToolRegistry,
-        event_log: Optional[EventLog] = None) -> List[ToolLoadFailure]:
+        event_log: SqliteEventLog) -> List[ToolLoadFailure]:
     """校验 Skill 声明的工具是否都已注册。
 
     返回结构化失败列表（空 = 全部已注册）。每个失败写一条
     skill_tool_unregistered 事件——装载失败必须可审计。
     """
-    log = event_log or GLOBAL_EVENT_LOG
+    log = event_log
     registered = tuple(sorted(tool_registry.list_all()))
     failures: List[ToolLoadFailure] = []
     for tool in skill.metadata.required_tools:

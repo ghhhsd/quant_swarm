@@ -5,12 +5,12 @@ from quant_swarm.core.data import (
     DataSource, DataSourceRegistry, CSVDataSource, APIDataSource,
     DataValidationError, generate_synthetic_data, ParquetDataSource,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class MockDataSource(DataSource):
-    def __init__(self, df):
-        super().__init__()
+    def __init__(self, df, event_log):
+        super().__init__(event_log=event_log)
         self._df = df
 
     def load(self):
@@ -23,9 +23,9 @@ class MockDataSource(DataSource):
         return "mock"
 
 
-def test_load_and_validate():
+def test_load_and_validate(tmp_event_log, ):
     df = generate_synthetic_data(300, 20, seed=42)
-    source = MockDataSource(df)
+    source = MockDataSource(df, event_log=tmp_event_log)
     loaded = source.load_and_validate()
     assert loaded.height == df.height
     version = source.get_last_version()
@@ -33,45 +33,45 @@ def test_load_and_validate():
     assert version.asset_count == 20
 
 
-def test_validation_missing_field():
+def test_validation_missing_field(tmp_event_log, ):
     df = generate_synthetic_data(100, 10, seed=42).drop("returns")
-    source = MockDataSource(df)
+    source = MockDataSource(df, event_log=tmp_event_log)
     with pytest.raises(DataValidationError) as exc_info:
         source.load_and_validate()
     assert "returns" in str(exc_info.value)
 
 
-def test_validation_unsorted():
+def test_validation_unsorted(tmp_event_log, ):
     df = generate_synthetic_data(100, 10, seed=42).sort(
         ["date", "asset"], descending=[True, False])
-    source = MockDataSource(df)
+    source = MockDataSource(df, event_log=tmp_event_log)
     with pytest.raises(DataValidationError) as exc_info:
         source.load_and_validate()
     assert "未排序" in str(exc_info.value)
 
 
-def test_registry():
+def test_registry(tmp_event_log, ):
     df = generate_synthetic_data(200, 10, seed=42)
-    registry = DataSourceRegistry()
-    registry.register("mock", MockDataSource(df))
+    registry = DataSourceRegistry(event_log=tmp_event_log)
+    registry.register("mock", MockDataSource(df, event_log=tmp_event_log))
     loaded = registry.load("mock")
     assert loaded.height == df.height
     assert registry.get_latest_version("mock") is not None
 
 
-def test_registry_duplicate():
+def test_registry_duplicate(tmp_event_log, ):
     df = generate_synthetic_data(200, 10, seed=42)
-    registry = DataSourceRegistry()
-    registry.register("mock", MockDataSource(df))
+    registry = DataSourceRegistry(event_log=tmp_event_log)
+    registry.register("mock", MockDataSource(df, event_log=tmp_event_log))
     with pytest.raises(ValueError):
-        registry.register("mock", MockDataSource(df))
+        registry.register("mock", MockDataSource(df, event_log=tmp_event_log))
 
 
-def test_csv_load_and_as_of(tmp_path):
+def test_csv_load_and_as_of(tmp_event_log, tmp_path):
     df = generate_synthetic_data(120, 10, seed=7)
     path = tmp_path / "panel.csv"
     df.write_csv(path)
-    source = CSVDataSource(str(path))
+    source = CSVDataSource(str(path), event_log=tmp_event_log)
     loaded = source.load()
     assert loaded.height == df.height
     assert loaded.schema["date"] == df.schema["date"]
@@ -80,12 +80,13 @@ def test_csv_load_and_as_of(tmp_path):
     assert 0 < truncated.height < df.height
 
 
-def test_api_load_with_fetcher():
+def test_api_load_with_fetcher(tmp_event_log, ):
     df = generate_synthetic_data(120, 10, seed=11)
     records = df.to_dicts()
     source = APIDataSource(
         "https://api.example.com/panel", "key123",
         fetcher=lambda endpoint, key: {"data": records},
+        event_log=tmp_event_log,
     )
     loaded = source.load()
     assert loaded.height == df.height
@@ -98,7 +99,7 @@ def test_parquet_write_binds_l0(tmp_path):
     验证 L1→L0 绑定：提交事件携带 data_version_hash / contract_hash /
     runtime_fingerprint，使 L0 能追溯这批物化数据的版本。
     """
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     df = generate_synthetic_data(120, 10, seed=3)
     parquet_dir = tmp_path / "panel"
 

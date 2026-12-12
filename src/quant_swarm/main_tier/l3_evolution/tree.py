@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 from quant_swarm.main_tier.l3_evolution.factor import Factor
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import TREE_NODE_ADDED
 
@@ -32,8 +32,8 @@ class TreeNode:
 class EvolutionTree:
     """演化树。只增不减。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self.nodes: Dict[str, TreeNode] = {}
 
     def add(self, factor: Factor) -> TreeNode:

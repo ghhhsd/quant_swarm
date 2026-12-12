@@ -1,6 +1,6 @@
 import pytest
 from quant_swarm.core.skill import SkillRegistry, Skill, SkillMetadata
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_skill(name="test"):
@@ -9,7 +9,7 @@ def _make_skill(name="test"):
 
 
 def test_register(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = SkillRegistry(event_log=log)
     reg = registry.register(_make_skill())
     assert reg.name == "test"
@@ -17,7 +17,7 @@ def test_register(tmp_path):
 
 
 def test_inject_learnings(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = SkillRegistry(event_log=log)
     registry.register(_make_skill())
     injected = registry.get_with_learnings("test", "new learning")
@@ -26,7 +26,7 @@ def test_inject_learnings(tmp_path):
 
 
 def test_register_invalid_name(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = SkillRegistry(event_log=log)
     with pytest.raises(Exception):
         registry.register(Skill(

@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.events import (
     DEGRADED_PRODUCT_QUARANTINED,
     MODEL_CONFIG_CHANGED,
@@ -53,7 +53,7 @@ from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
 
 def _log(tmp_path, name="provider.jsonl"):
-    return EventLog(str(tmp_path / name))
+    return SqliteEventLog(str(tmp_path / name))
 
 
 def _client(tmp_path, *, enforce=True, log=None, **kwargs):
@@ -188,12 +188,12 @@ def test_approved_switch_is_audited_and_marked_degraded(tmp_path):
 # ----------------------------------------------------------------------
 # P0-4：路由确定性（同任务快照重放逐位一致）
 # ----------------------------------------------------------------------
-def test_route_snapshot_replay_is_bit_identical(tmp_path):
+def test_route_snapshot_replay_is_bit_identical(tmp_event_log, tmp_path):
     roles = ("narrator", "analyst_technical", "debate_bull",
              "debate_bear", "codegen")
     table_hash = routing_table_hash()
     validate_routing_table(available_providers=set(
-        create_llm_client().providers))
+        create_llm_client(event_log=tmp_event_log).providers))
 
     snapshots = []
     for run in range(2):

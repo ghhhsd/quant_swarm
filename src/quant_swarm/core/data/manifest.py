@@ -22,7 +22,7 @@ import time
 
 import polars as pl
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.data.dtype_contract import EXPECTED_DTYPES
 
 from quant_swarm.core.events import DATA_BATCH_COMMITTED
@@ -104,9 +104,8 @@ class ManifestBuilder:
         version_hash = manifest.content_hash()
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
     def build(self, df: pl.DataFrame,
               contract_hash: str,
               partition_key: Optional[str] = "date",
@@ -199,9 +198,8 @@ class BatchCommitLog:
     3. 事件流是事实源，Parquet 是物化存储。
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
     def commit(self, batch_id: str,
                date_partitions: List[str],
                row_counts: Dict[str, int],

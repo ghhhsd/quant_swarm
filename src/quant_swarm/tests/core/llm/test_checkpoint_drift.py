@@ -16,7 +16,7 @@ detect_checkpoint_drift 负责把这个痕迹落成告警事件（checkpoint_dri
 """
 from __future__ import annotations
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm.model_lineage import (
     ModelConfigRegistry, detect_checkpoint_drift,
 )
@@ -27,7 +27,7 @@ MODEL_CONFIG_CHANGED = "model_config_changed"
 
 
 def _log() -> EventLog:
-    return EventLog(":memory:")
+    return SqliteEventLog(":memory:")
 
 
 def test_detect_checkpoint_drift_positive(tmp_path):

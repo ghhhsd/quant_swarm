@@ -14,11 +14,11 @@ from quant_swarm.ablation import (
 from quant_swarm.ablation.regime_split import classify_market_regimes
 from quant_swarm.core.data import generate_synthetic_data
 from quant_swarm.core.backtest import PanelBuilder
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_env(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     df = generate_synthetic_data(600, 20, seed=42)
     panel = PanelBuilder().build(df)
     return log, panel
@@ -39,7 +39,7 @@ def test_minimal_kernel_runs(tmp_path):
         return 0.3 if codes else 0.0
 
     gate = VaGGate(gov, portfolio_sharpe_fn, event_log=log)
-    kernel = MinimalKernel(panel, GLOBAL_KERNEL, log)
+    kernel = MinimalKernel(panel, GLOBAL_KERNEL, event_log=log)
     kernel.attach_gate(gate)
     result = kernel.run(round_idx=1)
     assert result.n_tested > 0

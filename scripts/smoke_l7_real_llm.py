@@ -39,7 +39,7 @@ def _load_env(path: str) -> None:
 def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
-    from quant_swarm.core.event_log import EventLog
+    from quant_swarm.core.event_log import SqliteEventLog
     from quant_swarm.core.llm import create_llm_client
     from quant_swarm.core.skill.registry import SkillRegistry
     from quant_swarm.core.skill.schema import Skill, SkillMetadata
@@ -51,7 +51,7 @@ def main() -> int:
     from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
     # 1. 真实组件装配
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     registry = SkillRegistry(event_log=log)
     for name in EVOLVABLE_SKILLS:
         registry.register(Skill(

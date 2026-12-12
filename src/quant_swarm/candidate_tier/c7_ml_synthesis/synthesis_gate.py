@@ -15,7 +15,7 @@ from quant_swarm.main_tier.l3_evolution import (
     MLSynthesizer, MLSynthesisResult, Factor, EvolutionTree,
 )
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ML_SYNTHESIS_SHADOW_DECISION
 
@@ -58,12 +58,11 @@ class MLSynthesisGate:
     def __init__(self, panel: PanelData,
                  synthesizer: Optional[MLSynthesizer] = None,
                  tree: Optional[EvolutionTree] = None,
-                 event_log: Optional[EventLog] = None):
+                 *, event_log: SqliteEventLog):
         self.panel = panel
-        self.synthesizer = synthesizer or MLSynthesizer()
+        self.event_log = event_log
+        self.synthesizer = synthesizer or MLSynthesizer(event_log=self.event_log)
         self.tree = tree
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
     def evaluate(self, factors: List[Factor],
                  forward_returns: np.ndarray,
                  new_fid: str = "ml_synth_001") -> SynthesisDecision:

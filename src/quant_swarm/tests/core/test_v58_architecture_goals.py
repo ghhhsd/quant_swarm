@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from quant_swarm.core.context.assembler import ContextAssembler, ContextBlock
-from quant_swarm.core.event_log import CheckpointError, EventLog
+from quant_swarm.core.event_log import CheckpointError, SqliteEventLog
 from quant_swarm.core.llm import create_llm_client
 from quant_swarm.core.session.manager import SessionManager
 from quant_swarm.main_tier.l0_governance import GovernanceLayer  # noqa: F401 - 兼容既有夹具
@@ -20,7 +20,7 @@ from quant_swarm.orchestration.orchestrator import Orchestrator
 
 
 def _log(tmp_path, name="events.jsonl"):
-    return EventLog(str(tmp_path / name))
+    return SqliteEventLog(str(tmp_path / name))
 
 
 def _panel(seed=7, T=60, A=4):

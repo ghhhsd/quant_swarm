@@ -15,6 +15,7 @@
 from typing import List, Optional
 
 from quant_swarm.core.stats import SearchBatchCounter, TrialRecord, ScreeningLevel
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l0_governance.quota import QuotaManager
 
 
@@ -22,8 +23,10 @@ class TrialCounter:
     """试验 N 记账（L0 薄包装）。"""
 
     def __init__(self, counter: Optional[SearchBatchCounter] = None,
-                 quota: Optional[QuotaManager] = None):
-        self._counter = counter or SearchBatchCounter()
+                 quota: Optional[QuotaManager] = None,
+                 *, event_log: SqliteEventLog):
+        self._event_log = event_log
+        self._counter = counter or SearchBatchCounter(event_log=self._event_log)
         self._quota = quota
 
     def record_trial(self, batch_id: str, hid: str,

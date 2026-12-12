@@ -46,7 +46,7 @@ def _daily_fetcher(rows):
     return fetch
 
 
-def test_daily_turn_percent_to_decimal():
+def test_daily_turn_percent_to_decimal(tmp_event_log, ):
     """baostock turn=0.3415 (%%) → 契约 turnover=0.003415。"""
     rows = [{
         "date": "2025-01-02", "code": "sh.600519", "preclose": "1400.0",
@@ -54,7 +54,7 @@ def test_daily_turn_percent_to_decimal():
         "peTTM": "22.2", "pbMRQ": "6.7", "psTTM": "10.4",
         "pcfNcfTTM": "18.0",
     }]
-    src = BaostockDataSource(
+    src = BaostockDataSource(event_log=tmp_event_log, 
         daily_fetcher=_daily_fetcher(rows), auto_login=False,
     )
     df = src.load_history_series(["600519"])
@@ -68,10 +68,10 @@ def test_daily_turn_percent_to_decimal():
     assert "close" not in df.columns  # 不覆盖基准表价量
 
 
-def test_daily_missing_turn_field_hard_error():
+def test_daily_missing_turn_field_hard_error(tmp_event_log, ):
     """返回缺 turn 字段 → 抛错，不静默产出 NaN。"""
     fields = ["date", "code", "peTTM"]
-    src = BaostockDataSource(
+    src = BaostockDataSource(event_log=tmp_event_log, 
         daily_fetcher=lambda code, start, end: (fields, [["2025-01-02", "sh.600519", "22"]]),
         auto_login=False,
     )
@@ -101,7 +101,7 @@ def _profit_fetcher(payload):
     return fetch
 
 
-def test_fundamental_pubdate_is_pit_date():
+def test_fundamental_pubdate_is_pit_date(tmp_event_log, ):
     """date = announce_date = pubDate（真实披露日），不是报告期。"""
     payload = {
         ("600519", 2024, 4): (_PROFIT_FIELDS, [
@@ -111,7 +111,7 @@ def test_fundamental_pubdate_is_pit_date():
             _profit_row("2026-04-17", "2025-12-31", "0.36", "0.92", "1100"),
         ]),
     }
-    src = BaostockDataSource(
+    src = BaostockDataSource(event_log=tmp_event_log, 
         profit_fetcher=_profit_fetcher(payload), auto_login=False,
     )
     df = src.load_fundamental_series(["600519"], years=1, end_year=2025)
@@ -128,7 +128,7 @@ def test_fundamental_pubdate_is_pit_date():
     assert df["yoy_revenue_growth"][0] is None  # 缺 2023 同期，不近似
 
 
-def test_fundamental_pit_filter_excludes_late_disclosure():
+def test_fundamental_pit_filter_excludes_late_disclosure(tmp_event_log, ):
     """负向对照：as_of 早于 pubDate → 财报不可见（无前视）。"""
     import datetime as dt
     payload = {
@@ -136,7 +136,7 @@ def test_fundamental_pit_filter_excludes_late_disclosure():
             _profit_row("2026-04-17", "2025-12-31", "0.36", "0.92", "1100"),
         ]),
     }
-    src = BaostockDataSource(
+    src = BaostockDataSource(event_log=tmp_event_log, 
         profit_fetcher=_profit_fetcher(payload), auto_login=False,
     )
     df = src.load_fundamental_series(["600519"], years=0, end_year=2025)
@@ -158,14 +158,14 @@ def test_eastmoney_secid_mapping():
     assert _to_secid("688825.SH") == "1.688825"
 
 
-def test_eastmoney_f52_is_main_net_inflow():
+def test_eastmoney_f52_is_main_net_inflow(tmp_event_log, ):
     """f52（大单+超大单）是主力净流入；无效行跳过。"""
     klines = [
         "2026-11-27,-99238944.0,-393239.0,99632176.0,-22303072.0,"
         "-76935872.0,-1.70,-0.01,1.70,-0.38,-1.32,1472.36,0.23,0.00,0.00",
         "bad-line",
     ]
-    src = EastmoneyFlowDataSource(fetcher=lambda code, limit: klines)
+    src = EastmoneyFlowDataSource(fetcher=lambda code, limit: klines, event_log=tmp_event_log)
     df = src.load_history(["600519"], years=1)
     assert df.height == 1
     assert df["date"][0] == dt.date(2026, 11, 27)
@@ -179,7 +179,7 @@ def test_eastmoney_f52_is_main_net_inflow():
 # 多源对齐：全 NaN 基准列允许被真实序列覆盖
 # ---------------------------------------------------------------------------
 
-def test_aligner_overwrites_all_null_base_column():
+def test_aligner_overwrites_all_null_base_column(tmp_event_log, ):
     """腾讯 turnover 全 NaN → baostock 真实换手率应覆盖。"""
     from quant_swarm.core.data import MultiSourceAligner
     base = pl.DataFrame({
@@ -193,12 +193,12 @@ def test_aligner_overwrites_all_null_base_column():
         "asset": ["A", "A"],
         "turnover": [0.01, 0.02],
     })
-    result = MultiSourceAligner().align(base, {"valuation": aux})
+    result = MultiSourceAligner(event_log=tmp_event_log).align(base, {"valuation": aux})
     assert result.df["turnover"].to_list() == [0.01, 0.02]
     assert result.df["close"].to_list() == [10.0, 11.0]
 
 
-def test_aligner_keeps_base_column_with_real_values():
+def test_aligner_keeps_base_column_with_real_values(tmp_event_log, ):
     """负向对照：基准表已有真实值 → 不被辅助表冲掉。"""
     from quant_swarm.core.data import MultiSourceAligner
     base = pl.DataFrame({
@@ -207,5 +207,5 @@ def test_aligner_keeps_base_column_with_real_values():
     aux = pl.DataFrame({
         "date": ["2025-01-02"], "asset": ["A"], "close": [999.0],
     })
-    result = MultiSourceAligner().align(base, {"bad_source": aux})
+    result = MultiSourceAligner(event_log=tmp_event_log).align(base, {"bad_source": aux})
     assert result.df["close"].to_list() == [10.0]

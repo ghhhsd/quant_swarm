@@ -68,8 +68,8 @@ def test_tracker_accumulates_and_summarizes():
 
 
 def test_budget_exceeded_raises_and_logs(tmp_path):
-    from quant_swarm.core.event_log import EventLog
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    from quant_swarm.core.event_log import SqliteEventLog
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     t = CostTracker(daily_budget_cny=1.0, event_log=log)
     # 一次 1M input deepseek = 0.27*7 = 1.89 > 1.0 → 直接超
     with pytest.raises(CostBudgetExceeded):

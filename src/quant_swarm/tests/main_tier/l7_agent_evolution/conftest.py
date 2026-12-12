@@ -2,7 +2,7 @@
 import pytest
 
 from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.skill.schema import Skill, SkillMetadata
 from quant_swarm.core.skill.registry import SkillRegistry
 from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
@@ -13,7 +13,7 @@ from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillSt
 
 @pytest.fixture
 def log(tmp_path):
-    return EventLog(str(tmp_path / "l7_events.jsonl"))
+    return SqliteEventLog(str(tmp_path / "l7_events.jsonl"))
 
 
 @pytest.fixture

@@ -16,7 +16,7 @@ from quant_swarm.core.llm import (
     RequestFingerprint, SnapshotStore, DefensiveParser, ParseError,
     RateLimiter, Priority, AuditedLLMClient, LLMResponse, create_llm_client,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 
 
@@ -86,7 +86,7 @@ def test_rate_limiter_priority():
 
 
 def test_audited_client_success(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = AuditedLLMClient(
         event_log=log,
         snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
@@ -105,7 +105,7 @@ def test_audited_client_success(tmp_path):
 
 
 def test_audited_client_failure(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = AuditedLLMClient(
         event_log=log,
         snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
@@ -122,7 +122,7 @@ def test_audited_client_failure(tmp_path):
 
 def test_complete_sync_rejects_running_loop(tmp_path):
     client = AuditedLLMClient(
-        event_log=EventLog(str(tmp_path / "events.jsonl")),
+        event_log=SqliteEventLog(str(tmp_path / "events.jsonl")),
         stub_backend=_StubLLM("x"),
     )
 
@@ -136,7 +136,7 @@ def test_complete_sync_rejects_running_loop(tmp_path):
     asyncio.run(inner())
 
 
-def test_factory_default_provider():
-    client = create_llm_client()
+def test_factory_default_provider(tmp_event_log, ):
+    client = create_llm_client(event_log=tmp_event_log)
     assert isinstance(client, AuditedLLMClient)
     assert client.default_provider in ("openai", "deepseek", "qwen")

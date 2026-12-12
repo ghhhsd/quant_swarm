@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.skill import (
     ContractGuard, ContractWriteRejected, SkillGraph, SkillGraphError,
     SkillMetadata, SkillParser, SkillRegistry, Skill, SpecError,
@@ -36,7 +36,7 @@ SKILLS_ROOT = Path(__file__).resolve().parents[3] / "skills"
 
 
 def _log(tmp_path):
-    return EventLog(str(tmp_path / "e1_events.jsonl"))
+    return SqliteEventLog(str(tmp_path / "e1_events.jsonl"))
 
 
 def _learning(*, target_artifact="LEARNINGS.md", target_skill="codegen"):

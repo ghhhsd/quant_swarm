@@ -66,16 +66,16 @@ class FakeFetcher:
         return []
 
 
-def src_with(fetcher):
-    return ZhituDataSource(fetcher=fetcher)
+def src_with(fetcher, *, event_log):
+    return ZhituDataSource(fetcher=fetcher, event_log=event_log)
 
 
 # ----------------------------------------------------------------------
 # K 线 / 市值 / 换手率
 # ----------------------------------------------------------------------
-def test_kline_fields_and_returns():
+def test_kline_fields_and_returns(tmp_event_log, ):
     f = FakeFetcher()
-    df = src_with(f).load_history(["600519"], start="2024-01-01", end="2024-12-31")
+    df = src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-01-01", end="2024-12-31")
     assert df.height == 2
     assert df["date"].to_list() == [
         dt.date(2024, 1, 2), dt.date(2024, 6, 3),
@@ -95,9 +95,9 @@ def test_kline_fields_and_returns():
     assert df["returns"][1] == pytest.approx(12.5 / 10.5 - 1.0)
 
 
-def test_market_cap_uses_pit_shares_and_raw_close():
+def test_market_cap_uses_pit_shares_and_raw_close(tmp_event_log, ):
     f = FakeFetcher()
-    df = src_with(f).load_history(["600519"], start="2024-01-01", end="2024-12-31")
+    df = src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-01-01", end="2024-12-31")
     # 1/2：bdrq=20240101 (plrq 2023-12-28 <= 1/2) → 1000 股 × 100 元
     assert df["market_cap"][0] == pytest.approx(100000.0)
     # 6/3：bdrq=20240501 (plrq 2024-04-20 <= 6/3) → 1200 股 × 120 元
@@ -106,50 +106,50 @@ def test_market_cap_uses_pit_shares_and_raw_close():
     assert any("/fin/capital/600519.SH" in p for p in f.paths)
 
 
-def test_turnover_uses_float_shares():
+def test_turnover_uses_float_shares(tmp_event_log, ):
     f = FakeFetcher()
-    df = src_with(f).load_history(["600519"], start="2024-01-01", end="2024-12-31")
+    df = src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-01-01", end="2024-12-31")
     assert df["turnover"][0] == pytest.approx(10000.0 / 500.0)
     assert df["turnover"][1] == pytest.approx(20000.0 / 600.0)
 
 
-def test_no_pit_shares_no_market_cap():
+def test_no_pit_shares_no_market_cap(tmp_event_log, ):
     """负向对照：股本披露日晚于交易日 → 不得编造市值。"""
     capital = [
         {"zgb": 1200.0, "ysltag": 600.0,
          "bdrq": "20240101", "plrq": "2024-03-01"},  # 1/2 时未披露
     ]
     f = FakeFetcher(capital=capital)
-    df = src_with(f).load_history(["600519"], start="2024-01-01", end="2024-12-31")
+    df = src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-01-01", end="2024-12-31")
     assert df["market_cap"][0] is None
     assert df["turnover"][0] is None
     # 6/3 已披露
     assert df["market_cap"][1] == pytest.approx(1200.0 * 120.0)
 
 
-def test_no_raw_close_no_market_cap():
+def test_no_raw_close_no_market_cap(tmp_event_log, ):
     """负向对照：缺不复权收盘价 → 不得用复权价冒充市值。"""
     f = FakeFetcher(raw=[{"t": "2024-01-02", "c": 100.0}])  # 6/3 无价
-    df = src_with(f).load_history(["600519"], start="2024-01-01", end="2024-12-31")
+    df = src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-01-01", end="2024-12-31")
     assert df["market_cap"][0] == pytest.approx(100000.0)
     assert df["market_cap"][1] is None
 
 
-def test_negative_adjusted_price_hard_fail():
+def test_negative_adjusted_price_hard_fail(tmp_event_log, ):
     """负向对照：复权价非正 → 硬失败，不静默接受。"""
     bad = make_kline()
     bad[1]["c"] = -5.0
     f = FakeFetcher(kline=bad)
     with pytest.raises(DataSourceError, match="非正"):
-        src_with(f).load_history(["600519"], start="2024-01-01", end="2024-12-31")
+        src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-01-01", end="2024-12-31")
 
 
-def test_invalid_adjust_and_window():
+def test_invalid_adjust_and_window(tmp_event_log, ):
     f = FakeFetcher()
     with pytest.raises(DataSourceError, match="复权口径"):
-        src_with(f).load_history(["600519"], adjust="qfq")
+        src_with(f, event_log=tmp_event_log).load_history(["600519"], adjust="qfq")
     with pytest.raises(DataSourceError, match="非法日期区间"):
-        src_with(f).load_history(["600519"], start="2024-06-01", end="2024-01-01")
+        src_with(f, event_log=tmp_event_log).load_history(["600519"], start="2024-06-01", end="2024-01-01")
 
 
 def test_code_suffix_mapping():
@@ -163,7 +163,7 @@ def test_code_suffix_mapping():
 # ----------------------------------------------------------------------
 # 财报 PIT
 # ----------------------------------------------------------------------
-def test_fundamental_pit_dates_and_scaling():
+def test_fundamental_pit_dates_and_scaling(tmp_event_log, ):
     ratios = [
         {"jzrq": "2023-12-31", "plrq": "2024-04-20",
          "jqjzcsyl": "24.47", "mlv": "89.5811", "zyyrsrzz": "1.8179"},
@@ -173,7 +173,7 @@ def test_fundamental_pit_dates_and_scaling():
          "jqjzcsyl": "30.0", "mlv": "91.0", "zyyrsrzz": "2.0"},
     ]
     f = FakeFetcher(ratios=ratios)
-    df = src_with(f).load_fundamental_series(
+    df = src_with(f, event_log=tmp_event_log).load_fundamental_series(
         ["600519"], start="2024-01-01", end="2024-06-30",
     )
     assert df.height == 2
@@ -189,7 +189,7 @@ def test_fundamental_pit_dates_and_scaling():
     assert df["yoy_revenue_growth"][1] == pytest.approx(-0.05)
 
 
-def test_fundamental_same_announce_date_dedup():
+def test_fundamental_same_announce_date_dedup(tmp_event_log, ):
     """同一披露日多期报告：只保留一条，避免 join 到日频时行膨胀。"""
     ratios = [
         {"jzrq": "2023-12-31", "plrq": "2024-04-20",
@@ -198,16 +198,16 @@ def test_fundamental_same_announce_date_dedup():
          "jqjzcsyl": "24.47", "mlv": "89.5811", "zyyrsrzz": "1.8179"},
     ]
     f = FakeFetcher(ratios=ratios)
-    df = src_with(f).load_fundamental_series(
+    df = src_with(f, event_log=tmp_event_log).load_fundamental_series(
         ["600519"], start="2024-01-01", end="2024-12-31",
     )
     assert df.height == 1
     assert df["roe"][0] == pytest.approx(0.2447)
 
 
-def test_fundamental_no_data_returns_empty_schema():
+def test_fundamental_no_data_returns_empty_schema(tmp_event_log, ):
     f = FakeFetcher(ratios=[])
-    df = src_with(f).load_fundamental_series(
+    df = src_with(f, event_log=tmp_event_log).load_fundamental_series(
         ["600519"], start="2024-01-01", end="2024-12-31",
     )
     assert df.height == 0
@@ -217,8 +217,8 @@ def test_fundamental_no_data_returns_empty_schema():
 # ----------------------------------------------------------------------
 # 元信息
 # ----------------------------------------------------------------------
-def test_source_id_and_version_hash():
-    s = src_with(FakeFetcher())
+def test_source_id_and_version_hash(tmp_event_log, ):
+    s = src_with(FakeFetcher(), event_log=tmp_event_log)
     assert s.source_id() == "zhitu_price"
     df = s.load_history(["600519"], start="2024-01-01", end="2024-12-31")
     h1 = s.get_version_hash(df)
@@ -227,7 +227,7 @@ def test_source_id_and_version_hash():
     assert len(h1) == 16
 
 
-def test_load_abstract_requires_explicit_codes():
-    s = src_with(FakeFetcher())
+def test_load_abstract_requires_explicit_codes(tmp_event_log, ):
+    s = src_with(FakeFetcher(), event_log=tmp_event_log)
     with pytest.raises(NotImplementedError):
         s.load()

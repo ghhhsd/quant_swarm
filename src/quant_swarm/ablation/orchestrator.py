@@ -16,7 +16,7 @@ from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
 from quant_swarm.ablation.promotion import PromotionProtocol, PromotionDecision
 from quant_swarm.ablation.layer_state import LayerStateRegistry, LayerStatus
 from quant_swarm.ablation.layer_switch import LayerSwitch, SwitchState, identity_filter
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import CROSS_CUTTING_REPORT
 
@@ -80,12 +80,12 @@ class AblationOrchestrator:
                  budget_registry: EfficacyBudgetRegistry,
                  state_registry: LayerStateRegistry,
                  portfolio_config: PortfolioConfig,
-                 event_log: Optional[EventLog] = None):
+                 event_log: SqliteEventLog):
         self.panel = panel
         self.budget_registry = budget_registry
         self.state_registry = state_registry
         self.portfolio_config = portfolio_config
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.comparator = AblationComparator(
             panel=panel, portfolio_config=portfolio_config,
         )
@@ -117,7 +117,7 @@ class AblationOrchestrator:
             return result.net_sharpe
 
         gate = VaGGate(gov, portfolio_sharpe_fn, event_log=self.event_log)
-        kernel = MinimalKernel(self.panel, GLOBAL_KERNEL, self.event_log)
+        kernel = MinimalKernel(self.panel, GLOBAL_KERNEL, event_log=self.event_log)
         kernel.attach_gate(gate)
         baseline = BaselineBuilder(kernel, self.event_log).build(baseline_rounds)
 

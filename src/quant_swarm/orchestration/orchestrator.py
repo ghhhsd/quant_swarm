@@ -18,7 +18,7 @@ import hashlib
 import json
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 class StepStatus(str, Enum):
@@ -71,9 +71,9 @@ class SagaStep:
 class SagaExecutor:
     """Saga 执行器（补偿用"追加补偿事件"，不叫"回滚"）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  degradation: DegradationPolicy = DegradationPolicy.HALT_BATCH):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self._steps: List[SagaStep] = []
         # v5.6 批次 D：降级策略显式化。默认 HALT_BATCH（严格，失败即停），
         # 需要"跳过并标记"时由调用方显式传入 SKIP_AND_MARK。
@@ -256,7 +256,7 @@ class Orchestrator:
                  session_manager=None,
                  skill_registry=None,
                  tool_registry=None,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  governance=None,
                  llm=None,
                  panel=None,
@@ -281,7 +281,7 @@ class Orchestrator:
         self.session_manager = session_manager
         self.skill_registry = skill_registry
         self.tool_registry = tool_registry
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.governance = governance
         self.llm = llm
         self.panel = panel

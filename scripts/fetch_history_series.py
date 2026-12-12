@@ -35,6 +35,7 @@ import polars as pl
 from quant_swarm.core.data import DataLayout, IngestPipeline
 from quant_swarm.core.data.baostock_source import BaostockDataSource
 from quant_swarm.core.data.eastmoney_flow_source import EastmoneyFlowDataSource
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 DEFAULT_CODES = [
@@ -135,7 +136,7 @@ def _align_disclosure_to_trading_days(df: pl.DataFrame,
     )
 
 
-def finalize_phase(kind: str, layout: DataLayout) -> int:
+def finalize_phase(kind: str, layout: DataLayout, event_log) -> int:
     """阶段2：合并 raw 缓存 → 一次性落 L1。"""
     raw_dir = layout.raw_dir / KIND_SPECS[kind][0]
     source_id = KIND_SPECS[kind][1]
@@ -153,7 +154,7 @@ def finalize_phase(kind: str, layout: DataLayout) -> int:
     print(f"[{kind}] 合并 {len(frames)} 只 → {df.height} 行, "
           f"{df['asset'].n_unique()} 只, {df['date'].n_unique()} 天")
 
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=event_log)
     result = pipeline.ingest_dataframe(
         df, source_id=source_id, batch_id=f"{source_id}_full",
     )
@@ -176,23 +177,25 @@ def main() -> int:
     args = parser.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_history_series_events.db"))
     codes = args.codes.split(",") if args.codes else DEFAULT_CODES
     kinds = list(KIND_SPECS) if args.kind == "all" else [args.kind]
 
     if args.finalize:
         for kind in kinds:
-            rc = finalize_phase(kind, layout)
+            rc = finalize_phase(kind, layout, event_log)
             if rc != 0:
                 return rc
         return 0
 
     sources: Dict[str, object] = {}
     if any(k in ("daily", "fundamental") for k in kinds):
-        sources["daily"] = BaostockDataSource()
+        sources["daily"] = BaostockDataSource(event_log=event_log)
         sources["fundamental"] = sources["daily"]
     if "flow" in kinds:
         sources["flow"] = EastmoneyFlowDataSource(
-            request_interval=args.interval,
+            request_interval=args.interval, event_log=event_log,
         )
 
     for kind in kinds:
@@ -203,7 +206,7 @@ def main() -> int:
         cached = {f.stem for f in raw_dir.glob("*.parquet")}
         if not failed and cached.issuperset(set(codes)):
             print(f"[{kind}] 全部拉取完成，落盘 L1：")
-            rc = finalize_phase(kind, layout)
+            rc = finalize_phase(kind, layout, event_log)
             if rc != 0:
                 return rc
         else:

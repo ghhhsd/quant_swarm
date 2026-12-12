@@ -12,7 +12,7 @@ from quant_swarm.main_tier.l3_evolution.diversity import DiversityChecker, Diver
 from quant_swarm.main_tier.l3_evolution.crowding import CrowdingChecker, CrowdingReport
 from quant_swarm.main_tier.l3_evolution.evolution import EvolutionOperator
 from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import ADMIT_REJECTED, EXPLORATION_UPDATED
 
@@ -26,9 +26,9 @@ class EvolutionEngine:
                  max_internal_overlap: float = 0.70,
                  exploration_ratio: float = 0.20,
                  family_quota: Optional[Dict[str, int]] = None,
-                 event_log: Optional[EventLog] = None,
+                 *, event_log: SqliteEventLog,
                  seed: int = 42):
-        log = event_log or GLOBAL_EVENT_LOG
+        log = event_log
         self.tree = EvolutionTree(log)
         self.pool = ElitePool(
             tree=self.tree, max_size=max_pool_size,

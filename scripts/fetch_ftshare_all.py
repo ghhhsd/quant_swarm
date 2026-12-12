@@ -42,6 +42,7 @@ from typing import List, Optional
 import polars as pl
 
 from quant_swarm.core.data import DataLayout, FTShareDataSource, IngestPipeline
+from quant_swarm.core.event_log import SqliteEventLog
 
 # kind -> (raw 子目录, L1 source_id, 起始日)
 KIND_SPECS = {
@@ -63,13 +64,14 @@ def load_codes(layout: DataLayout, limit: Optional[int] = None) -> List[str]:
 
 
 def fetch_one(kind: str, code: str, raw_dir: Path, start: str, end: str,
-              interval: float, retries: int = 3) -> tuple:
+              interval: float, event_log, retries: int = 3) -> tuple:
     """拉取单只；成功/空均落缓存，返回 (code, status, rows)。"""
     cache = raw_dir / f"{code}.parquet"
     if cache.exists():
         return code, "cached", 0
 
-    source = FTShareDataSource(request_interval=interval)
+    source = FTShareDataSource(request_interval=interval,
+                              event_log=event_log)
     # 关键：FTShare 的 valuation 工具只认 6 位裸码；传 000001.SZ 会静默返回
     # 空 data（不报错），曾在全市场拉取中造成 5,583 个 0 行空壳文件。
     # flow 工具恰好兼容带后缀代码，但统一传裸码两边都安全。
@@ -90,7 +92,7 @@ def fetch_one(kind: str, code: str, raw_dir: Path, start: str, end: str,
 
 
 def fetch_phase(kind: str, codes: List[str], layout: DataLayout,
-                interval: float, workers: int) -> int:
+                interval: float, workers: int, event_log) -> int:
     raw_name, _, start = KIND_SPECS[kind]
     raw_dir = layout.raw_dir / raw_name
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -105,7 +107,8 @@ def fetch_phase(kind: str, codes: List[str], layout: DataLayout,
     t0 = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(fetch_one, kind, c, raw_dir, start, END_DATE, interval): c
+            pool.submit(fetch_one, kind, c, raw_dir, start, END_DATE,
+                        interval, event_log): c
             for c in todo
         }
         for fut in concurrent.futures.as_completed(futures):
@@ -127,7 +130,8 @@ def fetch_phase(kind: str, codes: List[str], layout: DataLayout,
     return len(failed)
 
 
-def finalize_phase(kind: str, layout: DataLayout, verify: bool = False) -> int:
+def finalize_phase(kind: str, layout: DataLayout, event_log,
+                   verify: bool = False) -> int:
     raw_name, source_id, _ = KIND_SPECS[kind]
     raw_dir = layout.raw_dir / raw_name
     files = sorted(raw_dir.glob("*.parquet"))
@@ -151,7 +155,7 @@ def finalize_phase(kind: str, layout: DataLayout, verify: bool = False) -> int:
         print(f"[{kind}] 首日宽度 {cover['n'][0]}，末日宽度 {cover['n'][-1]}，"
               f"中位宽度 {cover['n'].median()}")
 
-    pipeline = IngestPipeline(layout)
+    pipeline = IngestPipeline(layout, event_log=event_log)
     result = pipeline.ingest_dataframe(
         df, source_id=source_id, batch_id=f"{source_id}_full",
     )
@@ -171,11 +175,13 @@ def main() -> int:
     args = ap.parse_args()
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "fetch_ftshare_all_events.db"))
     kinds = list(KIND_SPECS) if args.kind == "all" else [args.kind]
 
     if args.finalize:
         for kind in kinds:
-            rc = finalize_phase(kind, layout, verify=args.verify)
+            rc = finalize_phase(kind, layout, event_log, verify=args.verify)
             if rc != 0:
                 return rc
         return 0
@@ -183,7 +189,8 @@ def main() -> int:
     codes = load_codes(layout, args.limit)
     print(f"标的清单 {len(codes)} 只，起始 {codes[:3]} ... {codes[-3:]}")
     for kind in kinds:
-        rc = fetch_phase(kind, codes, layout, args.interval, args.workers)
+        rc = fetch_phase(kind, codes, layout, args.interval, args.workers,
+                         event_log)
         if rc and not args.resume:
             print(f"[{kind}] 有失败项，可用 --resume 重试")
     return 0

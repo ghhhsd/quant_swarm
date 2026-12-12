@@ -21,11 +21,11 @@ from quant_swarm.candidate_tier.c5_5_economic import (
 )
 from quant_swarm.core.data import generate_synthetic_data
 from quant_swarm.core.backtest import PanelBuilder
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_gate(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     df = generate_synthetic_data(300, 50, seed=42)
     panel = PanelBuilder().build(df)
     gate = EconomicGate(panel, min_stress_sharpe=0.1,
@@ -58,7 +58,7 @@ def test_capacity_tier():
 
 
 def test_decay_monitor_healthy():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     monitor = DecayMonitor(ic_threshold=0.0, n_periods_below_zero=3,
                            event_log=log)
     ic = np.array([0.05, 0.04, 0.03, 0.02, 0.01])
@@ -67,7 +67,7 @@ def test_decay_monitor_healthy():
 
 
 def test_decay_monitor_decayed():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     monitor = DecayMonitor(ic_threshold=0.0, n_periods_below_zero=3,
                            event_log=log)
     ic = np.array([-0.01, -0.02, -0.03, -0.01])

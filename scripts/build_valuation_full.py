@@ -30,6 +30,7 @@ if _SRC not in sys.path:
 
 from quant_swarm.core.data import DataLayout  # noqa: E402
 from quant_swarm.core.data.parquet_source import ParquetDataSource  # noqa: E402
+from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
 
 FTS = "D:/quant_data/raw/ftshare_all_valuation"
 AK = "D:/quant_data/raw/akshare_valuation"
@@ -87,8 +88,10 @@ def main() -> int:
         return 0
 
     layout = DataLayout().ensure_dirs()
+    event_log = SqliteEventLog(
+        str(layout.events_dir / "valuation_full_events.db"))
     out_dir = layout.source_parquet_dir(OUT_ID)
-    source = ParquetDataSource(str(out_dir))
+    source = ParquetDataSource(str(out_dir), event_log=event_log)
     for y, grp in final.group_by(pl.col("date").dt.year(), maintain_order=True):
         source.write_partitioned(grp, batch_id=f"{OUT_ID}_{y[0]}")
     manifest = {

@@ -1,7 +1,7 @@
 """批次七：双入口汇流验收。"""
 from types import SimpleNamespace
 
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.intake import (
     BudgetSplit,
     NarrativeIntake,
@@ -44,7 +44,7 @@ class _FakeExplorer:
 
 
 def test_user_narrative_has_provenance_and_respects_quota():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     user = UserNarrativeIntake(event_log=log)
     intake = NarrativeIntake(
         event_log=log, user_intake=user, explorer=None)
@@ -73,7 +73,7 @@ def test_user_narrative_has_provenance_and_respects_quota():
 
 
 def test_dual_entry_merge_marks_epsilon_overflow():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     intake = NarrativeIntake(
         event_log=log,
         user_intake=UserNarrativeIntake(event_log=log),

@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import NOVEL_MECHANISM_DECLARED
 
@@ -38,9 +38,8 @@ class MechanismDeclaration:
 class MechanismValidator:
     """机制声明校验器。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
     def validate(self, declaration: MechanismDeclaration) -> tuple:
         if not declaration.mechanism_family or not declaration.mechanism_family.strip():
             return False, "mechanism_family 不能为空"

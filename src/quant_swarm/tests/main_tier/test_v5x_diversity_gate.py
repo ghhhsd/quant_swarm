@@ -12,14 +12,14 @@ import pytest
 from quant_swarm.main_tier.l5_vag.diversity_gate import DiversityGate
 from quant_swarm.main_tier.l5_vag.marginal import MarginalGainChecker
 from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import FactorLifecycleManager
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 # ---------------------------------------------------------------------------
 # 1) DiversityGate 入库侧防冗余
 # ---------------------------------------------------------------------------
 def test_diversity_structural_near_duplicate(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     gate = DiversityGate(event_log=log)
     # 近重复：仅调参（常数不同）应被判结构距离过近
     verdict = gate.check(
@@ -35,7 +35,7 @@ def test_diversity_structural_near_duplicate(tmp_path):
 
 
 def test_diversity_correlation_crowding(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     gate = DiversityGate(event_log=log)
     rng = np.random.default_rng(0)
     base = rng.normal(0, 0.01, 300)
@@ -53,7 +53,7 @@ def test_diversity_correlation_crowding(tmp_path):
 
 
 def test_diversity_effective_rank_collapse(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     gate = DiversityGate(event_log=log)
     rng = np.random.default_rng(1)
     # 构造 pairwise 相关都低于 0.85、但整体有效秩塌缩的收益矩阵：
@@ -77,7 +77,7 @@ def test_diversity_effective_rank_collapse(tmp_path):
 
 
 def test_diversity_ok_on_distinct(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     gate = DiversityGate(event_log=log)
     rng = np.random.default_rng(2)
     pool_returns = {
@@ -99,7 +99,7 @@ def test_diversity_ok_on_distinct(tmp_path):
 # 2) 边际增益 BH-FDR 真正接线
 # ---------------------------------------------------------------------------
 def test_marginal_fdr_uses_flags_not_single_point(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     checker = MarginalGainChecker(
         threshold=0.02, use_fdr=True, fdr_alpha=0.10, event_log=log,
     )
@@ -117,7 +117,7 @@ def test_marginal_fdr_uses_flags_not_single_point(tmp_path):
 
 
 def test_marginal_gain_pvalue_returns_float(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     checker = MarginalGainChecker(event_log=log)
     rng = np.random.default_rng(3)
     base = rng.normal(0, 0.01, 300)
@@ -135,7 +135,7 @@ def test_marginal_gain_pvalue_returns_float(tmp_path):
 # 3) 容量权重连续回写
 # ---------------------------------------------------------------------------
 def test_capacity_weight_apply(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     mgr = FactorLifecycleManager(event_log=log)
     mgr.register("f1")
     mgr.apply_capacity_weight("f1", 0.6, capacity_status="healthy")
@@ -145,7 +145,7 @@ def test_capacity_weight_apply(tmp_path):
 
 
 def test_capacity_weight_clamped(tmp_path):
-    log = EventLog(str(tmp_path / "e.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
     mgr = FactorLifecycleManager(event_log=log)
     mgr.register("f1")
     mgr.apply_capacity_weight("f1", 2.5)  # 越界 → clamp 到 1.0

@@ -10,7 +10,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import DIFFICULTY_ESCALATION, DIFFICULTY_SIGNAL
 
@@ -27,10 +27,10 @@ class SearchSideAdjustment:
 class DifficultySignal:
     """根据精英池补充速率调整搜索侧。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None,
+    def __init__(self, event_log: SqliteEventLog,
                  low_threshold: float = 1.0,
                  high_threshold: float = 3.0):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+        self.event_log = event_log
         self.low_threshold = low_threshold
         self.high_threshold = high_threshold
 

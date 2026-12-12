@@ -9,15 +9,15 @@
 from typing import Dict, List, Optional, Tuple
 import hashlib
 from quant_swarm.core.config import EVOLVABLE_AGENT_PROMPTS
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 from quant_swarm.core.events import PROMPT_APPENDED, PROMPT_RETRACTED, PROMPT_UPDATED
 
 class PromptStore:
     """提示词存储。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         # 从 config 初始化
         self._learnings: Dict[str, str] = {
             role: data.get("learnings", "")

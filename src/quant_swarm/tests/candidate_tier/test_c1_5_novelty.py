@@ -19,11 +19,11 @@ from quant_swarm.candidate_tier.c1_5_novelty import (
     HeterogeneousGenerator, HeterogeneousHypothesis, HypothesisSource,
     NoveltyGate, NoveltyVerdict, NoveltyThresholdCommitter,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_gate(tmp_path, library=None):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     library = library or KnownFactorLibrary()
     sem = SemanticDistance()
     ast = ASTDistance()
@@ -39,7 +39,7 @@ def _make_gate(tmp_path, library=None):
 
 
 def test_threshold_commit_once(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     library = KnownFactorLibrary()
     committer = NoveltyThresholdCommitter(log)
     sem_thr, ast_thr = committer.calibrate_from_library(
@@ -50,7 +50,7 @@ def test_threshold_commit_once(tmp_path):
 
 
 def test_calibration_from_library(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     library = KnownFactorLibrary()
     committer = NoveltyThresholdCommitter(log)
     sem_thr, ast_thr = committer.calibrate_from_library(
@@ -75,7 +75,7 @@ def test_duplicate_verdict(tmp_path):
 
 
 def test_mechanism_open_set(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     validator = MechanismValidator(log)
     decl = MechanismDeclaration(
         mechanism_family="量子金融",
@@ -96,7 +96,7 @@ def test_mechanism_open_set(tmp_path):
 
 
 def test_novel_mechanism_logged(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     validator = MechanismValidator(log)
     decl = MechanismDeclaration(
         mechanism_family="全新机制",

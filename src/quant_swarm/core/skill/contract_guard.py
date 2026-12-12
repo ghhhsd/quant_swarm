@@ -18,7 +18,7 @@ from typing import Iterable, List, Optional
 import time
 
 from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 
 # 冻结的契约层文件名（basename 匹配，不依赖具体 skill 目录）
 CONTRACT_FILENAMES = frozenset({"SKILL.md", "spec.yaml", "golden_cases.yaml"})
@@ -39,9 +39,8 @@ class ContractGuard:
         # → 抛 ContractWriteRejected + 写 contract_write_rejected
     """
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
-
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
     @staticmethod
     def is_contract_path(path: str) -> bool:
         """路径 basename 是否命中冻结契约文件。"""

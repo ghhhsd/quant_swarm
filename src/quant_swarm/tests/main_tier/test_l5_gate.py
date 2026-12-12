@@ -17,18 +17,18 @@ from quant_swarm.main_tier.l1_favor import (
 )
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.core.config import KernelConfig, GLOBAL_THRESHOLDS
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _make_gov(tmp_path, budget_n=50):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=budget_n, triggered_by="test")
     return gov, log
 
 
 def _make_commitment():
-    log = EventLog(":memory:")
+    log = SqliteEventLog(":memory:")
     committer = NarrativeCommitter(log)
     n = Narrative(
         hid="h_test", mechanism_family="momentum",

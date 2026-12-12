@@ -14,7 +14,7 @@ from quant_swarm.core.llm import (
     probe_provider, probe_provider_async,
     AuditedLLMClient,
 )
-from quant_swarm.core.event_log import EventLog
+from quant_swarm.core.event_log import SqliteEventLog
 
 
 def _mk_cfg(**kw) -> ProviderConfig:
@@ -36,7 +36,7 @@ def test_gate_default_not_paused():
 
 
 def test_gate_pause_blocks_and_resume_recovers(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gate = ProviderHealthGate(event_log=log)
     gate.pause("deepseek", reason="限流", trace_id="t1")
     assert gate.is_paused("deepseek")
@@ -54,7 +54,7 @@ def test_gate_pause_blocks_and_resume_recovers(tmp_path):
 
 
 def test_gate_resume_idempotent(tmp_path):
-    gate = ProviderHealthGate(event_log=EventLog(str(tmp_path / "e.jsonl")))
+    gate = ProviderHealthGate(event_log=SqliteEventLog(str(tmp_path / "e.jsonl")))
     gate.resume("deepseek")  # 未暂停也安全
     assert not gate.is_paused("deepseek")
 
@@ -123,7 +123,7 @@ class _Stub:
 
 
 def test_client_blocks_paused_provider(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     gate = ProviderHealthGate(event_log=log)
     gate.pause("deepseek", reason="限流", trace_id="t0")
     client = AuditedLLMClient(
@@ -144,7 +144,7 @@ def test_client_blocks_paused_provider(tmp_path):
 
 
 def test_client_calls_when_not_paused(tmp_path):
-    log = EventLog(str(tmp_path / "events.jsonl"))
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = AuditedLLMClient(
         event_log=log,
         snapshot_store=None,

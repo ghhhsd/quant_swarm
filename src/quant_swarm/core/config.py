@@ -17,7 +17,7 @@ import hashlib
 import json
 import time
 
-from quant_swarm.core.event_log import EventLog, GLOBAL_EVENT_LOG
+from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.events import CONFIG_VERSION_REGISTERED, CONFIG_VERSION_UPDATED, FAMILY_REGISTERED
 # compute_hash 改为函数内延迟导入：模块级导入会经 core.invariant.__init__
 # 触发 registry → core.config 的循环导入，导致 config 尚未定义 INVARIANT_CORE
@@ -169,8 +169,9 @@ class FamilyDefinition:
 class FamilyRegistry:
     """族注册表（v3.8）。"""
 
-    def __init__(self, event_log: Optional[EventLog] = None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self):
+        # 静态族目录在模块导入期构造，读路径不需要事件日志；
+        # 唯一写口 register() 在写入时显式接收事件日志。
         self._families: Dict[str, FamilyDefinition] = {
             "momentum": FamilyDefinition("momentum", 12, "动量族"),
             "value": FamilyDefinition("value", 12, "价值族"),
@@ -195,11 +196,13 @@ class FamilyRegistry:
             pass
 
     def register(self, family: FamilyDefinition,
-                 approved_by: str) -> None:
+                 approved_by: str,
+                 *,
+                 event_log: SqliteEventLog) -> None:
         if family.family_name in self._families:
             raise ValueError(f"族 {family.family_name} 已存在")
         self._families[family.family_name] = family
-        self.event_log.append(FAMILY_REGISTERED, {
+        event_log.append(FAMILY_REGISTERED, {
             "family_name": family.family_name,
             "quota": family.quota,
             "is_composite": family.is_composite,
@@ -423,8 +426,8 @@ class ConfigVersionManager:
     的哈希从未偏离初始值。
     """
 
-    def __init__(self, event_log=None):
-        self.event_log = event_log or GLOBAL_EVENT_LOG
+    def __init__(self, event_log: SqliteEventLog):
+        self.event_log = event_log
         self._history: Dict[str, List[ConfigVersion]] = {}
 
     @staticmethod
