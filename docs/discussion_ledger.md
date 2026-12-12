@@ -249,6 +249,7 @@
   - 字段集共 21 列：`date`、`asset`、`open`、`high`、`low`、`close`、`volume`、`returns`、`amount`、`pre_close`、`turnover`、`pe_ratio`、`pb_ratio`、`ps_ratio`、`market_cap`、`announce_date`、`report_date`、`roe`、`gross_margin`、`yoy_revenue_growth`、`main_net_inflow`。全部 2925 分区字段集相同；2916 个是一种列序，9 个把 `close` 提前到 `high/low` 前（字段集不变），下游必须按列名取、不按位置。
 - **对 Q32 的影响**：磁盘上已存在全量 checksum 清单；Q31「实验记录存全量」是否还要在事件 payload 再复制一份、还是只存派生 hash / 引用，Q32 保持 `PARTIAL` 待用户拍板。
 - **出处**：用户提问（2026-12-12 23:38）+ 本轮实跑核查（`_SUCCESS` JSON、sha256 重算、全分区 schema 扫描）。
+- **精确化（用户 2026-12-13 00:24 追问「每个分区的 `_SUCCESS` 都是一样的？」）**：**不完全一样，而是分两组**——实测 2925 个 `_SUCCESS` 按内容（含 `timestamp`/`batch_id`）哈希只有 **11 种取值**：其中 **2915 个内容逐字节相同**（全量 batch `fused_hfq`，`timestamp=1795973768.5711842`，各含 2915 条清单），另 **10 个增量分区各不相同**（`batch_id=fused_daily_incr`，各含 1~2 条）。即"全量清单重复 2915 份"精确为"2915 份**完全相同**的 `_SUCCESS`"。marker 顶层 5 字段 `manifest_hash`/`files`/`timestamp`/`batch_id`/`event_id`；文件条目 4 字段 `partition`/`relative_path`/`row_count`/`checksum`。`atomic_replace.py:47-81` 的 `CommitMarker` 确认 `files` 是整批清单、非本分区专属。
 
 ### Q34 Q31 是不是伪问题？ — `CONCLUDED`
 - **问题（用户 23:50）**：「那 Q31 不就是伪问题吗」——承接 Q33（磁盘 `_SUCCESS` 已有全量 checksum）与 Q9（不发事件），质疑 Q31 纠结的"实验记录存全量 vs 子集"是否有意义。
