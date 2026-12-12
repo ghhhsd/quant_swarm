@@ -2980,3 +2980,30 @@ skipped / 0 failed（889+25，零回归）。
 ### 60.4 测试基线
 
 新增 6 项测试：`tests/main_tier/l7_agent_evolution/test_grader_projection.py` 4 项（grade 落 scores+decisions / 无锚点只写事件 / FakeLog 静默跳过 / 跨锚点比较守卫在真实投影数据上抛 `CrossAnchorComparisonError`）+ `tests/core/stats/test_trial_persist.py` 2 项（counter 落 trials / 只读连接拒写）。基线待全量回归后统一回填。
+
+---
+
+## §61 口径切换一等事件 + 激活视图 + 锚点联动（v6.25 续，2026-12-12）
+
+### 61.1 背景
+
+§59/§60 收口了事实源结构与评分投影，但 v2 §3 分歧 3 的「口径」只剩一半落地：`DataContract.primary_key()` 已把口径进**逻辑主键**、`DataArtifact.caliber` 已把口径进**版本身份**（切口径必换契约哈希/版本号），但缺「激活口径视图」的一等概念与「口径切换显式事件」。审计结论——口径只进版本元数据，未成激活视图/切换事件：`quant_panel/artifact.py` 的 caliber 是元数据 tuple，`events.py` 无 `CALIBER_*` 事件。
+
+v2 §3 原话：物理上每个「口径组合」独立存，逻辑上通过「当前激活口径」的视图对外暴露；「切到 hfq」=「切换视图指向」，且视图指向属于「数据版本」的一部分——切换视图必须派生新 `experiment_id` 并切评分段，切换本身是显式事件、不是隐式环境状态。
+
+### 61.2 实现
+
+- **`CaliberView`**（`quant_panel/caliber_view.py`，中立包零 `quant_swarm` 依赖）：冻结的激活口径组合（`Tuple[CaliberField, ...]`），与 `DataContract.caliber_fields` 对齐——契约声明「有哪些口径维度」，视图声明「此刻激活的是什么值」。冻结不可变，切换 = 构造新实例，不存在「原地改口径」。
+- **`data_version()`**：口径组合的递归规范化哈希（顺序无关），是 `ExperimentAnchor.data_version` 的构成来源。切口径（adjust_mode qfq→hfq / 换 source_id / 扩 coverage）→ data_version 必变 → experiment_id 必变 → 评分切段。空口径退化为稳定哨兵哈希（「无口径」本身是可区分的数据版本）。
+- **`activate_caliber()`**：切换口径的构造入口，返回冻结 `CaliberView`。
+- **口径切换事件** `CALIBER_VIEW_ACTIVATED`：登记进 `quant_ingest/events.py`（事件写入方是生产侧），由 `ALL_EVENTS` 自动收集、事件名守护测试覆盖。切换视图时写该显式事件，而非依赖隐式环境状态。
+
+### 61.3 关键设计决策
+
+**「激活视图」与「口径进主键」分工**：契约 `caliber_fields` 回答「哪些维度构成口径」（进主键的字段名），`CaliberView` 回答「这些维度此刻激活什么值」（进 data_version 的激活值）。前者是 schema，后者是运行态；两者组合出 `ExperimentAnchor.data_version`，补齐 v2 §3「视图指向属于数据版本」的锚点联动。
+
+**物化口径列为明确不做项**：v2 §3 还提「ETL 产出端到端接入口径一等列（物理列）」，但现有「口径进主键 + 进版本身份」已在语义层挡死「切口径静默漂移」（切口径必换契约哈希 + 版本号），物理列是同一语义在存储层的重复实现，且侵入 `build_panel_artifact`/PanelBuilder 数据侧主链路。本批只补「激活视图 + 切换事件 + 锚点联动」这条语义闭环，物化列留待有真实多口径并存需求时再做。
+
+### 61.4 测试基线
+
+新增 6 项测试（`tests/core/test_caliber_view.py`：data_version 切口径必变 / 视图切换派生新 experiment_id / 空口径稳定哨兵 / 重复维度拒绝 / 顺序无关哈希 / coverage 维度漂移）。基线待全量回归后统一回填。

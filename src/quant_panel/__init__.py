@@ -29,6 +29,7 @@ from quant_panel.contract import (
 from quant_panel.artifact import (
     DataArtifact, QualityManifest, Provenance, derive_version,
 )
+from quant_panel.caliber_view import CaliberView, activate_caliber
 from quant_panel.panel import Panel
 from quant_panel.reader import PanelReader
 from quant_panel.guard import assert_countable
@@ -51,6 +52,8 @@ __all__ = [
     "CALIBER_PIT_DATE",
     # artifact
     "DataArtifact", "QualityManifest", "Provenance", "derive_version",
+    # caliber view（口径切换一等事件 + 锚点联动）
+    "CaliberView", "activate_caliber",
     # panel / reader / guard
     "Panel", "PanelReader", "assert_countable",
     # 研究模式双态门控

@@ -45,6 +45,10 @@ ARTIFACT_OPENED = "artifact_opened"
 # 产物回收（探索态保留策略；已发布产物永不进自动回收计划）
 ARTIFACT_RETIRED = "artifact_retired"
 
+# 口径视图切换（v2 §3 分歧 3）：切换激活口径是显式事件，非隐式环境状态。
+# 切口径 → data_version 变 → experiment_id 变 → 评分切段。
+CALIBER_VIEW_ACTIVATED = "caliber_view_activated"
+
 # 全量事件名集合：收集模块内所有大写字符串常量（即事件名本身），去重后排序。
 ALL_EVENTS = tuple(sorted({
     globals()[name]
