@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from quant_panel.artifact import Provenance
+from quant_panel.tristate import Some, Missing, TriState, some, missing
 
 
 @dataclass
@@ -38,6 +39,25 @@ class Panel:
         if field_name not in self.fields:
             raise KeyError(f"字段 {field_name} 不在面板中")
         return self.fields[field_name]
+
+    def get_tri(self, field_name: str) -> TriState[np.ndarray]:
+        """三态读取（v2 §2.5）：区分「字段缺失」vs「空壳」vs「有值」。
+
+        - 字段不存在 → `Missing("字段 X 不在面板")`（数据源没这个字段）；
+        - 字段存在但无任何有效值（全 NaN）→ `Missing("字段 X 全空壳")`
+          （源返回了字段名但数据是空壳，两种缺失是不同的失效链）；
+        - 有至少一个有效值 → `Some(array)`。
+
+        与 `get()`（字段缺失抛 KeyError）互补：`get` 是「确定要这个字段」的
+        直接取值，`get_tri` 是「探测这个字段到底有没有 / 是不是空壳」的三态
+        语义，供研究入口做覆盖度守卫——空壳字段不得静默参与计算。
+        """
+        if field_name not in self.fields:
+            return missing(f"字段 {field_name} 不在面板")
+        arr = self.fields[field_name]
+        if arr.size == 0 or not np.any(np.isfinite(arr)):
+            return missing(f"字段 {field_name} 全空壳（无有效值）")
+        return some(arr)
 
     def shape(self) -> Tuple[int, int]:
         if not self.fields:

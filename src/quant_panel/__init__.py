@@ -31,6 +31,11 @@ from quant_panel.artifact import (
 )
 from quant_panel.caliber_view import CaliberView, activate_caliber
 from quant_panel.panel import Panel
+from quant_panel.tristate import (
+    Some, Missing, Unavailable, TriState, TriStateError,
+    some, missing, unavailable, is_some, is_missing, is_unavailable,
+    unwrap, value_or, map_value,
+)
 from quant_panel.reader import PanelReader
 from quant_panel.guard import assert_countable
 from quant_panel.research_mode import (
@@ -54,6 +59,10 @@ __all__ = [
     "DataArtifact", "QualityManifest", "Provenance", "derive_version",
     # caliber view（口径切换一等事件 + 锚点联动）
     "CaliberView", "activate_caliber",
+    # tristate（三态值语义，数据/评测路径通用）
+    "Some", "Missing", "Unavailable", "TriState", "TriStateError",
+    "some", "missing", "unavailable", "is_some", "is_missing",
+    "is_unavailable", "unwrap", "value_or", "map_value",
     # panel / reader / guard
     "Panel", "PanelReader", "assert_countable",
     # 研究模式双态门控

@@ -5,7 +5,7 @@
 决定并固化为产物；本入口对产物身份与探索态做门控，不做任何数据整形。
 """
 from quant_panel import (
-    Panel, ResearchMode, assert_mode_consistent,
+    Panel, ResearchMode, assert_mode_consistent, unwrap,
 )
 
 from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
@@ -15,6 +15,16 @@ from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.research_mode import enter_research_mode
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
 from quant_swarm.main_tier.l5_vag import VaGGate
+
+
+def _assert_panel_has_returns(panel: Panel) -> None:
+    """三态覆盖度守卫（v2 §2.5）：关键字段 returns 缺失/空壳即显式拒绝。
+
+    静默失效链是「空结果或 NaN 被当作合法返回值继续参与计算」——returns 全空壳
+    时组合收益会算出 0 Sharpe 假结论。三态把「字段缺失」与「全空壳」显式化，
+    研究入口在计算前拒收，而非让空结果继续参与计算。
+    """
+    unwrap(panel.get_tri("returns"))  # Missing/Unavailable → TriStateError 上抛
 
 
 def run_min_kernel(panel: Panel, verbose: bool = True, *,
@@ -31,6 +41,9 @@ def run_min_kernel(panel: Panel, verbose: bool = True, *,
     """
     assert_mode_consistent(mode, panel)
     enter_research_mode(mode, panel, event_log, "run_min_kernel")
+    # v6.25 续·任务 4：三态覆盖度守卫——returns 缺失/空壳即显式拒绝，
+    # 空结果不得静默参与组合计算（v2 §2.5 静默失效链）。
+    _assert_panel_has_returns(panel)
     panel = ensure_tradable_mask(panel)
 
     # L0

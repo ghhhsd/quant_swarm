@@ -30,7 +30,7 @@
   复现。此处按可复算的 233 钉死，不写「约」。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- CURRENT_BASELINE: 1312 passed / 7 skipped（`README.md:231`、`docs/test_baseline.json`；7 skip = 2 lightgbm + 5 真机门控），
+- CURRENT_BASELINE: 1317 passed / 7 skipped（`README.md:231`、`docs/test_baseline.json`；7 skip = 2 lightgbm + 5 真机门控），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 
@@ -298,7 +298,7 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 | 阶段 | 状态 | 落点 |
 |---|---|---|
 | 1 地基：SQLite 事实源（四表） | ✅ 已落地 | `core/event_log/sqlite_event_log.py`（events/decisions/scores/trials 四表、`prev_id` 外键自引用 + `events_view`/INSTEAD OF 触发器 + 基表 BEFORE UPDATE/DELETE 双重 INSERT-only、链序=提交序、`_migrate_schema` 增量补列）；`bootstrap.py` 是唯一组合根工厂，生产组件直接依赖 `SqliteEventLog`（迁移期协议层/缺参哨兵已删），`GLOBAL_EVENT_LOG`/`GLOBAL_SQLITE_EVENT_LOG`/惰性代理已删除；`decisions` 补 `input_snapshot`/`score_id`/`referee`/`verdict`，`scores` 补 `n`；`trials` 表只经 `core/stats/trial_recorder.py` 的 `TrialRecorder` 受限写口（无 update/delete）、进化侧 `read_only_connection()` 拿 `query_only=ON` 只读连接 |
-| 1 地基：三态语义 | ✅ 已落地 | `core/tristate.py`（`Some[T]`/`Missing`/`Unavailable`，`unwrap` 显式取值） |
+| 1 地基：三态语义 | ✅ 已落地 | `quant_panel/tristate.py`（`Some[T]`/`Missing`/`Unavailable`，`unwrap` 显式取值，已下沉中立包；`quant_swarm.core.tristate` 是薄 shim 转发）；`Panel.get_tri()` 三态列读取（区分字段缺失/全空壳/有值）；研究入口 `run_min_kernel` 三态覆盖度守卫（returns 空壳即显式拒绝，不静默算 0 Sharpe） |
 | 1 地基：实验锚点 | ✅ 已落地 | `core/experiment_anchor.py`（`ExperimentAnchor.experiment_id`、`AnchoredScore` 无锚点拒收、跨锚点比较抛错）；`record_anchored_score` 已支持带 `n` 落 `scores.n` 列；`NightlyGrader.grade(anchor=...)` 已把生产评分经 `record_anchored_score`+`record_decision` 落派生投影表，跨锚点比较守卫在真实评分数据上生效 |
 | 1 地基：口径字段进主键 | ✅ 已落地 | `quant_panel/contract.py` 增 `CaliberField` + `DataContract.caliber_fields`/`primary_key()`/`content_hash`（含口径），切口径即换契约哈希（原 v2 记 `core/data/contract.py` 已随阶段 2 迁出为 `quant_panel` 独立包） |
 | 1 地基：强类型契约 | 🔶 部分 | dtype 强制已有（`dtype_contract.py`）；口径进主键已落地（`CaliberField` + `primary_key`/`content_hash` 含口径）；「激活口径视图」已落地（`quant_panel/caliber_view.py` 的 `CaliberView`/`activate_caliber`，切口径派生新 data_version 进 experiment_id，`CALIBER_VIEW_ACTIVATED` 显式事件）；仍缺「ETL 产出端到端接入口径物理列」（明确不做，语义已由进主键+进版本身份挡死） |

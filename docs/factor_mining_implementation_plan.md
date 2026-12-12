@@ -3007,3 +3007,29 @@ v2 §3 原话：物理上每个「口径组合」独立存，逻辑上通过「�
 ### 61.4 测试基线
 
 新增 6 项测试（`tests/core/test_caliber_view.py`：data_version 切口径必变 / 视图切换派生新 experiment_id / 空口径稳定哨兵 / 重复维度拒绝 / 顺序无关哈希 / coverage 维度漂移）。基线待全量回归后统一回填。
+
+---
+
+## §62 三态下沉中立包 + 数据/评测路径推广（v6.25 续，2026-12-12）
+
+### 62.1 背景
+
+§59–§61 收口了事实源结构、评分投影与口径视图，但三态语义（v2 §2.5）仍只在 `core/ops/run_context.py`（运维门面）一处使用——数据/回测路径仍是 null/NaN/空结果（`README.md:88` 的历史坑），「空结果静默参与计算」的失效链没有被类型层挡死。审计结论：三态未推广，`0*NaN=NaN` 经 `.sum()` 污染组合收益、`is_st` 今日快照、FTShare 空壳这类静默失效仍可发生。
+
+### 62.2 实现
+
+- **三态下沉中立包**：真实实现 `Some[T]`/`Missing`/`Unavailable` + `some`/`missing`/`unavailable`/`unwrap`/`value_or`/`map_value` 迁到 `quant_panel/tristate.py`（只依赖 dataclass + typing，零 `quant_swarm` 依赖）；主项目 `quant_swarm/core/tristate.py` 变薄 shim 转发，既有 `from quant_swarm.core.tristate import ...` 零改动。下沉动机：三态是「数据/值」通用语义，生产侧 `quant_ingest` 与研究侧共同依赖，放中立包才能两边都用。
+- **`Panel.get_tri()`**（`quant_panel/panel.py`）：三态列读取——字段不存在 → `Missing("字段 X 不在面板")`；字段存在但全 NaN → `Missing("字段 X 全空壳")`；有至少一个有效值 → `Some(array)`。与 `get()`（缺失抛 KeyError）互补：`get` 是「确定要这个字段」的直接取值，`get_tri` 是「探测字段到底有没有/是不是空壳」的三态语义。
+- **研究入口覆盖度守卫**：`run_min_kernel` 启动前 `unwrap(panel.get_tri("returns"))`——returns 缺失/空壳即抛 `TriStateError` 显式拒绝，空结果不得静默参与组合计算（对齐 v2 §2.5「降级≠成功，空结果≠合法零」）。
+
+### 62.3 关键设计决策
+
+**下沉而非复制**：三态若不进中立包，`quant_panel` 无法用它（零 `quant_swarm` 依赖是解耦红线）。方案是「实现下沉 + 主项目留 shim」，而非「两处各写一套」——后者会造出两个 `Some` 类，`isinstance` 判断静默失效。shim 转发保证单一真相源（测试断言两处 import 是同一个类）。
+
+**`get_tri` 区分「没字段」与「空壳」两种缺失**：v2 §2.5 明确「数据源没字段 vs 源返回空壳，是两种缺失」，前者是契约缺口（该字段本就不该有），后者是数据质量问题（字段声明了但没填）。`get_tri` 用不同 reason 区分，调用方可据此决定「跳过」还是「硬拒」。
+
+**覆盖度守卫放研究入口而非 Panel 内部**：`Panel` 是值对象，不该有「哪些字段是关键字段」的策略；「returns 缺失即拒收」是研究侧的业务规则，放 `run_min_kernel` 入口，保持 `Panel` 只做「读」不做「判」。
+
+### 62.4 测试基线
+
+新增 5 项测试（`tests/core/test_tristate_sink.py`：shim 转发同一类 / get_tri 三态区分 / 空壳 unwrap 必抛 / value_or 显式降级 / missing 必带原因）。基线待全量回归后统一回填。
