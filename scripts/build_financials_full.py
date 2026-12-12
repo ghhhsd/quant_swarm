@@ -28,6 +28,7 @@ if _SRC not in sys.path:
 
 from quant_swarm.core.data import DataLayout  # noqa: E402
 from quant_swarm.core.data.parquet_source import ParquetDataSource  # noqa: E402
+from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
 
 THS = Path("D:/quant_data/raw/ths_financials/data.parquet")
 # 披露日来源优先级：efinance（2016+ 全市场真实公告日）> 巨潮（已封禁，仅 20 只半成品）
@@ -171,7 +172,8 @@ def main() -> int:
 
     layout = DataLayout().ensure_dirs()
     out_dir = layout.source_parquet_dir(OUT_ID)
-    source = ParquetDataSource(str(out_dir))
+    event_log = SqliteEventLog(str(layout.events_dir / "financials_full_events.db"))
+    source = ParquetDataSource(str(out_dir), event_log=event_log)
     for y, grp in df.group_by(pl.col("date").dt.year(), maintain_order=True):
         source.write_partitioned(grp, batch_id=f"{OUT_ID}_{y[0]}")
         print(f"  wrote year {y[0]}: {grp.height} rows")
