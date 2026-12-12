@@ -312,10 +312,19 @@
 - **待拍板**：① 基线 payload 是否补存 `drop_st` / universe 口径（否则同窗不同过滤不可区分）；② `provenance` 字段是删除还是改由 `ResearchRun.mode` 派生填入。
 - **出处**：用户 00:44 提问 + 本轮对 §5.2:117-122、§6:162、§9.4:220-222、`panel_artifact.py:38-39,83-94` 的逐行核查；Q17/Q32/Q35/Q38。
 
+### Q40 顶层收敛：一次运行 = 一条身份声明，替代逐字段找载体 — `PARTIAL`
+- **用户诉求（00:50）**：「回到顶部，我们是做什么需要这些字段，从顶层出发可以怎么做」——停止逐字段（Q36/Q37/Q39）打补丁。
+- **代码事实（先于假设）**：`RESEARCH_MODE_ENTERED`（`core/events.py:163`）已是每 run 一条的事件，`enter_research_mode`（`core/research_mode.py:40-49`）已写 `mode`/`note`/`fingerprint`/`artifact_id`/`provenance`；`ResearchRun`（`quant_panel/research_mode.py:28-53`）只有 mode+note+fingerprint，**无稳定 run_id**；`resolve_data_version_hash(ctx)`（`orchestrator.py:54-74`）纯函数只读 ctx，不可读事件；事件流有 `query`/`query_latest`（`sqlite_event_log.py:340,357`）可回读。
+- **顶层目标 → 两个必答问题**：目标=统计结论可信（防瞎撞被当进步，Q17）。① 这次算不算数（N 计数 / 探索态挡门 / 晋升）——已有 mode 双态门控，**这套不随 A′ 改**；② 结果基于什么输入（窗口 / 数据指纹 / 变换版本）——A′ 正在重构的部分。
+- **方案（建议，未拍板）**：不让每个字段各自找载体，而把"一次运行"做成一等公民——以 `RESEARCH_MODE_ENTERED` 为唯一「运行身份声明」，一次写入全部维度：统计身份 `mode+fingerprint`（已有）+ 数据身份 `window_start/end`+`fused_fingerprint`+`builder_version`+`drop_st`/universe（Q39 口径一并补）；`provenance` 由 mode 派生、不再单独存。下游一律**引用这条声明**而非各自派生 hash：`data_version_hash` = 声明的 run 引用（事件 id / 新增 run_id），重放读声明取窗口与指纹重算比对，N 计数读 mode。
+- **连锁消解**：Q36（谁从谁派生）→ 只有一条声明、无派生链；Q37（纯函数读不到 payload）→ 组合根入口读事件注入 ctx（Q37 解法 1），函数保持纯；Q39（过滤口径无落点）→ 作为声明一部分补齐。不推翻 Q32 单值指纹、Q35 必填窗口，只收敛"载体"。
+- **待拍板**：① 是否改轨到此方案（与 §9.5 现有 6 步有出入）；② run 引用用现有事件 id 还是新增 `run_id`；③ `data_version_hash` 语义从"数据内容 hash"改为"运行身份引用"是否接受、是否改名 `run_ref`。
+- **出处**：用户 00:50「回到顶部，我们是做什么需要这些字段，从顶层出发可以怎么做」+ 本轮核查；Q17/Q32/Q35/Q36/Q37/Q39。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q4、Q5、Q6、Q7、Q8、Q9、Q11、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q38（32 项）
-- `PARTIAL`：Q3、Q10、Q13、Q36、Q37、Q39（6 项）
+- `PARTIAL`：Q3、Q10、Q13、Q36、Q37、Q39、Q40（7 项）
 - `TODO`：Q12（1 项）
