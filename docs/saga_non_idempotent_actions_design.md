@@ -1,4 +1,10 @@
-# 12 步 Saga 非幂等动作设计稿（Q72，`REVIEW` 状态，未实施）
+# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 已实施第 1 步 Effect 记账骨架，其余步骤未实施）
+
+> **实施进度（2026-12-13，Q79）**：§5 第 1 步「Effect 记账骨架」**已落地**——
+> `src/quant_swarm/core/effect/` 三模块（key / event_meta / state）+ 24 项可失败断言
+> （`src/quant_swarm/tests/core/test_effect_ledger.py`），全量 1411 passed / 6 skipped / 0 failed。
+> 当前仍是**零行为变更**：未接 Saga 12 步，事件唯一索引未建（Q74 greenfield 直接建、
+> Q77 硬失败口径已定，留待接线批次）。下方正文除 §5 标注外保持评审稿原貌。
 
 > **触发**：用户 2026-12-13 12:00 指出「设计都没有完成，为什么着急先跑，触发点也很明确，llm 调用、工具执行结果、外部系统交互等非幂等的动作」。推翻 Q69/Q71 的「等真机跑出损失再补」——非幂等动作是**设计事实**，链上客观存在就该在设计里处理，与跑不跑无关。
 >
@@ -139,7 +145,7 @@ replay(run_id, mode):
 
 ## 5. 落地顺序建议 `[设计]`
 
-1. **先补 Effect 记账骨架**：事件加 `run_id`/`effect_key` scope；`ExecutionState.from_events` 投影；不接任何步骤（零行为变更，可先落测试）。
+1. **先补 Effect 记账骨架** —— ✅ **已实施（Q79）**。落点修正（相对原稿）：`run_id` 沿用现有 `_scope` 保留键；`effect_key`/`kind`/`op`/`fp`/`result_ref`/`replayed` 走新增 payload 保留键 `_effect`（Event 顶层字段脱离哈希链，不能用）。交付：`core/effect/key.py`（内容寻址键）、`event_meta.py`（元数据承载）、`state.py`（`ExecutionState.from_events` 只读投影 + `DuplicateEffectError` 硬失败 + 补偿栈 fold），24 项测试含负向对照。**未接任何 Saga 步骤，零行为变更**；唯一索引与 append 层拦截留待接线批次。
 2. **接 A 类 LLM**（价值最高、风险最高）：L2 五 agent + L7 reflector 的 `resp_ref` 读回路径；未命中窗口重做留痕。
 3. **接 C 类 N 计数**：`record_trial` 三处（步骤 4/5/6）走 Effect 键拦截；这是防 FDR 污染的关键。
 4. **接 B 类工具**：`_l4` 接 `ToolExecutor._replay()`（复用现有三选一）。

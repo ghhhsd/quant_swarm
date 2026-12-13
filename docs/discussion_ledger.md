@@ -711,10 +711,22 @@
 - **卡点**：待用户确认"步级→Effect 级"粒度修正与 per-run checkpoint 对账方案；确认后按设计稿 §5 第 1 步落骨架。
 - **出处**：用户 12:37 设想；逐行核查 `orchestrator.py:24-30,86-210`、`checkpoint.py`、`run_lifecycle.py`、`run_agent_cycle.py`；设计稿 §4/§5；本台账 Q55/Q56/Q70/Q73。
 
+### Q79 Effect 记账骨架实施（12:52 用户授权「你来做吧」）——`CONCLUDED`（第 1 步已落地，零行为变更）
+- **用户授权**：12:52「🆗，你来做吧，好了我看看代码，不行也可以回滚掉」——确认 Q78 的粒度修正（步级→Effect 级），授权按设计稿 §5 第 1 步开工。
+- **交付物**：`src/quant_swarm/core/effect/{key,event_meta,state,__init__}.py` + `src/quant_swarm/tests/core/test_effect_ledger.py`（24 项）。
+  - `compute_effect_key`：kind/op/scope/params/impl_fp/provider_fp 内容寻址 sha256，签名无 step 参数；scope 白名单拒非标量/缺 run_id；不可序列化入参显式拒绝；噪音键剔除但 **seed 保留**（影响确定性输出）。
+  - `build_effect_payload`/`attach_effect`/`read_effect`：元数据走 payload 保留键 `_effect`（Event 顶层字段脱离哈希链，故复用保留键模式），run_id 仍走 `_scope`；哈希链覆盖已断言。
+  - `ExecutionState.from_events`：per-run 严格隔离（别的 run 跳过、无 scope 的 Effect strict 拒绝）；命中判定 `lookup(key, fp)` fp 不符按未命中；补货币 `replay_count` 不重复；`DuplicateEffectError` 硬失败（Q77）、`EffectFingerprintMismatch`；步级 progress/cursor/补偿栈 fold（Q78 补偿栈要求）；纯 fold 零 append；to_dict/from_dict 往返。
+- **落点修正**：原稿"事件加 run_id/effect_key scope"改为 `_scope`(run_id) + `_effect`(其余元数据) 双保留键——Event.SCOPE_FIELDS 不含 effect_key，且顶层字段会脱离哈希链。
+- **验证**：定向 24 passed；事件名注册表/checkpoint/sqlite 回归 24 passed；全量 **1411 passed / 6 skipped / 0 failed**（junit: 1417 collected，基线 1387+24=1411，零回归）。6 skip = 2 lightgbm + 4 真机 LLM 门控。
+- **文档**：设计稿顶部实施进度 + §5 第 1 步标 ✅、README 指针/基线 232 & 414、`test_baseline.json`、agent_interview_qa/greenfield_v2/session_remediation 基线标记全部同步 1411。
+- **未做/续接点**：§5 第 2 步 LLM 读回（L2 五 agent + L7 reflector 的 resp_ref 命中路径）、第 3 步 N 计数 Effect 拦截、第 4 步工具 `ToolExecutor._replay` 接线、第 5 步事件唯一索引（append 层 `DuplicateEffectError` 硬失败）。骨架阶段 append 不拦重复，重复在 fold 时暴露。
+- **出处**：用户 12:52 授权；本台账 Q73–Q78；设计稿 §5。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77（72 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79（73 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无
