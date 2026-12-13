@@ -747,10 +747,21 @@
 - **未做/续接点**：§5 第 4 步工具 `ToolExecutor._replay`、第 5 步事件唯一索引；另需把三处 `replay_context` 真正接入恢复入口（目前仅组件层可用）。
 - **出处**：用户 18:38「继续第 3 步，N 计数 Effect 拦截」；代码核查 `governance.py:116-158` / `trial_counter.py(L0):32-67` / `core/stats/trial_counter.py:109-186` / `orchestrator.py:972,1046,1071,1122` / `narrator.py:166`；设计稿 §3.4/§4/§5。
 
+### Q82 事件 Effect 唯一索引实施（20:00 用户「继续第 4 步，事件唯一索引」）——`CONCLUDED`（已落地，全局 D 类防线）
+- **用户指令与编号澄清**：用户明确指定交付物"事件唯一索引"，但按设计稿 §5 该索引属**第 5 步 D 类**（第 4 步是 B 类工具 `ToolExecutor._replay`）。助手开头已声明按交付物实施、第 4 步工具留后续批次；本批未做工具接线与第 5 步 C 类 FSM/记忆。
+- **交付物**：`SqliteEventLog` 加表达式 partial 唯一索引 `idx_events_effect_primary` + `append()` 事务内 primary 预检抛 `DuplicateEffectError`（延迟 import 避循环）+ `test_effect_unique_index.py`（8 项）+ 骨架 `test_effect_ledger.py` 重复测试改造（拆成 append 拦截 + fold 兜底，净 +1）。
+- **落点修正**（相对设计稿 §3.5 原稿）：effect_key **不进 scope**（`Event.SCOPE_FIELDS` 只认 session/user/tenant/run_id，顶层字段脱离哈希链），沿用第 1 步 payload 保留键 `_effect`。索引用 `ON events(json_extract(payload,'$._effect.effect_key')) WHERE json_extract(payload,'$._effect.replayed')=0`——**只索引 primary**，replay 审计事件（EFFECT_REPLAYED，复用同键）不进索引，否则命中读回会被自己的审计事件阻断（实测三态语义：primary 重复拦/replay 同键允许/无 effect 不进索引）。effect_key 内容寻址含 run_id，单列唯一即 per-run 隔离。
+- **双层防御**：append 事务内回读预检（BEGIN IMMEDIATE 已串行化）抛项目异常 `DuplicateEffectError`（Q77 硬失败、事务回滚不落库）；DB 部分唯一索引兜底并发/直接写库，IntegrityError 同义硬失败。
+- **零行为变更**：索引只约束带 `_effect` 的 primary 事件；生产链不写 `_effect`（未注入 replay_context），链 B STUB 真跑 6 项 + 集成/架构 81 项 + core 事件相关 267 项全部零回归。
+- **验证**：专属 8 passed + 骨架 25 passed；全量 **1441 passed / 6 skipped / 0 failed**（junit: 1447 collected，基线 1432+9=1441，零回归）。
+- **文档**：设计稿顶部进度 + §3.5 落点修正注记 + §5 第 5 步 D 类标 ✅（C 类 FSM/记忆显式标未做）+ §5 顺序说明、README 指针/基线 232 & 414 & 447、台账 Q82、工作日志；基线 1432→1441 同步至 test_baseline.json + agent_interview_qa/greenfield_v2/session_remediation。
+- **未做/续接点**：§5 第 4 步工具 `ToolExecutor._replay`（三选一语义）、第 5 步 C 类 FSM/记忆接线；另需把三处 `replay_context` 真正接入恢复入口（目前仅组件层可用）。
+- **出处**：用户 20:00「继续第 4 步，事件唯一索引」；代码核查 `sqlite_event_log.py:52-99,218-269`（schema/append）、`event.py:31-40`（SCOPE_FIELDS）、`test_effect_ledger.py:189-200`（骨架重复测试）；SQLite 3.50.4 表达式 partial 索引实测；设计稿 §3.5/§5。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81（75 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82（76 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

@@ -1,10 +1,11 @@
 """Effect 记账骨架：内容寻址键 + 事件元数据 + 只读投影（可失败断言，含负向对照）。
 
-Q73 落地顺序第 1 步：零行为变更——本测试只验证骨架能力，不要求 Saga 接线。
+Q73 落地顺序第 1 步骨架 + Q81 第 3 步接线后的 append 唯一索引。
 覆盖：
 - 键内容寻址（scope/params 规范化、不含步号、provider/impl 进键、噪音剔除）
 - 事件元数据进 payload 保留键（哈希链覆盖、不污染 scope）
 - ExecutionState 投影（per-run 隔离、命中判定、补偿栈、重复硬失败、fp 冲突）
+- append 层 primary Effect 唯一索引硬失败（Q77/Q81）+ fold 层重复兜底
 - 只读零 append（纯 fold 不触碰事件日志）
 """
 import pytest
@@ -186,18 +187,34 @@ def test_projection_rejects_effect_without_run_id(tmp_path):
         list(log.events), "r1", strict=False).effects
 
 
-def test_projection_duplicate_effect_hard_fails(tmp_path):
-    """Q77 拍板：同键二次出现硬失败，不软拒。
+def test_append_duplicate_effect_hard_fails(tmp_path):
+    """Q77 + Q81：append 层唯一索引硬失败——同 primary 键二次 append 即拒。
 
-    本骨架阶段零行为变更——append 层不设唯一索引（那是接线后的职责），
-    故重复在 fold 投影时暴露并抛错。
+    这是写入前拦截（设计稿 §3.5），不同于 fold 兜底：重复事实根本进不了事件流。
     """
     log = SqliteEventLog(str(tmp_path / "events.db"))
     key = _key()
     _append_effect(log, key, "fp-1")
-    _append_effect(log, key, "fp-1")  # 骨架阶段 append 不拦，留给投影检出
     with pytest.raises(DuplicateEffectError):
-        ExecutionState.from_events(list(log.events), "r1")
+        _append_effect(log, key, "fp-1")
+    assert log.size() == 1  # 被拒事件未落库（事务回滚）
+
+
+def test_projection_duplicate_effect_hard_fails(tmp_path):
+    """fold 兜底：绕过 append 直写库造成的重复 primary，投影仍硬失败。
+
+    Q81 后 append 层已拦（见上例），但多进程直写/历史事件仍可能带重复键；
+    投影层的 DuplicateEffectError 是第二道防线，用直接构造的 Event 列表验证
+    （避开 append 索引，纯测 fold 逻辑，Q77 不软拒）。
+    """
+    from quant_swarm.core.event_log.event import Event
+    key = _key()
+    meta = build_effect_payload(key, "LLM", "llm.complete", "fp-1")
+    payload = attach_effect({"_scope": {"run_id": "r1"}}, meta)
+    ev1 = Event("llm_call_completed", payload, 1.0, "GENESIS", "h1")
+    ev2 = Event("llm_call_completed", payload, 2.0, "h1", "h2")
+    with pytest.raises(DuplicateEffectError):
+        ExecutionState.from_events([ev1, ev2], "r1")
 
 
 def test_projection_replay_mark_is_not_duplicate(tmp_path):

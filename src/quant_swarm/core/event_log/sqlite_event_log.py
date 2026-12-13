@@ -96,6 +96,20 @@ CREATE TABLE IF NOT EXISTS trials (
     provenance      TEXT,
     timestamp       REAL
 );
+
+-- Q81 第 3 步 → 事件 Effect 唯一索引（设计稿 §3.5 / Q74 greenfield 一次到位）。
+-- 表达式 partial 索引直接对 payload 内 _effect.effect_key 建唯一约束：
+--   * 只索引 primary 事件（_effect.replayed=0/absent）；replay 审计事件
+--     （EFFECT_REPLAYED，replayed=1）复用同一键，不进索引——否则命中读回
+--     路径会被自己写下的审计事件阻断。
+--   * 无 _effect 的历史/普通事件 json_extract 得 NULL，SQLite 唯一索引允许
+--     多个 NULL，不受影响（零行为变更）。
+--   * effect_key 本身内容寻址已含 run_id（Q56），单列唯一即 per-run 隔离。
+-- DB 索引是最后防线（并发/直接写库）；append 事务内另有预检抛项目异常
+-- DuplicateEffectError（Q77 硬失败）。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_events_effect_primary
+ON events(json_extract(payload, '$._effect.effect_key'))
+WHERE json_extract(payload, '$._effect.replayed') = 0;
 """
 
 # INSERT-only：生产写口只暴露视图，INSTEAD OF INSERT 转发到基表；
@@ -249,6 +263,31 @@ class SqliteEventLog:
                 )
                 content_hash = ChainVerifier.compute_hash(event)
                 object.__setattr__(event, "content_hash", content_hash)
+
+                # Q81 事件唯一索引：primary Effect 同键预检（Q77 硬失败）。
+                # 事务内回读（BEGIN IMMEDIATE 已串行化），抛项目自定义异常而非
+                # 裸 sqlite3.IntegrityError；DB 部分唯一索引兜底并发/直写。
+                # 延迟 import：core.effect 顶层会经 trial_replay 回到 event_log，
+                # 顶层 import 会循环。
+                eff = payload.get("_effect")
+                if isinstance(eff, dict) and not eff.get("replayed"):
+                    primary_key = eff.get("effect_key")
+                    if isinstance(primary_key, str) and primary_key:
+                        dup = conn.execute(
+                            "SELECT 1 FROM events WHERE "
+                            "json_extract(payload, '$._effect.effect_key') = ? "
+                            "AND json_extract(payload, '$._effect.replayed') = 0 "
+                            "LIMIT 1", (primary_key,),
+                        ).fetchone()
+                        if dup is not None:
+                            from quant_swarm.core.effect.state import (
+                                DuplicateEffectError,
+                            )
+                            raise DuplicateEffectError(
+                                f"append 拒绝重复 primary Effect: "
+                                f"effect_key={primary_key}, "
+                                f"event_type={event_type}（Q77 硬失败）"
+                            )
 
                 # 生产写口只经视图；INSTEAD OF INSERT 触发器转发到基表。
                 conn.execute(
