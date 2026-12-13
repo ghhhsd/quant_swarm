@@ -640,10 +640,21 @@
 - **结论**：**混合分层，不是二选一**。真相源（事件流）= SQLite 数据库文件；checkpoint 及其中的 state 投影 = 本地 JSON 文件（`.checkpoints/`，可丢弃加速结构，跨机丢失靠重放事件流重建）；LLM req/resp 快照 = 本地文件（`.snapshots/`，事件流存引用）。**没有任何 state 落独立数据库表**——这是"checkpoint 可丢弃、事件流才是真相源"纪律的直接结果。如果将来链 B 要做恢复（Q69 触发后），沿用这套分层即可，无需为 state 新建表。
 - **出处**：用户 11:51 提问；逐行核查 `bootstrap.py:14-16`、`event_log/checkpoint.py:77-201`、`run_lifecycle.py:128-187`、`llm/snapshot_store.py:1-47`。
 
+### Q71 Chain B 何时接 checkpoint——具体触发条件——`CONCLUDED`（三触发条件，任一满足即启动）
+- **问题**：用户 11:53 要"给个触发条件"，把 Q69 的暂缓变成可判定门槛。
+- **代码事实 1：当前离触发很远**。生产入口默认 `RunMode.STUB`+`StubLLMClient`、`snapshot_store=None`；仓内事件库 `scripts/events.jsonl`/`src/events.jsonl` 是文本 jsonl（数据源抓取事件，非研究 run），无 `run_mode_entered`/`llm_call` 的 REAL 痕迹——**从未真机跑过一轮**。
+- **代码事实 2：真机重复代价是真实的**。L2 `MultiAgentNetwork.run()`（`network.py:157-206`）一轮构造 5+ agent（analyst×2、debate×2、codegen，可加 planner），每个 `_call_llm` 各发一次请求；`AuditedLLMClient` 默认 `RetryPolicy(max_attempts=0)`（`:115`，零隐式重试），但 `snapshot_store or SnapshotStore()`（`:97`）默认在——真机响应已有 req/resp 快照落盘，只是**链 B 的 replay 没读回**（Q69 代码事实 2）。所以真机崩在 L4 后重跑，L2 的 N 次请求若命中相同 fingerprint 理论上可从快照读回，但当前代码没有这条接线 → 实际重复计费。计费/耗时数据尚未观测。
+- **触发条件（任一满足即启动 checkpoint 接入）**：
+  - **T1 真机跑通且成本可见**：`scripts/run_agent_cycle.py --real` 完整跑过至少 1 轮且成功，拿到单轮 LLM 请求数 N_call 与计费/耗时实测；此后若要在同 run 上重跑（调试、消融、崩溃恢复）会产生可观测费用。
+  - **T2 观测到真实失败**：出现至少 1 次非预期中断（provider 超时/5xx、agent 失败、进程被杀），且失败点在 L2 之后（意味着前面 LLM 调用已计费）——有具体崩溃点比推测更有价值。
+  - **T3 用户明确拍板**：用户说"现在就做"，无需前两条。
+- **未触发时不动**：当前 STUB 无外部计费，接入是纯成本无收益；保持 Q69 暂缓结论。触发后落地方式不变（Q69 结论末段：独立 ExecutionState 投影 + 线性链加 checkpoint/scope，复用 Q70 分层，不动 Saga 线性语义）。
+- **出处**：用户 11:53 提问；逐行核查 `network.py:157-206`、`audited_client.py:97,115,269-304,474-490`、`run_agent_cycle.py:94-108`、仓内事件库形态、本台账 Q69/Q70。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70（65 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（66 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）
 - `TODO`：无
