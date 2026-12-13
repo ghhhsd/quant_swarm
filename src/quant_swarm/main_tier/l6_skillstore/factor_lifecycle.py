@@ -123,6 +123,8 @@ class FactorLifecycleManager:
         FACTOR_STATE_TRANSITION 的 append**——内存是可丢弃的本地投影，事件流才
         是事实源，重复 append 才是要拦的副作用。幂等键只用 ``(fid, to_state)``，
         reason/oos_*/weight 等描述与观测值由判定层剔除。
+        FACTOR_WEIGHT_UPDATED 不进 Effect 索引（Q85/Q87：无稳定身份），但
+        READ_ONLY 下由 ``_emit_weight_update`` 统一抑制 append。
         """
         self.event_log = event_log
         self.replay_context = replay_context
@@ -140,6 +142,28 @@ class FactorLifecycleManager:
             op=FSM_OP, scope={},
             params={"fid": fid, "to_state": target.value},
         )
+
+    def _emit_weight_update(self, event_log, fid: str, old_weight: float,
+                            weight_multiplier: float, capacity_status: str,
+                            reason: str) -> None:
+        """FACTOR_WEIGHT_UPDATED 的唯一写口（Q87 边界闭合）。
+
+        纯降权事件没有稳定身份：同一 fid 一轮内可能多次降权、次数由经济性门
+        动态决定，内容哈希进 Effect 索引会撞唯一键（Q85 明确排除）。因此不
+        给它造键，而是在 READ_ONLY 下直接抑制 append——只读重建本来就不该
+        产生新事实；RESUME / off 模式保持原语义与事件形状，零行为变更。
+        """
+        if self.replay_context is not None:
+            from quant_swarm.core.effect.llm_replay import READ_ONLY
+            if self.replay_context.mode == READ_ONLY:
+                return
+        event_log.append(flow_events.FACTOR_WEIGHT_UPDATED, {
+            "fid": fid,
+            "from_weight": old_weight,
+            "weight_multiplier": weight_multiplier,
+            "capacity_status": capacity_status,
+            "reason": reason or "capacity-driven reweight",
+        })
 
     @staticmethod
     def _emit_transition(event_log, gate, payload: Dict) -> None:
@@ -193,7 +217,8 @@ class FactorLifecycleManager:
 
         # C 类 FSM gate（Q85）：仅在真实状态迁移时判定；READ_ONLY 未命中在内存
         # 变更前抛停（零副作用）。命中则保留内存推进、由 _emit_transition 抑制
-        # append（FACTOR_WEIGHT_UPDATED 是纯降权、无稳定身份，不在 C 类拦截范围）。
+        # append（FACTOR_WEIGHT_UPDATED 是纯降权、无稳定身份，不进 C 类 Effect
+        # 索引；READ_ONLY 由 _emit_weight_update 单独抑制 append）。
         gate = self._state_gate(fid, new_state) if old_state != new_state else None
 
         old_weight = record.weight_multiplier
@@ -224,13 +249,10 @@ class FactorLifecycleManager:
             })
         elif weight_multiplier is not None and weight_multiplier != old_weight:
             # 状态未变但权重变了（容量衰减）：独立事件，投影层必须消费。
-            self.event_log.append(flow_events.FACTOR_WEIGHT_UPDATED, {
-                "fid": fid,
-                "from_weight": old_weight,
-                "weight_multiplier": weight_multiplier,
-                "capacity_status": capacity_status,
-                "reason": reason or "capacity-driven reweight",
-            })
+            # Q87：该事件无稳定身份（次数不定、纯降权），不进 Effect 索引；
+            # READ_ONLY 下由统一写口抑制 append，闭合全 Saga 零副作用。
+            self._emit_weight_update(self.event_log, fid, old_weight,
+                                     weight_multiplier, capacity_status, reason)
         return record
 
     def transition_to(self, fid: str, target: FactorState,

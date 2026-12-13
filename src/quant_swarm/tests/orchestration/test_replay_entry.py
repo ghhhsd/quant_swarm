@@ -118,3 +118,26 @@ def test_read_only_without_source_run_is_rejected(tmp_path):
     r = _run(db, mode="READ_ONLY")
     assert r.returncode != 0
     assert "--resume-run-id" in (r.stderr + r.stdout)
+
+
+def test_read_only_full_cycle_appends_zero_events(tmp_path):
+    """Q87 正向：READ_ONLY 跑完整 12 步 Saga，事件流零追加（写屏障）。
+
+    此前（Q84 边界）只有四类受管 Effect 零 append，agent_trace / llm_call_*
+    / narrative_* / skill_graded 等组件事件仍落库；本断言是边界闭合的铁证。
+    """
+    db = tmp_path / "ro_zero.db"
+    r1 = _run(db, mode="RESUME")
+    assert r1.returncode == 0, r1.stderr
+    run_id = _extract_run_id(r1.stdout)
+    before = _db_stats(db)
+    assert before["total"] > 0
+
+    r2 = _run(db, mode="READ_ONLY", run_id=run_id)
+    assert r2.returncode == 0, r2.stderr
+    after = _db_stats(db)
+    assert after["total"] == before["total"], (
+        f"READ_ONLY 追加了 {after['total'] - before['total']} 条事件："
+        f"{after['types']}")
+    assert after["types"] == before["types"], "任一事件类型都不得新增"
+

@@ -38,6 +38,9 @@ from quant_swarm.core.effect.tool_replay import (
 from quant_swarm.core.effect.recovery import (
     REPLAY_MODES, ReplayContextError, ReplayContexts,
 )
+from quant_swarm.core.effect.read_only_log import (
+    DETACHED_PREFIX, ReadOnlyEventLog,
+)
 from quant_swarm.core.effect.state_replay import (
     DEFAULT_STATE_IMPL_FP, FSM_OP, SKILL_OP, MEMORY_OP, STATE_WRITE_OPS,
     StateWriteReplayError, StateWriteReplayStop, StateWriteReplayContext,
@@ -68,4 +71,5 @@ __all__ = [
     "StateWriteEffectMeta", "StateWriteGate",
     "compute_state_write_effect_key", "resolve_state_write_replay",
     "replay_marker_payload", "begin_state_write",
+    "ReadOnlyEventLog", "DETACHED_PREFIX",
 ]

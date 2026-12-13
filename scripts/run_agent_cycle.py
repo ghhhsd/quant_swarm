@@ -44,7 +44,7 @@ from quant_swarm.core.runmode import RunMode, RuntimeMode  # noqa: E402
 from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
 from quant_swarm.core.research_mode import enter_research_mode  # noqa: E402
 from quant_swarm.core.effect import (  # noqa: E402
-    READ_ONLY, RESUME, ReplayContexts,
+    READ_ONLY, RESUME, ReadOnlyEventLog, ReplayContexts,
 )
 from quant_swarm.core.llm import create_llm_client  # noqa: E402
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient  # noqa: E402
@@ -201,6 +201,11 @@ def main() -> int:
         print(f"Effect 恢复装配：mode={summary['mode']} "
               f"已落 effect={summary['effect_count']} "
               f"kinds={summary['kinds']} cursor={summary['cursor']!r}")
+        # Q87：READ_ONLY 在组合根装一次写屏障——组件级事件（agent_trace /
+        # narrative_* / skill_graded 等）此前不受四类 Effect context 管辖，
+        # 逐点补抑制必漏；屏障让 append 只返回 detached Event，零写库。
+        if args.replay_mode == READ_ONLY:
+            event_log = ReadOnlyEventLog(event_log)
 
     llm = build_llm(
         event_log, real=args.real, stub_seed=args.stub_seed,

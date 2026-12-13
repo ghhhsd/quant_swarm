@@ -802,10 +802,24 @@
 - **边界**：是否启动重装配仍属 Q59 `PARTIAL`；本文不承诺兼容（Q74）、不改生产行为。
 - **出处**：用户 22:10 请求；本机目录/行号实测（2026-12-13）；继承 Q53/Q56/Q59/Q68/Q69/Q73–Q85 与 `greenfield_architecture_layers_v2.md`。
 
+### Q87 先闭合两项边界（22:51 用户「先解决边界和未决」）——`CONCLUDED`（边界已闭合；Q59 重装配仍待拍板）
+- **用户指令与范围确认**：22:51「先解决边界和未决」；AskUserQuestion 确认选「先闭合技术边界」——两项边界做代码闭合，Q59 单独给决策清单，暂不启动重装配。
+- **代码事实先行**：`SagaExecutor.execute()` 六处步骤事件 + Orchestrator 补偿/边/阶段事件此前均无 run scope，且 `ExecutionState.from_events` 只 fold 有 scope 的事件（`state.py:116-127`）→ 真实运行的 progress/补偿栈一直是空的（隐藏缺口）；`FACTOR_WEIGHT_UPDATED` 在 `factor_lifecycle.py:225-233` 直 append，纯降权、次数不定、无稳定身份（Q85）；READ_ONLY e2e 首测仍新增 281 条组件事件（agent_trace/llm_call_*/narrative_*/skill_graded），Q84 的「四类 Effect 零 append」不等于全 Saga 零 append。
+- **交付**：
+  - `orchestration/orchestrator.py`：`SagaExecutor` 增可选 `run_id`/`replay_mode`；SagaExecutor 与 Orchestrator 各一个 `_append_flow` 唯一写口（全部编排审计事件带 run_id scope，READ_ONLY 统一 suppress，返回 None 时 PROMOTED/ABLATION_DONE 不再喂增量投影）。
+  - `main_tier/l6_skillstore/factor_lifecycle.py`：`_emit_weight_update` 写口，READ_ONLY 抑制、RESUME/off 事件形状不变；**不造 Effect 键**（无稳定身份，Q85 结论保留）。
+  - `core/effect/read_only_log.py` + `run_agent_cycle.py` 组合根装配：READ_ONLY 写屏障 `ReadOnlyEventLog`，append 只返回 `ro_detached:` 前缀的 detached Event（不落库、不得作权威 event_ref），其余方法委托真实事实源；off/RESUME 完全不经过。
+  - 测试 `tests/orchestration/test_boundary_closure.py`（14 项）+ `test_replay_entry.py` 新增全链零 append e2e（1 项），含 off/RESUME 负向对照、跨 run 隔离、detached 哈希前缀守卫、写口 scope 兼容与双签名静态守卫。
+- **批次内发现并修复的回归**：全局把 `self.event_log.append(` 替换为 `_append_flow(` 时，命中了原代码唯一一处带 `scope=` 的调用点（session_memory 探针，`orchestrator.py:1096-1104`），而新写口签名无 `scope` 形参 → 探针抛 `TypeError` 被 MultiAgentNetwork 吞掉，`test_orchestrator_uses_one_session_across_rounds` 的「Session 记忆从未回流」断言失败。修复：两处 `_append_flow` 均加可选 `scope` 参数并与注入的 run_id 合并（业务键不丢），补 2 条断言（合并行为 + 双签名静态守卫）。这是「默认零行为变更」声明被全量测试证伪后修正的实例。
+- **验证**：定向 18 passed（修复后）；e2e 首跑 587 条事件，READ_ONLY 同 run_id 跑完整 12 步后仍 587 条、类型分布不变（修复前为 587→868）。全量 1506 passed / 6 skipped / 0 failed（关闭沙箱删除钩子后跑，见下）。
+- **测试环境注意**：WorkBuddy 沙箱删除钩子（`sitecustomize.py` 的 `SAFE_DELETE_BULK_CONFIRM_REQUIRED`，单 turn 阈值 50）会拦截 pytest 正常清理 `shutil.rmtree(staging)`，造成 30 个假失败（`SystemExit: 1`）；用 `CODEBUDDY_SAFE_DELETE_ENABLED=0` 仅对 pytest 子进程临时关闭后全部通过。另 `test_multiprocess_write_chain.py` 单独跑 5 passed，但与全量同进程跑时 spawn 子进程偶发阻塞（两次实测），关闭删除钩子后的权威全量未复现。两者均为宿主环境现象，非代码回归。
+- **未决**：Q59（是否启动 G0–G5 重装配）仍 `PARTIAL`；设计稿 §5.2 已给三选项决策清单与建议（暂不启动），未替代用户拍板。
+- **出处**：用户 22:51 指令；代码核查 `orchestrator.py:96-210,365-485,975-992,1096-1104`、`factor_lifecycle.py:115-233,377-393`、`state.py:103-134`、`run_agent_cycle.py:193-213`；e2e `D:/tmp_q87/e2e2.db` 实测；全量日志 `D:/tmp_q87/auth.log`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86（80 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87（81 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

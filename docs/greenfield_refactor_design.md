@@ -1,6 +1,7 @@
 # 双视角现状分析 × Greenfield 重构设计（2026-12-13）
 
-> 状态：**设计稿（PROPOSED，未实施）**。本文不新增生产代码、不改测试基线。
+> 状态：**设计稿（PROPOSED，未实施）**；§5.1 的两项边界已于 2026-12-13 由 Q87
+> 单独实施（默认零行为变更），目标拓扑与 G0–G5 重装配仍未实施。
 > 与既有文档的关系：`greenfield_architecture_layers.md`（v1，历史留档）与
 > `greenfield_architecture_layers_v2.md`（v2，设计定稿）回答的是「白纸需要哪些图层、五件事
 > 如何沉进结构」；本文回答的是「**按模块看当前项目由什么组成、按业务流程看它实际怎么跑、
@@ -260,11 +261,46 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 
 ## 5. 边界、未决与不做
 
-- **未拍板**：是否启动 G0–G5 重装配，仍属 Q59（`PARTIAL`）。本文只交付设计与理由，
-  不改变任何生产行为，也不把「本文目标态」当成已存在能力。
+### 5.1 两项边界已闭合（Q87，2026-12-13，默认零行为变更）
+
+- **`SAGA_STEP_*` 的 run scope 与 READ_ONLY 语义**：`SagaExecutor` 与 `Orchestrator`
+  各增一个 `_append_flow` 唯一写口：注入 `ReplayContexts` 后所有编排审计事件
+  （步骤/边/补偿/阶段）带 `run_id` scope，READ_ONLY 下统一不 append。
+  **顺带修掉一个隐藏缺口**：`ExecutionState.from_events` 只 fold 有 run scope 的事件
+  （`core/effect/state.py:116-127`），此前主链步骤事件无 scope，progress/补偿栈
+  在真实运行里一直是空的（只有测试手工加 scope 才验证过）；现在能拿到本 run 的步骤事实。
+- **`FACTOR_WEIGHT_UPDATED`**：不给无稳定身份的纯降权造 Effect 键（Q85 结论不变），
+  改由 `FactorLifecycleManager._emit_weight_update` 在 READ_ONLY 下抑制 append；
+  RESUME/off 事件形状不变。
+- **组件级事件的全链零 append**：Q84 只保证四类受管 Effect；实测 READ_ONLY 仍有
+  281 条 `agent_trace`/`llm_call_*`/`narrative_*`/`skill_graded` 等组件事件落库。
+  逐组件补抑制必漏，故在组合根 `run_agent_cycle.py` 装配一次 **写屏障**
+  `core/effect/read_only_log.py::ReadOnlyEventLog`：`append` 只返回 detached Event
+  （哈希带 `ro_detached:` 前缀，不落库、不得当权威 event_ref），其余读方法委托事实源。
+- **验证**：14 项定向断言（含 off/RESUME 负向对照、跨 run 隔离、detached 哈希前缀、
+  写口 scope 兼容与双签名静态守卫）+ 端到端断言「READ_ONLY 跑完整 12 步 Saga 后
+  事件总数与类型分布完全不变」；全量 1506 passed / 6 skipped / 0 failed。
+  批次内曾由全局替换引入一处回归：带 `scope=` 的 session_memory 探针被换成无 scope
+  形参的写口，`TypeError` 被 network 吞掉致记忆回流静默失效；已修复并补 2 条守卫。
+
+### 5.2 未决：是否启动 G0–G5 重装配（Q59 仍 `PARTIAL`，需用户拍板）
+
+决策清单（按代价从低到高）：
+
+1. **暂不启动，把本文当目标态留档**：Q79–Q87 九批已证明同类纪律能增量落地，
+   generator 化要动消融基线（Q59 已记代价），边际收益递减。
+2. **只做 G0–G2 的「重装配」**：把已落地的 Effect/事实源整包搬成目标拓扑，
+   不改研究行为；风险最低但仍是大面积 import 与测试迁移。
+3. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
+   需重做 12 步协议与消融基线；本文不推荐在当下启动。
+
+**本文建议**：选项 1，直到出现「Effect 逐点接线仍漏」的实测证据再升级到 2/3；
+该建议未替代用户拍板。
+
+### 5.3 不做的与不承诺的
+
 - **不做**：技能市场/自动发现/自动生成、涌现式蜂群、Agent 改契约层与工具白名单
   （README:433-437；v2 §8）。
 - **不承诺兼容**：Q74 已裁定 greenfield 无存量库兼容，不做迁移双轨；历史 JSONL 仅留档。
-- **未覆盖**：`FACTOR_WEIGHT_UPDATED` 等无稳定身份的纯降权事件不进 Effect 索引
-  （Q85 边界）；编排层 `SAGA_STEP_*` 还不是 Effect，READ_ONLY 全 Saga 零 append 尚未成立
-  （Q84 边界）。这两项若纳入白纸，需先解决稳定身份与 scope，不得直接加键撞唯一索引。
+- **写屏障的边界**：detached Event 只在 READ_ONLY 的一次性重建中供内存投影续用，
+  不得写库、不得作为事实引用；off/RESUME 完全不经过该层。

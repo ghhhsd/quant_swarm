@@ -97,8 +97,19 @@ class SagaExecutor:
     """Saga 执行器（补偿用"追加补偿事件"，不叫"回滚"）。"""
 
     def __init__(self, event_log: SqliteEventLog,
-                 degradation: DegradationPolicy = DegradationPolicy.HALT_BATCH):
+                 degradation: DegradationPolicy = DegradationPolicy.HALT_BATCH,
+                 *, run_id: Optional[str] = None,
+                 replay_mode: Optional[str] = None):
+        """``run_id``/``replay_mode`` 为边界闭合（Q87）可选参数。
+
+        默认 None 时零行为变更：步骤事件保持无 scope、正常 append。
+        注入 run_id 时所有 SAGA_STEP_* 带 per-run scope（ExecutionState 的
+        progress/补偿栈 fold 从此才能拿到本 run 的步骤事实）；READ_ONLY
+        时编排审计事件一律不 append，闭合「全 Saga 零副作用」最后一处缺口。
+        """
         self.event_log = event_log
+        self.run_id = run_id
+        self.replay_mode = replay_mode
         self._steps: List[SagaStep] = []
         # v5.6 批次 D：降级策略显式化。默认 HALT_BATCH（严格，失败即停），
         # 需要"跳过并标记"时由调用方显式传入 SKIP_AND_MARK。
@@ -131,6 +142,27 @@ class SagaExecutor:
                     f"compensation=callable，要么显式声明 no_compensation=True "
                     f"（或 compensation=NO_COMPENSATION）。禁止隐式跳过补偿声明。")
 
+    def _append_flow(self, event_type: str, payload: dict,
+                     scope: Optional[Dict[str, Any]] = None):
+        """编排审计事件的唯一写口：per-run scope + READ_ONLY 零 append。
+
+        READ_ONLY 是只读重建语义，步骤/边/补偿/阶段审计事件都只是投影，
+        不是业务副作用；写这些事件会破坏「全 Saga 零 append」的承诺（Q84
+        已知边界），故在此统一抑制，不逐调用点判断。返回 None 表示未落库，
+        调用方不得把返回值当权威事件喂给投影（见 PROMOTED/ABLATION_DONE 守卫）。
+
+        ``scope`` 供调用方追加业务维度（如 session_memory 探针的
+        session_id/user_id）；注入 run_id 时与之合并，业务键不丢。
+        """
+        if self.replay_mode == "READ_ONLY":
+            return None
+        merged = dict(scope) if scope else {}
+        if self.run_id:
+            merged["run_id"] = self.run_id
+        if merged:
+            return self.event_log.append(event_type, payload, scope=merged)
+        return self.event_log.append(event_type, payload)
+
     @staticmethod
     def _fingerprint(context: Dict[str, Any]) -> str:
         """上下文的可重放指纹（只取标量，排除 panel/client 等服务对象）。"""
@@ -147,7 +179,7 @@ class SagaExecutor:
             step.status = StepStatus.RUNNING
             in_fp = self._fingerprint(context)
             # v5.9 G1：三态留痕的"触发"态。跳过/失败/补偿态在下方分支写。
-            self.event_log.append(flow_events.SAGA_STEP_STARTED, {
+            self._append_flow(flow_events.SAGA_STEP_STARTED, {
                 "step": step.name,
                 "input_fingerprint": in_fp,
                 "batch_id": context.get("batch_id", ""),
@@ -159,14 +191,14 @@ class SagaExecutor:
                     context = result
                 step.status = StepStatus.COMPLETED
                 completed.append(step)
-                self.event_log.append(flow_events.SAGA_STEP_COMPLETED, {
+                self._append_flow(flow_events.SAGA_STEP_COMPLETED, {
                     "step": step.name,
                     "input_fingerprint": in_fp,
                     "output_fingerprint": self._fingerprint(context),
                 })
             except _SkipStep as e:
                 step.status = StepStatus.SKIPPED
-                self.event_log.append(flow_events.SAGA_STEP_SKIPPED, {
+                self._append_flow(flow_events.SAGA_STEP_SKIPPED, {
                     "step": step.name,
                     "skip_reason": str(e),
                     "skip_kind": "precondition_unmet",
@@ -176,7 +208,7 @@ class SagaExecutor:
                 })
             except Exception as e:
                 step.status = StepStatus.FAILED
-                self.event_log.append(flow_events.SAGA_STEP_FAILED, {
+                self._append_flow(flow_events.SAGA_STEP_FAILED, {
                     "step": step.name, "error": str(e),
                     "degradation": self.degradation.value,
                 })
@@ -186,7 +218,7 @@ class SagaExecutor:
                         try:
                             s.compensation(context)
                             s.status = StepStatus.COMPENSATED
-                            self.event_log.append(
+                            self._append_flow(
                                 flow_events.SAGA_STEP_COMPENSATED, {
                                     "step": s.name,
                                     "note": "追加补偿事件（不删原事件）",
@@ -195,13 +227,13 @@ class SagaExecutor:
                                     "compensated_by": step.name,
                                 })
                         except Exception as ce:
-                            self.event_log.append(flow_events.SAGA_COMPENSATION_FAILED, {
+                            self._append_flow(flow_events.SAGA_COMPENSATION_FAILED, {
                                     "step": s.name, "error": str(ce),
                                 })
                 # v5.6 批次 D：显式降级。SKIP_AND_MARK 时记录跳过并继续；
                 # HALT_BATCH 时抛出。绝不静默卡死。
                 if self.degradation == DegradationPolicy.SKIP_AND_MARK:
-                    self.event_log.append(flow_events.SAGA_DEGRADATION_APPLIED, {
+                    self._append_flow(flow_events.SAGA_DEGRADATION_APPLIED, {
                         "step": step.name,
                         "policy": DegradationPolicy.SKIP_AND_MARK.value,
                     })
@@ -342,6 +374,30 @@ class Orchestrator:
             self._bulkheads[agent_role] = Bulkhead(max_concurrent=4)
         return self._bulkheads[agent_role]
 
+    def _append_flow(self, event_type: str, payload: dict,
+                     scope: Optional[Dict[str, Any]] = None):
+        """编排层全部审计事件的写口（Q87）：与 SagaExecutor 同语义。
+
+        ``replay_contexts`` 为 None（默认）时零行为变更；注入后所有步骤/边/
+        补偿/阶段审计事件带 run_id scope，READ_ONLY 下统一不 append——这是
+        「全 Saga 零 append」的结构性保证，而非逐调用点约定。返回 None 表示
+        未落库，调用方不得把它当权威事件喂给投影。
+
+        ``scope`` 供调用方追加业务维度（session_memory 探针的 session_id/
+        user_id）；注入 run_id 时与之合并，业务键不丢——这是原
+        ``event_log.append(..., scope=...)`` 被全局替换为写口后必须保留的
+        兼容性，否则探针 TypeError 被 network 吞掉、记忆读回静默失效。
+        """
+        if self.replay_contexts is not None \
+                and self.replay_contexts.mode == "READ_ONLY":
+            return None
+        merged = dict(scope) if scope else {}
+        if self.replay_contexts is not None:
+            merged["run_id"] = self.replay_contexts.run_id
+        if merged:
+            return self.event_log.append(event_type, payload, scope=merged)
+        return self.event_log.append(event_type, payload)
+
     # ------------------------------------------------------------------
     # 入口
     # ------------------------------------------------------------------
@@ -412,7 +468,7 @@ class Orchestrator:
                 batch = context.get("batch_id", self.batch_id)
                 n_before = (gov.get_trial_n(batch)
                             if gov is not None else None)
-                self.event_log.append(flow_events.SAGA_COMPENSATION_APPLIED, {
+                self._append_flow(flow_events.SAGA_COMPENSATION_APPLIED, {
                     "step": name,
                     "note": "副作用标记失效；原事件保留（append-only）",
                     "batch_id": batch,
@@ -429,7 +485,7 @@ class Orchestrator:
                 if n_before is not None and n_after != n_before:
                     # 硬失败：任何试图"补偿干净"而缩小 FDR 分母的实现都必须
                     # 在这里炸掉，而不是悄悄污染统计口径。
-                    self.event_log.append(
+                    self._append_flow(
                         flow_events.SAGA_COMPENSATION_N_VIOLATION, {
                         "step": name, "n_before": n_before,
                         "n_after": n_after,
@@ -437,7 +493,7 @@ class Orchestrator:
                     raise RuntimeError(
                         f"补偿 {name} 冲销了 N（{n_before} -> {n_after}），"
                         f"FDR 分母不可倒退")
-                self.event_log.append(flow_events.SAGA_COMPENSATION_N_PRESERVED, {
+                self._append_flow(flow_events.SAGA_COMPENSATION_N_PRESERVED, {
                     "step": name, "n_before": n_before, "n_after": n_after,
                 })
             return _fn
@@ -451,7 +507,11 @@ class Orchestrator:
                 degradation = DegradationPolicy.HALT_BATCH
         saga = SagaExecutor(
             self.event_log,
-            degradation=degradation or DegradationPolicy.HALT_BATCH)
+            degradation=degradation or DegradationPolicy.HALT_BATCH,
+            run_id=(self.replay_contexts.run_id
+                    if self.replay_contexts is not None else None),
+            replay_mode=(self.replay_contexts.mode
+                         if self.replay_contexts is not None else None))
         saga.add_step("l0_freeze_and_invariants", self._l0_freeze_and_invariants,
                       no_compensation=True)  # 只读冻结校验，无副作用
         saga.add_step("l1_research_policy", self._l1_research_policy,
@@ -575,12 +635,12 @@ class Orchestrator:
                 skills = SkillLoader("skills/", registry=registry).load_all()
                 if skills:
                     self.skill_registry = registry
-                    self.event_log.append(flow_events.L7_SKILL_REGISTRY_LOADED, {
+                    self._append_flow(flow_events.L7_SKILL_REGISTRY_LOADED, {
                         "n_skills": len(skills),
                         "names": [s.metadata.name for s in skills],
                     })
             except Exception as e:
-                self.event_log.append(flow_events.L7_SKILL_REGISTRY_LOAD_FAILED, {
+                self._append_flow(flow_events.L7_SKILL_REGISTRY_LOAD_FAILED, {
                     "error": str(e),
                 })
 
@@ -634,7 +694,7 @@ class Orchestrator:
                 # v5.7 E3：把 spec map 暴露给 L7 其他环节（基线 evaluator 注入点）
                 ctx["skill_spec_map"] = spec_map
             except Exception as e:
-                self.event_log.append(flow_events.L7_PROMPT_GATE_BUILD_FAILED, {
+                self._append_flow(flow_events.L7_PROMPT_GATE_BUILD_FAILED, {
                     "error": str(e),
                 })
         ctx["prompt_gate"] = self.prompt_gate
@@ -817,18 +877,18 @@ class Orchestrator:
             GRADING_PARAMS.validate()
             mgr = GradingThresholdManager(event_log=self.event_log)
             mgr.commit_grading(budget_n=ctx.get("budget_n", 50))
-            self.event_log.append(flow_events.PARAMS_COMMITTED, {
+            self._append_flow(flow_events.PARAMS_COMMITTED, {
                 "hash": mgr.get().content_hash() if hasattr(
                     mgr.get(), "content_hash") else str(mgr.get()),
                 "round_idx": ctx["round_idx"],
             })
         except Exception as e:
             # 冻结失败不静默：记录但继续（旧环境可能已 commit 过）
-            self.event_log.append(flow_events.PARAMS_COMMIT_SKIPPED, {
+            self._append_flow(flow_events.PARAMS_COMMIT_SKIPPED, {
                 "reason": str(e), "round_idx": ctx["round_idx"],
             })
 
-        self.event_log.append(flow_events.INVARIANTS_VERIFIED, {
+        self._append_flow(flow_events.INVARIANTS_VERIFIED, {
             "round_idx": ctx["round_idx"],
             "session_id": ctx["session_id"],
         })
@@ -853,7 +913,7 @@ class Orchestrator:
             mgr.register_initial(INVARIANT_CORE, th, GLOBAL_KERNEL)
             ctx["config_version_manager"] = mgr
         except Exception as e:  # noqa: BLE001 —— 版本注册失败不阻断主流程
-            self.event_log.append(flow_events.CONFIG_VERSION_REGISTER_FAILED, {
+            self._append_flow(flow_events.CONFIG_VERSION_REGISTER_FAILED, {
                 "reason": str(e), "round_idx": ctx["round_idx"],
             })
 
@@ -884,14 +944,14 @@ class Orchestrator:
             counts=snapshot.family_counts,
         )
         ctx["budget_allocation"] = allocation
-        self.event_log.append(flow_events.BUDGET_ALLOCATED, {
+        self._append_flow(flow_events.BUDGET_ALLOCATED, {
             **allocation.to_dict(),
             "round_idx": ctx["round_idx"],
             "session_id": ctx["session_id"],
         })
         ctx["events"].append(flow_events.BUDGET_ALLOCATED)
 
-        self.event_log.append(flow_events.DIRECTION_SELECTED, {
+        self._append_flow(flow_events.DIRECTION_SELECTED, {
             "policy_hash": result.policy_hash,
             "cold_start": result.policy_inputs.get("cold_start", False),
             "allocation": result.budget_allocation,
@@ -933,7 +993,7 @@ class Orchestrator:
         跳过必须带 skip_reason——"未走某一跳"要能证明是前置条件未满足，
         而不是被漏执行。权威数据在事件流，trace 只引用（见 G5）。
         """
-        self.event_log.append(
+        self._append_flow(
             flow_events.SAGA_EDGE_TRAVERSED if traversed
             else flow_events.SAGA_EDGE_SKIPPED,
             {
@@ -998,7 +1058,7 @@ class Orchestrator:
                 consume_backtest=False,
                 **self._narrative_meta(ctx, narrative.hid),
             )
-            self.event_log.append(flow_events.PROXY_SCREENED, {
+            self._append_flow(flow_events.PROXY_SCREENED, {
                 "hid": narrative.hid, "passed": score.passed,
                 "stage": score.stage, "reason": score.reason,
                 "dedup_skipped": not known_codes,
@@ -1033,7 +1093,7 @@ class Orchestrator:
                 learning_trace = None
                 if ctx.get("learnings_provider") is not None:
                     def learning_trace(role: str, pairs, _hid=narrative.hid):
-                        self.event_log.append(LEARNING_INJECTED, {
+                        self._append_flow(LEARNING_INJECTED, {
                             "hid": _hid, "agent_role": role,
                             "proposal_ids": [pid for pid, _ in pairs],
                             "count": len(pairs),
@@ -1046,7 +1106,7 @@ class Orchestrator:
                     learning_trace=learning_trace,
                     session_memory_provider=ctx.get("session_memory_provider"),
                     session_memory_trace=lambda role, text, _hid=narrative.hid: (
-                        self.event_log.append(flow_events.SESSION_MEMORY_INJECTED, {
+                        self._append_flow(flow_events.SESSION_MEMORY_INJECTED, {
                             "hid": _hid,
                             "agent_role": role,
                             "session_id": ctx.get("session_id", ""),
@@ -1060,7 +1120,7 @@ class Orchestrator:
             try:
                 result = network.run(narrative, commitment)
             except Exception as e:
-                self.event_log.append(flow_events.CODEGEN_FAILED, {
+                self._append_flow(flow_events.CODEGEN_FAILED, {
                     "hid": narrative.hid, "error": str(e),
                 })
                 ctx["gov"].record_trial(
@@ -1096,7 +1156,7 @@ class Orchestrator:
                 consume_backtest=False,
                 **meta,
             )
-            self.event_log.append(flow_events.L2_ENCODED, {
+            self._append_flow(flow_events.L2_ENCODED, {
                 "hid": narrative.hid,
                 "expression": result.codegen.expression,
                 "family": result.codegen.family,
@@ -1128,7 +1188,7 @@ class Orchestrator:
             expr = item["expression"]
             chk = sandbox.check(expr)
             if not chk.ok:
-                self.event_log.append(flow_events.SANDBOX_CHECK_FAILED, {
+                self._append_flow(flow_events.SANDBOX_CHECK_FAILED, {
                     "hid": item["hid"], "stage": chk.stage,
                     "reason": chk.reason,
                 })
@@ -1147,7 +1207,7 @@ class Orchestrator:
                 narrative_hash=item["commitment"].hash,
                 **self._narrative_meta(ctx, item["hid"]),
             )
-            self.event_log.append(flow_events.BACKTESTED, {
+            self._append_flow(flow_events.BACKTESTED, {
                 "hid": item["hid"], "expression": expr,
                 "ic": metrics.ic, "ast_ok": chk.ok,
                 "regime_metrics": regime_metrics,
@@ -1220,7 +1280,7 @@ class Orchestrator:
             item["referee_votes"] = [v.to_dict() for v in votes]
             rejected = [v for v in votes if v.executed and not v.admitted]
             if rejected:
-                self.event_log.append(flow_events.FACTOR_REFEREE_REJECTED, {
+                self._append_flow(flow_events.FACTOR_REFEREE_REJECTED, {
                     "hid": item.get("hid", ""),
                     "rejected_by": [v.role for v in rejected],
                     "reason": rejected[0].reason,
@@ -1388,7 +1448,7 @@ class Orchestrator:
                     skip_reason=str(payload.get("reason") or "ablation_skipped"))
             else:
                 self._record_edge(ctx, "gate_to_ablation", hid=item["hid"])
-            ev = self.event_log.append(flow_events.ABLATION_DONE, {
+            ev = self._append_flow(flow_events.ABLATION_DONE, {
                 "hid": item["hid"], "expression": item["expression"],
                 "round_idx": ctx["round_idx"],
                 "started_at": time.time(),
@@ -1398,10 +1458,10 @@ class Orchestrator:
                 "result": payload,
             })
             fm = ctx.get("factor_memory")
-            if fm is not None and hasattr(fm, "apply_event"):
+            if ev is not None and fm is not None and hasattr(fm, "apply_event"):
                 fm.apply_event(ev)
 
-        self.event_log.append(flow_events.ABLATION_DONE, {
+        self._append_flow(flow_events.ABLATION_DONE, {
             "n_admitted": len(ctx.get("admitted", [])),
             "n_evaluated": len(results),
             "skipped": ablation_fn is None and panel is None,
@@ -1423,7 +1483,7 @@ class Orchestrator:
             ablation = item.get("ablation", {})
             if ablation and not ablation.get("skipped", False) \
                     and not ablation.get("robust", True):
-                self.event_log.append(flow_events.RETRACTED, {
+                self._append_flow(flow_events.RETRACTED, {
                     "hid": item["hid"], "reason": "消融不稳健，退回 CANDIDATE",
                 })
                 self._record_edge(
@@ -1431,7 +1491,7 @@ class Orchestrator:
                     traversed=False, skip_reason="ablation_not_robust")
                 continue
             self._record_edge(ctx, "ablation_to_shadow", hid=item["hid"])
-            self.event_log.append(flow_events.SHADOW_STARTED, {
+            self._append_flow(flow_events.SHADOW_STARTED, {
                 "hid": item["hid"], "expression": item["expression"],
                 "started_at": started_at,
                 "threshold": threshold,
@@ -1468,10 +1528,10 @@ class Orchestrator:
             needs_review = (getattr(decision, "needs_manual_review", False)
                             if decision else False)
             if needs_review and not ctx.get("manual_review_passed", False):
-                self.event_log.append(flow_events.RETRACTED, {
+                self._append_flow(flow_events.RETRACTED, {
                     "hid": hid, "reason": "冷启动首批需人工复核，暂缓转正",
                 })
-                self.event_log.append(flow_events.SHADOW_ENDED, {
+                self._append_flow(flow_events.SHADOW_ENDED, {
                     "hid": hid, "expression": item["expression"],
                     "ends_at": time.time(), "decision": "retracted",
                     "threshold": shadow_threshold,
@@ -1494,10 +1554,10 @@ class Orchestrator:
                 store.accept(hid, reason="shadow passed")
                 store.commit(hid, reason="promotion")
             except Exception as e:
-                self.event_log.append(flow_events.RETRACTED, {
+                self._append_flow(flow_events.RETRACTED, {
                     "hid": hid, "reason": f"skill store 提交失败: {e}",
                 })
-                self.event_log.append(flow_events.SHADOW_ENDED, {
+                self._append_flow(flow_events.SHADOW_ENDED, {
                     "hid": hid, "expression": item["expression"],
                     "ends_at": time.time(), "decision": "retracted",
                     "threshold": shadow_threshold,
@@ -1521,7 +1581,7 @@ class Orchestrator:
                             hid, cap_weight, capacity_status="healthy")
                     except Exception:
                         pass
-            ev = self.event_log.append(flow_events.PROMOTED, {
+            ev = self._append_flow(flow_events.PROMOTED, {
                 "fid": hid, "hid": hid,  # fid 供 FactorMemory 投影，hid 兼容旧消费者
                 "expression": item["expression"],
                 "round_idx": ctx["round_idx"],
@@ -1532,13 +1592,14 @@ class Orchestrator:
                     "family": item["narrative"].mechanism_family,
                 },
             })
-            self.event_log.append(flow_events.SHADOW_ENDED, {
+            self._append_flow(flow_events.SHADOW_ENDED, {
                 "hid": hid, "expression": item["expression"],
                 "ends_at": time.time(), "decision": "promoted",
                 "threshold": shadow_threshold,
             })
             # 增量投影：转正即进入因子池 + 血统图，成为下一轮去重/追溯依据
-            ctx["factor_memory"].apply_event(ev)
+            if ev is not None:  # READ_ONLY：事件未落库，不得喂给增量投影
+                ctx["factor_memory"].apply_event(ev)
             lineage = ctx.get("lineage_graph")
             if lineage is not None and hasattr(lineage, "apply_event"):
                 for event_type in (
@@ -1574,7 +1635,7 @@ class Orchestrator:
                 current = getattr(rec, "current_state", None) if rec else None
             target = FactorState[target_state_name]
             if current is not None and not is_legal_transition(current, target):
-                self.event_log.append(flow_events.FACTOR_TRANSITION_REJECTED, {
+                self._append_flow(flow_events.FACTOR_TRANSITION_REJECTED, {
                     "fid": fid,
                     "from_state": getattr(current, "value", str(current)),
                     "to_state": target.value,
@@ -1591,7 +1652,7 @@ class Orchestrator:
         n = len([e for e in self.event_log.query("promoted")
                  if e.payload.get("fid") == fid or e.payload.get("hid") == fid])
         if n >= max_promotions:
-            self.event_log.append(flow_events.LIFECYCLE_CYCLE_DETECTED, {
+            self._append_flow(flow_events.LIFECYCLE_CYCLE_DETECTED, {
                 "fid": fid, "n_promotions": n, "threshold": max_promotions,
             })
             raise ValueError(
@@ -1650,7 +1711,7 @@ class Orchestrator:
                 n_graded += 1
             ctx["n_graded"] = n_graded
         except Exception as e:
-            self.event_log.append(flow_events.L7_GRADE_FAILED, {"error": str(e)})
+            self._append_flow(flow_events.L7_GRADE_FAILED, {"error": str(e)})
             ctx["l7_write_cycle"] = {"status": "partial", "stage": "grade"}
             return ctx
 
@@ -1669,7 +1730,7 @@ class Orchestrator:
                 ctx["l7_reflection_reasoning"] = getattr(
                     reflection, "reasoning", "")
         except Exception as e:
-            self.event_log.append(flow_events.L7_REFLECT_FAILED, {"error": str(e)})
+            self._append_flow(flow_events.L7_REFLECT_FAILED, {"error": str(e)})
 
         # --- apply：过 PromptGate（裁判 invariant 层在此被拒）---------------
         applied = 0
@@ -1685,7 +1746,7 @@ class Orchestrator:
                     else:
                         rejected += 1
                 except Exception as e:
-                    self.event_log.append(flow_events.L7_APPLY_FAILED, {
+                    self._append_flow(flow_events.L7_APPLY_FAILED, {
                         "proposal_id": getattr(proposal, "proposal_id", ""),
                         "error": str(e),
                     })
@@ -1697,7 +1758,7 @@ class Orchestrator:
             try:
                 tracker.rebuild()
             except Exception as e:
-                self.event_log.append(flow_events.L7_TRACKER_REBUILD_FAILED, {
+                self._append_flow(flow_events.L7_TRACKER_REBUILD_FAILED, {
                     "error": str(e),
                 })
 
@@ -1706,7 +1767,7 @@ class Orchestrator:
             "proposed": len(proposals), "applied": applied,
             "rejected": rejected,
         }
-        self.event_log.append(flow_events.L7_WRITE_CYCLE_COMPLETED, ctx["l7_write_cycle"])
+        self._append_flow(flow_events.L7_WRITE_CYCLE_COMPLETED, ctx["l7_write_cycle"])
         return ctx
 
     # 阶段 10
@@ -1717,7 +1778,7 @@ class Orchestrator:
             try:
                 result = tick_fn(ctx)
             except Exception as e:
-                self.event_log.append(flow_events.L7_EVOLUTION_TICK_FAILED, {
+                self._append_flow(flow_events.L7_EVOLUTION_TICK_FAILED, {
                     "error": str(e),
                 })
 
@@ -1727,7 +1788,7 @@ class Orchestrator:
             try:
                 ctx["drift_report"] = sentinel.evaluate().to_dict()
             except Exception as e:
-                self.event_log.append(flow_events.DRIFT_CHECK_FAILED, {"error": str(e)})
+                self._append_flow(flow_events.DRIFT_CHECK_FAILED, {"error": str(e)})
 
         # v5.4：L7 shadow finalize 闭环。未注入 prompt_gate 时保持可运行降级。
         prompt_gate = ctx.get("prompt_gate") or self.prompt_gate
@@ -1737,14 +1798,14 @@ class Orchestrator:
                     d.to_dict() for d in prompt_gate.finalize_due()
                 ]
             except Exception as e:
-                self.event_log.append(flow_events.L7_FINALIZE_FAILED, {"error": str(e)})
+                self._append_flow(flow_events.L7_FINALIZE_FAILED, {"error": str(e)})
 
         # v5.6 B-3：L7 写路径 grade → reflect → apply 的生产调用。
         # 默认按轮次条件驱动，可用 ctx["l7_write_cycle_fn"] 注入自定义驱动。
         try:
             ctx = self._l7_learning_write_cycle(ctx)
         except Exception as e:
-            self.event_log.append(flow_events.L7_WRITE_CYCLE_FAILED, {"error": str(e)})
+            self._append_flow(flow_events.L7_WRITE_CYCLE_FAILED, {"error": str(e)})
 
         ctx["l7_tick"] = result
 
