@@ -44,7 +44,14 @@ from quant_swarm.core.llm.routing import (
 )
 from quant_swarm.core.llm.snapshot_store import SnapshotStore
 
-from quant_swarm.core.events import CONTEXT_COMPACTED, LLM_CALL_COMPLETED, LLM_CALL_FAILED, LLM_CALL_INITIATED, LLM_CALL_RETRIED, PROVIDER_CALL_BLOCKED_PAUSED, PROVIDER_ROUTING_VIOLATION
+from quant_swarm.core.effect.llm_replay import (
+    LLMReplayContext, ReplayDecision, READ_ONLY, RESUME,
+    compute_llm_effect_key, effect_meta_from_replay, resolve_llm_replay,
+)
+from quant_swarm.core.effect.event_meta import build_effect_payload, attach_effect
+from quant_swarm.core.effect.llm_replay import LLMReplayStop
+
+from quant_swarm.core.events import CONTEXT_COMPACTED, LLM_CALL_COMPLETED, LLM_CALL_FAILED, LLM_CALL_INITIATED, LLM_CALL_RETRIED, LLM_CALL_REDO, EFFECT_REPLAYED, PROVIDER_CALL_BLOCKED_PAUSED, PROVIDER_ROUTING_VIOLATION
 
 @dataclass
 class LLMResponse:
@@ -82,7 +89,8 @@ class AuditedLLMClient:
                  model_config_registry: Optional[ModelConfigRegistry] = None,
                  cost_tracker: Optional[CostTracker] = None,
                  retry_policy: Optional[RetryPolicy] = None,
-                 health_gate: Optional[ProviderHealthGate] = None):
+                 health_gate: Optional[ProviderHealthGate] = None,
+                 replay_context: Optional[LLMReplayContext] = None):
         """stub_backend：可选测试后端（旧 LLMClient 接口，见
         main_tier.l2_agents.llm_client.LLMClient）。存在时 complete() 走桩，
         但指纹/快照/事件/缓存等审计环节照常执行。生产环境不传。
@@ -117,6 +125,9 @@ class AuditedLLMClient:
         # 后 resume；不自动恢复、不 fallback。
         self.health_gate = health_gate or ProviderHealthGate(
             event_log=self.event_log)
+        # v6.x Effect 读回（Q80）：默认 None = 零行为变更；仅在显式注入上下文时
+        # complete() 才查 Effect 命中并读回快照。READ_ONLY 未命中抛 LLMReplayStop。
+        self.replay_context = replay_context
         self._adapters: Dict[str, OpenAICompatibleAdapter] = {
             name: OpenAICompatibleAdapter(cfg)
             for name, cfg in self.providers.items()
@@ -137,6 +148,95 @@ class AuditedLLMClient:
             self._http = httpx.AsyncClient(
                 limits=httpx.Limits(max_connections=64))
         return self._http
+
+    def _try_replay(self, *, fp: "RequestFingerprint", provider: str,
+                    effective_model: str, trace_id: str,
+                    role: str, schema: Optional[dict] = None) -> Optional[LLMResponse]:
+        """Effect 读回判定（Q80）。命中还原响应返回；否则 None 表示继续正常链路。
+
+        - RESUME 命中：写 EFFECT_REPLAYED(kind=LLM) 后还原响应。
+        - READ_ONLY 命中：还原响应，零 append。
+        - 未命中：RESUME 写 LLM_CALL_REDO 留痕后返回 None（继续发请求）；
+          READ_ONLY 抛 LLMReplayStop（停止，零副作用）。
+        """
+        ctx = self.replay_context
+        if ctx is None:
+            return None
+        key = compute_llm_effect_key(
+            ctx, request_fp=fp.combined_hash,
+            provider=provider, effective_model=effective_model)
+        decision = resolve_llm_replay(
+            ctx.state, key, fp.combined_hash, self.snapshot_store)
+        scope = {"run_id": ctx.run_id, "tenant": "effect-replay"}
+
+        if decision.hit:
+            if ctx.mode == RESUME:
+                meta = effect_meta_from_replay(decision, key, fp.combined_hash)
+                payload = {
+                    "effect_key": key, "kind": "LLM", "op": "llm.complete",
+                    "trace_id": trace_id, "role": role,
+                    "result_ref": decision.result_ref,
+                }
+                self.event_log.append(
+                    EFFECT_REPLAYED, attach_effect(payload, meta), scope=scope)
+            return self._response_from_replay(
+                decision, fp=fp, trace_id=trace_id, schema=schema)
+
+        # 未命中：RESUME 重做留痕（Q75）；READ_ONLY 停止且零 append。
+        if ctx.mode == READ_ONLY:
+            raise LLMReplayStop(
+                f"READ_ONLY 模式 LLM Effect 未命中（reason="
+                f"{decision.reason}, key={key[:12]}），停止，不发请求")
+        # REDO 仅标记「恢复场景下 Effect 未命中」的窗口重做：state 非空说明
+        # 这是续跑（已有历史事件），而非首次执行。首次执行不写 REDO。
+        if ctx.state.effects:
+            self.event_log.append(LLM_CALL_REDO, {
+                "effect_key": key, "reason": decision.reason,
+                "trace_id": trace_id, "role": role,
+                "provider": provider, "fingerprint": fp.combined_hash,
+            }, scope=scope)
+        return None
+
+    def _attach_effect_meta(
+        self, payload: Dict[str, Any], *, request_fp: str, provider: str,
+        effective_model: str, resp_ref: str,
+    ) -> Dict[str, Any]:
+        """成功执行后给 LLM_CALL_COMPLETED 附加 Effect 元数据（仅注入上下文时）。
+
+        元数据 fp 用**请求指纹**（调用前可算），result_ref 指向响应快照——
+        二者共同构成 resume 时的命中条件（Q80）。无 replay_context 时原样返回，
+        零行为变更。
+        """
+        ctx = self.replay_context
+        if ctx is None:
+            return payload
+        key = compute_llm_effect_key(
+            ctx, request_fp=request_fp,
+            provider=provider, effective_model=effective_model)
+        meta = build_effect_payload(
+            effect_key=key, kind="LLM", op="llm.complete",
+            fp=request_fp, result_ref=resp_ref, replayed=False)
+        return attach_effect(payload, meta)
+
+    def _response_from_replay(
+        self, decision: ReplayDecision, *, fp: "RequestFingerprint",
+        trace_id: str, schema: Optional[dict],
+    ) -> LLMResponse:
+        """把快照正文还原成 LLMResponse（与正常路径同一套解析口径）。"""
+        raw = decision.response or {}
+        text = (raw.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        data = None
+        if schema is not None:
+            parsed = DefensiveParser.parse_structured(raw, schema)
+            text, data = parsed["text"], parsed["data"]
+        served = str(raw.get("model") or fp.model)
+        return LLMResponse(
+            ok=True, output=text, data=data,
+            fingerprint=(decision.record.fp if decision.record else fp.combined_hash),
+            trace_id=trace_id, snapshot_ref=decision.result_ref,
+            usage=self._normalize_usage(raw),
+            served_model=served, cache_hit=False,
+        )
 
     async def complete(self, *,
                        messages: List[Dict[str, Any]],
@@ -203,6 +303,17 @@ class AuditedLLMClient:
         params = {"temperature": temperature, "max_tokens": max_tokens}
         fp = RequestFingerprint.compute(
             provider, effective_model, messages, params, schema)
+
+        # 1.2) Effect 读回（Q80，可选）：仅注入 replay_context 时生效。
+        # 命中 → 读回快照还原响应，不重新发请求/计费；RESUME 写 EFFECT_REPLAYED，
+        # READ_ONLY 零 append。未命中 → RESUME 继续正常链路（Q75 重做留痕），
+        # READ_ONLY 抛 LLMReplayStop 停止，绝不发请求。
+        if self.replay_context is not None:
+            replayed = self._try_replay(
+                fp=fp, provider=provider, effective_model=effective_model,
+                trace_id=trace_id, role=role)
+            if replayed is not None:
+                return replayed
 
         # 1.5) 桩后端（测试用）：仍走完整审计链路，只是不发 HTTP。
         if self.stub_backend is not None:
@@ -304,7 +415,7 @@ class AuditedLLMClient:
             resp_ref = self.snapshot_store.put_response(
                 fp_eff.combined_hash, raw)
             usage = self._normalize_usage(raw)
-            self.event_log.append(LLM_CALL_COMPLETED, {
+            completed_payload = self._attach_effect_meta({
                 "fingerprint": fp_eff.combined_hash,
                 "request_fingerprint": fp.combined_hash,
                 "trace_id": trace_id,
@@ -318,7 +429,12 @@ class AuditedLLMClient:
                     provider, effective_model),
                 "routing": decision.to_dict() if decision else None,
                 **({"model_config_changed": True} if anchor else {}),
-            })
+            }, request_fp=fp.combined_hash, provider=provider,
+                effective_model=effective_model, resp_ref=resp_ref)
+            self.event_log.append(
+                LLM_CALL_COMPLETED, completed_payload,
+                scope={"run_id": self.replay_context.run_id}
+                if self.replay_context else None)
             self.circuit_breaker.record_success(provider)
 
             # 8.5) 成本记录（观测 + 每日预算熔断，不进指纹/N 口径/评分分段）
@@ -557,7 +673,7 @@ class AuditedLLMClient:
             provider, fp.model, served,
             event_log=self.event_log, trace_id=trace_id,
             fingerprint=fp_eff.combined_hash)
-        self.event_log.append(LLM_CALL_COMPLETED, {
+        completed_payload = self._attach_effect_meta({
             "fingerprint": fp_eff.combined_hash,
             "request_fingerprint": fp.combined_hash,
             "trace_id": trace_id,
@@ -573,7 +689,12 @@ class AuditedLLMClient:
                 provider, fp.model),
             "routing": decision.to_dict() if decision else None,
             **({"model_config_changed": True} if anchor else {}),
-        })
+        }, request_fp=fp.combined_hash, provider=provider,
+            effective_model=fp.model, resp_ref=resp_ref)
+        self.event_log.append(
+            LLM_CALL_COMPLETED, completed_payload,
+            scope={"run_id": self.replay_context.run_id}
+            if self.replay_context else None)
         return LLMResponse(
             ok=True, output=output, data=data,
             fingerprint=fp_eff.combined_hash, trace_id=trace_id,

@@ -167,6 +167,9 @@ LLM_CALL_INITIATED = "llm_call_initiated"
 LLM_CALL_COMPLETED = "llm_call_completed"
 LLM_CALL_FAILED = "llm_call_failed"
 LLM_CALL_RETRIED = "llm_call_retried"
+# Effect 读回（Q72/Q73 设计稿 §3.2/§4；第 2 步 L2/L7 LLM 读回）
+EFFECT_REPLAYED = "effect_replayed"       # 命中读回标记（RESUME 写；READ_ONLY 零 append）
+LLM_CALL_REDO = "llm_call_redo"           # 请求已发响应未落盘窗口重做留痕（Q75）
 COST_BUDGET_EXCEEDED = "cost_budget_exceeded"
 PROVIDER_PAUSED = "provider_paused"
 PROVIDER_RESUMED = "provider_resumed"

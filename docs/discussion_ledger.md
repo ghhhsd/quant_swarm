@@ -723,10 +723,21 @@
 - **未做/续接点**：§5 第 2 步 LLM 读回（L2 五 agent + L7 reflector 的 resp_ref 命中路径）、第 3 步 N 计数 Effect 拦截、第 4 步工具 `ToolExecutor._replay` 接线、第 5 步事件唯一索引（append 层 `DuplicateEffectError` 硬失败）。骨架阶段 append 不拦重复，重复在 fold 时暴露。
 - **出处**：用户 12:52 授权；本台账 Q73–Q78；设计稿 §5。
 
+### Q80 第 2 步 A 类 LLM Effect 读回实施（17:19 用户「继续第 2 步，L2 读回那部分」）——`CONCLUDED`（已落地，默认零行为变更）
+- **交付物**：`core/effect/llm_replay.py`（`LLMReplayContext` / `compute_llm_effect_key` / `resolve_llm_replay` / `ReplayDecision` / `LLMReplayStop`）+ `AuditedLLMClient` 可选 `replay_context` 构造参数 + `core/events.py` 新增 `EFFECT_REPLAYED` / `LLM_CALL_REDO` + `test_llm_effect_replay.py`（10 项）。
+- **代码事实先行**：L2 五 agent 的 LLM 调用全汇聚 `AuditedLLMClient.complete()`（`base_agent.py:193`→`complete_sync`→`complete`），编排层看不到单次调用；`complete()` 已落 `LLM_CALL_COMPLETED(resp_ref/fingerprint/request_fingerprint)`——读回底座已在事件流+快照里。
+- **落点修正**（相对设计稿原稿 §5 第 2 步「逐 agent 接线」）：判定放**客户端层**，一次覆盖 L2 五 agent + L7 reflector + L1 narrator；`_effect.fp` 用**请求指纹** `fp.combined_hash`（调用前可算，resume 能 `lookup` 命中），而非原稿 resp_fp（响应后才知道，发请求前无从比对）。provider 维度用 `provider:effective_model` 进键（换 provider/主版本换键）。
+- **双模式同源**：RESUME/READ_ONLY 共用 `resolve_llm_replay`；命中读回快照不重发不计费（RESUME 写 EFFECT_REPLAYED、READ_ONLY 零 append）；未命中 RESUME 写 LLM_CALL_REDO 留痕重做（Q75，**仅 state 非空即续跑场景才写**，首跑不写）、READ_ONLY 抛 `LLMReplayStop` 零副作用。
+- **验证**：定向 10 passed（含 2 项测试过程中修正：READ_ONLY miss 测试传错 mode、REDO 首跑误写）；LLM 全量+骨架+注册表回归 143 passed / 4 skipped；全量 **1421 passed / 6 skipped / 0 failed**（junit: 1427 collected，基线 1411+10=1421，零回归）。
+- **零行为变更确认**：生产入口 `run_agent_cycle.py` 未注入 `replay_context`，链 B 真跑行为不变；Saga 12 步本体未改；唯一索引仍未建。
+- **文档**：设计稿顶部进度 + §5 第 2 步标 ✅、README 指针/基线 232 & 414、台账 Q80、工作日志；基线 1411→1421 同步至 test_baseline.json + agent_interview_qa/greenfield_v2/session_remediation。
+- **未做/续接点**：§5 第 3 步 N 计数 Effect 拦截（`record_trial` 三处，防 FDR 污染）、第 4 步工具 `ToolExecutor._replay`、第 5 步事件唯一索引；另需把 `replay_context` 真正接入恢复入口（目前仅组件层可用）。
+- **出处**：用户 17:19「继续第 2 步，L2 读回那部分」；代码核查 `audited_client.py:203-236,312,394,647` / `base_agent.py:193` / `snapshot_store.py:28`；设计稿 §3.2/§4/§5。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79（73 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80（74 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无
