@@ -672,10 +672,37 @@
 - **4 个未决问题**（评审拍板）：effect_key 唯一索引历史库兼容；LLM 未落盘窗口重做是否接受重复计费；注入函数是否一律 `UNREPLAYABLE`；`DuplicateEffectError` 是否硬失败。
 - **出处**：用户 12:04 授权；逐行核查见设计稿 §2；本台账 Q72。
 
+### Q74 `effect_key` 唯一索引的历史库兼容——`CONCLUDED`（greenfield 无兼容负担）
+- **用户 12:12 裁决**：「我们白板开始，哪来的兼容？」——推翻设计稿 §6.1 的"老库重复事件无法导入"假设。
+- **代码事实**：项目为 greenfield，仓内只有 `.jsonl` 样例（`src/events.jsonl` 等）与测试事件库，无生产存量库需迁移（find 核查）。
+- **结论**：直接建 `effect_key` 唯一索引，不写 migration、不做新/老库双轨；`CREATE TABLE` 一次到位。设计稿 §3.5 兼容段与 §6.1 同步改写。
+- **出处**：用户 12:12 回答；本台账 Q73；设计稿 Q73 §6.1。
+
+### Q75 LLM「请求已发、响应未落盘」窗口——`CONCLUDED`（接受重做+重复计费，唯一解）
+- **用户 12:12 裁决**：「可以接受，这是唯一解」——确认 Q61 的"重做 + 显式留痕"，不再考虑 pending 预占事件。
+- **结论**：保留设计稿 §3.2 方案：重做、允许重复计费、写 `LLM_CALL_REDO`、禁止静默 fallback。不引入 pending 预占（避免第三个状态）。
+- **出处**：用户 12:12 回答；本台账 Q58/Q61/Q73；设计稿 §3.2。
+
+### Q76 `ablation_fn`/`evolution_tick_fn` 等注入函数是干什么的、是否一律 `UNREPLAYABLE` —— `PARTIAL`（已介绍职责，重放策略待拍板）
+- **用户 12:12 提问**：「介绍一下函数是干啥的」。
+- **代码事实**：这些是 `EXTERNAL_CONTEXT_KEYS` 白名单（`contract.py:26-34`）暴露的 `run(**kwargs)` 阶段替换缝，调用方不改编排即可替换某步实现。
+  - `ablation_fn`（`orchestrator.py:1332-1348`）：替换 L5 消融稳健性检验，对每个 admitted 调 `fn(item)`，取 `to_dict()`；异常降级 `skipped=True/robust=True` 不阻断；不注入走内置 `run_ablation`。
+  - `evolution_tick_fn`（`:1694-1702`）：替换 L7 自进化 tick，调 `fn(ctx)` 存 `ctx["l7_tick"]`；异常写 `L7_EVOLUTION_TICK_FAILED` 不阻断。
+  - 同类：`network_factory`（`:1011`）、`l7_write_cycle_fn`（`:1591`）、`nightly_grader`（`:1606`）、`quarterly_reflector`（`:1641`）、`prompt_gate`/`drift_sentinel`/`learnings_provider`/`research_policy`/`degradation_policy`/`gate`。
+- **卡点**：待用户拍板"一律 `UNREPLAYABLE`"还是"注入方声明 replay policy + impl_hash"。设计建议一律 `UNREPLAYABLE`（裸函数无 `impl_hash`/无三选一语义，不可从事件流重建；生产需要可重放应改走 ToolContract）。
+- **出处**：用户 12:12 提问；逐行核查 `orchestrator.py:1011,1332-1348,1591,1606,1641,1694-1702`、`contract.py:26-34`；设计稿 §6.3。
+
+### Q77 `DuplicateEffectError` 什么情况会触发、是否硬失败——`PARTIAL`（已说明触发条件，硬/软待拍板）
+- **用户 12:12 提问**：「什么情况会这个错误」。
+- **代码事实**：该类**当前代码中不存在**（grep 仅命中设计稿与台账），是 Q73 设计稿 §3.5 提出的机制。按设计，唯一索引对 `(run_id, effect_key)` 生效，第二次 append 即触发。
+- **触发场景**：① Effect 命中判断失效导致同键重复执行；② 两进程并发跑同一 run_id 同一 Effect；③ 键构造 bug 把不同操作映成同键；④ 补偿事件误复用原键（应带 `compensated_by` 用新键）。不触发：不同 run_id、未带 `effect_key` 的事件、`UNREPLAYABLE` 拒绝路径（写入前即停）。
+- **卡点**：待用户拍板硬失败 vs 软拒。设计建议硬失败（唯一索引是最后防线，软拒会静默吞重复事实）；生产中断靠恢复兜底。
+- **出处**：用户 12:12 提问；grep `DuplicateEffectError` 全仓仅设计稿/台账；设计稿 §3.5/§6.4；本台账 Q73。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73（68 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75（70 项）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q76（注入函数职责已介绍，是否一律 UNREPLAYABLE 待拍板）、Q77（DuplicateEffectError 触发条件已说明，硬失败 vs 软拒待拍板）
 - `TODO`：无

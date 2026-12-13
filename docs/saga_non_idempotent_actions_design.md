@@ -71,7 +71,7 @@ effect_key = sha256(canonical_json({
 | 命中条件 | 相同 `effect_key` 且事件流有 `LLM_CALL_COMPLETED(resp_ref)` 且 `SnapshotStore.load(ref)` 成功、`resp_fp` 校验通过 |
 | Resume | 直接读回 response，**不重新发请求、不重新计费**；写一条 `EFFECT_REPLAYED(kind=LLM)` 标记本步命中 |
 | Read-only | 同样读回，但**不写任何事件**（零副作用）；若未命中则停止并标记"未发生"，绝不发请求 |
-| 未命中窗口（请求已发、响应未落盘就崩） | **重做**（Q61 用户拍板）；允许重复计费，写 `LLM_CALL_REDO` 显式留痕，禁止静默 fallback |
+| 未命中窗口（请求已发、响应未落盘就崩） | **重做**（Q61 拍板，Q75 再次确认为「唯一解」）；接受重复计费，写 `LLM_CALL_REDO` 显式留痕，禁止静默 fallback。不引入 pending 预占事件（那会把窗口变成第三个状态，无收益） |
 | 键的 provider 维度 | `provider_fp` 必须进键——换 provider 或服务端版本 = 不同 Effect，不复用旧响应（provider 纪律） |
 | 落点 | 响应正文 `.snapshots/*.json`（沿用 `SnapshotStore`）；事件流只记 `resp_ref` + `resp_fp` |
 
@@ -107,7 +107,7 @@ effect_key = sha256(canonical_json({
 | 补偿事件 | 补偿仍是追加事件，带 `compensated_by` 指向原 Effect；不冲销 N（Q69/红线） |
 | 与现有代码差异 | 现有 `SAGA_STEP_*` 只带 step/batch/round，无 run_id scope；本设计统一补 run_id + effect_key |
 
-`[设计]` 注意：这是**行为变更**（新增事件字段 + 唯一索引），实施时需评估历史库兼容——老库没有 effect_key 列，需 migration 或限制在新库启用。
+`[设计]` 兼容口径（Q74 用户拍板）：本项目是 **greenfield 白板**，不存在需要兼容的生产历史库（仓内只有 `.jsonl` 样例与测试事件库）。**直接对 effect_key 建唯一索引**，不写 migration、不做"新库启用/老库忽略"双轨；§6 原兼容顾虑作废。新增字段与索引属一次到位的 schema 定义，不是对存量数据的行为变更。
 
 ---
 
@@ -150,12 +150,21 @@ replay(run_id, mode):
 
 ---
 
-## 6. 未决问题（需评审拍板）
+## 6. 未决问题（评审状态，2026-12-13 12:12 更新）
 
-1. **`effect_key` 唯一索引的历史库兼容**：新增唯一索引会让老库重复事件无法导入——是限制在新库启用，还是写 migration 回填 key？（建议前者，老库只读重建忽略 key）
-2. **A 类"请求已发响应未落盘"窗口**：Q61 已拍板"重做 + 显式留痕"，但真机是否会因此重复计费到不可接受的程度？若是，需要 pending 预占事件 + 拒绝自动重做（Q58 待拍板点 ①）。
-3. **`ablation_fn`/`evolution_tick_fn` 等注入函数**：外部注入的实现是否一律按 `UNREPLAYABLE` 保守拒绝？还是要求注入方声明 replay policy？（建议前者）
-4. **D 类 `DuplicateEffectError` 是否设为硬失败**：重复 Effect 意味着代码 bug 或并发写，硬失败更安全，但可能中断生产——需要明确。
+1. **`effect_key` 唯一索引的历史库兼容** —— `CONCLUDED`（Q74）：用户「我们白板开始，哪来的兼容？」——greenfield 无存量生产库，不做 migration、不做双轨，直接建唯一索引。见 §3.5 兼容口径。
+2. **A 类"请求已发响应未落盘"窗口** —— `CONCLUDED`（Q75）：用户「可以接受，这是唯一解」——确认重做 + 重复计费 + `LLM_CALL_REDO` 留痕；不引入 pending 预占态。见 §3.2。
+3. **`ablation_fn`/`evolution_tick_fn` 等注入函数是否一律 `UNREPLAYABLE`** —— `PARTIAL`（Q76，用户问「介绍一下函数是干啥的」，尚未拍板）。
+   - **代码事实**：这些是 `run(**kwargs)` 经 `EXTERNAL_CONTEXT_KEYS` 白名单（`contract.py:26-34`）注入的阶段替换缝，作用是**让调用方在不改 Saga 编排的前提下替换某一步的实现**：
+     - `ablation_fn`（`orchestrator.py:1332`）：替换 L5 消融稳健性检验；对每个 admitted 调 `fn(item)`，返回对象取 `to_dict()`；异常降级为 `skipped=True/robust=True` 不阻断。不注入则走内置 `run_ablation`。
+     - `evolution_tick_fn`（`:1694`）：替换 L7 自进化 tick 钩子；调 `fn(ctx)`，结果存 `ctx["l7_tick"]`；异常写 `L7_EVOLUTION_TICK_FAILED` 不阻断。
+     - 同类还有 `network_factory`（`:1011` 替换多 agent 网络构造）、`l7_write_cycle_fn`（`:1591` 替换 L7 grade→reflect→apply 写周期）、`nightly_grader`/`quarterly_reflector`/`prompt_gate`/`drift_sentinel`/`learnings_provider`/`research_policy`/`degradation_policy`/`gate` 等。
+   - **重放风险**：函数体是外部 Python 对象，**不在事件流里、不可从事件重建**；重放时它们究竟是纯计算、读外部状态还是写外部状态，编排层无从判定。按「无隐式行为」红线，未声明者默认 `UNREPLAYABLE`。
+   - **待拍板**：是一律 `UNREPLAYABLE`（保守，恢复遇注入函数即停），还是要求注入方显式声明 replay policy + `impl_hash`。设计建议：**一律 `UNREPLAYABLE`**，因为注入缝在测试/实验用途居多，生产链若需可重放应改用已登记的 ToolContract（有 `impl_hash`/三选一语义）而非裸函数。
+4. **D 类 `DuplicateEffectError` 是否硬失败** —— `PARTIAL`（Q77，用户问「什么情况会这个错误」，尚未拍板；且该类**当前代码中不存在**，仅设计稿提出）。
+   - **触发条件**（按 §3.5 设计）：`SqliteEventLog` 对 `effect_key` 建唯一索引后，同一 `(run_id, effect_key)` 第二次 `append` 即触发。具体场景：① 恢复时 Effect 命中判断失效（投影丢失/键构造漂移）导致重复执行同一 Effect；② 两个进程并发跑同一 run_id 同一 Effect；③ 键构造函数 bug 把两个不同操作映射到同一键；④ 补偿事件误复用原 Effect 键（补偿应带 `compensated_by` 用新键）。
+   - **不会触发**：不同 run_id 的相同操作（scope 含 run_id）、未带 `effect_key` 的普通事件、`ToolReplayPolicy.UNREPLAYABLE` 拒绝路径（在写入前就停）。
+   - **待拍板**：硬失败（暴露 bug/并发，但中断生产）vs 软拒（记 `EFFECT_DUPLICATE_SKIPPED` 事件后跳过）。设计建议：**硬失败**，因为唯一索引是最后防线，软拒会把重复事实静默吞掉、违反「显式失败不静默丢」；生产中断由恢复机制兜底。
 
 ---
 
