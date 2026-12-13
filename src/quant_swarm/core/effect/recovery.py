@@ -111,6 +111,19 @@ class ReplayContexts:
             run_id=self.run_id, state=self.state,
             event_log=self.event_log, mode=self.mode)
 
+    @property
+    def state_write_context(self):
+        """Q85 C 类（FSM/skill/记忆）共享的 StateWriteReplayContext。
+
+        三组件（FactorLifecycleManager/SkillStore/SessionManager）共用同一份，
+        与 llm/trial/tool 同源 fold、同 run_id/mode。延迟 import 避循环。
+        """
+        from quant_swarm.core.effect.state_replay import (
+            StateWriteReplayContext,
+        )
+        return StateWriteReplayContext(
+            run_id=self.run_id, state=self.state, mode=self.mode)
+
     # ---- 可观测 ----
     def to_dict(self) -> Dict[str, Any]:
         effects = self.state.to_dict()["effects"]

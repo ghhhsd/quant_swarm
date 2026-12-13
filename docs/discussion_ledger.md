@@ -779,13 +779,23 @@
 - **零行为变更**：默认 `--replay-mode off` 完全跳过装配，链 B 真跑行为与 Q83 之前一致（负向对照断言事件零 `_effect`）；READ_ONLY 无 `--resume-run-id` 显式拒绝（无源 run 不静默新建）。Tool context 随聚合挂 Orchestrator，主链不构造 ToolExecutor（沿用 Q83 落点修正）。
 - **验证**：定向 74（原）+ 9 + 4 项；全量 **1468 passed / 6 skipped / 0 failed**（基线 1455+13，零回归）。
 - **文档**：设计稿顶部进度 + §5 新增第 6 步 + 顺序说明、README 基线 232/414 + 演进 Q84 段、台账 Q84、工作日志；基线 1455→1468 同步至 test_baseline.json + agent_interview_qa/greenfield_v2/session_remediation。
-- **未做/续接点**：§5 第 5 步 C 类 FSM/记忆接线（唯一剩余的设计稿步骤）；READ_ONLY 全 Saga 零 append 仍受 Saga 本体非 Effect 事件（SAGA_STEP_* 等）限制，本步只保证三处 Effect 的 READ_ONLY 语义。
+- **未做/续接点**：§5 第 5 步 C 类 FSM/记忆接线（**已由 Q85 闭合**）；READ_ONLY 全 Saga 零 append 仍受 Saga 本体非 Effect 事件（SAGA_STEP_* 等）限制，本步只保证三处 Effect 的 READ_ONLY 语义。
 - **出处**：用户 20:45 指令；代码核查 `run_agent_cycle.py:94-188`（入口装配）、`orchestrator.py:280-334,509-524`（构造与惰性默认）、`audited_client.py:152-213,380-437`（LLM 记账路径）、`governance.py:154-201`（N 记账路径）、`events.py:171-172`（EFFECT_REPLAYED/LLM_CALL_REDO）。
+
+### Q85 §5 第 5 步 C 类 FSM/skill/记忆 Effect 接线（21:00 用户「接着把 §5 第 5 步的 C 类 FSM 接线做了」）——`CONCLUDED`（已落地，默认零行为变更）
+- **用户指令**：21:00「接着把 §5 第 5 步的 C 类 FSM 接线做了」——闭合设计稿 §5 最后一个未实施步骤。
+- **代码事实（先明确再修正设计稿早期假设）**：三处真实写口是 `FactorLifecycleManager._transition/register`（写 `FACTOR_STATE_TRANSITION`）、`SkillStore.draft/accept/commit/reject`（写 `SKILL_*`）、`SessionManager.append_*`（写 `MEMORY_RECORDED`）；设计稿早期写的 `LIFECYCLE_*`/弃用 `SharedMemory` 与实码不符。FSM 组件**无 rebuild**（内存靠写口执行推进），skill/session 有 rebuild 且状态机自身幂等——三类命中处置不同。
+- **交付物**：`core/effect/state_replay.py`（`StateWriteReplayContext` + `begin_state_write` 三分支 + 命中即跳过，C 类无读回值供下游）；三组件各加可选 `replay_context=None`；`ReplayContexts.state_write_context`（与 llm/trial/tool 共享同一 state）+ `Orchestrator._ensure_defaults` 惰性构造三组件时下传；`test_state_write_replay.py` 10 项 + `test_state_write_wiring.py` 13 项。
+- **e2e 两处纠偏（关键结论）**：① 记忆键不可用整个 item 内容哈希——L7 item 含 n_promoted/n_coded 统计值，恢复读回不记账时值变→键变→永不命中（实测 memory_recorded 3→6 重复 append）；② session_id 不进键——chain-B 恢复每轮经 orchestrator L0 新建随机 session_id（sess_840ec…→sess_48cc…），含它必不命中；设计稿 §3.4 的 (session_id, round_idx, role) 假设 session_id 稳定与实码不符。改用 run 级稳定身份 (layer, round_idx, role, proposal_id, skill)，per-run 隔离由 run_id scope 保证。两处均加回归断言。
+- **e2e 实测**：首跑 95 LLM + 36 trial + 3 memory effect（本轮 promoted=0，FSM/skill 写口未触发），同 run_id 恢复命中 134 项、三类事件零新增、llm_call_redo=0。off 模式负向对照事件零 `_effect`。
+- **不在范围**：`FACTOR_WEIGHT_UPDATED`（纯降权、数量不定、无稳定身份，加键会撞唯一索引）、`commit_grading`/`register_initial`（底层已幂等）、编排层 SHADOW_STARTED/PROMOTED 等非组件 Effect 事件（沿用 Q84 限制）。
+- **验证**：全量 **1491 passed / 6 skipped / 0 failed**（基线 1468+23，零回归）。
+- **出处**：用户 21:00 指令；设计稿 §3.4/§5 第 5 步；代码核查 `factor_lifecycle.py:115-271`、`skill_store.py:18-108`、`manager.py:37-60,243-290`、`orchestrator.py:383-404,514-522,556-558,656-669,730-734`。
 
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84（78 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85（79 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

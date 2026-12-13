@@ -38,8 +38,17 @@ class SessionManager:
     """Session 管理器（事件流投影 + 三层记忆）。"""
 
     def __init__(self, event_log: SqliteEventLog,
-                 restore_from_checkpoint: Optional[str] = None):
+                 restore_from_checkpoint: Optional[str] = None,
+                 replay_context=None):
+        """``replay_context`` 可选（Q85 §5 第5步 C 类记忆）；None = 零行为变更。
+
+        注入 ``core.effect.state_replay.StateWriteReplayContext``。三层记忆从事件流
+        rebuild，命中时该事件已在投影里，故只抑制 append（不再 apply_event）。
+        幂等键 =(session_id, layer, item_hash)——item 内容哈希覆盖 round_idx /
+        proposal_id / 统计值，稳定且天然支持多轮多条，比仅 round_idx 更精确。
+        """
         self.event_log = event_log
+        self.replay_context = replay_context
         self._sessions: Dict[str, Session] = {}
         # session_id → agent_role → working memory
         self._working_memory: Dict[str, Dict[str, List[Dict]]] = {}
@@ -240,28 +249,80 @@ class SessionManager:
     # ------------------------------------------------------------------
     # 生产写入（全部先落事件，再增量投影）
     # ------------------------------------------------------------------
+    def _memory_gate(self, session_id: str, layer: str, item: Dict,
+                     role: str = ""):
+        """C 类记忆写口前置判定（MEMORY_OP，键=稳定身份字段，非内容哈希）。
+
+        **两处 e2e 纠偏**：
+        1. 不用整个 item 内容哈希——L7 item 含 n_promoted/n_coded 统计值，
+           恢复读回不记账时值会变 → 键变 → 永不命中；
+        2. **session_id 不进幂等键**——chain-B 恢复时每轮新建随机 session_id
+           （orchestrator L0 未复用原 session），含它则恢复必不命中（e2e 实测
+           memory_recorded 3→6）。设计稿 §3.4 的 (session_id, round_idx, role)
+           假设 session_id 稳定，与实码不符。改以 run 级稳定身份
+           (layer, round_idx, role, proposal_id, skill) 为键——run_id 已由
+           StateWriteReplayContext 强制进 scope，per-run 隔离不依赖 session_id。
+        off → None。
+        """
+        if self.replay_context is None:
+            return None
+        from quant_swarm.core.effect.state_replay import (
+            MEMORY_OP, begin_state_write,
+        )
+        return begin_state_write(
+            self.replay_context, self.event_log,
+            op=MEMORY_OP, scope={},
+            params={
+                "layer": layer,
+                "round_idx": item.get("round_idx", ""),
+                "proposal_id": item.get("proposal_id", ""),
+                "skill": item.get("skill", ""),
+                "role": role,
+            },
+        )
+
+    def _append_memory(self, etype: str, payload: Dict, scope: Dict,
+                       gate) -> None:
+        """按 gate 追加记忆事件：命中跳过 append + apply（投影已 rebuild 含此条）；
+        未命中把 ``_effect`` 原子并入同一次 append；off 走原路径。锁内原子不变。"""
+        with self._lock:
+            if gate is not None and not gate.should_execute:
+                return
+            if gate is not None and gate.meta is not None:
+                from quant_swarm.core.effect.event_meta import attach_effect
+                payload = attach_effect(payload, gate.meta.to_payload())
+                scope = {**scope, **gate.meta.scope}
+                ev = self.event_log.append(etype, payload, scope=scope)
+            else:
+                ev = self.event_log.append(etype, payload, scope=scope)
+            self.apply_event(ev)
+            self._last_seq += 1
+
     def append_working_memory(self, session_id: str, agent_role: str,
                               item: Dict) -> None:
         session = self._sessions.get(session_id)
         owner = session.user_id if session is not None else ""
-        self._append_and_project(MEMORY_RECORDED, {
+        gate = self._memory_gate(session_id, LAYER_WORKING, item, role=agent_role)
+        self._append_memory(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_WORKING,
             "agent_role": agent_role, "item": item,
-        }, scope=self._scope(session_id, owner))
+        }, self._scope(session_id, owner), gate)
 
     def append_session_memory(self, session_id: str, item: Dict) -> None:
         session = self._sessions.get(session_id)
         owner = session.user_id if session is not None else ""
-        self._append_and_project(MEMORY_RECORDED, {
+        gate = self._memory_gate(session_id, LAYER_SESSION, item)
+        self._append_memory(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_SESSION, "item": item,
-        }, scope=self._scope(session_id, owner))
+        }, self._scope(session_id, owner), gate)
 
     def append_long_term_memory(self, session_id: str, item: Dict) -> None:
         session = self._sessions.get(session_id)
         owner = session.user_id if session is not None else ""
-        self._append_and_project(MEMORY_RECORDED, {
+        gate = self._memory_gate(session_id, LAYER_LONG_TERM, item)
+        self._append_memory(MEMORY_RECORDED, {
             "session_id": session_id, "layer": LAYER_LONG_TERM, "item": item,
-        }, scope=self._scope(session_id, owner))
+        }, self._scope(session_id, owner), gate)
 
     # ------------------------------------------------------------------
     # 读取（按 Agent 角色分层）

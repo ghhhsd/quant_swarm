@@ -112,9 +112,52 @@ class FactorLifecycleManager:
         )
     """
 
-    def __init__(self, event_log: SqliteEventLog):
+    def __init__(self, event_log: SqliteEventLog, replay_context=None):
+        """``replay_context`` 可选（Q85 §5 第5步 C 类 FSM）；None = 零行为变更。
+
+        注入时是 ``core.effect.state_replay.StateWriteReplayContext``（延迟 import
+        避免 effect → l6 → event_log 循环）。
+
+        **FSM 特殊性**：本类无 rebuild（不同于 SkillStore/SessionManager），内存
+        ``_states`` 只能靠写口执行推进。因此命中时**保留内存推进、只抑制
+        FACTOR_STATE_TRANSITION 的 append**——内存是可丢弃的本地投影，事件流才
+        是事实源，重复 append 才是要拦的副作用。幂等键只用 ``(fid, to_state)``，
+        reason/oos_*/weight 等描述与观测值由判定层剔除。
+        """
         self.event_log = event_log
+        self.replay_context = replay_context
         self._states: Dict[str, FactorLifecycleRecord] = {}
+
+    def _state_gate(self, fid: str, target: FactorState):
+        """C 类 FSM 写口前置判定（FSM_OP，键 = fid + 目标状态）；off 返回 None。"""
+        if self.replay_context is None:
+            return None
+        from quant_swarm.core.effect.state_replay import (
+            FSM_OP, begin_state_write,
+        )
+        return begin_state_write(
+            self.replay_context, self.event_log,
+            op=FSM_OP, scope={},
+            params={"fid": fid, "to_state": target.value},
+        )
+
+    @staticmethod
+    def _emit_transition(event_log, gate, payload: Dict) -> None:
+        """按 gate 决定是否 append FACTOR_STATE_TRANSITION。
+
+        - gate=None（off）：原样 append，零行为变更；
+        - 命中：跳过 append（RESUME 的 EFFECT_REPLAYED 已在 gate 内写）；
+        - 未命中：把 ``_effect`` 原子并入这同一次 append（无崩溃窗口）。
+        """
+        if gate is not None and not gate.should_execute:
+            return
+        if gate is not None and gate.meta is not None:
+            from quant_swarm.core.effect.event_meta import attach_effect
+            payload = attach_effect(payload, gate.meta.to_payload())
+            event_log.append(flow_events.FACTOR_STATE_TRANSITION, payload,
+                             scope=gate.meta.scope)
+        else:
+            event_log.append(flow_events.FACTOR_STATE_TRANSITION, payload)
 
     def _transition(self, fid: str, new_state: FactorState,
                     reason: str, oos_sharpe: float = 0.0,
@@ -148,6 +191,11 @@ class FactorLifecycleManager:
                 f"非法迁移 {old_state.value}→{new_state.value} (fid={fid})"
             )
 
+        # C 类 FSM gate（Q85）：仅在真实状态迁移时判定；READ_ONLY 未命中在内存
+        # 变更前抛停（零副作用）。命中则保留内存推进、由 _emit_transition 抑制
+        # append（FACTOR_WEIGHT_UPDATED 是纯降权、无稳定身份，不在 C 类拦截范围）。
+        gate = self._state_gate(fid, new_state) if old_state != new_state else None
+
         old_weight = record.weight_multiplier
         if weight_multiplier is not None:
             record.weight_multiplier = weight_multiplier
@@ -164,7 +212,7 @@ class FactorLifecycleManager:
             record.current_state = new_state
             record.state_since = time.time()
             record.reason = reason
-            self.event_log.append(flow_events.FACTOR_STATE_TRANSITION, {
+            self._emit_transition(self.event_log, gate, {
                 "fid": fid,
                 "from_state": old_state.value,
                 "to_state": new_state.value,
@@ -203,6 +251,9 @@ class FactorLifecycleManager:
         """注册因子（默认 CANDIDATE），并写状态事件供投影消费。"""
         if fid in self._states:
             return
+        # C 类 FSM gate：register 键=(fid, CANDIDATE)，与 start_shadow 的
+        # (fid, SHADOW) 独立。恢复时新实例 _states 为空，仍需抑制重复 append。
+        gate = self._state_gate(fid, initial_state)
         self._states[fid] = FactorLifecycleRecord(
             fid=fid,
             current_state=initial_state,
@@ -215,7 +266,7 @@ class FactorLifecycleManager:
             reason="initial",
             history=[],
         )
-        self.event_log.append(flow_events.FACTOR_STATE_TRANSITION, {
+        self._emit_transition(self.event_log, gate, {
             "fid": fid, "from_state": None,
             "to_state": initial_state.value,
             "reason": "registered",

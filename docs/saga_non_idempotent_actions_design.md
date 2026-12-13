@@ -1,6 +1,6 @@
-# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 骨架、Q80 LLM 读回、Q81 N 计数拦截、Q82 事件唯一索引、Q83 B 类工具接线、Q84 三处 context 恢复入口自动注入已实施；第 5 步 C 类 FSM·记忆未实施）
+# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 骨架、Q80 LLM 读回、Q81 N 计数拦截、Q82 事件唯一索引、Q83 B 类工具接线、Q84 三处 context 恢复入口自动注入、Q85 C 类 FSM·skill·记忆接线已实施；§5 六步全部落地）
 
-> **实施进度（2026-12-13，Q79 + Q80 + Q81 + Q82 + Q83 + Q84）**：
+> **实施进度（2026-12-13，Q79 + Q80 + Q81 + Q82 + Q83 + Q84 + Q85）**：
 > - §5 第 1 步「Effect 记账骨架」**已落地**（Q79）：`core/effect/` 三模块
 >   （key / event_meta / state）+ 24 项断言（`test_effect_ledger.py`）。
 > - §5 第 2 步「A 类 LLM 读回」**已落地**（Q80）：`core/effect/llm_replay.py`
@@ -30,8 +30,23 @@
 >   context 下传惰性组件）；READ_ONLY 无源 run 显式拒绝。端到端实测：首跑落
 >   95 LLM + 36 STATE_WRITE effect，同 run_id 恢复命中 131 项、LLM/trial 事件
 >   零重复、llm_call_redo=0。+13 项断言（test_replay_contexts.py 9 +
->   test_replay_entry.py 4）。全量 **1468 passed / 6 skipped / 0 failed**。
-> 五步共同口径：读回/拦截仅在显式注入 `replay_context` 时生效——**默认**
+>   test_replay_entry.py 4）。
+> - **§5 第 5 步 C 类 FSM/skill/记忆接线（Q85）** **已落地**（默认零行为变更）：
+>   `core/effect/state_replay.py` 通用判定层（StateWriteReplayContext /
+>   `begin_state_write` 三分支 / 命中即跳过，C 类无读回值）；三组件各加可选
+>   `replay_context`：`FactorLifecycleManager`（FSM_OP，键=fid+to_state，命中保留
+>   内存推进、只抑制 FACTOR_STATE_TRANSITION append——本类无 rebuild）、
+>   `SkillStore`（SKILL_OP，三态写口）、`SessionManager`（MEMORY_OP，三层记忆）。
+>   `ReplayContexts.state_write_context` 与 llm/trial/tool 共享同一 state，
+>   `Orchestrator._ensure_defaults` 惰性构造三组件时下传。+23 项断言
+>   （test_state_write_replay.py 10 + test_state_write_wiring.py 13）。
+>   **e2e 两处纠偏**：① 记忆键不可用 item 内容哈希（统计值变→键变→永不命中，
+>   实测 memory_recorded 3→6）；② session_id 不进键（chain-B 恢复每轮新建随机
+>   session_id，含它必不命中），改用 run 级稳定身份 (layer, round_idx, role,
+>   proposal_id, skill)，per-run 隔离由 run_id scope 保证。最终 e2e：首跑 95
+>   LLM + 36 trial + 3 memory effect，同 run_id 恢复命中 134 项、三类事件零新增。
+>   全量 **1491 passed / 6 skipped / 0 failed**。
+> 六步共同口径：读回/拦截仅在显式注入 `replay_context` 时生效——**默认**
 > `run_agent_cycle.py --replay-mode off` 不注入、Saga 12 步本体未改、真跑行为不变；
 > 只有显式 `--replay-mode RESUME/READ_ONLY` 才走 Q84 恢复装配。唯一索引是
 > **全局 D 类防线**（不依赖 context，所有带 `_effect` 的 primary 事件受约束）。
@@ -39,8 +54,8 @@
 > 的 D 类部分，已于 Q82 实施；随后 20:15 用户「第四步」补齐真正的第 4 步
 > （B 类工具 `ToolExecutor` 接线，Q83）。随后 20:45 用户「三处 replay_context
 > 也一起接上，恢复自动注入」，落为 Q84（§5 第 1–4 步的 context 由组件层接进
-> 真恢复入口）。故 §5 五步中仅剩第 5 步的 C 类 FSM/记忆接线**尚未实施**，
-> 留待后续批次。
+> 真恢复入口）。随后 21:00 用户「接着把 §5 第 5 步的 C 类 FSM 接线做了」，
+> 落为 Q85（C 类 FSM/skill/记忆三组件接线）。**§5 六步至此全部实施完毕**。
 > 下方正文除 §5 标注外保持评审稿原貌。
 
 > **触发**：用户 2026-12-13 12:00 指出「设计都没有完成，为什么着急先跑，触发点也很明确，llm 调用、工具执行结果、外部系统交互等非幂等的动作」。推翻 Q69/Q71 的「等真机跑出损失再补」——非幂等动作是**设计事实**，链上客观存在就该在设计里处理，与跑不跑无关。
@@ -134,10 +149,16 @@ effect_key = sha256(canonical_json({
 | 子类 | 幂等键 | Resume 命中 | Read-only 命中 | 落点 |
 |---|---|---|---|---|
 | `gov.record_trial` | `(batch_id, hid, screening_level, narrative_hash, policy_hash)` | 读回原 `TrialRecord`，**不再 insert trials 表、不增加 N** | 读回并展示，不写 | 原 `TRIAL_RECORDED` 事件 + `trials` 表；Effect 索引用 `effect_key→event_ref` |
-| `lifecycle.start_shadow/promote` | `(fid, 目标状态, round_idx)` | 读回原 `LIFECYCLE_*` 事件，跳过 FSM 迁移（避免循环检测误熔断） | 展示迁移，不执行 | 事件流（FSM 投影从事件 fold） |
-| `skill_store.draft/accept/commit` | `(fid, 状态, batch_id)` | 已有事件存在则跳过 | 展示状态 | 事件流（经核查本就全落事件） |
-| 三层记忆 `append_*` | `(session_id, round_idx, role/kind)` | 读回原记忆事件，不重复 append | 展示 | session memory 事件流投影 |
+| `lifecycle.start_shadow/promote` | `(fid, 目标状态)` `[实施修正 Q85]` | 跳过状态迁移写口（抑制 FACTOR_STATE_TRANSITION append，保留内存推进——本类无 rebuild） | 展示迁移，未命中抛停零 append | 事件流 `FACTOR_STATE_TRANSITION`（`factor_lifecycle.py`，实码无 `LIFECYCLE_*`） |
+| `skill_store.draft/accept/commit` | `(fid, 目标状态)` `[实施修正 Q85]` | 已有事件存在则跳过 append（状态机自身幂等，内存推进无害） | 展示状态，未命中抛停零 append | 事件流 `SKILL_DRAFT/ACCEPTED/COMMITTED`（`skill_store.py`，全落事件） |
+| 三层记忆 `append_*` | `(layer, round_idx, role, proposal_id, skill)` `[实施修正 Q85]` | 读回命中不重复 append | 展示，未命中抛停零 append | `MEMORY_RECORDED`（`SessionManager`，非已弃用 `SharedMemory`） |
 | `commit_grading`/`register_initial` | `(config_kind, content_hash)` | 底层已幂等（注释确认），靠 Effect 键提前拦截重复调用 | 展示 | 事件流 |
+
+`[实施修正 Q85]` 三处键按实码纠偏（详见 §5 第 5 步 Q85 段）：设计稿早期写
+`LIFECYCLE_*` / `SharedMemory` / 记忆键含 `session_id` 均与实码不符——FSM 真实事件
+是 `FACTOR_STATE_TRANSITION`，记忆走 `SessionManager`，且 chain-B 恢复每轮新建
+随机 session_id，含它必不命中；round_idx 在 item 内、非方法参数，故走稳定身份
+(layer, round_idx, role, proposal_id, skill)，per-run 隔离由 run_id scope 保证。
 
 `[设计]` 关键取舍：**不给 `TrialCounter` 加 hid 去重**——那会改变 N 的统计语义（同 hid 不同阶段是有意义的多次试验）。幂等放在 Effect 记账层：重放时压根不调 `record_trial`，而不是让 `record_trial` 自己判断"这个 hid 见过"。
 
@@ -207,9 +228,9 @@ replay(run_id, mode):
      未命中抛 `ToolReplayStop`。键含 ToolFingerprint 的 impl/依赖/数据快照。
    - 交付：`core/effect/tool_replay.py` + `executor.py` 可选 context +
      `test_tool_effect_replay.py` 14 项，含负向对照。
-5. **接 C 类 FSM/记忆 + D 类事件唯一索引** —— **D 类部分 ✅ 已实施（Q82）；C 类 FSM/记忆未实施**。
+5. **接 C 类 FSM/记忆 + D 类事件唯一索引** —— **D 类 ✅ 已实施（Q82）；C 类 ✅ 已实施（Q85）**。
    - **D 类事件唯一索引（Q82）落点修正**（相对 §3.5 原稿）：effect_key **不进 `scope`**（`Event.SCOPE_FIELDS` 只认 session/user/tenant/run_id，且顶层字段脱离哈希链），沿用第 1 步已定的 payload 保留键 `_effect`。索引用 SQLite **表达式 partial 唯一索引** `idx_events_effect_primary`：`ON events(json_extract(payload,'$._effect.effect_key')) WHERE json_extract(payload,'$._effect.replayed')=0`——只索引 primary、replay 审计事件（复用同键）不进索引，否则命中读回会被自己的 EFFECT_REPLAYED 阻断。`effect_key` 内容寻址已含 run_id（Q56），单列唯一即 per-run 隔离。append 事务内预检抛 `DuplicateEffectError`（Q77 硬失败、延迟 import 避循环），DB 索引兜底并发/直写（转译同异常）。交付：`sqlite_event_log.py` schema + append 预检、`test_effect_unique_index.py` 8 项 + 骨架 fold 兜底测试改造（append 拦截后 fold 测试改用直接构造 Event），共 +9 项含负向对照。
-   - **C 类 FSM/记忆（Q82 未做）**：`lifecycle.start_shadow/promote`、`skill_store.*`、三层记忆 `append_*` 的 Effect 拦截仍未接线，留待后续批次。
+   - **C 类 FSM/skill/记忆（Q85 已做，详见 §5 第 7 步）**：`lifecycle.*`、`skill_store.*`、三层记忆 `append_*` 三组件写口的可选 replay_context 拦截全部接线，默认零行为变更。
 6. **恢复入口自动注入（Q84，默认零行为变更）**：**已落地**。此前第 1–4 步的三处
    `replay_context` 只停在组件层，链 B 生产入口每次 `RunIdentity.create()` 新建
    run_id、从不注入，故从未真正恢复过。本步补齐"聚合 + 入口"两环：
@@ -233,6 +254,31 @@ replay(run_id, mode):
    - 交付：`core/effect/recovery.py`、`orchestrator.py` 可选 `replay_contexts`、
      `run_agent_cycle.py` 两 CLI 参数 + 装配、`test_replay_contexts.py` 9 项 +
      `test_replay_entry.py` 4 项，含负向对照。全量 1468 passed / 6 skipped。
+7. **C 类 FSM/skill/记忆 Effect 接线（Q85，默认零行为变更）**：**已落地**。补齐 §5 第 5 步的 C 类剩余部分——§3.4 表的三处外部状态写。
+   - **判定层**：`core/effect/state_replay.py` 的 `StateWriteReplayContext` +
+     `compute_state_write_effect_key`（kind=STATE_WRITE，op 区分 FSM/skill/memory，
+     只取稳定身份入键，reason/观测值/时间戳剔除）+ `resolve_state_write_replay`
+     （**命中即跳过**——C 类无读回值供下游，不同于 LLM/trial/tool）+ `begin_state_write`
+     三分支（execute/replay/skip；READ_ONLY 未命中抛停零 append）。
+   - **三组件接线**（各加可选 `replay_context=None`）：`FactorLifecycleManager`（FSM_OP，
+     键=fid+to_state；**无 rebuild，命中保留内存推进、只抑制 FACTOR_STATE_TRANSITION
+     append**）、`SkillStore`（SKILL_OP，draft/accept/commit/reject；状态机自身幂等）、
+     `SessionManager`（MEMORY_OP，三层记忆；键=layer+round_idx+role+proposal_id+skill）。
+     `ReplayContexts.state_write_context` 与 llm/trial/tool 共享同一 state，
+     `Orchestrator._ensure_defaults` 惰性构造三组件时下传。
+   - **e2e 两处纠偏（先明确代码事实再修正设计稿早期假设）**：① 记忆键不可用整个
+     item 内容哈希——L7 item 含 n_promoted/n_coded 统计值，恢复读回不记账时值变→
+     键变→永不命中（实测 memory_recorded 3→6 重复 append）；② session_id 不进键——
+     chain-B 恢复每轮经 orchestrator L0 新建随机 session_id（sess_840ec…→sess_48cc…），
+     含它必不命中；设计稿 §3.4 的 (session_id, round_idx, role) 假设 session_id 稳定
+     与实码不符。改用 run 级稳定身份，per-run 隔离由 run_id scope 保证。
+   - **e2e 实测**：首跑 95 LLM + 36 trial + 3 memory effect，同 run_id 恢复命中 134 项、
+     三类事件零新增、llm_call_redo=0。交付：`state_replay.py` + 三组件接线 +
+     `recovery.py` 新 property + Orchestrator 下传 + `test_state_write_replay.py` 10 项 +
+     `test_state_write_wiring.py` 13 项。全量 **1491 passed / 6 skipped / 0 failed**。
+   - **不在范围**：`FACTOR_WEIGHT_UPDATED`（纯降权、数量不定、无稳定身份，强行加键会撞
+     唯一索引）、`commit_grading`/`register_initial`（底层已幂等）、编排层 SHADOW_STARTED/
+     PROMOTED 等非组件 Effect 事件（沿用 Q84 已知限制）。
 
 每一步配可失败断言 + 负向对照，全量 pytest 零回归后再进下一步。
 

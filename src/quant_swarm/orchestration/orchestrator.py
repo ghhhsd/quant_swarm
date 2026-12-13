@@ -519,6 +519,9 @@ class Orchestrator:
                       if self.replay_contexts is not None else None)
         _llm_ctx = (self.replay_contexts.llm_context
                     if self.replay_contexts is not None else None)
+        # Q85 C 类（FSM/skill/记忆）：与 llm/trial 同源的 state_write context。
+        _state_write_ctx = (self.replay_contexts.state_write_context
+                            if self.replay_contexts is not None else None)
 
         if self.governance is None:
             from quant_swarm.main_tier.l0_governance import GovernanceLayer
@@ -555,7 +558,8 @@ class Orchestrator:
 
         if self.skill_store is None:
             from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
-            self.skill_store = SkillStore(event_log=self.event_log)
+            self.skill_store = SkillStore(
+                event_log=self.event_log, replay_context=_state_write_ctx)
         ctx["skill_store"] = self.skill_store
 
         # v5.5 增量1/3：L7 Learnings → L2 prompt 的读路径接线。
@@ -665,7 +669,8 @@ class Orchestrator:
                 existing = []
             self.session_manager = SessionManager(
                 self.event_log,
-                restore_from_checkpoint=ckpt_name if existing else None)
+                restore_from_checkpoint=ckpt_name if existing else None,
+                replay_context=_state_write_ctx)
         ctx["session_manager"] = self.session_manager
 
         # v5.8 P0：Session 记忆读回路径。此前 inject_memory/ContextAssembler
@@ -730,7 +735,8 @@ class Orchestrator:
         if self.lifecycle is None:
             from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
                 FactorLifecycleManager)
-            self.lifecycle = FactorLifecycleManager(event_log=self.event_log)
+            self.lifecycle = FactorLifecycleManager(
+                event_log=self.event_log, replay_context=_state_write_ctx)
         ctx["lifecycle"] = self.lifecycle
 
         if self.factor_memory is None:

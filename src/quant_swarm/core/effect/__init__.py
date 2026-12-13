@@ -38,6 +38,13 @@ from quant_swarm.core.effect.tool_replay import (
 from quant_swarm.core.effect.recovery import (
     REPLAY_MODES, ReplayContextError, ReplayContexts,
 )
+from quant_swarm.core.effect.state_replay import (
+    DEFAULT_STATE_IMPL_FP, FSM_OP, SKILL_OP, MEMORY_OP, STATE_WRITE_OPS,
+    StateWriteReplayError, StateWriteReplayStop, StateWriteReplayContext,
+    StateWriteReplayDecision, StateWriteEffectMeta, StateWriteGate,
+    compute_state_write_effect_key, resolve_state_write_replay,
+    replay_marker_payload, begin_state_write,
+)
 
 __all__ = [
     "EFFECT_KINDS", "SCOPE_KEYS", "NOISE_PARAM_KEYS", "EffectKeyError",
@@ -55,4 +62,10 @@ __all__ = [
     "ToolReplayDecision", "ToolEffectMeta",
     "compute_tool_effect_key", "resolve_tool_replay",
     "REPLAY_MODES", "ReplayContextError", "ReplayContexts",
+    "DEFAULT_STATE_IMPL_FP", "FSM_OP", "SKILL_OP", "MEMORY_OP",
+    "STATE_WRITE_OPS", "StateWriteReplayError", "StateWriteReplayStop",
+    "StateWriteReplayContext", "StateWriteReplayDecision",
+    "StateWriteEffectMeta", "StateWriteGate",
+    "compute_state_write_effect_key", "resolve_state_write_replay",
+    "replay_marker_payload", "begin_state_write",
 ]
