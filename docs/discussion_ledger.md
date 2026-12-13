@@ -487,10 +487,33 @@
 - **结论**：不是「决定自研却没做到」，而是 v5.6 §5 用了比正式纪律更强的词（公理/无隐式行为），其理由（生成分布）只适用于 LLM 编排层；run 调度层的工程隐式债（Q50-52）从未被那条论证承诺消除。Q53 的「中层可用框架」结论不变，但引用理由要改为「v2 裁定允许框架做控制流」而非「违背公理」。
 - **出处**：用户 08:05 追问；逐行核查 `factor_mining_implementation_plan.md:224-242,304-308,370,713`、`README.md:338-350,378`、`agent_interview_qa.md:21-30`；Q50/Q51/Q52/Q53 条目。
 
+### Q55 加完 progress 摘要后能否只读重建与断点续跑？——补记：实测已做到 — `CONCLUDED`
+- **补记说明**：上批次（commit `ecde349`）已实现并实测，但当时把结论挂在 Q52 结案下、未单独登记问题；此处补登以遵守「每个问题都登记」。
+- **用户授权**：「你要自研，那么加 scope 或 progress 摘要都行。加完你能做到，只读重建和断点续跑吗？」
+- **结论**：做到。`run_full.py` 三阶段 `mark_completed` 挂 JSON 摘要，`RunRecovery.progress` 只读重建；真实端到端验证 MINE/GRADE/PROMOTE 三阶段摘要齐、run_id scope 精确、哈希链完整；崩溃续跑只推进未完成阶段且前序摘要不丢。基线 1391→1394。
+- **出处**：commit `ecde349`；`run_full.py:_progress`、`test_run_identity.py` 3 项新断言、当日工作日志。
+
+### Q56 12 个阶段随机挂一个，能断点恢复吗？——不能：12 个是 Saga 主链，恢复点接的是另一套 run_full 3/5 阶段 — `CONCLUDED`
+- **用户 08:31 提问**：「我们有12个阶段：1. 如果我随机挂在了其中一个，能断点恢复吗？」
+- **代码事实 1：「12 阶段」= Saga 主链**。`run_research_cycle()` 注册 12 个 `SagaStep`（`orchestrator.py:450-476`）：`l0_freeze_and_invariants` → `l1_research_policy` → `l1_narrator` → `l1_proxy_screen` → `l2_agent_coding` → `l4_sandbox_and_backtest` → `l5_invariant_referees` → `l5_vag_gate` → `l5_ablation` → `l6_shadow` → `l6_promotion` → `l7_evolution_tick`；出处 `agent_interview_qa_governance.md:33-39`。
+- **代码事实 2：SagaExecutor 无断点恢复**。`execute()`（`:144-210`）是线性 `for step in self._steps`：每步无条件写 `SAGA_STEP_STARTED`、执行 action、写 `COMPLETED/SKIPPED/FAILED`；**没有跳过已完成步骤的分支、没有 checkpoint 参数、没有续跑入口**。失败时 HALT_BATCH 直接 `raise`，并对已完成步骤追加补偿事件——重启只能从第 1 步全量重跑。
+- **代码事实 3：恢复点接在另一套链路**。Q48/Q49/Q55 的 `RunCheckpoint/RunRecovery/progress` 接的是 `run_full`（MINE/GRADE/PROMOTE）+ 组合根（COLD_START/INGEST）= `PRODUCTION_STAGES` 5 阶段（`run_lifecycle.py:72-83`），**与 Saga 12 步完全不通**：`run_research_cycle()` 不构造 `RunCheckpoint`、`SagaExecutor.execute()` 不读 `RunRecovery`。
+- **代码事实 4：Saga 步骤事件无隔离维度**。四处 `SAGA_STEP_*` append（`orchestrator.py:150,162,169,179`）都不带 `scope`，无法按 run_id 精确查某轮的步骤完成状态。
+- **结论**：**不能**。12 个 Saga 阶段崩溃后只能全量重跑；我前面做的断点恢复不在这一层，是用户问题与本批次实现的错位。这是真实缺口，不是「已具备」。要覆盖需把 checkpoint/恢复语义接进 `SagaExecutor` 并给 Saga 事件加 scope——行为变更，待用户拍板。
+- **出处**：用户 08:31 提问；逐行核查 `orchestrator.py:88-210,360-484`、`run_lifecycle.py:40-83`、`run_full.py:19-58`、`agent_interview_qa_governance.md:33-39`。
+
+### Q57 只读重放 12 个阶段或全流程，可以吗？——投影状态能、结果摘要能、12 步执行重放不能 — `CONCLUDED`
+- **用户 08:31 提问**：「2. 如果我想只读重放这12个阶段或者全流程，可以吗？」
+- **能（投影状态重建）**：`FactorMemory.rebuild()`（`factor_memory.py:52`）、SessionManager/SkillStateTracker 的 `rebuild()`、`checkpoint.replay_from()`（`checkpoint.py:221-234`，先 `restore_state` 再只回放 `last_seq` 之后事件）——这些是**投影状态**从事件流只读重建，是设计内的加速/复位机制。
+- **能（三阶段结果摘要）**：Q55 的 `RunRecovery.progress` 只读读回 MINE/GRADE/PROMOTE 摘要，不重跑任何阶段。
+- **不能（12 步执行重放）**：`SagaExecutor` 没有 replay/dry-run 模式，`execute()` 每次真跑 action；`SAGA_STEP_*` 事件无 scope 无法按 run 隔离，且项目无「Saga 步骤状态重建投影」（grep 无结果）。更关键：12 步 action 有副作用（写事件、N 计数、LLM 调用），「只读重放执行」本身不可能无副作用，能只读的只有「步骤留痕事件」和「投影状态」。
+- **结论**：分清三种含义——① 投影状态只读重建 = 能；② 三阶段结果摘要只读读回 = 能（Q55）；③ 12 个 Saga 阶段「只读重放执行」 = 不能（无 replay 入口、无 scope、步骤有副作用）。用户若指③，与 Q56 同属「恢复/重放语义未接入 Saga 主链」缺口。
+- **出处**：用户 08:31 提问；逐行核查 `checkpoint.py:204-234`、`factor_memory.py:52`、`orchestrator.py:144-210`、`test_orchestrator.py:139-159`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54（53 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57（56 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）
 - `TODO`：无
