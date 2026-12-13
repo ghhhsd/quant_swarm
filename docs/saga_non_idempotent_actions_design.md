@@ -1,0 +1,166 @@
+# 12 步 Saga 非幂等动作设计稿（Q72，`REVIEW` 状态，未实施）
+
+> **触发**：用户 2026-12-13 12:00 指出「设计都没有完成，为什么着急先跑，触发点也很明确，llm 调用、工具执行结果、外部系统交互等非幂等的动作」。推翻 Q69/Q71 的「等真机跑出损失再补」——非幂等动作是**设计事实**，链上客观存在就该在设计里处理，与跑不跑无关。
+>
+> **本稿状态**：设计稿，供评审。**未改任何生产代码**。所有事实均逐行核查 `orchestrator.py:783-1791`，标注行号；推论与设计方案单独标 `[设计]`。
+>
+> **适用对象**：链 B = `orchestrator.run_research_cycle()` 的 12 步 Saga（`orchestrator.py:450-476` 注册）。链 A 四入口已于 Q68 删除。
+
+---
+
+## 1. 设计公理（沿用既有红线）
+
+1. **真相源唯一**：append-only 事件流是事实源；checkpoint / 投影 / 快照是可丢弃的加速结构（Q70 分层：事件流 SQLite、checkpoint 与 state 投影 `.checkpoints/*.json`、LLM 快照 `.snapshots/*.json` 事件流只记 ref）。
+2. **Effect 外提 + 内容寻址键 + 双模式同源**（Q58 白板三原则）：每个不可自动重算的动作 = 一个 Effect，键 = hash(操作类型 + 规范化参数 + 实现版本 + provider 版本)，不按"第几步"判重；只读重建与断点续跑是同一个 fold，唯一区别是"未命中 Effect 时怎么办"。
+3. **N 不可倒退**：补偿只迁移状态，绝不冲销 N（`orchestrator.py:425-434` 硬失败守卫）；FDR 分母不可污染。
+4. **不改 Saga 线性语义**（Q69）：12 步是有因果依赖的顺序补偿事务，并行化会破坏 FDR 口径与补偿链；设计是在线性链外挂 Effect 记账，不是把链改成 DAG。
+5. **无隐式行为**：重放策略必须显式声明，未声明者按最保守处理（沿用 `ToolReplayPolicy.UNREPLAYABLE` 默认）。
+
+---
+
+## 2. 12 步非幂等动作清单（代码事实）
+
+记号：**[P]** 纯计算可重算 / **[E]** 写事件（append-only，可审计） / **[I]** 不可自动重算的副作用（LLM / 工具 / 外部系统 / 计数落库）。
+
+| # | 步骤 | 代码位置 | 动作 | 分类 | 重复执行的真实后果 |
+|---|---|---|---|---|---|
+| 1 | `l0_freeze_and_invariants` | 783-840 | `gov.start_round`；`commit_grading`（注释称幂等，重复提交会被拒）；`register_initial`（只注册一次）；写 `PARAMS_COMMITTED`/`INVARIANTS_VERIFIED`/`CONFIG_VERSION_REGISTER_FAILED` | E + 幂等守卫 | 重复写事件；底层已有幂等拒绝，靠 `except` 吞掉 |
+| 2 | `l1_research_policy` | 843-881 | `ResearchPolicy.compute`、`policy_input_builder.build`、`budget_split.allocate`；写 `BUDGET_ALLOCATED`/`DIRECTION_SELECTED` | P + E | 纯计算可重算；事件重复 |
+| 3 | `l1_narrator` | 884-907 | `narrative_intake.collect` 产叙事+commitment；无直接写事件 | P | 若输入相同可重算；产物是 hid/commitment |
+| 4 | `l1_proxy_screen` | 943-997 | `proxy_screener.screen`；**`gov.record_trial(PROXY_SCREENED)`**；写 `PROXY_SCREENED` | P + **I(N/落库)** | `trial_counter.py:132` `idx=len(trials)+1`，**无 hid 去重** → 重跑重复计数、重复写 trials 表 |
+| 5 | `l2_agent_coding` | 1000-1095 | `MultiAgentNetwork.run` 每 narrative 建 5+ agent（analyst×2/debate×2/codegen，可加 planner）各发 LLM；Learnings/session 注入；**`record_trial(L2_ENCODED)`**；写 `L2_ENCODED`/`CODEGEN_FAILED` | **I(LLM)** + **I(N)** + E | 真机重复计费；`SnapshotStore` 快照在写但 **replay 未读回**；N 重复计数 |
+| 6 | `l4_sandbox_and_backtest` | 1098-1142 | `sandbox.check`；`FactorEvaluator(panel, executor=...).evaluate`（executor 可为 Docker/Subprocess 隔离执行）；**`record_trial(BACKTESTED)`**；写 `BACKTESTED` | P/effectful 工具 + **I(N)** | executor 外部执行重复；N 重复计数；`core/tool/contract.py` 的 pure/effectful 三选一 **Saga 主链零调用** |
+| 7 | `l5_invariant_referees` | 1189-1211 | `InvariantRefereePanel.evaluate`（裁判不可进化，纯判定）；写 `FACTOR_REFEREE_REJECTED` | P + E | 可重算；需注意裁判结果不可被"进化"（红线） |
+| 8 | `l5_vag_gate` | 1214-1255 | `VaGGate.evaluate` + `_collect_pool`（读 FactorMemory 投影）；无直接写事件 | P | 可重算，但依赖投影 state（须与重建 state 一致） |
+| 9 | `l5_ablation` | 1327-1391 | `run_ablation`（或注入 `ablation_fn`）；写 `ABLATION_DONE` + `factor_memory.apply_event(ev)` | P + E | 可重算；事件重复会导致 FactorMemory 投影重复应用（需验证幂等） |
+| 10 | `l6_shadow` | 1394-1432 | `lifecycle.start_shadow`（FSM 状态迁移）；写 `RETRACTED`/`SHADOW_STARTED` | **I(FSM 外部状态)** + E | 重复 `start_shadow` 可能非法迁移或重复迁移；FSM 状态须同源重建 |
+| 11 | `l6_promotion` | 1435-1533 | `skill_store.draft/accept/commit`（经核查**全落事件流**，非外部 DB）；`lifecycle.promote` + 循环检测；`factor_memory.apply_event`、`lineage_graph.apply_event`；写 `PROMOTED`/`SHADOW_ENDED` | **I(FSM)** + E | 重复 promote 触发循环检测熔断（`_guard_transition_cycle`）；skill_store 事件重复 |
+| 12 | `l7_evolution_tick` | 1693-1773 | `evolution_tick_fn`；`drift_sentinel.evaluate`；`prompt_gate.finalize_due`；`_l7_learning_write_cycle` → `QuarterlyReflector.reflect` **真调 LLM**（`orchestrator.py:1641-1648`）；三层记忆 `append_session_memory`/`append_working_memory`/`append_long_term_memory` 写入 | **I(LLM)** + **I(外部记忆写)** + E | 真机重复计费；记忆重复追加；Learnings/提案重复 |
+
+### 2.1 非幂等动作归并成四类
+
+- **A 类 · LLM 调用**：步骤 5（L2 多 agent，5+ 请求/narrative）+ 步骤 12（L7 reflector）。现有底座：`AuditedLLMClient` 默认带 `SnapshotStore`（`audited_client.py:97`），req/resp 快照落盘；零隐式重试（`:115`）。**缺口**：链 B 没有读回路径。
+- **B 类 · 工具/隔离执行**：步骤 6（`FactorEvaluator` + 可选 Docker/Subprocess executor）。现有底座：`core/tool/contract.py:30-39` 已定义 pure/effectful 与三选一重放语义（默认 `UNREPLAYABLE`），`ToolExecutor._replay()` 已实现。**缺口**：Saga 主链零调用。
+- **C 类 · 外部状态写**：步骤 10/11（FSM `start_shadow`/`promote`）、步骤 12（三层记忆写）、步骤 4/5/6 的 `record_trial` 落 SQLite trials 表（`trial_recorder.py:35`）。
+- **D 类 · 事件 append**：全部 12 步。append-only 是事实源设计本身，重复写不是"重复副作用"而是"重复事实"——必须靠 Effect 键在**写入前**拦截，不能靠事后删事件（红线）。
+
+---
+
+## 3. 每类 Effect 的幂等键与重放语义 `[设计]`
+
+### 3.1 Effect 键通用构造
+
+```
+effect_key = sha256(canonical_json({
+    "kind": <LLM | TOOL | STATE_WRITE | EVENT_APPEND>,
+    "op": <具体操作，如 "llm.complete" / "lifecycle.promote" / "gov.record_trial">,
+    "scope": {"run_id": ..., "round_idx": ..., "hid": ..., "batch_id": ...},
+    "params": <规范化入参，排除时间戳/随机种子等噪音>,
+    "impl_fp": <实现版本哈希>,
+    "provider_fp": <provider + 服务端实际版本；确定性角色留空>,
+}))
+```
+
+- 键里**不含 step 序号**——同一操作在恢复后仍映射到同一个键（Q58 内容寻址）。
+- `scope.run_id` 解决 Q56 的 `SAGA_STEP_*` 无 scope 缺口：恢复/只读都按 run_id 过滤。
+
+### 3.2 A 类 · LLM 调用
+
+| 面 | 设计 |
+|---|---|
+| 命中条件 | 相同 `effect_key` 且事件流有 `LLM_CALL_COMPLETED(resp_ref)` 且 `SnapshotStore.load(ref)` 成功、`resp_fp` 校验通过 |
+| Resume | 直接读回 response，**不重新发请求、不重新计费**；写一条 `EFFECT_REPLAYED(kind=LLM)` 标记本步命中 |
+| Read-only | 同样读回，但**不写任何事件**（零副作用）；若未命中则停止并标记"未发生"，绝不发请求 |
+| 未命中窗口（请求已发、响应未落盘就崩） | **重做**（Q61 用户拍板）；允许重复计费，写 `LLM_CALL_REDO` 显式留痕，禁止静默 fallback |
+| 键的 provider 维度 | `provider_fp` 必须进键——换 provider 或服务端版本 = 不同 Effect，不复用旧响应（provider 纪律） |
+| 落点 | 响应正文 `.snapshots/*.json`（沿用 `SnapshotStore`）；事件流只记 `resp_ref` + `resp_fp` |
+
+### 3.3 B 类 · 工具/隔离执行
+
+| 面 | 设计 |
+|---|---|
+| 命中条件 | `ToolExecutor._replay()` 的三选一：`pure` 重算；`idempotent_key` 查 `executed_record` 读回；`executed_record` 命中读回；`unreplayable` 拒绝 |
+| 接线 | 在 `_l4_sandbox_and_backtest:1117` 调 `_compute_metrics` 前，把 `expr + panel.contract_hash + data_version_hash` 作为 `ToolFingerprint`，走 `ToolExecutor.call(..., replay=恢复模式)`；**不新造语义**，复用 `core/tool/executor.py` 已有实现 |
+| 默认 | 未声明 replay policy 的工具按 `UNREPLAYABLE` 保守拒绝（现有默认已是如此） |
+| 落点 | 工具调用与结果落事件流（现有 `TOOL_CALL_COMPLETED`）；重放命中写 `EFFECT_REPLAYED(kind=TOOL)` |
+
+### 3.4 C 类 · 外部状态写（N 计数 / FSM / 记忆）
+
+这是**最危险的一类**——`record_trial` 无 hid 去重（`trial_counter.py:132`），重跑直接污染 FDR 分母。
+
+| 子类 | 幂等键 | Resume 命中 | Read-only 命中 | 落点 |
+|---|---|---|---|---|
+| `gov.record_trial` | `(batch_id, hid, screening_level, narrative_hash, policy_hash)` | 读回原 `TrialRecord`，**不再 insert trials 表、不增加 N** | 读回并展示，不写 | 原 `TRIAL_RECORDED` 事件 + `trials` 表；Effect 索引用 `effect_key→event_ref` |
+| `lifecycle.start_shadow/promote` | `(fid, 目标状态, round_idx)` | 读回原 `LIFECYCLE_*` 事件，跳过 FSM 迁移（避免循环检测误熔断） | 展示迁移，不执行 | 事件流（FSM 投影从事件 fold） |
+| `skill_store.draft/accept/commit` | `(fid, 状态, batch_id)` | 已有事件存在则跳过 | 展示状态 | 事件流（经核查本就全落事件） |
+| 三层记忆 `append_*` | `(session_id, round_idx, role/kind)` | 读回原记忆事件，不重复 append | 展示 | session memory 事件流投影 |
+| `commit_grading`/`register_initial` | `(config_kind, content_hash)` | 底层已幂等（注释确认），靠 Effect 键提前拦截重复调用 | 展示 | 事件流 |
+
+`[设计]` 关键取舍：**不给 `TrialCounter` 加 hid 去重**——那会改变 N 的统计语义（同 hid 不同阶段是有意义的多次试验）。幂等放在 Effect 记账层：重放时压根不调 `record_trial`，而不是让 `record_trial` 自己判断"这个 hid 见过"。
+
+### 3.5 D 类 · 事件 append
+
+| 面 | 设计 |
+|---|---|
+| 原则 | 事件流是事实源，不删不改；**在写入前用 Effect 键拦截重复**，而不是事后去重 |
+| 机制 | 每个 `event_log.append` 携带 `scope={"run_id":..., "effect_key":...}`；`SqliteEventLog` 对 `(effect_key)` 建唯一索引，重复 append 抛 `DuplicateEffectError`（显式失败，不静默丢） |
+| 补偿事件 | 补偿仍是追加事件，带 `compensated_by` 指向原 Effect；不冲销 N（Q69/红线） |
+| 与现有代码差异 | 现有 `SAGA_STEP_*` 只带 step/batch/round，无 run_id scope；本设计统一补 run_id + effect_key |
+
+`[设计]` 注意：这是**行为变更**（新增事件字段 + 唯一索引），实施时需评估历史库兼容——老库没有 effect_key 列，需 migration 或限制在新库启用。
+
+---
+
+## 4. 双模式同源：恢复与只读重建共用一次 fold `[设计]`
+
+```
+replay(run_id, mode):
+    state = ExecutionState.from_events(event_log, run_id)   # 投影：effects[key]→{fp,event_ref} / cursor / progress
+    for step in SAGA_STEPS:                                  # 保持线性顺序
+        effects = extract_effects(step, state.inputs)        # 纯函数，列出本步要做的 Effect
+        for eff in effects:
+            hit = state.effects.get(eff.key)
+            if hit and verify_fp(hit, eff):
+                yield replayed(eff, hit)                     # 两种模式都读回
+            elif mode == RESUME:
+                result = execute(eff)                        # 真正发 LLM/跑工具/写状态
+                append_event(eff.key, result)                # 落事件（含 resp_ref / tool_result / state_ref）
+            elif mode == READ_ONLY:
+                yield not_executed(eff)                      # 停止 + 标记，零副作用
+        advance_cursor(step)
+    return state
+```
+
+- **只读重建**：`event_log` 句柄类型层拒绝 `append`（沿用 Q61 `ReadOnlyEventLog` Protocol 思路）；没有 checkpoint 时全量 fold，有 checkpoint 时 `verify_checkpoint` + `replay_from` 加速。
+- **断点续跑**：从 `state.cursor` 指向的步骤继续；已完成的 Effect 命中读回，未命中的执行。`RunCheckpoint.resume()` 的 `RUN_PHASE_RESUMED` 语义平移到 step 级。
+- **state 落地**：`ExecutionState` 作为投影塞进 `Checkpoint.projections`，落 `.checkpoints/{name}.json`（Q70 分层），不新建 state 表。
+
+---
+
+## 5. 落地顺序建议 `[设计]`
+
+1. **先补 Effect 记账骨架**：事件加 `run_id`/`effect_key` scope；`ExecutionState.from_events` 投影；不接任何步骤（零行为变更，可先落测试）。
+2. **接 A 类 LLM**（价值最高、风险最高）：L2 五 agent + L7 reflector 的 `resp_ref` 读回路径；未命中窗口重做留痕。
+3. **接 C 类 N 计数**：`record_trial` 三处（步骤 4/5/6）走 Effect 键拦截；这是防 FDR 污染的关键。
+4. **接 B 类工具**：`_l4` 接 `ToolExecutor._replay()`（复用现有三选一）。
+5. **接 C 类 FSM/记忆 + D 类事件唯一索引**：最后做，因为涉及历史库迁移评估。
+6. **只读重建视图**：全程可同步产出（同一 fold），用只读句柄测试零 append。
+
+每一步配可失败断言 + 负向对照，全量 pytest 零回归后再进下一步。
+
+---
+
+## 6. 未决问题（需评审拍板）
+
+1. **`effect_key` 唯一索引的历史库兼容**：新增唯一索引会让老库重复事件无法导入——是限制在新库启用，还是写 migration 回填 key？（建议前者，老库只读重建忽略 key）
+2. **A 类"请求已发响应未落盘"窗口**：Q61 已拍板"重做 + 显式留痕"，但真机是否会因此重复计费到不可接受的程度？若是，需要 pending 预占事件 + 拒绝自动重做（Q58 待拍板点 ①）。
+3. **`ablation_fn`/`evolution_tick_fn` 等注入函数**：外部注入的实现是否一律按 `UNREPLAYABLE` 保守拒绝？还是要求注入方声明 replay policy？（建议前者）
+4. **D 类 `DuplicateEffectError` 是否设为硬失败**：重复 Effect 意味着代码 bug 或并发写，硬失败更安全，但可能中断生产——需要明确。
+
+---
+
+## 7. 与其他文档的关系
+
+- 本稿是 **Q72 的设计产出**，取代 `docs/idempotent_replay_design.md` 中"等真机跑出损失再接"的时机论述（该文档 Q61 部分作为历史实施留档保留）。
+- Q69/Q70 的代码事实仍有效：链 B 当前零 checkpoint/state；分层为 SQLite 事件流 + `.checkpoints/` JSON + `.snapshots/` 文件。
+- Q58 白板三原则是本稿的方法论来源；Q61 的统一 fold 模型是本稿双模式同源的蓝本。
