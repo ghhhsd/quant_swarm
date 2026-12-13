@@ -53,10 +53,17 @@ def scan_and_finalize_pending(gate: PromptGate, event_log,
     return finalized
 
 
-def run_single_round(round_idx: int, orchestrator, gate: PromptGate,
-                     event_log) -> dict:
-    """单轮演化主流程（骨架，调用原有 Orchestrator）。"""
-    result = orchestrator.run(round_idx)
-    finalized = scan_and_finalize_pending(gate, event_log)
+def run_single_round(round_idx: int, orchestrator, gate: PromptGate | None,
+                     event_log, **kwargs) -> dict:
+    """单轮演化主流程（链 B 生产入口，调用 Orchestrator 12 步 Saga）。
+
+    gate：显式 PromptGate；传 None 时回退到 orchestrator 惰性构造的
+    `prompt_gate`（生产装配无须手搓 5 个 gate 依赖）。kwargs 透传给
+    `orchestrator.run`（total_budget / manual_review_passed 等阶段契约字段）。
+    """
+    result = orchestrator.run(round_idx, **kwargs)
+    effective_gate = gate or getattr(orchestrator, "prompt_gate", None)
+    finalized = (scan_and_finalize_pending(effective_gate, event_log)
+                 if effective_gate is not None else [])
     result["l7_finalized"] = finalized
     return result
