@@ -539,10 +539,20 @@
 - **对照白板设计**：Q59 的白板 = Effect 外提 + 内容寻址 + 双模式同源循环；LangGraph 只提供前者的运行容器（checkpoint + task），内容寻址与 read-only 结构性保证仍需业务侧实现，与 Q58 方案同属"底座存在但未串联"。
 - **出处**：用户 09:14 提问；WebFetch `docs.langchain.com/oss/python/langgraph/fault-tolerance`、`checkpointers`、`use-time-travel`、`functional-api-human-in-the-loop`（2026-12-13 检索）。
 
+### Q61 事实源已有全量数据 → checkpoint 加速重建 + state 续跑是否同源？——`CONCLUDED`（认可，转入设计讨论）
+- **用户 09:29 三论断**：① 有唯一事实源=已有全流程全量数据，为何不用 checkpoint 加速只读重建；② 断点续跑原理类似只读重建，记住 state 按 state 续跑；③ 认可的话转入设计（粒度/checkpoint/state）。
+- **代码事实校准前提**：
+  - 事实源严格是**事件流 + SnapshotStore** 两个 append-only 存储——LLM 正文在 `put_response()` 的旁挂文件，事件流只有 `resp_ref`/`req_ref`（`audited_client.py:304-314,550-565`、`snapshot_store.py:1-6`）。不可重算部分（LLM/工具结果）确实全量在事实源；可重算的纯函数中间态按 Q59 白板"重算即可"，无需记。故"全量数据"对**该记的部分**成立。
+  - checkpoint **机制已完整存在**（v5.8 P1，`checkpoint.py:1-13`）：`Checkpoint{version,last_seq,last_hash,projections}`、`CheckpointStore`（原子写）、`verify_checkpoint`（版本/位点/链哈希对账）、`replay_from`（restore_state + 只回放 last_seq 之后）、`AutoCheckpoint`（interval 触发 + keep 回收）。设计纪律原文即"检查点只是可丢弃加速结构，真相源永远是事件流；损坏退化为全量 rebuild，不带错状态继续"——与用户论断一致。
+  - **但没接线**：`create_checkpoint`/`install_auto_checkpoint` 在生产链路零调用点，仅测试调用；`Projection` 协议要求 export/restore/apply 三方法，生产类（FactorMemory/L6 state_machine/LineageGraph）只有 `apply_event`，无 state 导出。结论：不是"没做"，是"做了没接"。
+- **认可结论**：②成立且正是 Q59 白板核心——同一回放循环，唯一区别"未命中时怎么办"：只读=停下标记未发生，续跑=执行+落事件；现有 `Checkpoint{last_seq,...}` 已能表达游标。
+- **转入设计讨论的三维度**：state（ExecutionState 投影需实现三方法、JSON 可序列化、装 identity/effect 结果 ref/游标/完成集合）；checkpoint（复用现有结构与对账三件套、触发时机、损坏退化策略）；粒度（effect 级/节点级/阶段级——由"什么不可重算"决定，非越细越好）。待用户就粒度与触发时机拍板。
+- **出处**：用户 09:29 讨论；逐行核查 `checkpoint.py:1-241`、`sqlite_event_log.py:280-282,422-466`、`audited_client.py:304-314,550-565`、`snapshot_store.py`、`test_auto_checkpoint.py:1-8`、`factor_memory.py:74`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60（57 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61（58 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）
 - `TODO`：无
