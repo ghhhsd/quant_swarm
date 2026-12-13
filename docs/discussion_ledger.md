@@ -574,10 +574,19 @@
 - **实测**：合成 full run（interval=4）自动落 1 检查点；只读重建命中、回放 163 vs 全量 172 条、结果完全相等、事件流零追加、哈希链 OK；新增 9 项断言全绿（含触发点不漏 / 加速==真相 / 漂移退化 / 跨 run 隔离 / 失败不阻断 / 透传）。
 - **出处**：用户 10:04 要求；逐行核查 `checkpoint.py:150-193,278-284,416-477`、`journal.py:40-154`、`run_research.py:86-176`、`run_full.py:19-121`；真实组合根 e2e 库 `q63_cli.db`。
 
+### Q64 断点续跑/只读重放是不是只针对多 agent 治理、不该扩散到其它入口？——`PARTIAL`（范围确认：是；已落地代码接错地方，处理方式待拍板）
+- **用户 10:16 提问**：「不对不对，我这个断点续跑和只读重放，是针对多agent治理的，是不是不需要扩散到其它的地方？」
+- **代码事实 1：目标的准确所指**。「多 agent 治理」在本项目 = `orchestration/orchestrator.py` 的 `run_research_cycle()` 注册的 12 步 Saga 主链（l0_freeze → l1_research_policy/narrator/proxy_screen → l2_agent_coding → l4_sandbox → l5_referees/vag_gate/ablation → l6_shadow/promotion → l7_evolution_tick），由 `SagaExecutor.execute()` 线性驱动。不可自动重算的治理副作用都在这条链上：LLM 调用、agent 辩论、effectful 工具、N 计数、VAG gate 决策。
+- **代码事实 2：Q58 的范围扩张是误读**。Q58 把需求记成 `run_full/run_ablation/run_min_kernel/run_shadow/run_single_round` 五个入口全支持——这五个是实验/验证入口，不是治理主链；`run_min_kernel` 更是固定 seed 的确定性 numpy 计算，无 LLM/无 agent，崩了重算即可。把范围铺到这里与「多 agent 治理」无关。
+- **代码事实 3：已落地代码接反了地方**。Q62/Q63 的 `ExecutionJournal`/`ExecutionState`/AutoCheckpoint 实际接在 `run_min_kernel`（Q62）+ `run_full` 透传 MINE 阶段（Q63）；真正该接的 `SagaExecutor` 至今无 checkpoint、无 replay、`SAGA_STEP_*` 事件无 scope（Q56 已确认，未变）。
+- **初步结论**：是，不需要扩散到其它入口；范围应收窄到 Saga 12 步治理链。Q58→Q63 方向错位——底座建在价值最低的纯计算内核上，治理主链零覆盖。
+- **待拍板**：已提交的 Q62/Q63 如何处理——① 保留底座并把接线重定向到 `SagaExecutor`（给 12 步加 scope + checkpoint + replay，真正覆盖治理链）；② 保留底座与现状、仅澄清范围，治理链另开批次；③ 回滚 Q62/Q63。
+- **出处**：用户 10:16 提问；逐行核查 `orchestrator.py:144-210,447-484`、`run_full.py:20-164`、`run_min_kernel.py:110-178`、本台账 Q56/Q58/Q62/Q63。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63（60 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q62/Q63 接错地方，①重定向/②另开批次/③回滚待拍板）
 - `TODO`：无
