@@ -510,10 +510,18 @@
 - **结论**：分清三种含义——① 投影状态只读重建 = 能；② 三阶段结果摘要只读读回 = 能（Q55）；③ 12 个 Saga 阶段「只读重放执行」 = 不能（无 replay 入口、无 scope、步骤有副作用）。用户若指③，与 Q56 同属「恢复/重放语义未接入 Saga 主链」缺口。
 - **出处**：用户 08:31 提问；逐行核查 `checkpoint.py:204-234`、`factor_memory.py:52`、`orchestrator.py:144-210`、`test_orchestrator.py:139-159`。
 
+### Q58 5 个入口的行级幂等恢复 + 只读重建方案 —— `PARTIAL`（方案稿已交，待用户拍板边界后实施）
+- **用户 08:51 给出定义并要求**：只读重建=零副作用从事件+版本还原上下文/决策链/工具调用结果（事故取证/合规审计）；断点续跑=加载最后成功快照、跳过已完成、从崩溃点续跑、严格幂等；补充「行级」——LLM 出 response 后崩要能直接拿 response 继续，纯函数崩前后重算无差别。要求 `run_full/run_ablation/run_min_kernel/run_shadow/run_single_round` 五个入口都支持。
+- **AskUserQuestion 裁决**：① 重建口径 = **事件快照重建**（入口在关键节点落结构化快照，只读重建=从事件读回快照，零副作用、不重跑计算）；② 续跑粒度 = 不按层，要**行级幂等恢复**（用户原话"恢复到拿出 response 继续下一步"）；③ `run_single_round` **同样纳入**，用同一套机制。
+- **代码事实**：5 入口现状与副作用点已核（`run_min_kernel`/`run_shadow`/`run_ablation`/`run_full`/`run_single_round`）；可复用底座三件——`ToolExecutor._replay()`（`core/tool/executor.py:97-155` 已实现 pure 重算/executed_record 读回/unreplayable 拒绝）、LLM response 固化（`LLM_CALL_COMPLETED` 带 `resp_ref` + `SnapshotStore.load`）、`RunCheckpoint` 阶段恢复点（Q55）；缺口 = 三底座没串成统一入口，Saga 事件无 scope。
+- **方案**：`docs/idempotent_replay_design.md`（新建方案稿）——核心 `ExecutionJournal`（step_key 幂等键含 impl_version + output_fp 校验 + 结果快照/读回 + 带 run_id scope）+ `JournalRebuilder`（只读视图，接口层禁 append）；五入口按节点接入；10 条可失败断言；4 批次实施顺序。
+- **待拍板 3 点**（方案 §6）：① LLM 请求已发未落快照崩 → 重做（可能重复计费）vs pending 预占+拒绝自动重做；② 新增 2 事件 + journal 抽象是行为变更，确认授权；③ Saga 12 步加 scope 的历史库兼容处理。
+- **出处**：用户 08:51 定义与要求；逐行核查 5 个入口、`executor.py:97-155`、`audited_client.py:304-314,550-565`、`snapshot_store.py:44-47`、`run_lifecycle.py`、`events.py`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57（56 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）
 - `TODO`：无
