@@ -135,6 +135,11 @@ PROVIDER_FALLBACK_REJECTED = "provider_fallback_rejected"  # 熔断时拒绝静�
 PROVIDER_ROUTING_VIOLATION = "provider_routing_violation"  # 显式 provider 覆盖冻结表
 DEGRADED_PRODUCT_QUARANTINED = "degraded_product_quarantined"
 
+# v6.26：effect 级执行日志（ExecutionState 投影 / 只读重建 / 断点续跑）
+EXEC_STEP_STARTED = "exec_step_started"      # effect 步开始（step_key + run_id scope）
+EXEC_STEP_SNAPSHOT = "exec_step_snapshot"    # effect 步结果固化（含 output_fp + JSON 结果）
+EXEC_STEP_REPLAYED = "exec_step_replayed"    # 命中快照读回，未重做 action
+
 # v6.1：工具层血统（purity 二分 / 重放语义 / 参数级 PIT / MCP 边界）
 TOOL_INVOKED = "tool_invoked"
 TOOL_COMPLETED = "tool_completed"
@@ -332,6 +337,7 @@ FLOW_EVENTS = (
     TOOL_INVOKED, TOOL_COMPLETED, TOOL_REPLAY_SKIPPED, TOOL_REPLAY_REJECTED,
     TOOL_PIT_VIOLATION, TOOL_TRIAL_ACCOUNTING, TOOL_INFRA_FAILURE,
     MCP_CALL_AUDITED, MCP_HIDDEN_STATE_REJECTED,
+    EXEC_STEP_STARTED, EXEC_STEP_SNAPSHOT, EXEC_STEP_REPLAYED,
 )
 
 # 全量事件名集合（流程阶段事件 + 内部审计事件），单一真相源。

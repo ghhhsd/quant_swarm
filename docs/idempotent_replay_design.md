@@ -1,8 +1,50 @@
-# 行级幂等恢复 + 只读重建 方案稿（待拍板）
+# 行级幂等恢复 + 只读重建 方案（Q61 统一模型，批次 1 已实施）
 
-> 状态：**方案稿，未实施**。用户 2026-12-13 08:51 给出定义并要求「先给方案」。
-> 覆盖入口：`run_full` / `run_ablation` / `run_min_kernel` / `run_shadow` / `run_single_round`。
-> 目标：任意代码点崩溃可**幂等恢复**；任意时刻可**零副作用只读重建**当时发生了什么。
+> 状态：**Q61 简化模型取代 Q58 绕写法**。用户 2026-12-13 09:29 指出「既然事实源已有全量数据，checkpoint 加速只读重建 + 按 state 续跑本应同源」，09:36 拍板四参数：effect 级 / 独立 ExecutionState 投影 / LLM 未落盘窗口重做 / 先做 run_min_kernel。
+> 批次 1（run_min_kernel 最小闭环）**已实施**，见 §7。
+> 下表 Q58 的 ExecutionJournal-with-manual-call 方案保留为历史论证，实施以 §7 的统一模型为准。
+
+---
+
+## 7. Q61 统一模型（本批实施）
+
+### 7.1 核心洞察：一个事实源，一个 state，两个出口
+
+用户 Q61 指出：append-only 事件流是唯一事实源，已含全流程全量数据（严格说是**事件流 + SnapshotStore** 两个 append-only 存储——LLM 正文旁挂，事件流只留 ref）。因此：
+
+- **只读重建** = 从事件流 fold 出 state，纯读、零副作用；
+- **断点续跑** = 从同一个 state 的游标继续，未命中 effect 时执行+落事件。
+
+两者不是两个功能，是**同一个 fold + 同一批事件**的两个出口，唯一区别是"未命中时怎么办"（Q59 白板原则）。checkpoint 只是加速这个 fold 的可丢弃结构——`checkpoint.py` v5.8 P1 早已实现整套（Checkpoint/verify/replay_from/AutoCheckpoint），只是**生产链路从未接线**。
+
+### 7.2 三个组件（新增 `core/replay/`）
+
+| 组件 | 职责 | 复用底座 |
+|---|---|---|
+| `ExecutionState` | 从事件流 fold 出的投影：identity / effects(step_key→{output_fp,result}) / cursor / progress；实现 Projection 三方法 | 直接塞进现有 `Checkpoint.projections`，复用 verify + replay_from |
+| `ExecutionJournal` | effect 级执行：命中读回（verify output_fp）+ 落 `EXEC_STEP_REPLAYED`；未命中执行+落 `EXEC_STEP_STARTED`/`EXEC_STEP_SNAPSHOT` | `step_key` 内容寻址（入口+步名+输入），非位置寻址 |
+| `JournalRebuilder` | 只读重建视图：类型层拒绝带 append 的句柄；产出 context/decisions/tool_results/cursor | 结构性零副作用，不靠调用方自觉 |
+
+三个新事件登记进 `events.py`：`EXEC_STEP_STARTED` / `EXEC_STEP_SNAPSHOT` / `EXEC_STEP_REPLAYED`，全部带 `scope={"run_id":...}`（顺带修掉 Q56 的 Saga 无 scope 同类缺口）。
+
+### 7.3 粒度判定（用户拍板 effect 级）
+
+粒度由"什么不可重算"决定，不是越细越好。`run_min_kernel` 的代码事实：**没有 LLM 调用**，假设生成是固定 seed 的 `random.Random`，其余是 numpy 纯计算——唯一不可重复的副作用是**写事件**。所以：
+
+- 纯计算照常可重算（用户定义：纯函数前后重算无差别）；
+- effect 级落在"内核运行"这一段：命中快照读回摘要、不重跑内核；
+- 摘要 JSON 可序列化（numpy 数组不进 journal），读回时用 `_ReplayedKernelResult` 重建下游接口。
+
+### 7.4 未做了什么（明确边界，避免夸大）
+
+- `checkpoint` 仍未接进 `run_min_kernel` 主链路的**自动触发**——本批只证明 `ExecutionState` 可直接塞进现有 checkpoint 并通过对账（测试覆盖），AutoCheckpoint 的自动接线留待后续。
+- 只做 `run_min_kernel`；`run_shadow`/`run_ablation`/`run_full`/`run_single_round` 未接 journal（用户拍板"先做最小闭环"）。
+- LLM 未落盘窗口按用户裁决"重做"——本入口无 LLM，该语义在理论层定义，实际验证等接入有 LLM 的入口。
+- `gov`/`gate` 在读回路径为 `None`（不重跑 governance）；旧路径与首次执行路径保持真实对象，零回归。
+
+### 7.5 可失败断言（本批 16 项，全绿）
+
+首调执行落快照 / 命中读回不重做 action / 内容寻址键不碰撞 / 跨 run 隔离 / 篡改 output_fp 拒绝 / 不可序列化拒绝 / Projection export-restore / 版本不符拒绝 / fold 游标进度 / checkpoint 加速+漂移拒绝 / 只读零副作用 / 只读句柄负向对照 / 上下文还原 / 真实内核首次落快照 / 真实内核续跑不重跑 / 数据变更键变重算。
 
 ---
 

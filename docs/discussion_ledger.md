@@ -549,10 +549,24 @@
 - **转入设计讨论的三维度**：state（ExecutionState 投影需实现三方法、JSON 可序列化、装 identity/effect 结果 ref/游标/完成集合）；checkpoint（复用现有结构与对账三件套、触发时机、损坏退化策略）；粒度（effect 级/节点级/阶段级——由"什么不可重算"决定，非越细越好）。待用户就粒度与触发时机拍板。
 - **出处**：用户 09:29 讨论；逐行核查 `checkpoint.py:1-241`、`sqlite_event_log.py:280-282,422-466`、`audited_client.py:304-314,550-565`、`snapshot_store.py`、`test_auto_checkpoint.py:1-8`、`factor_memory.py:74`。
 
+### Q62 Q61 统一模型批次 1 实施（run_min_kernel 最小闭环）—— `CONCLUDED`
+- **用户 09:36 拍板四点**：effect 级 / state=独立 ExecutionState 投影 / LLM 未落盘窗口=重做 / 先做 run_min_kernel。
+- **代码事实（影响粒度落地）**：`run_min_kernel` 无 LLM 调用——假设生成是固定 seed 的 `random.Random`，其余 numpy 纯计算；唯一不可重复副作用是写事件。故 effect 级在本入口 = 内核运行段命中快照读回摘要、不重跑内核（纯计算本可重算，符合用户定义）。
+- **实现**（新增 `core/replay/` 独立包，避开已被实盘占用的 `core/execution/`）：
+  - `ExecutionState`：从事件流 fold 的投影，实现 Projection 三方法（export/restore/apply），装 identity/effects(step_key→{output_fp,result})/cursor/progress；可直接塞进现有 Checkpoint.projections，复用 verify+replay_from。
+  - `ExecutionJournal`：call() 命中读回（verify output_fp + 落 EXEC_STEP_REPLAYED）/ 未命中执行+落 STARTED/SNAPSHOT；step_key 内容寻址（入口+步名+artifact_id+mode）；全部带 run_id scope。
+  - `JournalRebuilder`：只读视图，类型层拒绝带 append 句柄（结构性零副作用）；产出 context/decisions/tool_results/cursor。
+  - `run_full` 之外的 `run_min_kernel` 加可选 `journal` 参数，不传保持旧行为（gov/gate 真实对象零回归）；读回路径用 `_ReplayedKernelResult` 重建下游接口，gov/gate 显式 None。
+  - 三个新事件登记 `events.py` + FLOW_EVENTS；`JournalRebuilder` 登记进 `docs/projection_reconciliation_registry.json`（纪律 D）。
+- **可失败断言（先红后绿）**：首调落快照 / 命中读回不重做 action / 内容寻址键不碰撞 / 跨 run 隔离 / 篡改 output_fp 拒绝 / 不可序列化拒绝 / export-restore 往返 / 版本不符拒绝 / checkpoint 增量回放+位点漂移拒绝 / 只读零副作用 / 只读句柄负向对照 / rebuild==事件流真相 / 真实内核续跑不重复 MINIMAL_KERNEL_ROUND / 数据变更换键重跑。定向 17 项全绿。
+- **发现并修复的真 bug**：journal 写事件用 `payload["step"]`、apply_event 读 `step_name` 字段名不一致 → progress 键退化为哈希（已修，apply_event 兼容两者）；checkpoint 使用契约 —— 调用方必须提供已 fold 到 last_seq 的投影（否则增量回放丢前序 effect），测试已按契约构造。
+- **未做边界**：AutoCheckpoint 仍未接 run_min_kernel 主链路（本批只证明 ExecutionState 可进 checkpoint 并对账）；shadow/ablation/full/single_round 五入口铺开、LLM 入口实测留后续批次。
+- **出处**：用户 09:36 拍板；逐行核查 `run_min_kernel.py`、`minimal_kernel.py:49-144`、`checkpoint.py`、`journal.py`、`execution_state.py`、`test_execution_replay.py`、`test_min_kernel_effect_resume.py`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61（58 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62（59 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）
 - `TODO`：无

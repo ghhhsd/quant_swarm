@@ -41,6 +41,12 @@
       "module": "quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker",
       "rebuild_verified_by": "test_retract_by_proposal_id_not_content_hash",
       "note": "L7 Learnings 投影；纯全量重建（无 apply_event）；rebuild 后按 proposal_id 过滤"
+    },
+    {
+      "class": "JournalRebuilder",
+      "module": "quant_swarm.core.replay.journal",
+      "rebuild_verified_by": "test_journal_rebuilder_matches_event_stream_truth",
+      "note": "Q61 只读重建视图；rebuild == 逐条 apply_event 的 fold 真相（零副作用，类型层拒 append）"
     }
   ],
   "atomicity": [
