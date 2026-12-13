@@ -11,6 +11,7 @@ from quant_swarm.orchestration.run_shadow import run_shadow
 from quant_swarm.orchestration.run_ablation import run_ablation
 from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.run_identity import RunIdentity
+from quant_swarm.core.replay import ExecutionJournal
 from quant_swarm.core.ops.run_lifecycle import (
     FULL_RUN_STAGES, PRODUCTION_STAGES, RunCheckpoint, RunPhase,
 )
@@ -19,7 +20,8 @@ from quant_swarm.core.ops.run_lifecycle import (
 def run_full(panel: Panel, *, mode: ResearchMode,
              event_log: SqliteEventLog,
              identity: RunIdentity | None = None,
-             checkpoint: RunCheckpoint | None = None):
+             checkpoint: RunCheckpoint | None = None,
+             journal: ExecutionJournal | None = None):
     """完整流程：最小内核 → shadow → 消融。
 
     mode：完整流程内含消融（可证伪基线与晋升），探索态**硬拒**。
@@ -32,6 +34,9 @@ def run_full(panel: Panel, *, mode: ResearchMode,
 
     阶段映射：MINE=kernel / GRADE=shadow / PROMOTE=ablation；REFLECT 是
     L7 季度反思阶段，不属于一次 run_full（PRODUCTION_STAGES 亦不含）。
+    journal：effect 级执行日志（可选，v6.27/Q63）。传入时透传给 MINE 阶段
+    的 run_min_kernel，effect 结果落快照 + 跨阈值自动检查点；不传完全保持
+    Q62 之前的行为。GRADE/PROMOTE 内部各自重建状态，本批不接收 journal。
     """
     assert_formal(mode, "完整流程")
     if identity is None:
@@ -118,7 +123,7 @@ def run_full(panel: Panel, *, mode: ResearchMode,
     print("-" * 60)
     if _pending(RunPhase.MINE):
         kernel_result = run_min_kernel(panel, mode=mode, event_log=event_log,
-                                       identity=identity)
+                                       identity=identity, journal=journal)
         checkpoint.mark_completed(
             RunPhase.MINE, progress=_progress(RunPhase.MINE, kernel_result))
     else:

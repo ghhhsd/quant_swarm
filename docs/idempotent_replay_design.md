@@ -1,7 +1,7 @@
-# 行级幂等恢复 + 只读重建 方案（Q61 统一模型，批次 1 已实施）
+# 行级幂等恢复 + 只读重建 方案（Q61 统一模型，批次 1+2 已实施）
 
 > 状态：**Q61 简化模型取代 Q58 绕写法**。用户 2026-12-13 09:29 指出「既然事实源已有全量数据，checkpoint 加速只读重建 + 按 state 续跑本应同源」，09:36 拍板四参数：effect 级 / 独立 ExecutionState 投影 / LLM 未落盘窗口重做 / 先做 run_min_kernel。
-> 批次 1（run_min_kernel 最小闭环）**已实施**，见 §7。
+> 批次 1（run_min_kernel 最小闭环）**已实施**，见 §7；批次 2（AutoCheckpoint 自动接线 + 只读重建加速）**已实施**，见 §7.6。
 > 下表 Q58 的 ExecutionJournal-with-manual-call 方案保留为历史论证，实施以 §7 的统一模型为准。
 
 ---
@@ -37,14 +37,25 @@
 
 ### 7.4 未做了什么（明确边界，避免夸大）
 
-- `checkpoint` 仍未接进 `run_min_kernel` 主链路的**自动触发**——本批只证明 `ExecutionState` 可直接塞进现有 checkpoint 并通过对账（测试覆盖），AutoCheckpoint 的自动接线留待后续。
-- 只做 `run_min_kernel`；`run_shadow`/`run_ablation`/`run_full`/`run_single_round` 未接 journal（用户拍板"先做最小闭环"）。
+- `checkpoint` 的自动触发已在批次 2 接进主链路（见 §7.6）；批次 1 时仅证明可进 checkpoint 并对账。
+- `run_full` 已透传 journal 到 MINE 阶段（批次 2）；`run_shadow`/`run_ablation`/`run_single_round` 仍未接 journal（用户拍板"先做最小闭环"）。
 - LLM 未落盘窗口按用户裁决"重做"——本入口无 LLM，该语义在理论层定义，实际验证等接入有 LLM 的入口。
 - `gov`/`gate` 在读回路径为 `None`（不重跑 governance）；旧路径与首次执行路径保持真实对象，零回归。
 
-### 7.5 可失败断言（本批 16 项，全绿）
+### 7.5 可失败断言（批次 1：17 项，全绿）
 
-首调执行落快照 / 命中读回不重做 action / 内容寻址键不碰撞 / 跨 run 隔离 / 篡改 output_fp 拒绝 / 不可序列化拒绝 / Projection export-restore / 版本不符拒绝 / fold 游标进度 / checkpoint 加速+漂移拒绝 / 只读零副作用 / 只读句柄负向对照 / 上下文还原 / 真实内核首次落快照 / 真实内核续跑不重跑 / 数据变更键变重算。
+首调执行落快照 / 命中读回不重做 action / 内容寻址键不碰撞 / 跨 run 隔离 / 篡改 output_fp 拒绝 / 不可序列化拒绝 / Projection export-restore / 版本不符拒绝 / fold 游标进度 / checkpoint 加速+漂移拒绝 / 只读零副作用 / 只读句柄负向对照 / 上下文还原 / 真实内核首次落快照 / 真实内核续跑不重跑 / 数据变更键变重算 / 投影治理注册。
+
+### 7.6 批次 2：AutoCheckpoint 自动接线 + 只读重建加速（Q63，已实施）
+
+**接线决策（关键）**：不走 `event_log.install_auto_checkpoint()`。后者把投影交给 `append()` 内部触发 `maybe_checkpoint()`，而 `ExecutionJournal.call()` 是先 append SNAPSHOT、**后**更新内存 state——检查点会在位点含该 SNAPSHOT 时捕获一个"缺这条 effect"的投影，恢复后该 effect 永久丢失。改为由 journal 自己持有 `AutoCheckpoint`，在 `call()` **末尾（state 已 fold 到最新）**显式触发。测试 `test_auto_checkpoint_captures_triggering_effect` 直接钉死这个顺序。
+
+- `ExecutionJournal(auto_checkpoint_interval=...)` / `attach(..., auto_checkpoint_interval=...)`：装配后跨阈值自动落检查点并回收旧快照；失败按"可丢弃加速结构"纪律不阻断 effect 写入。
+- `JournalRebuilder(..., checkpoint_store=...)`：只读地从**最新匹配 run_id** 的检查点做 `verify_checkpoint` + `replay_from` 增量重建；对账失败 / run 不匹配 / 检查点损坏一律退化全量 fold。**不**调用会 append `CHECKPOINT_RESTORED`/`CHECKPOINT_REJECTED` 的 `restore_checkpoint()`——零副作用是结构性保证。位点前的幂等声明单独 fold 补齐 identity。
+- 生产接线：组合根 `run_research.py` 用 `ExecutionJournal.attach(...)` 装配（`--auto-checkpoint-interval` 可调，默认 100_000），`run_full` 透传 journal 到 MINE 阶段的 `run_min_kernel`；不传 journal 时完全保持旧行为。
+- 实测（合成 full run，interval=4）：自动落 1 个检查点；只读重建命中、回放 163 条 vs 全量 172 条；结果与全量 fold **完全相等**；事件流条数不变、哈希链 OK。
+
+**可失败断言（批次 2：9 项，全绿）**：跨阈值自动落 / 触发点 effect 不漏（关键顺序守卫）/ keep 回收 / 检查点失败不阻断写入 / 加速结果==全量真相且回放更少 / 只读路径零 append / 对账失败退化全量 / 跨 run 不借检查点 / 加速路径 identity 完整 / run_full 透传 journal。
 
 ---
 

@@ -563,10 +563,21 @@
 - **未做边界**：AutoCheckpoint 仍未接 run_min_kernel 主链路（本批只证明 ExecutionState 可进 checkpoint 并对账）；shadow/ablation/full/single_round 五入口铺开、LLM 入口实测留后续批次。
 - **出处**：用户 09:36 拍板；逐行核查 `run_min_kernel.py`、`minimal_kernel.py:49-144`、`checkpoint.py`、`journal.py`、`execution_state.py`、`test_execution_replay.py`、`test_min_kernel_effect_resume.py`。
 
+### Q63 AutoCheckpoint 自动接线 + 只读重建加速 — `CONCLUDED`
+
+- **问题**：用户 10:04 要求"先补 AutoCheckpoint 自动接线"——Q62 只证明 ExecutionState 可进 checkpoint 并对账，自动触发未接主链路。
+- **结论**：已接线，且修正了一个隐藏顺序 bug。
+  - **关键决策：不走 `event_log.install_auto_checkpoint()`**。它在 `append()` 内部触发，而 `ExecutionJournal.call()` 是先 append SNAPSHOT、后更新内存 state → 检查点会存下"位点含该 SNAPSHOT、状态却缺它"的投影，恢复后该 effect 永久丢失。改为 journal 自己持有 AutoCheckpoint，在 `call()` 末尾（state 已 fold 到最新）触发；断言 `test_auto_checkpoint_captures_triggering_effect` 钉死顺序。
+  - `ExecutionJournal(auto_checkpoint_interval=...)` / `attach(..., auto_checkpoint_interval=...)`：跨阈值自动落盘 + 回收旧快照；落盘失败按"可丢弃加速结构"纪律不阻断写入。
+  - `JournalRebuilder(..., checkpoint_store=...)`：只读地从最新匹配 run_id 的检查点做 `verify_checkpoint` + `replay_from`；对账失败 / run 不匹配一律退化全量 fold；**不**调会 append 的 `restore_checkpoint()`（零副作用结构性保证）；位点前声明单独 fold 补齐 identity。
+  - 生产接线：组合根装配 journal（`--auto-checkpoint-interval` 可调，默认 100_000），`run_full` 透传到 MINE 阶段的 `run_min_kernel`；不传 journal 零回归。
+- **实测**：合成 full run（interval=4）自动落 1 检查点；只读重建命中、回放 163 vs 全量 172 条、结果完全相等、事件流零追加、哈希链 OK；新增 9 项断言全绿（含触发点不漏 / 加速==真相 / 漂移退化 / 跨 run 隔离 / 失败不阻断 / 透传）。
+- **出处**：用户 10:04 要求；逐行核查 `checkpoint.py:150-193,278-284,416-477`、`journal.py:40-154`、`run_research.py:86-176`、`run_full.py:19-121`；真实组合根 e2e 库 `q63_cli.db`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62（59 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63（60 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）
 - `TODO`：无

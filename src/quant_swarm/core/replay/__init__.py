@@ -10,10 +10,12 @@ from quant_swarm.core.replay.execution_state import (
 )
 from quant_swarm.core.replay.journal import (
     ExecutionJournal, JournalRebuilder, ReadOnlyEventLog,
+    DEFAULT_AUTO_CHECKPOINT_INTERVAL,
 )
 
 __all__ = [
     "ExecutionState", "canonical_fp", "step_key",
     "EXECUTION_STATE_NAME", "EXECUTION_STATE_VERSION",
     "ExecutionJournal", "JournalRebuilder", "ReadOnlyEventLog",
+    "DEFAULT_AUTO_CHECKPOINT_INTERVAL",
 ]

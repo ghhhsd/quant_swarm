@@ -36,6 +36,9 @@ from quant_ingest import (  # noqa: E402
 )
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
 from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
+from quant_swarm.core.replay import (  # noqa: E402
+    ExecutionJournal, DEFAULT_AUTO_CHECKPOINT_INTERVAL,
+)
 from quant_swarm.core.ops.run_lifecycle import (  # noqa: E402
     PRODUCTION_STAGES, RunCheckpoint, RunPhase, RunRecovery,
 )
@@ -87,6 +90,10 @@ def main() -> None:
     ap.add_argument("--resume-run-id", default=None,
                     help="从断点续跑（Q49）：复用同一 run_id，跳过已完成阶段，"
                          "不重放；须与上次同窗口/数据指纹/过滤口径")
+    ap.add_argument("--auto-checkpoint-interval", type=int,
+                    default=DEFAULT_AUTO_CHECKPOINT_INTERVAL,
+                    help="effect 事件每跨过该条数阈值自动落检查点（Q63，"
+                         "加速只读重建；检查点损坏自动退化全量 fold）")
     args = ap.parse_args()
 
     event_log = create_event_log(args.event_log)
@@ -147,6 +154,12 @@ def main() -> None:
     )
     print(f"run_id: {identity.run_id}")
 
+    # Q63：effect 级执行日志 + 自动检查点。检查点只存 ExecutionState 投影
+    # （可丢弃的加速结构），事实源仍是 append-only 事件流；阈值未到不落盘。
+    journal = ExecutionJournal.attach(
+        event_log, identity,
+        auto_checkpoint_interval=args.auto_checkpoint_interval)
+
     if mode is ResearchMode.EXPLORATORY:
         print("探索态运行：最小内核 + shadow（不计 N、不进基线/晋升）")
         # 探索态是随手试，不建 run 级恢复点（不计 N、不晋升，无续跑价值）
@@ -173,7 +186,7 @@ def main() -> None:
             cp.mark_completed(RunPhase.COLD_START)
             cp.mark_completed(RunPhase.INGEST)
         run_full(panel, mode=mode, event_log=event_log, identity=identity,
-                 checkpoint=cp)
+                 checkpoint=cp, journal=journal)
 
 
 if __name__ == "__main__":
