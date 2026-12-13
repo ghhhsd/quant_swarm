@@ -118,8 +118,16 @@ class SearchBatchCounter:
                mode: str = "production",
                post_hoc: bool = False,
                suspected_post_hoc: bool = False,
-               cluster_id: str = "") -> TrialRecord:
+               cluster_id: str = "",
+               effect_meta: Optional[Dict[str, Any]] = None,
+               effect_scope: Optional[Dict[str, Any]] = None) -> TrialRecord:
         """记录一次试验。只有 screening_level >= PROXY_SCREENED 才计入 N。
+
+        ``effect_meta``/``effect_scope``（Q81 第 3 步）可选：有则把 ``_effect``
+        元数据与 run_id scope 并入 ``TRIAL_RECORDED`` 那**同一次 append**——
+        拆成"先记账、后补 Effect 事件"会留下崩溃窗口，恢复时重复增 N 污染 FDR。
+        默认 None 时行为与旧版完全一致（零行为变更）。N 语义不受影响：这里
+        只附审计元数据，不做 hid 去重、不碰 ``_counted_hids``。
 
         兼容旧调用 record(batch_id, hid, net_sharpe, n_obs)：
         当第三参数为数值时，视为旧签名，screening_level 取 BACKTESTED。
@@ -177,7 +185,12 @@ class SearchBatchCounter:
             elif mode_value == "acceptance" \
                     and screening_level != ScreeningLevel.PROPOSED:
                 self._acceptance_hids.setdefault(batch_id, set()).add(hid)
-            self.event_log.append(flow_events.TRIAL_RECORDED, record.to_dict())
+            payload = record.to_dict()
+            if effect_meta is not None:
+                from quant_swarm.core.effect.event_meta import attach_effect
+                payload = attach_effect(payload, effect_meta)
+            self.event_log.append(
+                flow_events.TRIAL_RECORDED, payload, scope=effect_scope)
             # v6.25 续·任务 2：N 经 TrialRecorder 落 trials 表（受限写口）。
             # 延迟 import 避免 trial_recorder ↔ trial_counter 模块级循环；
             # 防御式检查 event_log 是 SqliteEventLog（有 _conn）才落库，

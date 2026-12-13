@@ -1,16 +1,21 @@
-# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 已实施第 1 步 Effect 记账骨架，Q80 已实施第 2 步 A 类 LLM 读回，其余步骤未实施）
+# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 第 1 步骨架、Q80 第 2 步 LLM 读回、Q81 第 3 步 N 计数拦截已实施，其余步骤未实施）
 
-> **实施进度（2026-12-13，Q79 + Q80）**：
+> **实施进度（2026-12-13，Q79 + Q80 + Q81）**：
 > - §5 第 1 步「Effect 记账骨架」**已落地**（Q79）：`core/effect/` 三模块
 >   （key / event_meta / state）+ 24 项断言（`test_effect_ledger.py`）。
 > - §5 第 2 步「A 类 LLM 读回」**已落地**（Q80）：`core/effect/llm_replay.py`
 >   （同源判定纯函数）+ `AuditedLLMClient` 可选 `replay_context` + 10 项断言
 >   （`test_llm_effect_replay.py`）。命中读回不重复计费、RESUME 写 EFFECT_REPLAYED、
->   READ_ONLY 零 append、provider 变更换键重做留痕。全量 **1421 passed / 6 skipped /
->   0 failed**。
-> 两步共同口径：仍是**默认零行为变更**——读回仅在显式注入 `replay_context` 时生效，
-> 生产入口 `run_agent_cycle.py` 未注入；Saga 12 步本体未改，事件唯一索引未建
-> （Q74 greenfield 直接建、Q77 硬失败口径已定，留待接线批次）。
+>   READ_ONLY 零 append、provider 变更换键重做留痕。
+> - §5 第 3 步「C 类 N 计数拦截」**已落地**（Q81）：`core/effect/trial_replay.py`
+>   （同源判定纯函数）+ `GovernanceLayer` 可选 `replay_context` + 11 项断言
+>   （`test_trial_effect_replay.py`）。命中从 TRIAL_RECORDED 事件 payload 读回
+>   TrialRecord、不增 N 不重复 append；`_effect` 并入同一次 append（原子性）；
+>   READ_ONLY 未命中抛停、跨 run 隔离、mode/impl_fp 进键。全量
+>   **1432 passed / 6 skipped / 0 failed**。
+> 三步共同口径：仍是**默认零行为变更**——读回/拦截仅在显式注入 `replay_context`
+> 时生效，生产入口 `run_agent_cycle.py` 未注入；Saga 12 步本体未改，事件唯一索引
+> 未建（Q74 greenfield 直接建、Q77 硬失败口径已定，留待接线批次）。
 > 下方正文除 §5 标注外保持评审稿原貌。
 
 > **触发**：用户 2026-12-13 12:00 指出「设计都没有完成，为什么着急先跑，触发点也很明确，llm 调用、工具执行结果、外部系统交互等非幂等的动作」。推翻 Q69/Q71 的「等真机跑出损失再补」——非幂等动作是**设计事实**，链上客观存在就该在设计里处理，与跑不跑无关。
@@ -154,7 +159,7 @@ replay(run_id, mode):
 
 1. **先补 Effect 记账骨架** —— ✅ **已实施（Q79）**。落点修正（相对原稿）：`run_id` 沿用现有 `_scope` 保留键；`effect_key`/`kind`/`op`/`fp`/`result_ref`/`replayed` 走新增 payload 保留键 `_effect`（Event 顶层字段脱离哈希链，不能用）。交付：`core/effect/key.py`（内容寻址键）、`event_meta.py`（元数据承载）、`state.py`（`ExecutionState.from_events` 只读投影 + `DuplicateEffectError` 硬失败 + 补偿栈 fold），24 项测试含负向对照。**未接任何 Saga 步骤，零行为变更**；唯一索引与 append 层拦截留待接线批次。
 2. **接 A 类 LLM** —— ✅ **已实施（Q80，默认零行为变更）**。**落点修正**（相对原稿）：L2 五 agent 的 LLM 调用全部汇聚到 `AuditedLLMClient.complete()`（编排层看不到单次调用），且该方法已落 `LLM_CALL_COMPLETED(resp_ref/fingerprint/request_fingerprint)`——读回底座已存在，故判定放在**客户端层**（一次覆盖 L2 五 agent + L7 reflector + L1 narrator），而非逐 agent 接线。交付：`core/effect/llm_replay.py`（`compute_llm_effect_key` / `resolve_llm_replay` 同源判定纯函数）、`AuditedLLMClient` 可选 `replay_context`（默认 None 零行为变更）、10 项断言含负向对照。**fp 口径修正**：`_effect.fp` 用**请求指纹** `fp.combined_hash`（调用前可算，resume 能重算命中），而非原稿的响应指纹 resp_fp（响应后才知道，无法在发请求前 `lookup`）；响应指纹由 `SnapshotStore` 文件名前缀（fp_eff）+ append-only 唯一路径保证。命中条件不变（键 + fp 一致 + 快照可加载 + 结构校验）。生产入口未注入 context，故链 B 真跑行为不变；唯一索引仍待接线批次。
-3. **接 C 类 N 计数**：`record_trial` 三处（步骤 4/5/6）走 Effect 键拦截；这是防 FDR 污染的关键。
+3. **接 C 类 N 计数** —— ✅ **已实施（Q81，默认零行为变更）**。**落点修正**（相对原稿"三处"）：实际 `record_trial` 有四处调用（orchestrator 步骤 4/5/6 + narrator），全部经 `GovernanceLayer.record_trial` 门面且不使用返回值，故拦截统一放门面层，逐处不改。交付：`core/effect/trial_replay.py`（`compute_trial_effect_key`/`resolve_trial_replay` 同源判定）、`GovernanceLayer` 可选 `replay_context`、`SearchBatchCounter.record(effect_meta, effect_scope)` 可选透传、11 项断言含负向对照。**原子性口径**：`_effect` 元数据并入 `TRIAL_RECORDED` 那**同一次 append**（拆成"先记账后补 Effect 事件"会留崩溃窗口导致恢复重记污染 FDR）；命中直接从该事件 payload 剔除 `_effect`/`_scope` 保留键重建 TrialRecord，不引入快照/第二真相源。**N 语义不变**：不给 TrialCounter 加 hid 去重，同 hid 不同 screening_level 仍是不同 Effect（可分别记账），counted_hids 去重逻辑原样保留；mode/impl_fp 进键（exploratory 与 production 不互命中）。生产入口未注入 context，链 B 真跑行为不变；唯一索引仍待接线批次。
 4. **接 B 类工具**：`_l4` 接 `ToolExecutor._replay()`（复用现有三选一）。
 5. **接 C 类 FSM/记忆 + D 类事件唯一索引**：最后做，因为涉及历史库迁移评估。
 6. **只读重建视图**：全程可同步产出（同一 fold），用只读句柄测试零 append。

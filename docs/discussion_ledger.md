@@ -734,10 +734,23 @@
 - **未做/续接点**：§5 第 3 步 N 计数 Effect 拦截（`record_trial` 三处，防 FDR 污染）、第 4 步工具 `ToolExecutor._replay`、第 5 步事件唯一索引；另需把 `replay_context` 真正接入恢复入口（目前仅组件层可用）。
 - **出处**：用户 17:19「继续第 2 步，L2 读回那部分」；代码核查 `audited_client.py:203-236,312,394,647` / `base_agent.py:193` / `snapshot_store.py:28`；设计稿 §3.2/§4/§5。
 
+### Q81 第 3 步 C 类 N 计数 Effect 拦截实施（18:38 用户「继续第 3 步，N 计数 Effect 拦截」）——`CONCLUDED`（已落地，默认零行为变更）
+- **交付物**：`core/effect/trial_replay.py`（`TrialReplayContext` / `compute_trial_effect_key` / `resolve_trial_replay` / `TrialReplayDecision` / `TrialEffectMeta` / `TrialReplayStop`）+ `GovernanceLayer` 可选 `replay_context` 构造参数 + `SearchBatchCounter.record(effect_meta, effect_scope)` / L0 `TrialCounter.record_trial` 可选透传 + `test_trial_effect_replay.py`（11 项）。
+- **代码事实先行**：`record_trial` 有四处调用（orchestrator 步骤 4/5/6 + narrator L1），全部经 `GovernanceLayer.record_trial` 门面且**都不使用返回值**；真相源 `SearchBatchCounter.record` 的 `idx=len(trials)+1`，同 hid 只在 `_counted_hids` 去重但 `_trials` 仍 append。
+- **落点修正**（相对设计稿原稿 §5 第 3 步「三处」）：拦截统一放门面层（实际四处、经同一门面），逐处不改。**不给 TrialCounter 加 hid 去重**（会改 N 语义），幂等是"命中时压根不调记账"。
+- **原子性**：`_effect` 元数据并入 `TRIAL_RECORDED` 那**同一次 append**（拆成"先记账后补 Effect 事件"会留崩溃窗口，恢复重记污染 FDR）。命中直接从该事件 payload 剔除 `_effect`/`_scope` 保留键重建 TrialRecord，不引入快照/第二真相源。
+- **N 语义不变**：同 hid 不同 screening_level 仍是不同 Effect（可分别记账），counted_hids/effective_n 去重逻辑原样保留；`mode`/`impl_fp` 进键（exploratory 与 production 不互命中），provider_fp 留空（确定性角色）。
+- **双模式同源**：RESUME/READ_ONLY 共用 `resolve_trial_replay`；命中读回不记账（RESUME 写 EFFECT_REPLAYED、READ_ONLY 零 append）；未命中 RESUME 附 `_effect` 正常记账、READ_ONLY 抛 `TrialReplayStop` 零副作用。
+- **验证**：定向 11 passed（含 3 项测试中修正：未 start_round 的配额错误、payload 里 `_scope` 保留键致 TrialRecord 重建失败、READ_ONLY 首测构造错）；相关回归 217 passed；全量 **1432 passed / 6 skipped / 0 failed**（junit: 1438 collected，基线 1421+11=1432，零回归）。
+- **零行为变更确认**：生产入口 `run_agent_cycle.py` 未注入 `replay_context`，链 B 真跑行为不变；Saga 12 步本体未改；唯一索引仍未建。
+- **文档**：设计稿顶部进度 + §5 第 3 步标 ✅、README 指针/基线 232 & 414 & 447、台账 Q81、工作日志；基线 1421→1432 同步至 test_baseline.json + agent_interview_qa/greenfield_v2/session_remediation。
+- **未做/续接点**：§5 第 4 步工具 `ToolExecutor._replay`、第 5 步事件唯一索引；另需把三处 `replay_context` 真正接入恢复入口（目前仅组件层可用）。
+- **出处**：用户 18:38「继续第 3 步，N 计数 Effect 拦截」；代码核查 `governance.py:116-158` / `trial_counter.py(L0):32-67` / `core/stats/trial_counter.py:109-186` / `orchestrator.py:972,1046,1071,1122` / `narrator.py:166`；设计稿 §3.4/§4/§5。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80（74 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81（75 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

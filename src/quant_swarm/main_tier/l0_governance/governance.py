@@ -40,8 +40,12 @@ class GovernanceLayer:
                  config: KernelConfig = None,
                  thresholds: FrozenThresholds = None,
                  *, event_log: SqliteEventLog,
-                 research_mode: Optional[ResearchMode] = None):
+                 research_mode: Optional[ResearchMode] = None,
+                 replay_context=None):
         self.config = config or KernelConfig()
+        # Q81 第 3 步：可选 N 计数 Effect 拦截上下文。默认 None = 零行为变更；
+        # 注入后 record_trial 命中读回不记账（防重跑污染 FDR 分母）。
+        self.replay_context = replay_context
         self.thresholds = thresholds or GLOBAL_THRESHOLDS
         self.event_log = event_log
         # 绑定研究模式后，trial mode 由模式派生：探索态运行不可能被调用方
@@ -146,6 +150,54 @@ class GovernanceLayer:
                 )
         elif mode is _UNSET_MODE:
             mode = "production"
+
+        # Q81 第 3 步：可选 N Effect 拦截（默认 replay_context=None → 零行为变更）。
+        # 命中即从 TRIAL_RECORDED 事件 payload 读回 TrialRecord，压根不调记账，
+        # 因此不增 N、不写 trials 表、不重复 append TRIAL_RECORDED。
+        effect_meta = None
+        effect_scope = None
+        ctx = self.replay_context
+        if ctx is not None:
+            from quant_swarm.core.effect.trial_replay import (
+                RESUME, READ_ONLY, TrialEffectMeta, TrialReplayStop,
+                compute_trial_effect_key, resolve_trial_replay,
+            )
+            from quant_swarm.core.events import EFFECT_REPLAYED
+            from quant_swarm.core.effect.event_meta import (
+                attach_effect, build_effect_payload,
+            )
+            key = compute_trial_effect_key(
+                ctx, batch_id=batch_id, hid=hid, screening_level=level,
+                narrative_hash=narrative_hash, policy_hash=policy_hash,
+                mode=mode,
+            )
+            decision = resolve_trial_replay(ctx, key)
+            if decision.hit:
+                if ctx.mode == RESUME:
+                    # 留痕：命中读回一次（replay_count 由 fold 派生，不重复计费）。
+                    self.event_log.append(
+                        EFFECT_REPLAYED,
+                        attach_effect(
+                            {"op": "gov.record_trial", "hid": hid},
+                            build_effect_payload(
+                                key, kind="STATE_WRITE", op="gov.record_trial",
+                                fp=key, result_ref=decision.event_ref,
+                                replayed=True,
+                            ),
+                        ),
+                        scope={"run_id": ctx.run_id},
+                    )
+                return decision.trial_record
+            if ctx.mode == READ_ONLY:
+                raise TrialReplayStop(
+                    f"READ_ONLY 模式 N Effect 未命中: batch={batch_id} "
+                    f"hid={hid} level={level.value}（停止，零 append）")
+            # RESUME 未命中：正常记账，但把 _effect 并入 TRIAL_RECORDED 同一次
+            # append（原子性——分开写会留下崩溃窗口导致恢复重记）。
+            meta_obj = TrialEffectMeta(run_id=ctx.run_id, effect_key=key)
+            effect_meta = meta_obj.to_payload()
+            effect_scope = meta_obj.scope
+
         return self.trials.record_trial(
             batch_id, hid, net_sharpe, n_obs,
             screening_level=level,
@@ -155,6 +207,7 @@ class GovernanceLayer:
             provenance=provenance, mode=mode,
             post_hoc=post_hoc, suspected_post_hoc=suspected_post_hoc,
             cluster_id=cluster_id,
+            effect_meta=effect_meta, effect_scope=effect_scope,
         )
 
     def get_trial_n(self, batch_id: str) -> int:

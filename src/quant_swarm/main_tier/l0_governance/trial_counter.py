@@ -38,7 +38,9 @@ class TrialCounter:
                      provenance: dict = None, mode: str = "production",
                      post_hoc: bool = False,
                      suspected_post_hoc: bool = False,
-                     cluster_id: str = "") -> TrialRecord:
+                     cluster_id: str = "",
+                     effect_meta: Optional[dict] = None,
+                     effect_scope: Optional[dict] = None) -> TrialRecord:
         """记录一次试验。
 
         screening_level 缺省为 BACKTESTED 以保持旧调用兼容。
@@ -64,6 +66,7 @@ class TrialCounter:
             provenance=provenance, mode=mode,
             post_hoc=post_hoc, suspected_post_hoc=suspected_post_hoc,
             cluster_id=cluster_id,
+            effect_meta=effect_meta, effect_scope=effect_scope,
         )
 
     def get_n(self, batch_id: str) -> int:

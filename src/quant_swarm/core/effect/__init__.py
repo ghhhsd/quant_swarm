@@ -1,9 +1,11 @@
-"""Effect 记账 + A 类 LLM 读回（Q73–Q80）。
+"""Effect 记账 + A 类 LLM 读回 + C 类 N 计数拦截（Q73–Q81）。
 
 真相源是 append-only 事件流；ExecutionState 是可丢弃的只读投影。
 第 1 步骨架（Q79）：内容寻址键 + 事件元数据 + 只读投影，零行为变更。
 第 2 步（Q80）：``llm_replay`` 同源判定，接在 AuditedLLMClient 的可选
 replay context 上（默认 None = 零行为变更）。
+第 3 步（Q81）：``trial_replay`` N 计数幂等，接在 GovernanceLayer 门面的
+可选 replay context 上（默认 None = 零行为变更）。
 """
 from quant_swarm.core.effect.key import (
     EFFECT_KINDS, SCOPE_KEYS, NOISE_PARAM_KEYS, EffectKeyError,
@@ -21,6 +23,11 @@ from quant_swarm.core.effect.llm_replay import (
     LLMReplayError, LLMReplayStop, LLMReplayContext, ReplayDecision,
     compute_llm_effect_key, resolve_llm_replay, effect_meta_from_replay,
 )
+from quant_swarm.core.effect.trial_replay import (
+    TRIAL_OP, DEFAULT_TRIAL_IMPL_FP, TrialReplayError, TrialReplayStop,
+    TrialReplayContext, TrialReplayDecision, TrialEffectMeta,
+    compute_trial_effect_key, resolve_trial_replay,
+)
 
 __all__ = [
     "EFFECT_KINDS", "SCOPE_KEYS", "NOISE_PARAM_KEYS", "EffectKeyError",
@@ -31,4 +38,7 @@ __all__ = [
     "RESUME", "READ_ONLY", "LLMReplayError", "LLMReplayStop",
     "LLMReplayContext", "ReplayDecision", "compute_llm_effect_key",
     "resolve_llm_replay", "effect_meta_from_replay",
+    "TRIAL_OP", "DEFAULT_TRIAL_IMPL_FP", "TrialReplayError",
+    "TrialReplayStop", "TrialReplayContext", "TrialReplayDecision",
+    "TrialEffectMeta", "compute_trial_effect_key", "resolve_trial_replay",
 ]
