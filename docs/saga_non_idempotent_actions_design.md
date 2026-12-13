@@ -154,17 +154,17 @@ replay(run_id, mode):
 
 1. **`effect_key` 唯一索引的历史库兼容** —— `CONCLUDED`（Q74）：用户「我们白板开始，哪来的兼容？」——greenfield 无存量生产库，不做 migration、不做双轨，直接建唯一索引。见 §3.5 兼容口径。
 2. **A 类"请求已发响应未落盘"窗口** —— `CONCLUDED`（Q75）：用户「可以接受，这是唯一解」——确认重做 + 重复计费 + `LLM_CALL_REDO` 留痕；不引入 pending 预占态。见 §3.2。
-3. **`ablation_fn`/`evolution_tick_fn` 等注入函数是否一律 `UNREPLAYABLE`** —— `PARTIAL`（Q76，用户问「介绍一下函数是干啥的」，尚未拍板）。
+3. **`ablation_fn`/`evolution_tick_fn` 等注入函数是否一律 `UNREPLAYABLE`** —— `CONCLUDED`（Q76，用户 12:37「四个问题按照你的默认选项」→ 采纳设计建议：**一律 `UNREPLAYABLE`**）。
    - **代码事实**：这些是 `run(**kwargs)` 经 `EXTERNAL_CONTEXT_KEYS` 白名单（`contract.py:26-34`）注入的阶段替换缝，作用是**让调用方在不改 Saga 编排的前提下替换某一步的实现**：
      - `ablation_fn`（`orchestrator.py:1332`）：替换 L5 消融稳健性检验；对每个 admitted 调 `fn(item)`，返回对象取 `to_dict()`；异常降级为 `skipped=True/robust=True` 不阻断。不注入则走内置 `run_ablation`。
      - `evolution_tick_fn`（`:1694`）：替换 L7 自进化 tick 钩子；调 `fn(ctx)`，结果存 `ctx["l7_tick"]`；异常写 `L7_EVOLUTION_TICK_FAILED` 不阻断。
      - 同类还有 `network_factory`（`:1011` 替换多 agent 网络构造）、`l7_write_cycle_fn`（`:1591` 替换 L7 grade→reflect→apply 写周期）、`nightly_grader`/`quarterly_reflector`/`prompt_gate`/`drift_sentinel`/`learnings_provider`/`research_policy`/`degradation_policy`/`gate` 等。
    - **重放风险**：函数体是外部 Python 对象，**不在事件流里、不可从事件重建**；重放时它们究竟是纯计算、读外部状态还是写外部状态，编排层无从判定。按「无隐式行为」红线，未声明者默认 `UNREPLAYABLE`。
-   - **待拍板**：是一律 `UNREPLAYABLE`（保守，恢复遇注入函数即停），还是要求注入方显式声明 replay policy + `impl_hash`。设计建议：**一律 `UNREPLAYABLE`**，因为注入缝在测试/实验用途居多，生产链若需可重放应改用已登记的 ToolContract（有 `impl_hash`/三选一语义）而非裸函数。
-4. **D 类 `DuplicateEffectError` 是否硬失败** —— `PARTIAL`（Q77，用户问「什么情况会这个错误」，尚未拍板；且该类**当前代码中不存在**，仅设计稿提出）。
+   - **决议**：**一律 `UNREPLAYABLE`**（Q76 采纳设计建议）——恢复/只读遇注入函数即停，不重放裸 Python 函数体。理由：注入缝在测试/实验用途居多，且裸函数无 `impl_hash` / 三选一语义、不可从事件流重建；生产链若需可重放，应改用已登记的 ToolContract 而非裸函数。
+4. **D 类 `DuplicateEffectError` 是否硬失败** —— `CONCLUDED`（Q77，用户 12:37「按照你的默认选项」→ 采纳设计建议：**硬失败**）。
    - **触发条件**（按 §3.5 设计）：`SqliteEventLog` 对 `effect_key` 建唯一索引后，同一 `(run_id, effect_key)` 第二次 `append` 即触发。具体场景：① 恢复时 Effect 命中判断失效（投影丢失/键构造漂移）导致重复执行同一 Effect；② 两个进程并发跑同一 run_id 同一 Effect；③ 键构造函数 bug 把两个不同操作映射到同一键；④ 补偿事件误复用原 Effect 键（补偿应带 `compensated_by` 用新键）。
    - **不会触发**：不同 run_id 的相同操作（scope 含 run_id）、未带 `effect_key` 的普通事件、`ToolReplayPolicy.UNREPLAYABLE` 拒绝路径（在写入前就停）。
-   - **待拍板**：硬失败（暴露 bug/并发，但中断生产）vs 软拒（记 `EFFECT_DUPLICATE_SKIPPED` 事件后跳过）。设计建议：**硬失败**，因为唯一索引是最后防线，软拒会把重复事实静默吞掉、违反「显式失败不静默丢」；生产中断由恢复机制兜底。
+   - **决议**：**硬失败**（Q77 采纳设计建议）——抛 `DuplicateEffectError`，不记软拒事件。理由：唯一索引是最后防线，软拒会把重复事实静默吞掉、违反「显式失败不静默丢」；生产中断由恢复机制兜底。
 
 ---
 

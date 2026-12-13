@@ -444,7 +444,7 @@ quant_swarm/
 
 **讨论问题台账见 `docs/discussion_ledger.md`**：设计 / 评审讨论中碰到的每个问题都登记于此，有结论标 `CONCLUDED` 并附出处，无结论标 `TODO`/`PARTIAL` 并写清待决点，防止问题在讨论中丢失。每批收尾时回看：解决的问题回填结论，新碰到的问题追加。
 
-**12 步 Saga 恢复/只读重建设计见 `docs/saga_non_idempotent_actions_design.md`**（Q72/Q73 出稿，`REVIEW` 未实施；Q74/Q75 已拍板 2 项）：逐行核查 12 步的非幂等动作，归为 LLM 调用 / 工具执行 / 外部状态写 / 事件 append 四类，钉内容寻址 Effect 键与双模式同源 fold；明确不改 Saga 线性语义、N 幂等放 Effect 记账层而非 TrialCounter。已拍板：① greenfield 直接建 `effect_key` 唯一索引、无历史库兼容（Q74）；② LLM 请求已发响应未落盘窗口重做+重复计费、不引入 pending 预占（Q75）。剩余 2 项待拍板（Q76 注入函数是否一律 `UNREPLAYABLE`、Q77 `DuplicateEffectError` 硬失败 vs 软拒）。
+**12 步 Saga 恢复/只读重建设计见 `docs/saga_non_idempotent_actions_design.md`**（Q72/Q73 出稿，`REVIEW` 未实施；Q74–Q77 四项已全部拍板）：逐行核查 12 步的非幂等动作，归为 LLM 调用 / 工具执行 / 外部状态写 / 事件 append 四类，钉内容寻址 Effect 键与双模式同源 fold；明确不改 Saga 线性语义、N 幂等放 Effect 记账层而非 TrialCounter。已拍板：① greenfield 直接建 `effect_key` 唯一索引、无历史库兼容（Q74）；② LLM 请求已发响应未落盘窗口重做+重复计费、不引入 pending 预占（Q75）；③ 注入函数一律 `UNREPLAYABLE`，需可重放改走 ToolContract（Q76）；④ `DuplicateEffectError` 硬失败，非软拒（Q77）。
 
 ## 许可
 
