@@ -3198,3 +3198,48 @@ Q8/Q14 已确认：fused 表层每日 `append_partitioned` 只追加新日期分
 新增 `tests/core/test_replay_version_anchor.py` 9 项：artifact_id 派生 / 显式注入优先 / 裸 Panel 不伪造 / 空白注入不掩盖 / 无 panel 空串（Q15 含 3 项负向对照）；窗口进 caliber 且改 version / 不传窗口保持旧 caliber / 同窗口重建命中 write-once / 组合根接线断言（Q16 含 2 项负向对照）。
 
 全量回归：**1369 passed / 7 skipped / 0 failed**（1360 + 9）。文档基线单一真相源 `docs/test_baseline.json` 与各 `CURRENT_BASELINE:` 标记同步更新。
+
+---
+
+## §69 链 B 接入 + 链 A 删除（v6.28，2026-12-13，Q68）
+
+### 69.1 背景与裁决
+
+Q64–Q67 连续核查确认：断点续跑/只读重放的目标是多 agent 治理链（链 B），
+不该扩散到实验入口；而链 A 四入口（`run_min_kernel`/`run_shadow`/
+`run_ablation`/`run_full`）的"研究"是模板桩统计 demo——假设生成是写死表达式
++ seed，`attach_gate` 注入的门从不调用，不承载挖掘/回测/晋升治理/自进化。
+用户 10:53 拍板：① 先接入链 B；② 其它无用入口及相关代码全删。二次拍板：
+LLM 后端 STUB 先跑通；replay 底座连根删除。
+
+### 69.2 链 B 生产接线（commit cd28c64）
+
+- 新建 `scripts/run_agent_cycle.py`：唯一生产研究入口，装配
+  `Orchestrator.run_research_cycle()` 的 12 步 Saga（L2 agent 挖掘 →
+  L4 sandbox 回测 → L5 referees/VAG/消融 → L6 shadow/promotion → L7 自进化）。
+- LLM 显式双态：默认 `RunMode.STUB` + `StubLLMClient`（非模板桩，真跑 agent
+  网络与门控，产物按纪律不计 N/不晋升）；`--real` 切真机，无密钥直接
+  `ModeViolationError`，禁止静默降级。
+- 数据层纪律由本入口承接：`assert_mode_consistent`（FORMAL 拒探索态产物/
+  匿名面板硬拒）+ `RunIdentity.create` + `enter_research_mode`（窗口/数据
+  指纹/过滤口径进声明，Q32/Q35/Q39）。
+- `run_single_round` 改为 gate 可选（回退 orchestrator 惰性 prompt_gate）+ kwargs 透传。
+- 真跑证据（STUB 合成 fused）：`saga_step=12`、`agent_hop=45`、
+  `trial_recorded=36`、`run_mode_entered=1`，N=9、promoted=0。
+
+### 69.3 链 A 删除与治理约束迁移（commit 4e8bc00）
+
+- 删四入口 + `scripts/run_research.py` + `core/replay/` 整包（Q62/Q63 回滚）+
+  `EXEC_STEP_*` 事件 + registry 条目 + 纯链 A 测试与 run_full 阶段测试；净删约 2056 行。
+- 11 个"拿链 A 当载体"的治理测试改挂纪律真正宿主：
+  `assert_mode_consistent` / `enter_research_mode` /
+  `GovernanceLayer(research_mode=...)` / `assert_formal`，并补链 B 入口静态
+  接线断言——约束不降，只是换了正确的宿主。
+
+### 69.4 边界与后续
+
+- 链 B 的断点续跑/只读重建（Q64 本意）尚未做——12 步 Saga 仍是线性
+  `for` 循环，无 checkpoint/replay，`SAGA_STEP_*` 无 scope。
+- `docs/idempotent_replay_design.md` 的 Q58 方案稿随链 A 删除历史留档，
+  不再代表当前实施路径；Q53/Q58/Q59 保持 PARTIAL。
+- 测试基线：见 `docs/test_baseline.json` 与各 `CURRENT_BASELINE:` 标记。
