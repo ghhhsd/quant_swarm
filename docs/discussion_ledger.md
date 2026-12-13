@@ -597,10 +597,19 @@
 - **结论**：只有 `run_single_round`（经 Orchestrator 12 步 Saga）涉及真正的多 agent 研究；其余四个是确定性统计验证流水线（LLM 处是桩）。呼应 Q64——断点续跑/只读重放该接链 B，而链 B 尚未接进生产组合根。
 - **出处**：用户 10:29 提问；逐行核查 `run_min_kernel.py:21-178`、`run_shadow.py:27-140`、`run_ablation.py:21-117`、`run_full.py:20-164`、`run_single_round.py:56-62`、`orchestrator.py:343-360,516-529,1001-1023,1642-1645`、`heterogeneous.py:51-52`、`scripts/run_research.py:163-189`。
 
+### Q66 链 A 四个入口能否删除？项目本质是挖掘/回测/晋升治理/自进化 —— `PARTIAL`（能否删已判定：当前不能；删除/扶正顺序待拍板）
+- **用户 10:42 提问**：「那其他几个有存在的意义吗，是不是可以删除，我们其实就是挖掘因子、回测、晋升生命周期治理、自进化」。
+- **代码事实 1：四能力全在链 B 且真实现**。挖掘=`_l2_agent_coding:1000`（MultiAgentNetwork+analyst/debate LLM）；回测=`_l4_sandbox_and_backtest:1098`（FactorEvaluator+record_trial+BACKTESTED+生命周期）；晋升治理=`_l6_shadow:1394`+`_l6_promotion:1435`（Lifecycle FSM+`_guard_lifecycle_transition`+skill_store+PromptGate）；自进化=`_l7_evolution_tick:1693`（finalize_due+写路径+漂移+三层记忆）。链 A 对应处是模板桩/统计验证：`MinimalKernel._generate_hypotheses:65` 明写"模板桩"+seed42；`run_shadow.generate_llm` 是桩；`run_ablation` 写死 f1/f2/f3+功效预算；`run_min_kernel` 只算组合 Sharpe/MDD。
+- **代码事实 2：消融不同源**。链 A `run_ablation` 用 `AblationOrchestrator`+功效预算；链 B `_l5_ablation:1330` 用 `ablation.runner.run_ablation`。删链 A 不丢链 B 消融。
+- **代码事实 3：链 A 当前是唯一生产入口**。`scripts/run_research.py:163-189` 只调链 A；`scripts/` 对 `run_single_round`/`Orchestrator` 零调用。链 A 还承载 A′ fused 边界/ResearchMode 门控/RunIdentity/Q48-49-55 阶段恢复/Q62-63 replay，以及 `integration/test_end_to_end`、`architecture/test_data_research_boundary`、`test_exploratory_gate_and_catalog`、`core/replay/*`、`test_run_identity` 等大量测试依赖。
+- **结论**：就四能力而言链 A 无独立贡献（能力齐全的是链 B）；但**不能直接删**——删了生产 CLI 无入口、治理成果与测试大面积失根。正确顺序：① 先把链 B 接进 `scripts/` 并跑通一轮；② 把 A′/mode/identity/replay 治理迁到链 B 入口或沉淀为公共层；③ 再把链 A 四入口降为消融基线夹具或删除。
+- **待拍板**：是否按①→②→③执行；Q62/Q63 是否随链 A 一起降级/回滚（关联 Q64）。
+- **出处**：用户 10:42 提问；逐行核查 `orchestrator.py:1000,1098,1327,1394,1435,1693`、`ablation/minimal_kernel.py:49-70`、`run_ablation.py:21-117`、`scripts/run_research.py:163-189`、全仓 `run_*` 引用与测试依赖。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65（61 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q62/Q63 接错地方，①重定向/②另开批次/③回滚待拍板）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q62/Q63 接错地方，①重定向/②另开批次/③回滚待拍板）、Q66（链 A 四入口无四能力贡献但不能直接删；①接链 B→②迁治理→③降级/删除待拍板）
 - `TODO`：无
