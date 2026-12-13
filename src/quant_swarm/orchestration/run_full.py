@@ -69,6 +69,47 @@ def run_full(panel: Panel, *, mode: ResearchMode,
         return (checkpoint.stages.index(phase)
                 >= checkpoint.stages.index(cur))
 
+    def _progress(phase: RunPhase, result: dict | None) -> dict:
+        """阶段结果摘要（Q55）：只挂 JSON 可标量化的字段，随 RUN_PHASE_COMPLETED
+        落事件流，供 `RunRecovery.recover` 只读重建。
+
+        不挂整个结果对象（Panel / dataclass 不可序列化，且会把可丢弃的计算态
+        固化进事实源）；摘要是「这次阶段跑出了什么」的最小充分描述。
+        """
+        if result is None:
+            return {"phase": phase.value, "status": "skipped"}
+        try:
+            if phase is RunPhase.MINE:
+                kr = result["kernel_result"]
+                payload = {
+                    "n_tested": kr.n_tested,
+                    "n_admitted": kr.n_admitted,
+                    "portfolio_sharpe": kr.portfolio.net_sharpe,
+                    "portfolio_mdd": kr.portfolio.max_drawdown,
+                }
+            elif phase is RunPhase.GRADE:
+                agg = result["shadow_aggregate"]
+                payload = {
+                    "n_total": agg.n_total,
+                    "n_flagged": agg.n_flagged,
+                    "flag_rate": agg.flag_rate,
+                    "mean_metric": agg.mean_metric,
+                }
+            else:  # PROMOTE
+                report = result["report"]
+                payload = {
+                    "final_states": dict(report.final_states),
+                    "overall_sharpe_mean":
+                        report.baseline.to_dict()["overall_sharpe_mean"],
+                }
+            import json
+            json.dumps(payload)  # 可序列化守卫：挂不进去就显式失败，不静默降级
+            return {"phase": phase.value, "status": "completed", "result": payload}
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise RuntimeError(
+                f"阶段 {phase.value} 结果摘要构造失败（拒绝静默丢弃）：{exc}"
+            ) from exc
+
     print("=" * 60)
     print("量化科研多 Agent 自主进化系统 — 完整流程")
     print("=" * 60)
@@ -78,7 +119,8 @@ def run_full(panel: Panel, *, mode: ResearchMode,
     if _pending(RunPhase.MINE):
         kernel_result = run_min_kernel(panel, mode=mode, event_log=event_log,
                                        identity=identity)
-        checkpoint.mark_completed(RunPhase.MINE)
+        checkpoint.mark_completed(
+            RunPhase.MINE, progress=_progress(RunPhase.MINE, kernel_result))
     else:
         print("[断点续跑] MINE 已完成，跳过")
         kernel_result = None
@@ -88,7 +130,8 @@ def run_full(panel: Panel, *, mode: ResearchMode,
     if _pending(RunPhase.GRADE):
         shadow_result = run_shadow(panel, mode=mode, event_log=event_log,
                                    identity=identity)
-        checkpoint.mark_completed(RunPhase.GRADE)
+        checkpoint.mark_completed(
+            RunPhase.GRADE, progress=_progress(RunPhase.GRADE, shadow_result))
     else:
         print("[断点续跑] GRADE 已完成，跳过")
         shadow_result = None
@@ -98,7 +141,8 @@ def run_full(panel: Panel, *, mode: ResearchMode,
     if _pending(RunPhase.PROMOTE):
         ablation_result = run_ablation(panel, mode=mode, event_log=event_log,
                                        identity=identity)
-        checkpoint.mark_completed(RunPhase.PROMOTE)
+        checkpoint.mark_completed(
+            RunPhase.PROMOTE, progress=_progress(RunPhase.PROMOTE, ablation_result))
     else:
         print("[断点续跑] PROMOTE 已完成，跳过")
         ablation_result = None

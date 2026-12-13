@@ -454,13 +454,13 @@
 - **代码事实 6：事件不会重复写身份声明**。 重跑阶段会向 append-only 流追加该阶段的新事件；但 `RESEARCH_MODE_ENTERED` 按 `scope=run_id` 幂等，同一 run 只一条声明（`research_mode.py:79-88`），各阶段 COMPLETED 事件也因跳过已完成阶段而只写一次。
 - **出处**：用户 07:48 提问；逐行核查 `run_full.py:19-115`、`run_shadow.py:27-42`、`run_ablation.py:21-35`、`run_min_kernel.py:31-47`、`run_lifecycle.py:159-187,230-239`、`research_mode.py:55-88`、`run_research.py:102-176`。
 
-### Q52 被跳过阶段的结果怎么查？——发现「结果事件无 run_id scope」缺口 — `PARTIAL`（给出可行查法；是否补 scope 待用户拍板）
+### Q52 被跳过阶段的结果怎么查？——发现「结果事件无 run_id scope」缺口 — `CONCLUDED`（2026-12-13 08:15 用户授权后按 progress 摘要方案落地）
 - **用户 07:51 要求**：「被跳过的阶段结果怎么查，给个查法」。
 - **代码事实：结果事件不带 run_id scope**。 `mark_completed(phase, progress=...)` 支持挂 progress（`run_lifecycle.py:206-234`），但 `run_full.py:81,91,101` 三处调用全不传 progress——`RUN_PHASE_COMPLETED` payload 只有 `phase`。业务结果事件 append 时也不传 scope：`MINIMAL_KERNEL_ROUND`（`minimal_kernel.py:143`）、`SHADOW_STARTED/ENDED`（`run_shadow.py:126-130`）、`FALSIFIABLE_BASELINE_BUILT`（`falsifiable_baseline.py:83-84`）、`CROSS_CUTTING_REPORT`（`ablation/orchestrator.py:165`）、`POLICY_ABLATION_RUN`（`research_policy_ablation.py:58-63`）等。唯一带 `run_id` scope 的是生命周期事件与 `RESEARCH_MODE_ENTERED`（`research_mode.py:83-88`）。
 - **实测（真实库 `D:/quant_swarm_pytest_tmp/q49_events.db`，run_id=91ed4ab5…）**：`query(scope=run_id)` 只回 7 条生命周期/声明；`query(MINIMAL_KERNEL_ROUND)` 6 条、`SHADOW_ENDED` 50 条、`CROSS_CUTTING_REPORT` 1 条，**带 scope 的全部 0 条**。故 `RUN_PHASE_COMPLETED.progress` 无法承载结果，`query(scope=run_id)` 查不到阶段结果。
 - **当前唯一可行查法（时间窗回填，已在真实库跑通）**：先用 `query(scope=run_id)` 取该 run 生命周期，起点取 `RUN_PHASE_RESUMED`（若无则 `RUN_PHASE_STARTED`）的 timestamp，终点取最后一条 `RUN_PHASE_COMPLETED` 的 timestamp；再用 `query(event_type, start_time=t0, end_time=t1)` 按类型捞结果事件。实测窗口内 `MINIMAL_KERNEL_ROUND` 6 条（字段 n_tested/n_admitted/portfolio_sharpe/portfolio_mdd/admitted_codes/stress）、`SHADOW_ENDED` 50 条（fid/expression/net_sharpe/decision）、`FALSIFIABLE_BASELINE_BUILT` 1 条、`CROSS_CUTTING_REPORT` 1 条（baseline/final_states/layer_reports）全部捞到。
 - **该查法的边界（必须讲清，不能当完美方案）**：① 时间窗按事件写入时刻归属，跨 run 重叠/并发时可能串入别的 run 的结果——事件无 scope 无法精确定位；② `SHADOW_STARTED/ENDED` 的结果事件是 `run_shadow.py` 的 shadow 记录，与 L7 主流程 `orchestration/orchestrator.py:1414-1519` 的 shadow 事件同名不同源；③ `ablation_done` / `policy_ablation_run` 在本次链路 `run_ablation` 未写（0 条），PROMOTE 阶段结果落在 `falsifiable_baseline_built` + `cross_cutting_report`；④ `ShadowOutput.read()` 硬拒（`shadow_output.py:60-65`），结果只能走事件流。
-- **可补但须拍板**：给结果事件统一加 `scope=identity.scope()`（改哈希链 payload，行为变更）或在 `mark_completed(..., progress=<结果摘要>)` 挂摘要（较小改动）。两者都改行为，Q49 教训不擅自动。
+- **实施结果（2026-12-13 08:15 用户拍板「加 scope 或 progress 摘要都行」，选 progress 方案）**：`run_full.py` 增内嵌 `_progress(phase, result)`，三阶段 `mark_completed` 挂 JSON 可序列化的结果摘要（MINE：n_tested/n_admitted/portfolio_sharpe/portfolio_mdd；GRADE：n_total/n_flagged/flag_rate/mean_metric；PROMOTE：final_states/overall_sharpe_mean），不可序列化显式 `RuntimeError` 拒收（负向对照）。摘要随 `RUN_PHASE_COMPLETED` 带 run_id scope 落事件流，`RunRecovery.recover().progress[phase]["result"]` **只读重建**即得——时间窗猜归属的查法作废。新增 3 项断言（只读重建/续跑保留前序摘要+落新摘要/不可序列化拒绝）+ 修 3 处 fake 返回合法摘要结构。真实端到端（合成 full run + 崩在 GRADE 后续跑）实测：三阶段摘要全落盘、`scope=run_id` 精确查 3 条、哈希链 OK。实施中发现并修复 `report.baseline` 是 `FalsifiableBaseline` 对象（须 `to_dict()` 非 `.get()`）——守卫按设计拦住了错误摘要，fake 因用 dict 曾假绿，已同步为 `to_dict()` 对象。Q52 的时间窗查法作为历史留档保留，但不再是推荐查法。
 - **出处**：用户 07:51 提问；逐行核查 `run_lifecycle.py:206-234`、`run_full.py:81,91,101`、`minimal_kernel.py:143`、`run_shadow.py:126-130`、`falsifiable_baseline.py:83-84`、`ablation/orchestrator.py:165`、`research_policy_ablation.py:58-63`、`shadow_output.py:60-65`、`event.py:31-47`、`sqlite_event_log.py:218-227`；实测脚本工作树外（内存 `-c`，未落盘）。
 
 ### Q53 业界有成熟方案，为什么重构完还要自制、治理精力花在这值不值？ — `PARTIAL`（中层结论：治理内核必须自建，编排调度层可用框架；是否重选待用户拍板）
@@ -491,6 +491,6 @@
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q54（52 项）
-- `PARTIAL`：Q52（结果事件无 run_id scope，给出时间窗查法；补 scope/progress 待用户拍板）、Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54（53 项）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）
 - `TODO`：无

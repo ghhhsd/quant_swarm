@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -130,28 +132,35 @@ def test_run_full_propagates_identity_to_all_entries(monkeypatch, tmp_path):
     from quant_swarm import orchestration as orch
 
     seen = []
-
-    def fake_kernel(panel, *, mode, event_log, identity=None, **kwargs):
-        seen.append(("kernel", identity))
-        enter_research_mode(mode, panel, event_log, "kernel", identity=identity)
-        return {"panel": panel}
-
-    def fake_shadow(panel, *, mode, event_log, identity=None, **kwargs):
-        seen.append(("shadow", identity))
-        enter_research_mode(mode, panel, event_log, "shadow", identity=identity)
-        return {}
-
-    def fake_ablation(panel, *, mode, event_log, identity=None, **kwargs):
-        seen.append(("ablation", identity))
-        enter_research_mode(mode, panel, event_log, "ablation", identity=identity)
-        return {}
-
     import importlib
     full_module = importlib.import_module(
         "quant_swarm.orchestration.run_full")
-    monkeypatch.setattr(full_module, "run_min_kernel", fake_kernel)
-    monkeypatch.setattr(full_module, "run_shadow", fake_shadow)
-    monkeypatch.setattr(full_module, "run_ablation", fake_ablation)
+
+    # Q55：fake 返回合法摘要（喂给 _progress 守卫），同时叠加声明下传断言。
+    def wrap(entry):
+        def run(panel, *, mode, event_log, identity=None, **kwargs):
+            seen.append((entry, identity))
+            enter_research_mode(mode, panel, event_log, entry, identity=identity)
+            if entry == "kernel":
+                kr = SimpleNamespace(
+                    n_tested=50, n_admitted=42,
+                    portfolio=SimpleNamespace(net_sharpe=1.5, max_drawdown=0.1))
+                return {"panel": panel, "kernel_result": kr}
+            if entry == "shadow":
+                agg = SimpleNamespace(
+                    n_total=10, n_flagged=2, flag_rate=0.2, mean_metric=0.3)
+                return {"panel": panel, "shadow_aggregate": agg}
+            baseline = SimpleNamespace(
+                to_dict=lambda: {"overall_sharpe_mean": 1.2})
+            rpt = SimpleNamespace(final_states={"L1": "active"},
+                                  baseline=baseline)
+            return {"panel": panel, "report": rpt}
+        return run
+
+    for attr, label in (("run_min_kernel", "kernel"),
+                        ("run_shadow", "shadow"),
+                        ("run_ablation", "ablation")):
+        monkeypatch.setattr(full_module, attr, wrap(label))
 
     log = SqliteEventLog(str(tmp_path / "events.db"))
     identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-full-1")
@@ -215,7 +224,21 @@ def _fake_full_entries(monkeypatch, seen):
     def fake(name):
         def run(panel, *, mode, event_log, identity=None, **kwargs):
             seen.append(name)
-            return {"panel": panel}
+            # Q55：返回带合法摘要的结果，喂给 run_full 的 _progress 守卫。
+            if name == "kernel":
+                kr = SimpleNamespace(
+                    n_tested=50, n_admitted=42,
+                    portfolio=SimpleNamespace(net_sharpe=1.5, max_drawdown=0.1))
+                return {"panel": panel, "kernel_result": kr}
+            if name == "shadow":
+                agg = SimpleNamespace(
+                    n_total=10, n_flagged=2, flag_rate=0.2, mean_metric=0.3)
+                return {"panel": panel, "shadow_aggregate": agg}
+            baseline = SimpleNamespace(
+                to_dict=lambda: {"overall_sharpe_mean": 1.2})
+            rpt = SimpleNamespace(
+                final_states={"L1": "active"}, baseline=baseline)
+            return {"panel": panel, "report": rpt}
         return run
 
     for attr, label in (("run_min_kernel", "kernel"),
@@ -278,6 +301,100 @@ def test_run_full_resume_skips_completed_phases(monkeypatch, tmp_path):
         RunPhase.COLD_START, RunPhase.INGEST,
         RunPhase.MINE, RunPhase.GRADE, RunPhase.PROMOTE,
     }
+
+
+def test_readonly_rebuild_recovers_phase_result_summaries(monkeypatch, tmp_path):
+    """Q55 只读重建：三阶段结果摘要随完成事件落流，recover 可只读带出。
+
+    不重跑任何阶段，仅从事件流重建 —— 这是「被跳过阶段结果怎么查」的闭合：
+    `RunRecovery.recover().progress` 直接给摘要，不必再按时间窗猜归属。
+    """
+    from quant_swarm import orchestration as orch
+    from quant_swarm.core.ops.run_lifecycle import RunCheckpoint, RunRecovery
+
+    seen = []
+    _fake_full_entries(monkeypatch, seen)
+    log = SqliteEventLog(str(tmp_path / "events.db"))
+    identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-readonly")
+    orch.run_full(_panel(), mode=ResearchMode.FORMAL, event_log=log,
+                  identity=identity)
+
+    # 只读重建：不调用任何 run_* 入口，仅 recover 事件流
+    rec = RunRecovery(log).recover(identity.run_id)
+    mine = rec.progress["mine"]["result"]
+    assert mine["n_tested"] == 50 and mine["n_admitted"] == 42
+    assert mine["portfolio_sharpe"] == 1.5
+    assert rec.progress["grade"]["result"]["flag_rate"] == 0.2
+    assert rec.progress["promote"]["result"]["final_states"] == {"L1": "active"}
+    assert all(rec.progress[p]["status"] == "completed"
+               for p in ("mine", "grade", "promote"))
+
+    # 摘要带 run_id scope（进哈希链，可按 run 精确查，不再靠时间窗）
+    done = log.query("run_phase_completed", scope={"run_id": identity.run_id})
+    assert len(done) == 3
+    assert all("progress" in e.payload for e in done)
+
+
+def test_resume_keeps_prior_summaries_and_adds_new(monkeypatch, tmp_path):
+    """Q55 断点续跑：跳过阶段摘要保留，续跑阶段摘要落流，无重复写。"""
+    from quant_swarm import orchestration as orch
+    from quant_swarm.core.ops.run_lifecycle import (
+        PRODUCTION_STAGES, RunCheckpoint, RunPhase, RunRecovery,
+    )
+
+    seen = []
+    _fake_full_entries(monkeypatch, seen)
+    log = SqliteEventLog(str(tmp_path / "events.db"))
+    identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-resume-q55")
+    cp = RunCheckpoint(log, identity.run_id, stages=PRODUCTION_STAGES)
+    cp.start()
+    cp.mark_completed(RunPhase.COLD_START)
+    cp.mark_completed(RunPhase.INGEST)
+    # 前序阶段带旧摘要（模拟崩在 MINE 前，kernel 摘要已落）
+    cp.mark_completed(RunPhase.MINE, progress={
+        "phase": "mine", "status": "completed",
+        "result": {"n_tested": 50, "n_admitted": 42}})
+    resumed = RunCheckpoint.resume(
+        log, RunRecovery(log, stages=PRODUCTION_STAGES).recover(identity.run_id),
+        stages=PRODUCTION_STAGES)
+    orch.run_full(_panel(), mode=ResearchMode.FORMAL, event_log=log,
+                  identity=identity, checkpoint=resumed)
+
+    assert seen == ["shadow", "ablation"]
+    final = RunRecovery(log, stages=PRODUCTION_STAGES).recover(identity.run_id)
+    # 前序摘要未丢，新阶段摘要已落
+    assert final.progress["mine"]["result"]["n_admitted"] == 42
+    assert final.progress["grade"]["result"]["flag_rate"] == 0.2
+    assert final.progress["promote"]["result"]["final_states"] == {"L1": "active"}
+    # MINE 完成事件只有 1 条（未重放）
+    done = log.query("run_phase_completed", scope={"run_id": identity.run_id})
+    assert sum(e.payload["phase"] == "mine" for e in done) == 1
+
+
+def test_progress_summary_rejects_unserializable(monkeypatch, tmp_path):
+    """负向对照：结果摘要塞进不可序列化对象 → 显式拒绝，不静默丢弃。"""
+    from quant_swarm import orchestration as orch
+    import importlib
+
+    full = importlib.import_module("quant_swarm.orchestration.run_full")
+
+    def bad_kernel(panel, *, mode, event_log, identity=None, **kwargs):
+        seen.append("kernel")
+        return {"panel": panel,
+                "kernel_result": SimpleNamespace(
+                    n_tested=object(),  # 不可 JSON 序列化
+                    n_admitted=1,
+                    portfolio=SimpleNamespace(net_sharpe=1.0, max_drawdown=0.1))}
+
+    seen = []
+    monkeypatch.setattr(full, "run_min_kernel", bad_kernel)
+    log = SqliteEventLog(str(tmp_path / "events.db"))
+    identity = RunIdentity.create(ResearchMode.FORMAL, run_id="run-bad-summary")
+    with pytest.raises(RuntimeError, match="摘要构造失败"):
+        orch.run_full(_panel(), mode=ResearchMode.FORMAL, event_log=log,
+                      identity=identity)
+    assert seen == ["kernel"]  # 阶段已跑，但摘要拒收 → 不写完成事件
+    assert not log.query("run_phase_completed", scope={"run_id": identity.run_id})
 
 
 def test_run_full_rejects_checkpoint_run_id_mismatch(tmp_path):
