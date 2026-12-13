@@ -622,10 +622,18 @@
 - **待续**：全量 pytest 数字回填 README/基线/工作日志；Q64/Q66 状态随本批更新。
 - **出处**：用户 10:53 拍板 + AskUserQuestion 两项选择；逐项核查见本节各条；commit `cd28c64`（接入）+ 删除批次。
 
+### Q69 12 步 Saga 仍是线性，需要优化吗？——`CONCLUDED`（线性本身不是缺陷；恢复能力暂缓）
+- **问题**：用户 11:41 问"12 步 Saga 目前仍是线性，需要优化吗？"。
+- **代码事实 1：线性是 Saga 语义，不是缺陷**。`SagaExecutor.execute():144-210` 是顺序 for + 失败逆序补偿（`for s in reversed(completed)`），每步 `SAGA_STEP_STARTED/COMPLETED/FAILED/SKIPPED` 留痕；12 步在 `:450-476` 注册且有严格因果依赖（L0 freeze → L2 agent 挖掘 → L4 回测 → L5 裁判/VAG/消融 → L6 shadow/晋升 → L7 自进化），每步产出写回 `ctx` 供下一步读。改成并行/DAG 会破坏因果顺序、FDR 分母口径与补偿链。
+- **代码事实 2：真正缺口是恢复/重放语义，与线性无关**。Q56/Q57/Q64 已确认：`execute()` 无 checkpoint 参数、无跳过已完成步骤分支、无 replay/dry-run 入口；`SAGA_STEP_*` 事件无 scope（只有 step/batch_id/round_idx，无 run_id）；生产入口 `scripts/run_agent_cycle.py` 无 checkpoint/resume/replay 参数；LLM 路径无 `resp_ref`/`SnapshotStore` 消费点（Q58 提的快照读回是方案稿，未接进链 B）。这些即使保持线性也可加，不是"线性"带来的。
+- **代码事实 3：当前重跑代价接近零**。生产入口默认 `RunMode.STUB`+`StubLLMClient`，数据侧 synthetic/fused，无真机 HTTP；一轮崩了从头重跑不产生外部计费，N 记账在内存 gov（重启重建）——尚未跑过 REAL 一轮，没有观测到的崩溃点/频率/计费损失。
+- **结论**：**不需要为"线性"做优化**（它是 Saga 顺序补偿语义要求，改并行有害）。真正的缺口是断点续跑/只读重建（Q64 本意），但在 STUB+合成数据下无真实代价，此刻做等于为假设场景设计，违背"先明确代码事实再提假设"纪律。**暂缓**，等触发条件之一出现再做：① 真机 REAL 跑过且单轮计费/耗时显著；② 观测到具体崩溃点与频率；③ 用户明确要求现在就要。届时可复用 Q58 白板三原则（Effect 外提 + 内容寻址键 + 双模式同源），仍按"独立 ExecutionState 投影 + 线性链上加 checkpoint/scope"落地，不动 Saga 的线性语义。
+- **出处**：用户 11:41 提问；逐行核查 `orchestrator.py:121-210,360-484`、`governance.py:116-161`、`trial_counter.py:150-186`、`scripts/run_agent_cycle.py`（无恢复参数）、LLM 层无 resp_ref 消费、本台账 Q56/Q57/Q58/Q64/Q68。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68（63 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69（64 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）
 - `TODO`：无
