@@ -699,10 +699,22 @@
 - **用户 12:37 裁决**：「按照你的默认选项」→ 采纳设计建议，**硬失败**：抛 `DuplicateEffectError`，不记软拒事件。理由：唯一索引是最后防线，软拒会静默吞重复事实、违反「显式失败不静默丢」；生产中断靠恢复兜底。
 - **出处**：用户 12:12 提问 + 12:37 拍板；grep `DuplicateEffectError` 全仓仅设计稿/台账（类未实现）；设计稿 §3.5/§6.4；本台账 Q73。
 
+### Q78 state/checkpoint 实现设想评审（12:37，用户提出设想，评审意见待确认）——`PARTIAL`
+- **用户设想**：① state 存每步名称+状态+其它字段；② checkpoint 环绕非幂等动作插点；③ 重放/新跑共用同一方法；④ 每步执行前按 state 决定跳过还是执行。
+- **代码事实**：`SagaStep`（`orchestrator.py:86-91`）已有 name/action/compensation/status，但 status 是内存态、`execute()` 结束即丢；`SAGA_STEP_*` 事件无 run_id scope（Q56）。现存两套 checkpoint 均非为 Saga 步服务：投影级（`checkpoint.py`，last_seq/last_hash + `Projection`，`verify_checkpoint`/`replay_from` 已实现）、run 级六阶段（`run_lifecycle.py`，链 A 遗留、链 B 入口不调）。链 B 入口无 checkpoint/resume 参数。
+- **评审意见（待确认）**：方向正确，三条成立一条改粒度。
+  - ① state 是**事件流 fold 的投影**、非独立真相源；"其它字段"至少含 effect 表（key→fp/event_ref/result_ref/status）、cursor、补偿栈、run_id scope；panel/llm/gov 等服务对象不进 state（组合根重注入）。
+  - ② checkpoint 是加速结构非判定源，落 Effect 边界（执行后落 resp_ref 时顺带落），复用现有 `verify_checkpoint`/`replay_from`；**坑**：现有 checkpoint 绑全局 last_seq/last_hash，链 B 多 run 共库，restore 会把别的 run 事件喂进投影 → 必须 per-run 对账或过滤。
+  - ③「重放/新跑共用同一方法」成立——即设计稿 §4 同源 fold，唯一分叉在未命中时（RESUME 执行+落事件 / READ_ONLY 停+零 append）。
+  - ④「按 state 决定跳过」粒度须下沉到 **Effect 而非 step**：L2 一步含 5+ LLM + N 次 `record_trial`，步级 COMPLETED 缺失时重跑整步 → 重复计费 + N/FDR 污染；且"跳过整步"会让下游 ctx 缺字段（action 内部构造 ctx）。正确做法：步照常进入，纯 ctx 变换每次跑（便宜确定），Effect 逐个判命中读回。
+  - **补充（用户未提）**：恢复后 `SagaExecutor.completed` 为空，失败时无人补偿——state 必须带"已完成且需补偿的步栈"；步级 progress 只做摘要（Q55）不做判定；对账失败退化全量 fold，不带错状态继续。
+- **卡点**：待用户确认"步级→Effect 级"粒度修正与 per-run checkpoint 对账方案；确认后按设计稿 §5 第 1 步落骨架。
+- **出处**：用户 12:37 设想；逐行核查 `orchestrator.py:24-30,86-210`、`checkpoint.py`、`run_lifecycle.py`、`run_agent_cycle.py`；设计稿 §4/§5；本台账 Q55/Q56/Q70/Q73。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77（72 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无
