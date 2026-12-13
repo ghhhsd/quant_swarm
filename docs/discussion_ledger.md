@@ -758,10 +758,22 @@
 - **未做/续接点**：§5 第 4 步工具 `ToolExecutor._replay`（三选一语义）、第 5 步 C 类 FSM/记忆接线；另需把三处 `replay_context` 真正接入恢复入口（目前仅组件层可用）。
 - **出处**：用户 20:00「继续第 4 步，事件唯一索引」；代码核查 `sqlite_event_log.py:52-99,218-269`（schema/append）、`event.py:31-40`（SCOPE_FIELDS）、`test_effect_ledger.py:189-200`（骨架重复测试）；SQLite 3.50.4 表达式 partial 索引实测；设计稿 §3.5/§5。
 
+### Q83 第 4 步 B 类工具 Effect 接线实施（20:15 用户「第四步」）——`CONCLUDED`（已落地，默认零行为变更）
+- **用户指令**：用户 20:15「第四步」，补齐真正的第 4 步（B 类工具 `ToolExecutor` 接线；Q82 已做掉编号上的第 5 步 D 类索引）。
+- **交付物**：`core/effect/tool_replay.py`（同源判定：`compute_tool_effect_key` / `resolve_tool_replay` / `ToolReplayContext` / `ToolReplayDecision` / `ToolEffectMeta` / `ToolReplayStop`）+ `core/tool/executor.py` 加可选 `replay_context`（默认 None 零行为变更）+ `_execute_fresh` 加 `effect_meta`/`effect_scope` 使 `_effect` 原子并入 TOOL_COMPLETED + `test_tool_effect_replay.py` 14 项。
+- **落点修正（相对设计稿 §3.3 的重大偏差）**：原稿说"`_l4:1117` 接 `ToolExecutor._replay()`"，但代码核查证明 **Saga 主链不调用 `ToolExecutor`**——L4 `_l4_sandbox_and_backtest` 用 `sandbox.executor`（FactorEvaluator）求值，唯一 `execute()` 调用点 `runtime_engine.py:146` 已弃用（构造即 DeprecationWarning、标注不接入主链路）。照原稿接线等于给死链接线。故改接组件层可选 context，与 Q80/Q81 一致。
+- **复用优先**：三选一语义本体（`executor.py:97-134` 的 pure 重算 / idempotent_key 重执行 / executed_record 读回 / unreplayable 拒绝）完整保留，本步只加 Effect 命中判定层，不重造四分支。键含 ToolFingerprint 的 impl_hash + dependency_versions + data_snapshot_version（换任一即换键）。
+- **双模式**：RESUME 未命中 `_execute_fresh` + `_effect` 原子并入 TOOL_COMPLETED、命中委托 `_replay()` + 写 EFFECT_REPLAYED；READ_ONLY 命中读回固化 output 零 append（**不调 `_replay()`**——它会写 TOOL_REPLAY_SKIPPED/REJECTED 事件，违反零 append），未命中抛 `ToolReplayStop`。测试中抓到并修了此 bug。
+- **零行为变更**：无 context 时 `execute()` 完全走原路径（负向对照断言重复真执行）；工具全套 + Effect 全套 + 治理 107 项零回归。
+- **验证**：定向 14 passed（含负向对照）；全量 **1455 passed / 6 skipped / 0 failed**（junit: 1461 collected，基线 1441+14=1455，零回归）。
+- **文档**：设计稿顶部进度 + §5 第 4 步标 ✅ + 顺序说明、README 指针/基线 232 & 414 & 447、台账 Q83、工作日志；基线 1441→1455 同步至 test_baseline.json + agent_interview_qa/greenfield_v2/session_remediation。
+- **未做/续接点**：§5 第 5 步 C 类 FSM/记忆接线（唯一剩余的设计稿步骤）；另需把四处 `replay_context`（LLM/治理/工具）真正接入恢复入口（目前仅组件层可用）。
+- **出处**：用户 20:15「第四步」；代码核查 `orchestrator.py:1097-1141`（L4 用 sandbox.executor）、`runtime_engine.py:64-86`（弃用）、`executor.py:51-134`（三选一本体）、`tool_replay.py`（新建判定层）；设计稿 §3.3/§5。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82（76 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83（77 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

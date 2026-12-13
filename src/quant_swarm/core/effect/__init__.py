@@ -1,4 +1,4 @@
-"""Effect 记账 + A 类 LLM 读回 + C 类 N 计数拦截（Q73–Q81）。
+"""Effect 记账 + A 类 LLM 读回 + B 类工具 + C 类 N 计数拦截（Q73–Q83）。
 
 真相源是 append-only 事件流；ExecutionState 是可丢弃的只读投影。
 第 1 步骨架（Q79）：内容寻址键 + 事件元数据 + 只读投影，零行为变更。
@@ -6,6 +6,8 @@
 replay context 上（默认 None = 零行为变更）。
 第 3 步（Q81）：``trial_replay`` N 计数幂等，接在 GovernanceLayer 门面的
 可选 replay context 上（默认 None = 零行为变更）。
+第 4 步（Q83）：``tool_replay`` B 类工具判定，接在 ToolExecutor 的可选
+replay context 上（默认 None = 零行为变更），复用既有三选一语义。
 """
 from quant_swarm.core.effect.key import (
     EFFECT_KINDS, SCOPE_KEYS, NOISE_PARAM_KEYS, EffectKeyError,
@@ -28,6 +30,11 @@ from quant_swarm.core.effect.trial_replay import (
     TrialReplayContext, TrialReplayDecision, TrialEffectMeta,
     compute_trial_effect_key, resolve_trial_replay,
 )
+from quant_swarm.core.effect.tool_replay import (
+    TOOL_OP, ToolReplayError, ToolReplayStop, ToolReplayContext,
+    ToolReplayDecision, ToolEffectMeta,
+    compute_tool_effect_key, resolve_tool_replay,
+)
 
 __all__ = [
     "EFFECT_KINDS", "SCOPE_KEYS", "NOISE_PARAM_KEYS", "EffectKeyError",
@@ -41,4 +48,7 @@ __all__ = [
     "TRIAL_OP", "DEFAULT_TRIAL_IMPL_FP", "TrialReplayError",
     "TrialReplayStop", "TrialReplayContext", "TrialReplayDecision",
     "TrialEffectMeta", "compute_trial_effect_key", "resolve_trial_replay",
+    "TOOL_OP", "ToolReplayError", "ToolReplayStop", "ToolReplayContext",
+    "ToolReplayDecision", "ToolEffectMeta",
+    "compute_tool_effect_key", "resolve_tool_replay",
 ]

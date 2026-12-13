@@ -1,6 +1,6 @@
-# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 骨架、Q80 LLM 读回、Q81 N 计数拦截、Q82 事件唯一索引已实施；第 4 步工具 / 第 5 步 FSM·记忆未实施）
+# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 骨架、Q80 LLM 读回、Q81 N 计数拦截、Q82 事件唯一索引、Q83 B 类工具接线已实施；第 5 步 C 类 FSM·记忆未实施）
 
-> **实施进度（2026-12-13，Q79 + Q80 + Q81 + Q82）**：
+> **实施进度（2026-12-13，Q79 + Q80 + Q81 + Q82 + Q83）**：
 > - §5 第 1 步「Effect 记账骨架」**已落地**（Q79）：`core/effect/` 三模块
 >   （key / event_meta / state）+ 24 项断言（`test_effect_ledger.py`）。
 > - §5 第 2 步「A 类 LLM 读回」**已落地**（Q80）：`core/effect/llm_replay.py`
@@ -16,14 +16,21 @@
 >   `SqliteEventLog` 加表达式 partial 唯一索引 `idx_events_effect_primary`
 >   （只对 `_effect.replayed=0` 的 primary 生效，replay 审计事件复用同键不冲突）
 >   + append 事务内预检抛 `DuplicateEffectError` + 8 项专属断言
->   （`test_effect_unique_index.py`）。全量 **1441 passed / 6 skipped / 0 failed**。
-> 四步共同口径：读回/拦截仅在显式注入 `replay_context` 时生效，生产入口
+>   （`test_effect_unique_index.py`）。
+> - §5 第 4 步「B 类工具 Effect 接线」**已落地**（Q83）：`core/effect/tool_replay.py`
+>   （同源判定纯函数）+ `ToolExecutor` 可选 `replay_context` + 14 项断言
+>   （`test_tool_effect_replay.py`）。首跑 `_effect` 原子并入 TOOL_COMPLETED；
+>   RESUME 命中复用既有三选一（`_replay()`）并写 EFFECT_REPLAYED；READ_ONLY
+>   命中读回固化 output 零 append、未命中抛停。全量
+>   **1455 passed / 6 skipped / 0 failed**。
+> 五步共同口径：读回/拦截仅在显式注入 `replay_context` 时生效，生产入口
 > `run_agent_cycle.py` 未注入；Saga 12 步本体未改。唯一索引是**全局 D 类防线**
 > （不依赖 context，所有带 `_effect` 的 primary 事件受约束），但生产链目前不写
 > `_effect`，故真跑行为不变。
 > **顺序说明**：用户 20:00 直接指定「第 4 步事件唯一索引」，实际索引属 §5 第 5 步
-> 的 D 类部分——故第 4 步（B 类工具 `ToolExecutor._replay`）与第 5 步的 C 类
-> FSM/记忆接线**尚未实施**，留待后续批次。
+> 的 D 类部分，已于 Q82 实施；随后 20:15 用户「第四步」补齐真正的第 4 步
+> （B 类工具 `ToolExecutor` 接线，Q83）。故 §5 五步中仅剩第 5 步的 C 类 FSM/记忆
+> 接线**尚未实施**，留待后续批次。
 > 下方正文除 §5 标注外保持评审稿原貌。
 
 > **触发**：用户 2026-12-13 12:00 指出「设计都没有完成，为什么着急先跑，触发点也很明确，llm 调用、工具执行结果、外部系统交互等非幂等的动作」。推翻 Q69/Q71 的「等真机跑出损失再补」——非幂等动作是**设计事实**，链上客观存在就该在设计里处理，与跑不跑无关。
@@ -173,7 +180,23 @@ replay(run_id, mode):
 1. **先补 Effect 记账骨架** —— ✅ **已实施（Q79）**。落点修正（相对原稿）：`run_id` 沿用现有 `_scope` 保留键；`effect_key`/`kind`/`op`/`fp`/`result_ref`/`replayed` 走新增 payload 保留键 `_effect`（Event 顶层字段脱离哈希链，不能用）。交付：`core/effect/key.py`（内容寻址键）、`event_meta.py`（元数据承载）、`state.py`（`ExecutionState.from_events` 只读投影 + `DuplicateEffectError` 硬失败 + 补偿栈 fold），24 项测试含负向对照。**未接任何 Saga 步骤，零行为变更**；唯一索引与 append 层拦截留待接线批次。
 2. **接 A 类 LLM** —— ✅ **已实施（Q80，默认零行为变更）**。**落点修正**（相对原稿）：L2 五 agent 的 LLM 调用全部汇聚到 `AuditedLLMClient.complete()`（编排层看不到单次调用），且该方法已落 `LLM_CALL_COMPLETED(resp_ref/fingerprint/request_fingerprint)`——读回底座已存在，故判定放在**客户端层**（一次覆盖 L2 五 agent + L7 reflector + L1 narrator），而非逐 agent 接线。交付：`core/effect/llm_replay.py`（`compute_llm_effect_key` / `resolve_llm_replay` 同源判定纯函数）、`AuditedLLMClient` 可选 `replay_context`（默认 None 零行为变更）、10 项断言含负向对照。**fp 口径修正**：`_effect.fp` 用**请求指纹** `fp.combined_hash`（调用前可算，resume 能重算命中），而非原稿的响应指纹 resp_fp（响应后才知道，无法在发请求前 `lookup`）；响应指纹由 `SnapshotStore` 文件名前缀（fp_eff）+ append-only 唯一路径保证。命中条件不变（键 + fp 一致 + 快照可加载 + 结构校验）。生产入口未注入 context，故链 B 真跑行为不变；唯一索引仍待接线批次。
 3. **接 C 类 N 计数** —— ✅ **已实施（Q81，默认零行为变更）**。**落点修正**（相对原稿"三处"）：实际 `record_trial` 有四处调用（orchestrator 步骤 4/5/6 + narrator），全部经 `GovernanceLayer.record_trial` 门面且不使用返回值，故拦截统一放门面层，逐处不改。交付：`core/effect/trial_replay.py`（`compute_trial_effect_key`/`resolve_trial_replay` 同源判定）、`GovernanceLayer` 可选 `replay_context`、`SearchBatchCounter.record(effect_meta, effect_scope)` 可选透传、11 项断言含负向对照。**原子性口径**：`_effect` 元数据并入 `TRIAL_RECORDED` 那**同一次 append**（拆成"先记账后补 Effect 事件"会留崩溃窗口导致恢复重记污染 FDR）；命中直接从该事件 payload 剔除 `_effect`/`_scope` 保留键重建 TrialRecord，不引入快照/第二真相源。**N 语义不变**：不给 TrialCounter 加 hid 去重，同 hid 不同 screening_level 仍是不同 Effect（可分别记账），counted_hids 去重逻辑原样保留；mode/impl_fp 进键（exploratory 与 production 不互命中）。生产入口未注入 context，链 B 真跑行为不变；唯一索引仍待接线批次。
-4. **接 B 类工具**：`_l4` 接 `ToolExecutor._replay()`（复用现有三选一）。
+4. **接 B 类工具** —— ✅ **已实施（Q83）**，但**落点相对原稿重大修正**：
+   - **原稿**：`_l4` 接 `ToolExecutor._replay()`（复用现有三选一）。
+   - **代码事实**：核查发现 Saga 主链**并不调用** `ToolExecutor`——L4
+     `_l4_sandbox_and_backtest` 用 `sandbox.executor`（FactorEvaluator）做因子
+     求值，唯一 `ToolExecutor.execute()` 调用点在已弃用的 `runtime_engine.py:146`
+     （构造即发 DeprecationWarning、标注"不接入主链路"）。原稿"`_l4:1117` 接线"
+     基于错误假设，若照做等于给一条死链接线。
+   - **实际落点**：组件层接线，`ToolExecutor.__init__` 加可选 `replay_context`
+     （默认 None = 零行为变更），`core/effect/tool_replay.py` 同源判定；与
+     LLM/N 步一致，待将来恢复入口真正注入 context 时生效。三选一语义本体
+     （`_replay()` 四分支）完整复用，未重造。
+   - **双模式**：RESUME 未命中 `_execute_fresh` + `_effect` 原子并入
+     TOOL_COMPLETED、命中委托 `_replay()` + 写 EFFECT_REPLAYED；READ_ONLY
+     命中读回固化 output 零 append（不调 `_replay()`，避免它写审计事件）、
+     未命中抛 `ToolReplayStop`。键含 ToolFingerprint 的 impl/依赖/数据快照。
+   - 交付：`core/effect/tool_replay.py` + `executor.py` 可选 context +
+     `test_tool_effect_replay.py` 14 项，含负向对照。
 5. **接 C 类 FSM/记忆 + D 类事件唯一索引** —— **D 类部分 ✅ 已实施（Q82）；C 类 FSM/记忆未实施**。
    - **D 类事件唯一索引（Q82）落点修正**（相对 §3.5 原稿）：effect_key **不进 `scope`**（`Event.SCOPE_FIELDS` 只认 session/user/tenant/run_id，且顶层字段脱离哈希链），沿用第 1 步已定的 payload 保留键 `_effect`。索引用 SQLite **表达式 partial 唯一索引** `idx_events_effect_primary`：`ON events(json_extract(payload,'$._effect.effect_key')) WHERE json_extract(payload,'$._effect.replayed')=0`——只索引 primary、replay 审计事件（复用同键）不进索引，否则命中读回会被自己的 EFFECT_REPLAYED 阻断。`effect_key` 内容寻址已含 run_id（Q56），单列唯一即 per-run 隔离。append 事务内预检抛 `DuplicateEffectError`（Q77 硬失败、延迟 import 避循环），DB 索引兜底并发/直写（转译同异常）。交付：`sqlite_event_log.py` schema + append 预检、`test_effect_unique_index.py` 8 项 + 骨架 fold 兜底测试改造（append 拦截后 fold 测试改用直接构造 Event），共 +9 项含负向对照。
    - **C 类 FSM/记忆（Q82 未做）**：`lifecycle.start_shadow/promote`、`skill_store.*`、三层记忆 `append_*` 的 Effect 拦截仍未接线，留待后续批次。

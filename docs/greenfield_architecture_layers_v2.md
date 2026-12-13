@@ -30,7 +30,7 @@
   复现。此处按可复算的 233 钉死，不写「约」。）
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- CURRENT_BASELINE: 1441 passed / 6 skipped（`README.md:231`、`docs/test_baseline.json`；6 skip = 2 lightgbm + 4 真机 LLM 门控），
+- CURRENT_BASELINE: 1455 passed / 6 skipped（`README.md:231`、`docs/test_baseline.json`；6 skip = 2 lightgbm + 4 真机 LLM 门控），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 
