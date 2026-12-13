@@ -583,10 +583,24 @@
 - **待拍板**：已提交的 Q62/Q63 如何处理——① 保留底座并把接线重定向到 `SagaExecutor`（给 12 步加 scope + checkpoint + replay，真正覆盖治理链）；② 保留底座与现状、仅澄清范围，治理链另开批次；③ 回滚 Q62/Q63。
 - **出处**：用户 10:16 提问；逐行核查 `orchestrator.py:144-210,447-484`、`run_full.py:20-164`、`run_min_kernel.py:110-178`、本台账 Q56/Q58/Q62/Q63。
 
+### Q65 五个入口各自的存在意义？哪个才涉及 agent 研究？——`CONCLUDED`（纯代码事实核查）
+- **用户 10:29 提问**：「我们这几个入口的存在意义是什么，哪个才涉及到agent研究」。
+- **代码事实：五个入口分属两条互不相接的链**。
+  - **链 A 统计验证流水线（确定性、无真 agent）**，由生产组合根 `scripts/run_research.py` 实际驱动：
+    - `run_min_kernel`：固定 seed `random.Random` + numpy 纯计算，出候选与组合 PnL；无 LLM/无 agent，唯一不可重复副作用是写事件。
+    - `run_shadow`：C1.5/C3+/C5.5/C6 四门 shadow 观察；`gen.generate_llm(5)` 是**桩**（`c1_5_novelty/heterogeneous.py:51-52` 明写"LLM 来源（桩）"，固定模板 + seed=42）；探索态放行。
+    - `run_ablation`：消融 + 功效预算，产可证伪基线与晋升决策，`assert_formal` 硬拒探索态；候选 f1/f2/f3 写死。
+    - `run_full`：把前三者串成 MINE/GRADE/PROMOTE，正式态组合根入口。
+  - **链 B 多 agent 研究（12 步 Saga）**：
+    - `run_single_round` → `Orchestrator.run():343-358` → `run_research_cycle():360` 的 12 步 Saga；**真调 LLM 三处**：`create_llm_client`（`:516-529`）、`MultiAgentNetwork(analyst_llm+debate_llm)`（`:1021-1023`）、L7 reflector（`:1642-1645`）；含 agent 辩论、N 计数、VAG gate、技能演化。
+    - **未接生产链路**：全仓 `scripts/` 对 `run_single_round` / `Orchestrator` 零调用；组合根 `run_research.py:163-189` 只跑链 A。
+- **结论**：只有 `run_single_round`（经 Orchestrator 12 步 Saga）涉及真正的多 agent 研究；其余四个是确定性统计验证流水线（LLM 处是桩）。呼应 Q64——断点续跑/只读重放该接链 B，而链 B 尚未接进生产组合根。
+- **出处**：用户 10:29 提问；逐行核查 `run_min_kernel.py:21-178`、`run_shadow.py:27-140`、`run_ablation.py:21-117`、`run_full.py:20-164`、`run_single_round.py:56-62`、`orchestrator.py:343-360,516-529,1001-1023,1642-1645`、`heterogeneous.py:51-52`、`scripts/run_research.py:163-189`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63（60 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65（61 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q62/Q63 接错地方，①重定向/②另开批次/③回滚待拍板）
 - `TODO`：无
