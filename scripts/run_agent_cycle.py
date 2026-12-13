@@ -33,7 +33,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "src"))
 
 from quant_panel import (  # noqa: E402
-    DataChangedError, Provenance, ResearchMode,
+    DataChangedError, Provenance, ResearchMode, assert_mode_consistent,
 )
 from quant_ingest import (  # noqa: E402
     DataLayout, PanelBuilder, SyntheticDataConfig, SyntheticDataGenerator,
@@ -41,6 +41,8 @@ from quant_ingest import (  # noqa: E402
 )
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
 from quant_swarm.core.runmode import RunMode, RuntimeMode  # noqa: E402
+from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
+from quant_swarm.core.research_mode import enter_research_mode  # noqa: E402
 from quant_swarm.core.llm import create_llm_client  # noqa: E402
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient  # noqa: E402
 from quant_swarm.orchestration.orchestrator import Orchestrator  # noqa: E402
@@ -140,6 +142,28 @@ def main() -> int:
           f"filter_fingerprint={filter_fp}")
     llm_kind = "REAL" if args.real else "STUB"
     print(f"LLM 模式：{llm_kind}（显式双态；STUB 产物不计 N / 不晋升）")
+
+    # 顶层研究身份（Q40）：一次顶层 run 一条 RESEARCH_MODE_ENTERED，
+    # 窗口/数据指纹/构建器版本/过滤口径统一进声明（Q32/Q35/Q39）。
+    # 链 A 删除后，这套声明责任由本入口承接，不再依赖 run_min_kernel。
+    mode = (ResearchMode.EXPLORATORY if args.exploratory else ResearchMode.FORMAL)
+    # 数据层门控（Q17/Q39）：FORMAL 拒探索态产物 / 匿名面板硬拒 / mode 必枚举。
+    # 链 A 删除后由本入口承接，不因换链丢失纪律。
+    assert_mode_consistent(mode, panel)
+    identity = RunIdentity.create(
+        mode=mode,
+        note="agent-cycle",
+        window_start=window[0], window_end=window[1],
+        data_fingerprint=fingerprint,
+        builder_version=(args.builder_version or FUSED_PANEL_BUILDER_VERSION
+                         if not args.synthetic else "synthetic"),
+        drop_st=args.drop_st == "true",
+        universe=args.universe,
+    )
+    enter_research_mode(mode, panel, event_log, "run_agent_cycle",
+                        identity=identity)
+    print(f"run_id: {identity.run_id}  research_mode={mode.value} "
+          f"window={window} fingerprint={fingerprint[:16]}")
 
     llm = build_llm(event_log, real=args.real, stub_seed=args.stub_seed)
     from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate

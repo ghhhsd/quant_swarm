@@ -153,7 +153,7 @@ def test_production_modules_never_import_research():
 
 def test_negative_control_production_import_is_detected():
     assert production_violations("from quant_swarm.core.backtest import PanelData\n")
-    assert production_violations("import quant_swarm.orchestration.run_full\n")
+    assert production_violations("import quant_swarm.orchestration.orchestrator\n")
     assert production_violations("from quant_panel import Panel\n") == []
 
 
@@ -228,15 +228,17 @@ FORBIDDEN_ENTRY_PARAMS = {
 
 
 def test_research_entries_accept_only_panel():
-    from quant_swarm.orchestration import (
-        run_min_kernel, run_shadow, run_ablation, run_full,
+    """链 B（Orchestrator）只吃 Panel 值对象，不带数据源参数（Q68 迁移）。"""
+    from quant_swarm.orchestration.orchestrator import Orchestrator
+
+    params = set(inspect.signature(Orchestrator.__init__).parameters)
+    assert not (params & FORBIDDEN_ENTRY_PARAMS), (
+        f"Orchestrator 仍带数据来源参数：{params & FORBIDDEN_ENTRY_PARAMS}"
     )
-    for fn in (run_min_kernel, run_shadow, run_ablation, run_full):
-        params = set(inspect.signature(fn).parameters)
-        assert not (params & FORBIDDEN_ENTRY_PARAMS), (
-            f"{fn.__name__} 仍带数据来源参数：{params & FORBIDDEN_ENTRY_PARAMS}"
-        )
-        assert "panel" in params, f"{fn.__name__} 缺少 panel 参数"
+    assert "panel" in params
+    # 生产入口同样只从组合根拿 panel（静态断言，防数据源参数回潮）
+    src = (ROOT / "scripts" / "run_agent_cycle.py").read_text(encoding="utf-8")
+    assert "_build_panel(args)" in src
 
 
 # --------------------------------------------------------------------------
@@ -280,14 +282,13 @@ def test_exploratory_or_anonymous_panel_is_not_countable():
 
 
 def test_research_entry_rejects_exploratory_panel(tmp_path, tmp_event_log):
-    from quant_panel import ExploratoryArtifactError, ResearchMode
-    from quant_swarm.orchestration import run_min_kernel
+    """FORMAL 入口拒探索态产物——门控组件级（Q68 链 A 删除后迁移）。"""
+    from quant_panel import ExploratoryArtifactError, ResearchMode, assert_mode_consistent
 
     # A′：provenance 由运行参数 mode 派生（Q39②），探索态面板打探索标记
     panel = _fused_panel(tmp_path, tmp_event_log, mode=ResearchMode.EXPLORATORY)
     with pytest.raises(ExploratoryArtifactError):
-        run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
-                       event_log=tmp_event_log)
+        assert_mode_consistent(ResearchMode.FORMAL, panel)
 
 
 # --------------------------------------------------------------------------
@@ -317,15 +318,21 @@ def test_history_rewrite_changes_fingerprint(tmp_path, tmp_event_log):
 # 端到端：组合根从 fused 读 Panel → 研究侧只吃 Panel
 # --------------------------------------------------------------------------
 def test_research_entry_runs_on_fused_panel(tmp_path, tmp_event_log):
-    from quant_panel import ResearchMode
-    from quant_swarm.orchestration import run_min_kernel
+    """fused Panel 可直接喂给链 B Orchestrator（PanelData=Panel 同构）。
+
+    Q68：链 A 内核删除后，"研究侧只吃 fused Panel"由 Panel 契约 +
+    Orchestrator 注入验证；真跑 12 步见 test_agent_cycle_entry.py。
+    """
+    from quant_panel import ResearchMode, assert_mode_consistent
+    from quant_swarm.core.backtest import PanelData
+    from quant_swarm.orchestration.orchestrator import Orchestrator
 
     panel = _fused_panel(tmp_path, tmp_event_log)
-
-    result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
-                            event_log=tmp_event_log)
-    assert result["panel"] is panel
-    assert result["kernel_result"].n_tested >= 0
+    assert_mode_consistent(ResearchMode.FORMAL, panel)
+    # PanelData 就是 Panel（同一值对象），Orchestrator 可直接吃
+    assert PanelData is type(panel)
+    orch = Orchestrator(event_log=tmp_event_log, panel=panel)
+    assert orch.panel is panel
     assert len(panel.artifact_id) == 64  # fused 指纹身份
 
 

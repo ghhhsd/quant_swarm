@@ -613,10 +613,19 @@
 - **结论**：Q66 里"删链 A 就没有可执行研究流程"是伪理由——把"跑通统计流水线"偷换成"做研究"。链 A 不是"有意义但不能删"，而是**从来就不是研究入口**，定位应降为回归 demo / 架构测试夹具，不得当产品。真正缺口是链 B 未接线未跑；优先级应是让链 B 跑起来，链 A 的去留是次要清理。
 - **出处**：用户 10:50 提问；逐行核查 `ablation/minimal_kernel.py:65-143`、本台账 Q65/Q66。
 
+### Q68 接入链 B + 删除链 A 全部入口与 replay 底座（用户拍板实施）—— `CONCLUDED`
+- **用户 10:53 拍板**：「1. 先接入链 B，后续我们再讨论具体做什么；2. 其它无用的入口及相关代码全部删除掉」。AskUserQuestion 二次拍板：LLM 后端=**STUB 先跑通**（显式双态、非模板桩、真跑 12 步、STUB 产物不计 N/不晋升）；删除边界=**连底座一起删**（Q62/Q63 全回滚，`core/replay/` 整包删除）。
+- **接入链 B（已落地）**：新建 `scripts/run_agent_cycle.py` 生产入口——数据侧沿用 fused 单表/synthetic；LLM 显式双态（默认 `RunMode.STUB`+`StubLLMClient`，`--real` 切真机且无密钥直接抛不降级）；补 `assert_mode_consistent`（FORMAL 拒探索态/匿名面板硬拒）+ `RunIdentity.create` + `enter_research_mode`（窗口/指纹/口径进声明）；装配 `Orchestrator`（自带惰性构造全部依赖）+ `run_single_round`。`run_single_round` 改为 gate 可选（回退 orchestrator 惰性 prompt_gate）+ kwargs 透传。
+- **真跑证据（非桩）**：STUB 模式合成 fused 实跑一轮，事件流 `saga_step_started/completed=12`、`agent_hop=45`、`trial_recorded=36`、`run_mode_entered=1`；N=9、backtested=9、promoted=0（STUB 不晋升）。新增 `test_agent_cycle_entry.py` 6 项断言（12 步/agent 网络/N 系统派生/显式模式 + 2 负向：REAL 无密钥拒绝、STUB 夹带真机 provider 拒绝），全绿。
+- **删除链 A（已落地）**：删 `run_min_kernel.py`/`run_shadow.py`/`run_ablation.py`/`run_full.py` 四入口 + `scripts/run_research.py`；删 `core/replay/` 整包 + `tests/core/replay/`；删 Q62 三事件常量（`EXEC_STEP_*`）+ registry 的 JournalRebuilder 条目；删 3 个纯链 A 测试文件（end_to_end/real_data_smoke/v512_cold_start）+ `test_run_identity` 中 7 个 run_full 阶段测试。
+- **治理约束迁移（未丢纪律）**：11 个拿链 A 当载体的治理测试改挂纪律真正宿主——`assert_mode_consistent`/`enter_research_mode`/`GovernanceLayer(research_mode=...)`/`assert_formal`，并补链 B 入口静态接线断言；`test_replay_version_anchor` 的组合根窗口断言迁到 `run_agent_cycle.py`。定向 59 项全绿。
+- **待续**：全量 pytest 数字回填 README/基线/工作日志；Q64/Q66 状态随本批更新。
+- **出处**：用户 10:53 拍板 + AskUserQuestion 两项选择；逐项核查见本节各条；commit `cd28c64`（接入）+ 删除批次。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67（62 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交，待拍板 3 边界后实施）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q62/Q63 接错地方，①重定向/②另开批次/③回滚待拍板）、Q66（链 A 四入口无四能力贡献但不能直接删；①接链 B→②迁治理→③降级/删除待拍板）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68（63 项）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）
 - `TODO`：无

@@ -351,11 +351,16 @@ def test_negative_control_default_sink_is_detected():
 # B8：组合根端到端（注入 SqliteEventLog）
 # --------------------------------------------------------------------------
 def test_composition_root_end_to_end(tmp_path, tmp_event_log):
+    """B8：ingest→fused→研究侧 Panel 组合根通（Q68 迁到链 B 入口）。
+
+    真跑 12 步见 test_agent_cycle_entry.py；此处只验证数据侧边界：
+    fused Panel 带指纹身份喂给链 B 的 Orchestrator 注入点。
+    """
     from quant_panel import ResearchMode
     from quant_ingest import (
         DataLayout, IngestPipeline, generate_synthetic_data, load_fused_panel,
     )
-    from quant_swarm.orchestration.run_min_kernel import run_min_kernel
+    from quant_swarm.orchestration.orchestrator import Orchestrator
 
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
@@ -366,7 +371,7 @@ def test_composition_root_end_to_end(tmp_path, tmp_event_log):
         mode=ResearchMode.FORMAL,
     )
 
-    result = run_min_kernel(panel, verbose=False, mode=ResearchMode.FORMAL,
-                            event_log=tmp_event_log)
-    assert result["artifact_id"] == panel.artifact_id
-    assert result["panel"].shape() == (120, 10)
+    orch = Orchestrator(event_log=tmp_event_log, panel=panel)
+    assert orch.panel is panel
+    assert panel.artifact_id
+    assert panel.shape() == (120, 10)

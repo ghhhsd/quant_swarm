@@ -8,10 +8,13 @@ A′ 已删除产物层与 ArtifactCatalog（阶段 3）：provenance 改由运�
 硬拒、探索态不计入 N、绑定门控不可覆盖、未知 trial mode 硬拒、探索态不得
 建基线 / 晋升。这些与数据载体无关，A′ 下必须继续成立。
 
+Q68 链 A 删除后，断言载体从四入口换成纪律的真正宿主组件：
+assert_mode_consistent / enter_research_mode / GovernanceLayer / assert_formal。
+链 B 入口（scripts/run_agent_cycle.py）已承接同样的门控调用。纪律本身不降。
+
 本文件位于 tests/（组合根），允许同时接触生产侧与研究侧。
 """
 import ast
-import inspect
 from pathlib import Path
 
 import pytest
@@ -42,13 +45,6 @@ def _fused_panel(tmp_path, event_log, mode):
     )
 
 
-def _entries():
-    from quant_swarm.orchestration import (
-        run_min_kernel, run_shadow, run_ablation, run_full,
-    )
-    return (run_min_kernel, run_shadow, run_ablation, run_full)
-
-
 def _imported_modules(source: str) -> set:
     tree = ast.parse(source)
     mods = set()
@@ -67,20 +63,19 @@ def _imported_modules(source: str) -> set:
 # C1：研究入口必须显式声明模式（无默认、无裸字符串）
 # --------------------------------------------------------------------------
 def test_research_entries_require_explicit_mode(tmp_path, tmp_event_log):
+    """C1：mode 必须显式枚举（裸字符串/缺省硬拒）——链 B 入口承接。"""
     from quant_panel import ResearchMode, ResearchModeViolation
-    from quant_swarm.orchestration import run_min_kernel
-
-    for fn in _entries():
-        param = inspect.signature(fn).parameters["mode"]
-        assert param.kind is inspect.Parameter.KEYWORD_ONLY
-        assert param.default is inspect.Parameter.empty
+    from quant_swarm.core.research_mode import enter_research_mode
 
     panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.FORMAL)
+    # enter_research_mode 的 mode 是位置必填且必须枚举（无默认、拒裸串）
     with pytest.raises(TypeError):
-        run_min_kernel(panel, verbose=False, event_log=tmp_event_log)
+        enter_research_mode(panel=panel, event_log=tmp_event_log, entry="t")
     with pytest.raises(ResearchModeViolation):
-        run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                       mode="formal")
+        enter_research_mode("formal", panel, tmp_event_log, "t")
+    # 链 B 入口源码确实调用了门控（静态断言，防接线回退）
+    src = (ROOT / "scripts" / "run_agent_cycle.py").read_text(encoding="utf-8")
+    assert "assert_mode_consistent(mode, panel)" in src
     assert ResearchMode.FORMAL.value == "formal"
 
 
@@ -89,72 +84,71 @@ def test_research_entries_require_explicit_mode(tmp_path, tmp_event_log):
 # --------------------------------------------------------------------------
 def test_formal_rejects_exploratory_panel_but_exploratory_runs(
         tmp_path, tmp_event_log):
-    from quant_panel import ExploratoryArtifactError, ResearchMode
-    from quant_swarm.orchestration import run_min_kernel
+    """C2：FORMAL 拒探索态产物，EXPLORATORY 放行（门控组件级）。"""
+    from quant_panel import ExploratoryArtifactError, ResearchMode, assert_mode_consistent
 
     panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.EXPLORATORY)
     with pytest.raises(ExploratoryArtifactError):
-        run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                       mode=ResearchMode.FORMAL)
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                            mode=ResearchMode.EXPLORATORY)
-    assert result["artifact_id"] == panel.artifact_id
+        assert_mode_consistent(ResearchMode.FORMAL, panel)
+    # 探索态放行（不抛）
+    assert assert_mode_consistent(ResearchMode.EXPLORATORY, panel) is None
+    assert panel.artifact_id
 
 
 # --------------------------------------------------------------------------
 # C3：无身份的面板在任何通道都硬拒
 # --------------------------------------------------------------------------
 def test_anonymous_panel_rejected_in_both_modes(tmp_event_log):
-    from quant_panel import AnonymousPanelError, Panel, ResearchMode
-    from quant_swarm.orchestration import run_min_kernel
+    """C3：匿名面板两种模式都硬拒（门控组件级）。"""
+    from quant_panel import AnonymousPanelError, Panel, ResearchMode, assert_mode_consistent
 
     panel = Panel(fields={}, dates=[], assets=[], contract_hash="c",
                   artifact_id="")
     for mode in (ResearchMode.FORMAL, ResearchMode.EXPLORATORY):
         with pytest.raises(AnonymousPanelError):
-            run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                           mode=mode)
+            assert_mode_consistent(mode, panel)
 
 
 # --------------------------------------------------------------------------
 # C4 / C5：探索态运行的试验不得计入 N；绑定后不得被覆盖
 # --------------------------------------------------------------------------
-def test_exploratory_run_trials_never_count_in_n(tmp_path, tmp_event_log):
+def test_exploratory_run_trials_never_count_in_n(tmp_event_log):
+    """C4：探索态绑定的治理层，trial 不计入 N（组件级）。"""
     from quant_panel import ResearchMode
-    from quant_swarm.orchestration import run_min_kernel
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
 
-    panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.EXPLORATORY)
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                            mode=ResearchMode.EXPLORATORY)
-    rec = result["gov"].record_trial("b1", "h1", 0.5, 252)
+    gov = GovernanceLayer(event_log=tmp_event_log,
+                          research_mode=ResearchMode.EXPLORATORY)
+    gov.start_round(budget_n=10)
+    rec = gov.record_trial("b1", "h1", 0.5, 252)
     assert rec.mode == "exploratory"
     assert rec.counted_in_n is False
-    assert result["gov"].get_trial_n("b1") == 0
+    assert gov.get_trial_n("b1") == 0
 
 
-def test_formal_run_trials_count_in_n(tmp_path, tmp_event_log):
+def test_formal_run_trials_count_in_n(tmp_event_log):
+    """C5：正式态绑定的治理层，trial 计入 N（组件级）。"""
     from quant_panel import ResearchMode
-    from quant_swarm.orchestration import run_min_kernel
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
 
-    panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.FORMAL)
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                            mode=ResearchMode.FORMAL)
-    rec = result["gov"].record_trial("b1", "h1", 0.5, 252)
+    gov = GovernanceLayer(event_log=tmp_event_log,
+                          research_mode=ResearchMode.FORMAL)
+    gov.start_round(budget_n=10)
+    rec = gov.record_trial("b1", "h1", 0.5, 252)
     assert rec.mode == "production"
     assert rec.counted_in_n is True
-    assert result["gov"].get_trial_n("b1") == 1
+    assert gov.get_trial_n("b1") == 1
 
 
-def test_bound_exploratory_governance_rejects_production_mode(
-        tmp_path, tmp_event_log):
+def test_bound_exploratory_governance_rejects_production_mode(tmp_event_log):
+    """C5b：探索态绑定的治理层拒绝调用方覆盖成 production（组件级）。"""
     from quant_panel import ResearchMode, ResearchModeViolation
-    from quant_swarm.orchestration import run_min_kernel
+    from quant_swarm.main_tier.l0_governance import GovernanceLayer
 
-    panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.EXPLORATORY)
-    result = run_min_kernel(panel, verbose=False, event_log=tmp_event_log,
-                            mode=ResearchMode.EXPLORATORY)
+    gov = GovernanceLayer(event_log=tmp_event_log,
+                          research_mode=ResearchMode.EXPLORATORY)
     with pytest.raises(ResearchModeViolation):
-        result["gov"].record_trial("b1", "h2", 0.5, 252, mode="production")
+        gov.record_trial("b1", "h2", 0.5, 252, mode="production")
 
 
 # --------------------------------------------------------------------------
@@ -172,19 +166,14 @@ def test_unknown_trial_mode_is_hard_failure(tmp_event_log):
 # --------------------------------------------------------------------------
 # C7：探索态不得建基线 / 晋升
 # --------------------------------------------------------------------------
-def test_exploratory_cannot_build_baseline_or_promote(tmp_path, tmp_event_log):
+def test_exploratory_cannot_build_baseline_or_promote():
+    """C7：可证伪基线/晋升只在正式态——assert_formal 组件级（链 A 已删）。"""
     from quant_panel import ResearchMode, ResearchModeViolation
     from quant_swarm.core.research_mode import assert_formal
-    from quant_swarm.orchestration import run_ablation, run_full
 
-    panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.FORMAL)
-
-    with pytest.raises(ResearchModeViolation):
-        run_ablation(panel, event_log=tmp_event_log,
-                     mode=ResearchMode.EXPLORATORY)
-    with pytest.raises(ResearchModeViolation):
-        run_full(panel, event_log=tmp_event_log,
-                 mode=ResearchMode.EXPLORATORY)
+    for what in ("消融", "完整流程"):
+        with pytest.raises(ResearchModeViolation):
+            assert_formal(ResearchMode.EXPLORATORY, what)
     assert assert_formal(ResearchMode.FORMAL, "消融") is None
 
 

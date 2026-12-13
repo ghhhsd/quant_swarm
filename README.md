@@ -300,9 +300,9 @@ quant_swarm/
 │   ├── candidate_tier/            候选层（C1.5 / C3+ / C5.5 / C6 / C7）
 │   ├── ablation/                  横切层：消融与可证伪基准
 │   └── orchestration/             主流程编排
-│       ├── orchestrator.py        受治理多智能体编排（Saga + FSM + 降级）
+│       ├── orchestrator.py        受治理多智能体编排（12 步 Saga + FSM + 降级）
 │       ├── contract.py            v5.6 强类型入口契约
-│       └── run_min_kernel.py / run_single_round.py / run_shadow.py / run_ablation.py / run_full.py
+│       └── run_single_round.py    链 B 单轮入口（12 步 Saga；生产装配见 scripts/run_agent_cycle.py）
 │
 ├── src/quant_swarm/skills/         Agent Skill 目录（v5.7 每目录三件套）
 │   ├── analyst-technical/    SKILL.md + spec.yaml + golden_cases.yaml
@@ -351,10 +351,13 @@ quant_swarm/
 
 ## 使用方式
 
-- 单轮最小内核：`python -m quant_swarm.orchestration.run_min_kernel`
-- 单轮完整流程：`python -m quant_swarm.orchestration.run_single_round`
-- 其余入口见 `src/quant_swarm/orchestration/`（`run_shadow.py`、`run_ablation.py`、`run_full.py`）。
+- 多 agent 治理研究循环（链 B，12 步 Saga；默认 STUB 显式双态）：
+  `python scripts/run_agent_cycle.py --synthetic --rounds 1`
+  真实 fused 数据加 `--start-date/--end-date`；真机需密钥并加 `--real`（无密钥直接拒，不降级为桩）。
+  这是唯一的生产研究入口——挖掘因子 / 回测 / 晋升生命周期治理 / 自进化都在这条链上。
+- 单轮编程式调用：`Orchestrator(event_log=..., llm=..., panel=...).run(round_idx)` 或 `run_single_round(...)`。
 - 跨轮共享会话：调用 `Orchestrator.run(round_idx, session_id="stable-id", ...)`，同一 id 复用同一 Session 投影。
+- 历史注记：链 A 四入口（`run_min_kernel`/`run_shadow`/`run_ablation`/`run_full`）已于 Q68 删除——它们是模板桩统计 demo，不承载研究能力（见台账 Q65–Q68）。
 
 ## 文档
 

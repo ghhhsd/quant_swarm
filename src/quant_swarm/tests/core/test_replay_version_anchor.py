@@ -122,12 +122,17 @@ def test_q16_rewritten_history_raises(tmp_path, tmp_event_log):
 
 
 def test_q16_composition_root_wires_window_args():
-    """接线断言：组合根把 CLI 窗口参数透传给薄适配 + 声明（Q35）。"""
+    """接线断言：链 B 组合根把 CLI 窗口参数透传给薄适配 + 身份声明（Q35）。
+
+    链 A（run_research.py）已删除，本断言迁移到链 B 入口 run_agent_cycle.py：
+    窗口仍须进 RunIdentity（RESEARCH_MODE_ENTERED），不得只进 load_fused_panel。
+    """
     from pathlib import Path
     root = Path(__file__).resolve().parents[4]
-    src = (root / "scripts" / "run_research.py").read_text(encoding="utf-8")
+    src = (root / "scripts" / "run_agent_cycle.py").read_text(encoding="utf-8")
     assert '"--start-date"' in src and '"--end-date"' in src
     assert "load_fused_panel(" in src
     assert "start_date=args.start_date" in src
     assert "end_date=args.end_date" in src
-    assert "window_start=window[0]" in src  # 基线补存窗口（Q35）
+    assert "window_start=window[0]" in src  # 身份声明补存窗口（Q35）
+    assert "enter_research_mode(" in src and "RunIdentity.create(" in src
