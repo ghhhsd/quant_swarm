@@ -28,6 +28,9 @@
   **233 的出处**：`ALL_EVENTS` 全量枚举长度 = 233，与 `events.py` 模块内大写字符串
   常量数一致；221 是 `^[A-Z_]* = "` 窄正则漏掉 12 个含数字的常量名，235 未在本工作树
   复现。此处按可复算的 233 钉死，不写「约」。）
+  **口径更新（2026-12-13）**：上述 233 是写作时快照（`git show ad73ab9:.../events.py`
+  = 233）；当前工作树 `HEAD=6aba248` 实测 `ALL_EVENTS=218`（Q68 删链 A 使 219→216，
+  Effect 批次加回 2）。最新数字以 `docs/greenfield_refactor_design.md` §0 为准。
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
 - CURRENT_BASELINE: 1491 passed / 6 skipped（`README.md:231`、`docs/test_baseline.json`；6 skip = 2 lightgbm + 4 真机 LLM 门控），
@@ -366,8 +369,8 @@ v1 的依赖方向图把「F 可信」画成横切「D 编排」与「B 计算�
 | 一 | 2.1「`prev_id = MAX(id)` 单调性触发器」在并发下错误，等于把 v5.9 G2「多进程哈希分叉」搬进 SQLite | **采纳结论、精确化论证**：删该触发器与 INSERT-only 第四层，新增「单写者假设」段并改写「单点消解全部痛点」表述；同时注明 SQLite WAL 写事务串行化/`SQLITE_BUSY_SNAPSHOT` 不会静默造同 `prev_id` 两行，删除理由是「把单写者前提藏进引擎」，而非断言 SQLite 必然分叉 |
 | 二 | 2.2「唯一写口」只是架构描述，缺数据库层权限 | **采纳**：补 `trials` 表写权限只经 `TrialRecorder` 受限 DAO 暴露，进化 Agent 只拿只读连接 |
 | 三 | 4.1 `scores.referee` 与 2.4「裁判不产分数」冲突 | **采纳**：`scores` 改 `producer`；裁判判定作为 `decisions` 的一类行带 `score_id`/`referee`/`verdict` |
-| 四 | 事件常量 221/233/235 三处口径对不上 | **采纳口径要求、不改数字**：钉死 233 并给出 `ALL_EVENTS` 可复算出处，说明 221 是窄正则、235 未复现 |
+| 四 | 事件常量 221/233/235 三处口径对不上 | **采纳口径要求、不改数字**：钉死当时的 233 并给出 `ALL_EVENTS` 可复算出处，说明 221 是窄正则、235 未复现；2026-12-13 当前工作树已变为 218（Q68 删链 A + Effect 加回），见本文 §0 口径更新 |
 
 依据：`README.md:327`（v5.9 写序列化点）、`docs/event_log_convergence_plan.md:130`
 （切段模式链尾缺口的单写者裁定）、`README.md:331`（事实源唯一）、本工作树实测
-`ALL_EVENTS == 233`。
+写作时 `ALL_EVENTS == 233`（当前工作树为 218，见 §0 口径更新）。
