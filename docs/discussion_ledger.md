@@ -630,10 +630,20 @@
 - **结论**：**不需要为"线性"做优化**（它是 Saga 顺序补偿语义要求，改并行有害）。真正的缺口是断点续跑/只读重建（Q64 本意），但在 STUB+合成数据下无真实代价，此刻做等于为假设场景设计，违背"先明确代码事实再提假设"纪律。**暂缓**，等触发条件之一出现再做：① 真机 REAL 跑过且单轮计费/耗时显著；② 观测到具体崩溃点与频率；③ 用户明确要求现在就要。届时可复用 Q58 白板三原则（Effect 外提 + 内容寻址键 + 双模式同源），仍按"独立 ExecutionState 投影 + 线性链上加 checkpoint/scope"落地，不动 Saga 的线性语义。
 - **出处**：用户 11:41 提问；逐行核查 `orchestrator.py:121-210,360-484`、`governance.py:116-161`、`trial_counter.py:150-186`、`scripts/run_agent_cycle.py`（无恢复参数）、LLM 层无 resp_ref 消费、本台账 Q56/Q57/Q58/Q64/Q68。
 
+### Q70 checkpoint 和 state 存数据库还是本地文件？——`CONCLUDED`（混合分层：真相源 SQLite，checkpoint/state 投影本地 JSON，LLM 快照本地文件）
+- **问题**：用户 11:51 问"checkpoint 和 state 是存数据库还是本地文件？"。
+- **前置事实**：链 B 当前无任何 checkpoint/state（Q69），以下是项目里**现存的通用底座**实际落点，不是链 B 已接的东西。
+- **代码事实 1：真相源在 SQLite 数据库**。`create_event_log(path)`（`bootstrap.py:14-16`）返回 `SqliteEventLog`——即使传 `.jsonl` 后缀也是 SQLite 文件；append-only 事件流是唯一事实源。
+- **代码事实 2：checkpoint + state 投影落本地 JSON 文件**。`CheckpointStore`（`checkpoint.py:77-139`）每个 name 一个 `{name}.json`，原子写（`.tmp`→`replace`）；默认目录 `default_checkpoint_dir():196-201` = 事件库同级 `.checkpoints/`（`":memory:"` 时退到 cwd）。`Checkpoint.projections` 字典（各投影 state，含当时的 `ExecutionState`）被序列化进该 JSON；`AutoCheckpoint.maybe_checkpoint():173-189` 按事件数阈值触发、`prune(keep)` 只删旧 checkpoint 文件不碰事件流。
+- **代码事实 3：阶段恢复状态不落独立文件，落成事件**。`RunCheckpoint/RunRecovery`（`run_lifecycle.py:128+`）把阶段完成/续跑落成 `RUN_PHASE_*` 事件（带 run_id scope），恢复从事件流 fold，不写 state 表。
+- **代码事实 4：LLM 快照落本地文件，事件流只记引用**。`SnapshotStore`（`snapshot_store.py:1-47`）append-only 写 `.snapshots/` 下 `{fingerprint}_{req|resp}_{ts}_{uuid}.json`（`"x"` 模式），事件流只记 ref 路径；模块 docstring 明写"本地文件实现，生产替换为对象存储（S3/MinIO）"。
+- **结论**：**混合分层，不是二选一**。真相源（事件流）= SQLite 数据库文件；checkpoint 及其中的 state 投影 = 本地 JSON 文件（`.checkpoints/`，可丢弃加速结构，跨机丢失靠重放事件流重建）；LLM req/resp 快照 = 本地文件（`.snapshots/`，事件流存引用）。**没有任何 state 落独立数据库表**——这是"checkpoint 可丢弃、事件流才是真相源"纪律的直接结果。如果将来链 B 要做恢复（Q69 触发后），沿用这套分层即可，无需为 state 新建表。
+- **出处**：用户 11:51 提问；逐行核查 `bootstrap.py:14-16`、`event_log/checkpoint.py:77-201`、`run_lifecycle.py:128-187`、`llm/snapshot_store.py:1-47`。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69（64 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70（65 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）
 - `TODO`：无
