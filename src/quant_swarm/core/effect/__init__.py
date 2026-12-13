@@ -35,6 +35,9 @@ from quant_swarm.core.effect.tool_replay import (
     ToolReplayDecision, ToolEffectMeta,
     compute_tool_effect_key, resolve_tool_replay,
 )
+from quant_swarm.core.effect.recovery import (
+    REPLAY_MODES, ReplayContextError, ReplayContexts,
+)
 
 __all__ = [
     "EFFECT_KINDS", "SCOPE_KEYS", "NOISE_PARAM_KEYS", "EffectKeyError",
@@ -51,4 +54,5 @@ __all__ = [
     "TOOL_OP", "ToolReplayError", "ToolReplayStop", "ToolReplayContext",
     "ToolReplayDecision", "ToolEffectMeta",
     "compute_tool_effect_key", "resolve_tool_replay",
+    "REPLAY_MODES", "ReplayContextError", "ReplayContexts",
 ]

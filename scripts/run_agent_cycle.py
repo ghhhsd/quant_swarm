@@ -43,6 +43,9 @@ from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
 from quant_swarm.core.runmode import RunMode, RuntimeMode  # noqa: E402
 from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
 from quant_swarm.core.research_mode import enter_research_mode  # noqa: E402
+from quant_swarm.core.effect import (  # noqa: E402
+    READ_ONLY, RESUME, ReplayContexts,
+)
 from quant_swarm.core.llm import create_llm_client  # noqa: E402
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient  # noqa: E402
 from quant_swarm.orchestration.orchestrator import Orchestrator  # noqa: E402
@@ -91,18 +94,28 @@ def _build_panel(args) -> tuple:
     return panel, panel.provenance, (args.start_date, args.end_date), panel.artifact_id
 
 
-def build_llm(event_log, *, real: bool, stub_seed: int = 1):
-    """按显式双态构造 LLM 客户端。"""
+def build_llm(event_log, *, real: bool, stub_seed: int = 1,
+              replay_context=None):
+    """按显式双态构造 LLM 客户端。
+
+    ``replay_context``（Q84）：恢复入口传入时自动装配 A 类 LLM Effect 读回；
+    默认 None 与 Q80 之前完全一致。快照存储由客户端自己构造（即使这里显式
+    传 None，AuditedLLMClient 也会 new 一个默认 SnapshotStore），保证首跑
+    落 resp_ref 供下次读回。
+    """
     if real:
         runtime = RuntimeMode(mode=RunMode.REAL, require_real_deps=True,
                               note="agent-cycle-real")
         # 就绪检查交给 create_llm_client 的 mode 门控；未就绪直接抛，不降级
-        return create_llm_client(event_log=event_log, mode=runtime)
+        return create_llm_client(
+            event_log=event_log, mode=runtime,
+            replay_context=replay_context)
     runtime = RuntimeMode(mode=RunMode.STUB, note="agent-cycle-stub")
     stub = StubLLMClient("stub", seed=stub_seed)
     return create_llm_client(
         event_log=event_log, mode=runtime,
         stub_backend=stub, snapshot_store=None,
+        replay_context=replay_context,
     )
 
 
@@ -125,6 +138,12 @@ def main() -> int:
     ap.add_argument("--total-budget", type=int, default=2)
     ap.add_argument("--event-log", default="agent_cycle_events.jsonl")
     ap.add_argument("--stub-seed", type=int, default=1)
+    # Q84 恢复入口：显式声明 replay 模式（默认 off = 零行为变更）。
+    # --resume-run-id 复用原 run_id（不新建身份）；不传则由 RunIdentity 生成。
+    ap.add_argument("--replay-mode", choices=["off", RESUME, READ_ONLY],
+                    default="off", help="Effect 读回模式；off=不注入（默认）")
+    ap.add_argument("--resume-run-id", default=None,
+                    help="恢复时复用原 run_id；须≥0 真实存在的历史 run")
     args = ap.parse_args()
     _load_env(os.path.join(_ROOT, ".env"))
 
@@ -150,6 +169,11 @@ def main() -> int:
     # 数据层门控（Q17/Q39）：FORMAL 拒探索态产物 / 匿名面板硬拒 / mode 必枚举。
     # 链 A 删除后由本入口承接，不因换链丢失纪律。
     assert_mode_consistent(mode, panel)
+    # Q84：READ_ONLY 是只读重建语义，必须有源 run 可读；无源则显式拒绝，
+    # 不静默新建 run（否则 fold 空 state → 处处未命中 → 抛停，无意义）。
+    if args.replay_mode == READ_ONLY and not args.resume_run_id:
+        raise SystemExit(
+            "READ_ONLY 模式必须显式传 --resume-run-id（无可重建的源 run）")
     identity = RunIdentity.create(
         mode=mode,
         note="agent-cycle",
@@ -159,15 +183,34 @@ def main() -> int:
                          if not args.synthetic else "synthetic"),
         drop_st=args.drop_st == "true",
         universe=args.universe,
+        run_id=args.resume_run_id,   # 恢复复用原 id；None = 新建（首跑）
     )
     enter_research_mode(mode, panel, event_log, "run_agent_cycle",
                         identity=identity)
     print(f"run_id: {identity.run_id}  research_mode={mode.value} "
           f"window={window} fingerprint={fingerprint[:16]}")
 
-    llm = build_llm(event_log, real=args.real, stub_seed=args.stub_seed)
+    # Q84 恢复自动注入：mode != off 时从事件流一次 fold 出 ExecutionState，
+    # 装配三处共享同源的 replay_context；三处组件由下面各自的构造入口取用。
+    # mode=off（默认）完全跳过，链 B 真跑行为与 Q83 之前一致。
+    replay = None
+    if args.replay_mode != "off":
+        replay = ReplayContexts.from_event_log(
+            event_log, identity.run_id, mode=args.replay_mode)
+        summary = replay.to_dict()
+        print(f"Effect 恢复装配：mode={summary['mode']} "
+              f"已落 effect={summary['effect_count']} "
+              f"kinds={summary['kinds']} cursor={summary['cursor']!r}")
+
+    llm = build_llm(
+        event_log, real=args.real, stub_seed=args.stub_seed,
+        replay_context=(replay.llm_context if replay is not None else None),
+    )
     from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
-    orch = Orchestrator(event_log=event_log, llm=llm, panel=panel)
+    orch = Orchestrator(
+        event_log=event_log, llm=llm, panel=panel,
+        replay_contexts=replay,   # 内部把 trial/llm context 下传惰性组件
+    )
     total_budget = args.total_budget
 
     for round_idx in range(1, args.rounds + 1):

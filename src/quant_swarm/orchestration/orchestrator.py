@@ -301,7 +301,12 @@ class Orchestrator:
                  drift_sentinel=None,
                  prompt_gate=None,
                  skill_state_tracker=None,
-                 batch_id: str = "batch_001"):
+                 batch_id: str = "batch_001",
+                 replay_contexts=None):
+        # Q84：可选 Effect 恢复聚合（ReplayContexts）。None = 零行为变更；
+        # 注入后 _ensure_defaults 把 trial/llm context 传给惰性构造的组件，
+        # 并把三处 context 存到 self 供入口/工具路径取用。
+        self.replay_contexts = replay_contexts
         self.agent_registry = agent_registry
         self.session_manager = session_manager
         self.skill_registry = skill_registry
@@ -508,14 +513,23 @@ class Orchestrator:
 
     def _ensure_defaults(self, ctx: Dict[str, Any]) -> None:
         """按需惰性构造默认组件，保证可运行。"""
+        # Q84：三处 replay context 从聚合层取（同一 state / run_id / mode），
+        # 仅在入口显式注入 replay_contexts 时生效；None 时下传 None = 无行为变更。
+        _trial_ctx = (self.replay_contexts.trial_context
+                      if self.replay_contexts is not None else None)
+        _llm_ctx = (self.replay_contexts.llm_context
+                    if self.replay_contexts is not None else None)
+
         if self.governance is None:
             from quant_swarm.main_tier.l0_governance import GovernanceLayer
-            self.governance = GovernanceLayer(event_log=self.event_log)
+            self.governance = GovernanceLayer(
+                event_log=self.event_log, replay_context=_trial_ctx)
         ctx["gov"] = self.governance
 
         if self.llm is None:
             from quant_swarm.core.llm import create_llm_client
-            self.llm = create_llm_client(event_log=self.event_log)
+            self.llm = create_llm_client(
+                event_log=self.event_log, replay_context=_llm_ctx)
             # 第 3 批：滚动别名换脑治理接冷启动。仅当有 rolling_alias provider
             # 已配密钥时才做 /models name 对账——对账失败静默跳过（不伪造漂移、
             # 不阻断冷启动），漂移由 observe_serve_name 写 model_config_changed

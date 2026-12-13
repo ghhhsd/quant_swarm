@@ -770,10 +770,22 @@
 - **未做/续接点**：§5 第 5 步 C 类 FSM/记忆接线（唯一剩余的设计稿步骤）；另需把四处 `replay_context`（LLM/治理/工具）真正接入恢复入口（目前仅组件层可用）。
 - **出处**：用户 20:15「第四步」；代码核查 `orchestrator.py:1097-1141`（L4 用 sandbox.executor）、`runtime_engine.py:64-86`（弃用）、`executor.py:51-134`（三选一本体）、`tool_replay.py`（新建判定层）；设计稿 §3.3/§5。
 
+### Q84 三处 replay_context 恢复入口自动注入（20:45 用户「三处 replay_context 也一起接上，恢复自动注入」）——`CONCLUDED`（已落地，默认零行为变更）
+- **用户指令**：20:45「三处 replay_context 也一起接上，恢复自动注入」——闭合 Q79–Q83 每批反复登记的续接点"把三处 context 真正接入恢复入口"。
+- **代码事实（先明确再动手）**：三处 context 类（LLMReplayContext / TrialReplayContext / ToolReplayContext）+ 三处组件可选注入点（AuditedLLMClient / GovernanceLayer / ToolExecutor）此前全就绪，但链 B 生产入口 `run_agent_cycle.py:153` 每次 `RunIdentity.create()` 新建 run_id，`build_llm`/`Orchestrator._ensure_defaults` 均不注入 → 首跑不写 `_effect`、事件流无 effect 可 fold → 从未真正恢复过。
+- **交付物**：`core/effect/recovery.py`（`ReplayContexts`：一次 fold 出 ExecutionState，llm/trial/tool 三 property 共享同一 state/run_id/mode；`from_event_log`/`from_events` 工厂 + `to_dict` 可观测摘要）+ `orchestrator.py` 可选 `replay_contexts` 构造参数（`_ensure_defaults` 下传 trial/llm context 给惰性组件）+ `run_agent_cycle.py` 两 CLI 参数（`--replay-mode {off,RESUME,READ_ONLY}` 默认 off、`--resume-run-id`）+ `test_replay_contexts.py` 9 项 + `test_replay_entry.py` 4 项。
+- **同源纪律**：三处 context 由同一 `ReplayContexts` 聚合产出，杜绝各自 fold 造成的"三份真相"；跨 run 隔离、strict 拒无 scope Effect、非法 mode/run-id 拒绝均断言。
+- **recording 闭环**：注入后首跑 LLM/trial 事件即带 `_effect`（Q82 唯一索引已就位），下次同 run_id 恢复才命中。e2e 实测首跑 95 LLM + 36 STATE_WRITE effect，同 run_id 恢复命中 131 项、`llm_call_completed` 与 `trial_recorded` 零新增、`llm_call_redo=0`、research_mode 声明幂等。恢复后 `gov.get_trial_n()=0` 是读回不重复记账的预期（非 N 丢失，FDR 分母以事件流为准）。
+- **零行为变更**：默认 `--replay-mode off` 完全跳过装配，链 B 真跑行为与 Q83 之前一致（负向对照断言事件零 `_effect`）；READ_ONLY 无 `--resume-run-id` 显式拒绝（无源 run 不静默新建）。Tool context 随聚合挂 Orchestrator，主链不构造 ToolExecutor（沿用 Q83 落点修正）。
+- **验证**：定向 74（原）+ 9 + 4 项；全量 **1468 passed / 6 skipped / 0 failed**（基线 1455+13，零回归）。
+- **文档**：设计稿顶部进度 + §5 新增第 6 步 + 顺序说明、README 基线 232/414 + 演进 Q84 段、台账 Q84、工作日志；基线 1455→1468 同步至 test_baseline.json + agent_interview_qa/greenfield_v2/session_remediation。
+- **未做/续接点**：§5 第 5 步 C 类 FSM/记忆接线（唯一剩余的设计稿步骤）；READ_ONLY 全 Saga 零 append 仍受 Saga 本体非 Effect 事件（SAGA_STEP_* 等）限制，本步只保证三处 Effect 的 READ_ONLY 语义。
+- **出处**：用户 20:45 指令；代码核查 `run_agent_cycle.py:94-188`（入口装配）、`orchestrator.py:280-334,509-524`（构造与惰性默认）、`audited_client.py:152-213,380-437`（LLM 记账路径）、`governance.py:154-201`（N 记账路径）、`events.py:171-172`（EFFECT_REPLAYED/LLM_CALL_REDO）。
+
 ---
 
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83（77 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84（78 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

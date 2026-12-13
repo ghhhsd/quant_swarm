@@ -1,6 +1,6 @@
-# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 骨架、Q80 LLM 读回、Q81 N 计数拦截、Q82 事件唯一索引、Q83 B 类工具接线已实施；第 5 步 C 类 FSM·记忆未实施）
+# 12 步 Saga 非幂等动作设计稿（Q72 出稿；Q79 骨架、Q80 LLM 读回、Q81 N 计数拦截、Q82 事件唯一索引、Q83 B 类工具接线、Q84 三处 context 恢复入口自动注入已实施；第 5 步 C 类 FSM·记忆未实施）
 
-> **实施进度（2026-12-13，Q79 + Q80 + Q81 + Q82 + Q83）**：
+> **实施进度（2026-12-13，Q79 + Q80 + Q81 + Q82 + Q83 + Q84）**：
 > - §5 第 1 步「Effect 记账骨架」**已落地**（Q79）：`core/effect/` 三模块
 >   （key / event_meta / state）+ 24 项断言（`test_effect_ledger.py`）。
 > - §5 第 2 步「A 类 LLM 读回」**已落地**（Q80）：`core/effect/llm_replay.py`
@@ -21,16 +21,26 @@
 >   （同源判定纯函数）+ `ToolExecutor` 可选 `replay_context` + 14 项断言
 >   （`test_tool_effect_replay.py`）。首跑 `_effect` 原子并入 TOOL_COMPLETED；
 >   RESUME 命中复用既有三选一（`_replay()`）并写 EFFECT_REPLAYED；READ_ONLY
->   命中读回固化 output 零 append、未命中抛停。全量
->   **1455 passed / 6 skipped / 0 failed**。
-> 五步共同口径：读回/拦截仅在显式注入 `replay_context` 时生效，生产入口
-> `run_agent_cycle.py` 未注入；Saga 12 步本体未改。唯一索引是**全局 D 类防线**
-> （不依赖 context，所有带 `_effect` 的 primary 事件受约束），但生产链目前不写
-> `_effect`，故真跑行为不变。
+>   命中读回固化 output 零 append、未命中抛停。
+> - **恢复入口自动注入（Q84）** **已落地**（默认零行为变更）：`core/effect/recovery.py`
+>   `ReplayContexts` 一次 fold 出 `ExecutionState`，同一 state/run_id/mode 装配
+>   LLM/Trial/Tool 三处 context（杜绝三份真相）；`run_agent_cycle.py` 新增
+>   `--replay-mode {off,RESUME,READ_ONLY}` + `--resume-run-id`，非 off 时装配并
+>   自动注入（`build_llm` 收 llm_context，`Orchestrator` 收聚合并把 trial/llm
+>   context 下传惰性组件）；READ_ONLY 无源 run 显式拒绝。端到端实测：首跑落
+>   95 LLM + 36 STATE_WRITE effect，同 run_id 恢复命中 131 项、LLM/trial 事件
+>   零重复、llm_call_redo=0。+13 项断言（test_replay_contexts.py 9 +
+>   test_replay_entry.py 4）。全量 **1468 passed / 6 skipped / 0 failed**。
+> 五步共同口径：读回/拦截仅在显式注入 `replay_context` 时生效——**默认**
+> `run_agent_cycle.py --replay-mode off` 不注入、Saga 12 步本体未改、真跑行为不变；
+> 只有显式 `--replay-mode RESUME/READ_ONLY` 才走 Q84 恢复装配。唯一索引是
+> **全局 D 类防线**（不依赖 context，所有带 `_effect` 的 primary 事件受约束）。
 > **顺序说明**：用户 20:00 直接指定「第 4 步事件唯一索引」，实际索引属 §5 第 5 步
 > 的 D 类部分，已于 Q82 实施；随后 20:15 用户「第四步」补齐真正的第 4 步
-> （B 类工具 `ToolExecutor` 接线，Q83）。故 §5 五步中仅剩第 5 步的 C 类 FSM/记忆
-> 接线**尚未实施**，留待后续批次。
+> （B 类工具 `ToolExecutor` 接线，Q83）。随后 20:45 用户「三处 replay_context
+> 也一起接上，恢复自动注入」，落为 Q84（§5 第 1–4 步的 context 由组件层接进
+> 真恢复入口）。故 §5 五步中仅剩第 5 步的 C 类 FSM/记忆接线**尚未实施**，
+> 留待后续批次。
 > 下方正文除 §5 标注外保持评审稿原貌。
 
 > **触发**：用户 2026-12-13 12:00 指出「设计都没有完成，为什么着急先跑，触发点也很明确，llm 调用、工具执行结果、外部系统交互等非幂等的动作」。推翻 Q69/Q71 的「等真机跑出损失再补」——非幂等动作是**设计事实**，链上客观存在就该在设计里处理，与跑不跑无关。
@@ -200,7 +210,29 @@ replay(run_id, mode):
 5. **接 C 类 FSM/记忆 + D 类事件唯一索引** —— **D 类部分 ✅ 已实施（Q82）；C 类 FSM/记忆未实施**。
    - **D 类事件唯一索引（Q82）落点修正**（相对 §3.5 原稿）：effect_key **不进 `scope`**（`Event.SCOPE_FIELDS` 只认 session/user/tenant/run_id，且顶层字段脱离哈希链），沿用第 1 步已定的 payload 保留键 `_effect`。索引用 SQLite **表达式 partial 唯一索引** `idx_events_effect_primary`：`ON events(json_extract(payload,'$._effect.effect_key')) WHERE json_extract(payload,'$._effect.replayed')=0`——只索引 primary、replay 审计事件（复用同键）不进索引，否则命中读回会被自己的 EFFECT_REPLAYED 阻断。`effect_key` 内容寻址已含 run_id（Q56），单列唯一即 per-run 隔离。append 事务内预检抛 `DuplicateEffectError`（Q77 硬失败、延迟 import 避循环），DB 索引兜底并发/直写（转译同异常）。交付：`sqlite_event_log.py` schema + append 预检、`test_effect_unique_index.py` 8 项 + 骨架 fold 兜底测试改造（append 拦截后 fold 测试改用直接构造 Event），共 +9 项含负向对照。
    - **C 类 FSM/记忆（Q82 未做）**：`lifecycle.start_shadow/promote`、`skill_store.*`、三层记忆 `append_*` 的 Effect 拦截仍未接线，留待后续批次。
-6. **只读重建视图**：全程可同步产出（同一 fold），用只读句柄测试零 append。
+6. **恢复入口自动注入（Q84，默认零行为变更）**：**已落地**。此前第 1–4 步的三处
+   `replay_context` 只停在组件层，链 B 生产入口每次 `RunIdentity.create()` 新建
+   run_id、从不注入，故从未真正恢复过。本步补齐"聚合 + 入口"两环：
+   - **聚合**：`core/effect/recovery.py` 的 `ReplayContexts.from_event_log()` 一次
+     fold 出 `ExecutionState`，三个 property（llm/trial/tool）共享同一 state /
+     run_id / mode，杜绝三处各自 fold 造成的同源退化。
+   - **入口**：`run_agent_cycle.py` 新增 `--replay-mode {off,RESUME,READ_ONLY}`
+     （默认 off = 零行为变更）与 `--resume-run-id`（复用原 run_id，不新建身份）。
+     非 off 时自动装配并注入：`build_llm` 收 `llm_context`（覆盖 L2 五 agent + L7
+     reflector），`Orchestrator(replay_contexts=...)` 在 `_ensure_defaults` 把
+     trial context 下传惰性 GovernanceLayer、llm context 下传惰性 LLM；Tool context
+     随聚合对象挂在 Orchestrator 上（主链不构造 ToolExecutor，沿用 Q83 落点修正）。
+     READ_ONLY 无 `--resume-run-id` 显式拒绝（无源 run 不静默新建）。
+   - **recording 闭环**：注入后首跑的 LLM/trial 事件即带 `_effect`（唯一索引已就位），
+     下次同 run_id 恢复才能命中——这是"恢复自动注入"成立的前提。e2e 实测首跑
+     95 LLM + 36 STATE_WRITE，恢复命中 131 项、`llm_call_completed` 与
+     `trial_recorded` 零新增、`llm_call_redo=0`、research_mode 声明幂等不重复。
+   - **口径提醒**：恢复命中路径下 `gov.get_trial_n()` 返回 0（N 从内存 counter
+     读、读回路径不重复记账）——幂等设计的预期结果，不是 N 丢失；FDR 分母以
+     事件流 `TRIAL_RECORDED` 为准。
+   - 交付：`core/effect/recovery.py`、`orchestrator.py` 可选 `replay_contexts`、
+     `run_agent_cycle.py` 两 CLI 参数 + 装配、`test_replay_contexts.py` 9 项 +
+     `test_replay_entry.py` 4 项，含负向对照。全量 1468 passed / 6 skipped。
 
 每一步配可失败断言 + 负向对照，全量 pytest 零回归后再进下一步。
 
