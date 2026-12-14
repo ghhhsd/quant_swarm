@@ -518,7 +518,7 @@
 - **待拍板 3 点**（方案 §6）：① LLM 请求已发未落快照崩 → 重做（可能重复计费）vs pending 预占+拒绝自动重做；② 新增 2 事件 + journal 抽象是行为变更，确认授权；③ Saga 12 步加 scope 的历史库兼容处理。
 - **出处**：用户 08:51 定义与要求；逐行核查 5 个入口、`executor.py:97-155`、`audited_client.py:304-314,550-565`、`snapshot_store.py:44-47`、`run_lifecycle.py`、`events.py`。
 
-### Q59 白板设计会怎么做？——`PARTIAL`（讨论中，白板原则已给出，未拍板是否推倒重来）
+### Q59 白板设计会怎么做？——`PARTIAL`（选项 1 删档首档已实施；G0–G5 重装配仍未拍板）
 - **用户 09:10**：「先讨论一下，如果是白板，你会怎么设计？」
 - **白板三原则（已口头给出，图示两层）**：① **Effect 外提**——业务代码写成确定性 generator，只 `yield Effect(intent, action)`，Durable Runtime 是唯一调度者，事件流是唯一真相源；② **内容寻址键**——Effect key = hash(操作类型 + 参数 + 实现版本 + provider 版本)，不靠「第几步」而靠「这一步是什么」来判重（这一举统一 Q50 run_id 传递 / Q52 scope / Q56 Saga 无 scope）；③ **双模式同源**——恢复与只读重建是同一回放循环，仅「未命中 Effect 时怎么办」不同：resume 执行+落事件，read-only 停止+标记未发生，零副作用是结构性保证而非调用方自觉。
 - **诚实差距**：Q58 的 `ExecutionJournal` 是白板设计的**降级版**——手动 `journal.call()` 逐点标注，漏一处即一个恢复盲点；白板 generator 的 `yield` 是语法级，漏不掉。
@@ -526,6 +526,12 @@
 - **我的判断（待用户回应）**：白板目标态 = Effect 外提 + 内容寻址 + 框架只做控制流、事实源落事件流（合 v2 裁定）；但 generator 化要动消融基线，建议白板写进设计文档作目标态，实施先走 Q58 快速覆盖痛点、后续大版本再做 generator 化。
 - **出处**：用户 09:10 讨论请求；本轮两张示意图与口头分析；关联 Q53/Q58。
 - **2026-12-13 22:10 追加**：已交付 `docs/greenfield_refactor_design.md`（双视角分析 + 目标拓扑 + 八段式流程 + G0–G5 路线 + 理由追溯，Q86），但「是否推倒重装配」仍未拍板，本条保持 `PARTIAL`。
+- **2026-12-14 18:17 用户拍板选项 1**：「Q59 先按已确认的 19.5% 定下来，赶紧一步步实现代码」——授权 greenfield 设计稿 §5.2 选项 1（删死代码+补守卫+接线）的删档，目标 64f/7,497L。
+- **代码事实先行（删除范围收窄）**：实测 64f 中 30 模块被 41 测试文件 / 278 用例经传递 import 引用（测的是已落地保护网：storage 备份/保留、ops/run_lifecycle、observability/guardrail、experiment_anchor、referee_isolate、tristate 等）；直删会让全量 pytest 崩，连测试删则丢保护网（违 §4 纪律）。用户选「只删纯死代码部分」。测试闭包判定零引用的仅 9f/1,153L；余 55f/6,344L 列延后档。
+- **交付**：① 静态守卫 `tests/architecture/test_dead_code_guard.py`（7 项）：固化 §6 四类解析闭包 + 负向对照 `test_naive_closure_would_kill_narrator`（初稿两类解析必把活代码 `narrator.py` 判死）+ 声明式 DELETED_THIS_BATCH/DEFERRED_DEAD 防误删/偷删；删除前 6 passed/1 预期红，删除后 7 passed。② 删 9 文件：`ablation/research_policy_ablation`、`core/portfolio/regime_aware_weighting`、`l2_agents/{agent_registry,output_governor,runtime_engine,tool_layer}`、`l3_evolution/subset_selector`、`orchestration/{factor_yield_pipeline,paper_trading_stub}`（死模块间互引随源文件消失，良性；`orchestrator.py:312/342` 的 agent_registry 是 DI 参数名非 import）。③ `semantic_probe` 字符串键对应延后档模块，本批不动。
+- **验证**：删除守卫两条全满足——静态 7 passed；动态 STUB 12 步 Saga `--synthetic --rounds 1` exit=0（N=9）+ 全量 pytest **1513 passed / 6 skipped / 0 failed**（1506+7 守卫，零回归，日志 `D:/tmp_q59/full.log`）。基线 1506→1513 同步至 test_baseline.json + 6 文档 8 处标记 + README 演进段。
+- **状态**：选项 1 的**删档首档完成**；补守卫（`core←main_tier←orchestration` 分层断言）、接线（锚点/裁判/ops 从零接线）两步及选项 2–4（G0–G5 重装配/generator 化）仍未启动，本条保持 `PARTIAL`。
+- **出处**：用户 2026-12-14 18:17 指令 + 18:12 删除范围选择；`docs/greenfield_refactor_design.md` §3.5/§5.2；本机 AST 测试闭包实测 + `git diff --cached --numstat`（9f/1153L）；全量日志 `D:/tmp_q59/full.log`。
 
 ### Q60 LangGraph 是怎么做到只读重建和断点续跑的？——`CONCLUDED`（机制核查与口径澄清）
 - **用户 09:14**：追问 LangGraph 如何实现用户 Q58 定义的两种能力。
@@ -835,5 +841,5 @@
 ## 统计（截至 2026-12-13）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（82 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（选项 1 删档首档已实施：删 9f/1153L + 静态守卫 7 项；补守卫/接线与 G0–G5 重装配未启动）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

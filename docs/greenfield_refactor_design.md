@@ -1,7 +1,9 @@
 # 双视角现状分析 × Greenfield 重构设计（2026-12-13）
 
-> 状态：**设计稿（PROPOSED，未实施）**；§5.1 的两项边界已于 2026-12-13 由 Q87
-> 单独实施（默认零行为变更），目标拓扑与 G0–G5 重装配仍未实施。
+> 状态：**设计稿（PROPOSED，部分实施）**；§5.1 的两项边界已于 2026-12-13 由 Q87
+> 单独实施（默认零行为变更）；2026-12-14 Q59 按 §5.2 选项 1 启动首档，删除 9 个
+> 零测试引用死代码文件（1,153 行）+ 新建静态删除守卫（§3.5 第 1 条）。目标拓扑与
+> G0–G5 重装配仍未实施；其余 55 个死代码文件因测试闭包覆盖列为延后档。
 > 与既有文档的关系：`greenfield_architecture_layers.md`（v1，历史留档）与
 > `greenfield_architecture_layers_v2.md`（v2，设计定稿）回答的是「白纸需要哪些图层、五件事
 > 如何沉进结构」；本文回答的是「**按模块看当前项目由什么组成、按业务流程看它实际怎么跑、
@@ -9,10 +11,11 @@
 > （外键≠哈希链、口径进主键、checkpoint 是投影、裁判不产分数等）本文全部继承，不重新讨论。
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
-> 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q87 实施后当前基线
-> `CURRENT_BASELINE: 1506 passed / 6 skipped / 0 failed`（`README.md:232`、
-> `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）。§0 的表内数字为
-> 2026-12-14 工作树实测，已含 Q87 变更；其中「生产可达性」一行经 2026-12-14 重算，
+> 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 删除首档后当前基线
+> `CURRENT_BASELINE: 1513 passed / 6 skipped / 0 failed`（`README.md:232`、
+> `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= Q87 的 1506 + 7 项
+> 静态删除守卫（`tests/architecture/test_dead_code_guard.py`）；删 9 文件不改任何用例。
+> §0 的表内数字为 2026-12-14 Q59 删除后实测，已含 Q87/Q59 变更；其中「生产可达性」一行经 2026-12-14 重算，
 > **Q88 初稿的 103f/11,194L/29.2% 已作废**（漏解析三类 import，且把活代码
 > `l1_favor/narrator.py` 列入删除清单），纠偏依据见 §0 口径纠偏，复算脚本见 §6。
 
@@ -22,10 +25,10 @@
 
 | 事实 | 实测口径 | 出处 |
 |---|---|---|
-| 生产包规模（物理） | `core` 176 文件 / 21,557 行；`main_tier` 79 / 10,358；`orchestration` 6 / 2,373；`ablation` 13 / 1,694；`candidate_tier` 27 / 2,397 | 本机遍历 `src/**/*.py` 计数（2026-12-14；Q87 新增 `core/effect/read_only_log.py` 64 行后刷新） |
-| **生产可达性（关键维度）** | 生产包合计 302 文件 / 38,394 行；唯一入口静态 import 闭包可达 **237 / 30,711**；不可达 65 文件 / 7,683 行；扣除子进程调用（非 import 到达）的 `core/executor/sandbox_runner.py` 186L，**死代码 64 文件 / 7,497 行 = 19.5%**。逐组清单见 §3.5 | 2026-12-14 本机 AST import 闭包实测，唯一入口 `scripts/run_agent_cycle.py`。**闭包必须解析四类**：函数内惰性 import、相对 import、祖先包 `__init__`、PEP 562 `_LAZY` 表与 `importlib.import_module` 字面量；复算脚本见 §6。Q88 初稿的 103f/11,194L/29.2% 已作废，见下方口径纠偏 |
+| 生产包规模（物理） | `core` 175 文件 / 21,419 行；`main_tier` 74 / 9,763；`orchestration` 4 / 2,037；`ablation` 12 / 1,610；`candidate_tier` 27 / 2,397 | 本机遍历 `src/**/*.py` 计数（2026-12-14 Q59 删除 9 文件后；Q87 新增 `read_only_log.py` 已含） |
+| **生产可达性（关键维度）** | Q59 删除前：生产包 302f/38,394L，可达 237/30,711，死代码 64f/7,497L=19.5%；**Q59 首档已删 9f/1,153L**（零测试引用），当前生产包 293f/37,241L、死代码 **55f/6,344L=17.0%**（全部被测试闭包覆盖，列延后档）。可达集与 237f 不变（删的是不可达文件）。逐组清单见 §3.5 | 2026-12-14 本机 AST import 闭包实测，唯一入口 `scripts/run_agent_cycle.py`；**闭包必须解析四类**见 §6；守卫测试 `tests/architecture/test_dead_code_guard.py`（7 项，含 narrator 负向对照）固化该口径。Q88 初稿 103f/29.2% 已作废 |
 | 中立包规模 | `quant_ingest` 29 / 6,408；`quant_panel` 10 / 1,066；`quant_stats` 8 / 951 | 同上；三者**无任何 `from/import quant_swarm` 语句**（全量 grep 验证） |
-| 测试与脚本 | `tests` 215 文件 / 25,840 行；`scripts` 48 个 `.py` / 7,137 行 | 同上 |
+| 测试与脚本 | `tests` 216 文件 / 26,114 行（Q59 新增静态守卫 1 文件 274 行）；`scripts` 48 个 `.py` / 7,137 行 | 同上 |
 | 生产入口 | 唯一链 B 入口 `scripts/run_agent_cycle.py`；链 A 四入口已删除 | `scripts/` 目录实测；Q68（净删约 2056 行） |
 | 主链 | 12 步 Saga，`SagaExecutor.execute()` 线性执行 + 逆序补偿 | `orchestration/orchestrator.py:455-481,144-210` |
 | 事件词汇 | `ALL_EVENTS = 218`，与 `events.py` 模块内大写字符串常量数一致 | `core/events.py:341-347`；`python -c` 导入实测 |
@@ -267,7 +270,8 @@ qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对�
 
 | 现状 | 目标 | 动作 | 理由（出处） |
 |---|---|---|---|
-| **生产不可达死链：64 文件 / 7,497 行（§0 实测；Q88 初稿的 103f/11,194L 已作废）** | 不进任何目标包 | **① 删（前置，唯一可证明零行为变更）** | 唯一入口静态闭包判定不可达（闭包解析要求见 §0，复算脚本见 §6）。逐组：`core/storage` 8f/1,243L、`core/ops` 4f/669L、`core/observability` 4f/640L、`candidate_tier` 27f/2,397L（整包）、`main_tier/l1_favor` 3f/542L、`main_tier/l2_agents` 5f/523L、`orchestration` 2f/336L、`core/invariant` 1f/177L、`main_tier/l7_agent_evolution` 2f/170L、`core/experiment_anchor` 1f/150L、`core/execution` 2f/146L、`main_tier/l3_evolution` 1f/140L、`core/portfolio` 1f/138L、`core/llm` 1f/119L、`ablation` 1f/84L、`core/tristate` 1f/23L。**删除前置条件见下方「删除守卫」，两条缺一不可** |
+| **①a 已删（2026-12-14 Q59 首档）：9 文件 / 1,153 行** | 不进任何目标包 | **删（已完成，零行为变更）** | 测试闭包（从全部 216 测试文件出发的传递 import）判定零引用，是 64f 中唯一可安全直删的子集：`ablation/research_policy_ablation` 84L、`core/portfolio/regime_aware_weighting` 138L、`l2_agents/{agent_registry 49,output_governor 105,runtime_engine 203,tool_layer 98}`、`l3_evolution/subset_selector` 140L、`orchestration/{factor_yield_pipeline 197,paper_trading_stub 139}`。守卫 `test_dead_code_guard.py` 7 项全绿（含 narrator 负向对照）；STUB 12 步 Saga exit=0；全量 1513/6/0 零回归 |
+| **①b 延后：55 文件 / 6,344 行（被测试闭包覆盖）** | 下一档候选 | **暂留，先迁测试再删** | 唯一入口下生产不可达，但从 tests 出发的传递 import 可达——其中 30 模块被 41 测试文件 / 278 用例直接引用，测的是已落地保护网（`storage` 备份/保留、`ops/run_lifecycle`、`observability/guardrail`、`experiment_anchor`、`referee_isolate`、`tristate` 等）。**直删会让全量 pytest 崩；连测试一起删会丢保护网**（违 §4 纪律）。候选层级全在 `DEFERRED_DEAD` 声明中，守卫断言其未被偷删 |
 | `core/event_log` JSONL 备份读取器 | 不进 qledger | **删** | 生产 DI 目标已改 SQLite，JSONL 仅兼容夹具（v2 §7.1） |
 | `README.md:270/336/408/409/413` 等过时描述 | ADR + 单一真相源 | **② 改** | 三个路径已不存在 + 文件锁口径过时（§1.2 症状 4）；漂移本身就是 H1 要消除的风险 |
 | `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬** | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分 |
@@ -277,19 +281,19 @@ qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对�
 | **从零接线项（不是搬）**：分层静态守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | G0/G3/G5 的新增能力 | **④ 接线（代价最高）** | 守卫不存在（§3.2，8 处反向 import 在盲区）、`experiment_anchor.py`/`referee_isolate.py`/`core/ops/` 生产零引用（§3.4）；库存在≠纪律生效，必须新建装配与负向断言 |
 
 **删除守卫（第 1、2 条都是守卫，缺一不可；第 3 条是连带清理）**——本节 ① 的
-「可证明零行为变更」成立的前提：
+「可证明零行为变更」成立的前提；Q59 首档已逐条落地：
 
-1. **静态**：闭包必须解析函数内惰性 import、相对 import、祖先包 `__init__`、
-   PEP 562 `_LAZY` 表与 `importlib.import_module` 字面量（§6 脚本）。
-   Q88 初稿的 103f 清单正是因为漏了后三类才把活代码 `l1_favor/narrator.py` 放进去；
-   **守卫若复用同一套有缺陷的闭包实现，会放过同一个错误**——所以守卫的判据不是
-   「闭包说不可达」，而是「闭包在解析四类之后仍判定不可达」。
-2. **动态**：删完跑一次真实 STUB 12 步 Saga
-   （`python scripts/run_agent_cycle.py --synthetic --rounds 1`）+ 全量 `pytest` 仍绿。
-   `narrator` 这类「静态漏判、运行时才炸」的模块只有这条能抓住。
-3. **连带清理（非断裂，但会留悬空项）**：`core/config.py:376,382` 与
-   `core/role_taxonomy.py:42` 用字符串键 `"semantic_probe"` 登记了角色与路由，
-   删 `l1_favor/semantic_probe.py` 时须一并删键。
+1. **静态（已建成）**：`tests/architecture/test_dead_code_guard.py`（7 项）固化 §6
+   四类解析闭包。含负向对照 `test_naive_closure_would_kill_narrator`——只用初稿两类
+   解析必然把活代码 `narrator.py` 判死，证明守卫能抓住 Q88 初稿的错误；
+   `test_declared_dead_modules_are_proven_unreachable` 对声明删除的模块逐个验证生产不可达；
+   `test_no_production_import_of_deleted` 删除后防复活引用；`DEFERRED_DEAD` 声明
+   55 个延后模块防偷删。删除前 6 passed / 1 预期红（待删模块仍存在），删除后 7 passed。
+2. **动态（已跑通）**：删后 STUB 12 步 Saga `--synthetic --rounds 1` exit=0（N=9），
+   全量 pytest **1513 passed / 6 skipped / 0 failed**（1506 + 7 守卫，零回归）。
+3. **连带清理（本批不触发）**：`core/config.py:376,382` 与 `core/role_taxonomy.py:42`
+   的 `"semantic_probe"` 字符串键对应延后档模块，本批未删该文件，保持不动；
+   待 ①b 删 `l1_favor/semantic_probe.py` 时一并清理。
 
 ### 3.6 路线与每阶段判据（greenfield 无兼容）
 
@@ -351,11 +355,12 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
   批次内曾由全局替换引入一处回归：带 `scope=` 的 session_memory 探针被换成无 scope
   形参的写口，`TypeError` 被 network 吞掉致记忆回流静默失效；已修复并补 2 条守卫。
 
-### 5.2 未决：是否启动 G0–G5 重装配（Q59 仍 `PARTIAL`，需用户拍板）
+### 5.2 决策：是否启动 G0–G5 重装配（Q59 选项 1 已启动首档；2–4 未拍板）
 
 决策清单（按代价从低到高；2026-12-14 据三方评估复核 Q88 补入选项 1——
 原三选项是「不动 / 大面积搬 / 全量 generator 化」的假三分，漏了代价最低、
-收益最确定的增量一档）：
+收益最确定的增量一档。用户 18:17「先按已确认的 19.5% 定下来，赶紧一步步实现代码」
+→ 选项 1 的删档已启动，见下方状态）：
 
 1. **删死代码 + 补守卫 + 接线三项（推荐先做，零/低行为变更）**：
    - 删：§0 实测的 64 文件 / 7,497 行生产不可达链，按 §3.5「删除守卫」两条
@@ -368,6 +373,9 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
      `core/ops/` 接进写口（§3.4，从零接线而非搬）。
    三步均可沿用 Q87 的「可选注入 + 负向对照 + 全量零回归」做法逐批收口，
    每步独立可回滚，不需要动消融基线。
+   **进度（2026-12-14）**：删档首档完成——原计划 64f 中仅 9f/1,153L 被测试闭包
+   判定零引用，已删除（§3.5 ①a）；余 55f/6,344L 因测试闭包覆盖列延后档（①b），
+   须先迁测试再删。补守卫、接线两步未启动。
 2. **暂不启动重装配，把本文当目标态留档**：Q79–Q87 九批已证明同类纪律能增量落地，
    generator 化要动消融基线（Q59 已记代价），边际收益递减。此选项与选项 1
    不互斥——建议至少做选项 1 再留档。
@@ -376,9 +384,9 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 4. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
    需重做 12 步协议与消融基线；本文不推荐在当下启动。
 
-**本文建议**：先做选项 1（三步各自成批、每批 commit），完成后退到选项 2 留档；
-只有出现「Effect 逐点接线仍漏」的实测证据才升级到 3/4。该建议未替代用户拍板，
-Q59 仍 `PARTIAL`。
+**本文建议**：选项 1 已获用户授权启动，删档首档完成；后续补守卫、接线两步继续
+逐批收口，完成后退到选项 2 留档；只有出现「Effect 逐点接线仍漏」的实测证据才
+升级到 3/4。Q59 结论更新为「选项 1 进行中」——2–4（重装配/generator 化）仍未拍板。
 
 ### 5.3 不做的与不承诺的
 
