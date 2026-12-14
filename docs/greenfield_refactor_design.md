@@ -18,9 +18,10 @@
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
 > `CURRENT_BASELINE: 1352 passed / 5 skipped / 0 failed`（`README.md:232`、
-> `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 231 个迁出主套件的
-> 用例（其中 1 项为 lightgbm skip）+ 1 项删除守卫 + 2 项分层依赖守卫；5 skip = 1 lightgbm + 4 真机门控。
-> §0 的表内数字为 2026-12-14 Q59 删除后实测，已含 Q87/Q59 变更；其中「生产可达性」一行经 2026-12-14 重算，
+> `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 229（Q59 第二档
+> 44 测试文件归档净降，守卫 7→8 已计入）+ 2 分层依赖守卫 + 66（第三批迁回 5 文件
+> 共 54 用例 + 12 接线守卫）= 1352；5 skip = 1 lightgbm + 4 真机门控。
+> §0 的表内数字为 2026-12-14 Q59 三步（删档/守卫/接线）全部完成后的实测，已含 Q87/Q59 变更；其中「生产可达性」一行经 2026-12-14 重算，
 > **Q88 初稿的 103f/11,194L/29.2% 已作废**（漏解析三类 import，且把活代码
 > `l1_favor/narrator.py` 列入删除清单），纠偏依据见 §0 口径纠偏，复算脚本见 §6。
 
@@ -30,10 +31,10 @@
 
 | 事实 | 实测口径 | 出处 |
 |---|---|---|
-| 生产包规模（物理） | `core` 153 文件 / 18,252 行；`main_tier` 68 / 8,980；`orchestration` 4 / 2,037；`ablation` 12 / 1,610；`candidate_tier` 0 / 0（整包删） | 本机遍历 `src/**/*.py` 计数（2026-12-14 Q59 两批删除 64 文件后；Q87 新增 `read_only_log.py` 已含） |
-| **生产可达性（关键维度）** | Q59 删除前：生产包 302f/38,394L，可达 237f/30,711L，死代码 64f/7,497L=19.5%；首档删 9f/1,153L；第二档先迁测试再删 55f/6,344L。**当前生产包 238f/30,894L，可达 237f/30,708L，死代码 0f**（另 1f 为子进程沙箱入口，静态闭包排除）。可达集始终未变——删的全是不可达文件。逐组清单见 §3.5 | 2026-12-14 本机 AST import 闭包实测，唯一入口 `scripts/run_agent_cycle.py`；**闭包必须解析四类**见 §6；守卫测试 `tests/architecture/test_dead_code_guard.py`（8 项，含 narrator 负向对照）固化该口径。Q88 初稿 103f/29.2% 已作废；当前生产包 238f 含 `quant_swarm/__init__.py`，五个子包合计 237f |
+| 生产包规模（物理） | `core` 159 文件 / 19,250 行；`main_tier` 68 / 9,001；`orchestration` 4 / 2,072；`ablation` 12 / 1,610；`candidate_tier` 0 / 0（整包删）；合计 244 文件 / 31,948 行（含顶层 `__init__.py`） | `git ls-tree -r HEAD` + `git show` 逐文件计数（第三批 `559d834` 时点；含 Q59 恢复接线 6 模块 + Q87 `read_only_log.py`） |
+| **生产可达性（关键维度）** | Q59 删除前：生产包 302f/38,394L，可达 237f/30,711L，死代码 64f/7,497L=19.5%；首档删 9f/1,153L；第二档先迁测试再删 55f/6,344L。删档两批后 238f/30,894L、可达 237f/30,708L（删的全是不可达文件，可达集未变）；第三批恢复 6 模块并接线后**当前生产包 244f/31,948L、可达 243f/31,762L、死代码 0f**（另 1f `core/executor/sandbox_runner.py` 为子进程沙箱入口，静态闭包排除），可达集 237→243。逐组清单见 §3.5 | 2026-12-14 本机 AST import 闭包实测，唯一入口 `scripts/run_agent_cycle.py`；**闭包必须解析四类**见 §6；守卫测试 `tests/architecture/test_dead_code_guard.py`（8 项，含 narrator 负向对照）固化该口径。Q88 初稿 103f/29.2% 已作废；当前生产包 244f 含顶层 `quant_swarm/__init__.py`，五个子包合计 243f（其中 243f 可达、1f 沙箱入口按子进程排除） |
 | 中立包规模 | `quant_ingest` 29 / 6,408；`quant_panel` 10 / 1,066；`quant_stats` 8 / 951 | 同上；三者**无任何 `from/import quant_swarm` 语句**（全量 grep 验证） |
-| 测试与脚本 | 主套件 `tests` 188 文件 / 22,740 行；归档 `archive/q59_dead_code_tests` 44 文件 / 5,030 行（28 整档 + 16 混合文件原稿）；`scripts` 48 个 `.py` / 7,137 行 | 同上；归档目录不在 pytest `testpaths` 内，由守卫 `test_archived_tests_are_outside_active_suite` 锁定 |
+| 测试与脚本 | 主套件 `tests` 196 文件 / 23,872 行；归档 `archive/q59_dead_code_tests` 39 文件 / 4,224 行（44 归档后第三批接线迁回 5 文件）；`scripts` 48 个 `.py` / 7,137 行 | `git ls-tree -r HEAD` + `git show` 逐文件计数（第三批 `559d834` 时点）；归档目录不在 pytest `testpaths` 内，由守卫 `test_archived_tests_are_outside_active_suite` 锁定 |
 | 生产入口 | 唯一链 B 入口 `scripts/run_agent_cycle.py`；链 A 四入口已删除 | `scripts/` 目录实测；Q68（净删约 2056 行） |
 | 主链 | 12 步 Saga，`SagaExecutor.execute()` 线性执行 + 逆序补偿 | `orchestration/orchestrator.py:455-481,144-210` |
 | 事件词汇 | `ALL_EVENTS = 218`，与 `events.py` 模块内大写字符串常量数一致 | `core/events.py:341-347`；`python -c` 导入实测 |
@@ -401,7 +402,7 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
   批次内曾由全局替换引入一处回归：带 `scope=` 的 session_memory 探针被换成无 scope
   形参的写口，`TypeError` 被 network 吞掉致记忆回流静默失效；已修复并补 2 条守卫。
 
-### 5.2 决策：是否启动 G0–G5 重装配（Q59 选项 1 已启动首档；2–4 未拍板）
+### 5.2 决策：是否启动 G0–G5 重装配（Q59 选项 1 三步已完成；选项 2 留档，3–4 未拍板）
 
 决策清单（按代价从低到高；2026-12-14 据三方评估复核 Q88 补入选项 1——
 原三选项是「不动 / 大面积搬 / 全量 generator 化」的假三分，漏了代价最低、
