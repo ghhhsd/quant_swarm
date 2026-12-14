@@ -28,18 +28,31 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from dataclasses import asdict
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "src"))
 
 from quant_panel import (  # noqa: E402
     DataChangedError, Provenance, ResearchMode, assert_mode_consistent,
+    is_some, unwrap,
 )
 from quant_ingest import (  # noqa: E402
     DataLayout, PanelBuilder, SyntheticDataConfig, SyntheticDataGenerator,
     load_fused_panel, FUSED_PANEL_BUILDER_VERSION, compute_filter_fingerprint,
 )
+import quant_swarm  # noqa: E402
+from quant_swarm.core.config import GLOBAL_THRESHOLDS  # noqa: E402
 from quant_swarm.core.event_log.bootstrap import create_event_log  # noqa: E402
+from quant_swarm.core.experiment_anchor import ExperimentAnchor  # noqa: E402
+from quant_swarm.core.invariant.hash import compute_hash  # noqa: E402
+from quant_swarm.core.ops import RunContext, close_context  # noqa: E402
+from quant_swarm.core.ops.cost_benefit_feedback import (  # noqa: E402
+    CostBenefitFeedback,
+)
+from quant_swarm.core.ops.run_lifecycle import (  # noqa: E402
+    FULL_RUN_STAGES, RunCheckpoint, RunPhase,
+)
 from quant_swarm.core.runmode import RunMode, RuntimeMode  # noqa: E402
 from quant_swarm.core.run_identity import RunIdentity  # noqa: E402
 from quant_swarm.core.research_mode import enter_research_mode  # noqa: E402
@@ -116,6 +129,37 @@ def build_llm(event_log, *, real: bool, stub_seed: int = 1,
         event_log=event_log, mode=runtime,
         stub_backend=stub, snapshot_store=None,
         replay_context=replay_context,
+    )
+
+
+def build_experiment_anchor(*, data_fingerprint: str, llm_kind: str,
+                            stub_seed: int, llm) -> ExperimentAnchor:
+    """组合根构造实验锚点（v2 §2.3 六字段 + seed，全部来自真实装配）。
+
+    provider/model 在 REAL 世界取服务端实际配置，STUB 世界显式标 STUB——
+    不用默认值静默填出同一锚点；prompt/阈值哈希取自冻结参数，代码版本取
+    包版本真相源。锚点经契约白名单进 ctx，由 NightlyGrader 写 scores。
+    """
+    from quant_swarm.main_tier.l7_agent_evolution.frozen_params import GRADING_PARAMS
+
+    if llm_kind == "REAL":
+        providers = getattr(llm, "providers", {}) or {}
+        provider = ",".join(sorted(str(k) for k in providers)) or "unknown"
+        models = sorted({
+            str(getattr(v, "model", v)) for v in providers.values()
+        })
+        model = ",".join(models) or "unknown"
+    else:
+        provider = "STUB"
+        model = "stub"
+    return ExperimentAnchor(
+        data_version=data_fingerprint,
+        code_version=quant_swarm.__version__,
+        provider=provider,
+        model=model,
+        prompt_hash=compute_hash({"grading": asdict(GRADING_PARAMS)}),
+        threshold_version=compute_hash(asdict(GLOBAL_THRESHOLDS)),
+        seed=stub_seed,
     )
 
 
@@ -207,9 +251,27 @@ def main() -> int:
         if args.replay_mode == READ_ONLY:
             event_log = ReadOnlyEventLog(event_log)
 
+    # Q59 接线：运维门面从脚本装配收进包内——RunContext 是一次运行的
+    # 成本/trace/模式边界，RunCheckpoint 记录 run 级阶段恢复点，
+    # CostBenefitFeedback 把成本与有效因子产出关联动并写决策事件。
+    # 必须在 READ_ONLY 写屏障**之后**装配：门面持有的就是被包裹的 log，
+    # 否则 close/evaluate 会绕过屏障追加事件（Q87 零 append 回归）。
+    runtime_mode = RuntimeMode(
+        mode=(RunMode.REAL if args.real else RunMode.STUB),
+        note="agent-cycle-ops",
+    )
+    run_context = RunContext(runtime_mode, event_log, run_id=identity.run_id)
+    feedback = CostBenefitFeedback(event_log)
+
     llm = build_llm(
         event_log, real=args.real, stub_seed=args.stub_seed,
         replay_context=(replay.llm_context if replay is not None else None),
+    )
+    # Q59 接线：实验锚点在组合根一次构造，经 ResearchContext 白名单进 ctx，
+    # L7 评分写口只认它派生的 experiment_id；组合根之外的直接调用仍可不传。
+    anchor = build_experiment_anchor(
+        data_fingerprint=fingerprint, llm_kind=llm_kind,
+        stub_seed=args.stub_seed, llm=llm,
     )
     from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
     orch = Orchestrator(
@@ -220,18 +282,42 @@ def main() -> int:
 
     for round_idx in range(1, args.rounds + 1):
         print(f"\n=== 研究轮次 {round_idx}/{args.rounds}（12 步 Saga）===")
+        # 每轮一次 run 级阶段序列（MINE→GRADE→PROMOTE，REFLECT 不混入）。
+        checkpoint = RunCheckpoint(
+            event_log, identity.run_id, stages=FULL_RUN_STAGES)
+        checkpoint.start()
         result = run_single_round(
             round_idx, orch,
             gate=None,  # Orchestrator 内部已惰性构造 prompt_gate 供 L7 消费
             event_log=event_log,
             total_budget=total_budget,
+            experiment_anchor=anchor,
+            run_context=run_context,
         )
         gov = result.get("gov")
         n = gov.get_trial_n(result.get("batch_id", "")) if gov else None
+        promoted_count = len(result.get("promoted", []))
         print(f"轮次完成：N={n}，backtested={len(result.get('backtested', []))}，"
-              f"promoted={len(result.get('promoted', []))}，"
+              f"promoted={promoted_count}，"
               f"l7_finalized={len(result.get('l7_finalized', []))}")
+        checkpoint.mark_completed(RunPhase.MINE, progress={"n": n})
+        checkpoint.mark_completed(
+            RunPhase.GRADE,
+            progress={"n_graded": result.get("n_graded", 0)},
+        )
+        checkpoint.mark_completed(
+            RunPhase.PROMOTE, progress={"n": promoted_count})
+        checkpoint.close()
+        cost = run_context.cost()
+        if is_some(cost):
+            # STUB 世界 cost() 是 Unavailable，不记真机成本（降级产物不计 N）。
+            feedback.record_cost("agent-cycle", unwrap(cost))
+        feedback.record_yield("agent-cycle", promoted_count)
+        feedback.evaluate("agent-cycle")
 
+    summary = close_context(run_context)
+    print(f"运行收口：mode={summary.mode} run_id={summary.run_id} "
+          f"cost_state={summary.total_cost_cny.__class__.__name__}")
     print("\n=== 链 B 研究循环结束 ===")
     return 0
 

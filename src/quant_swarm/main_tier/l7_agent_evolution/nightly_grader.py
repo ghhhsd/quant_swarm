@@ -66,6 +66,7 @@ class NightlyGrader:
             root_cause: Optional[str] = None,
             eval_anchor: str = "",
             anchor=None,
+            referee_verdicts=None,
     ) -> NightlyGrade:
         """执行单次评分并写入事件流。
 
@@ -79,6 +80,9 @@ class NightlyGrader:
         scores（experiment_id 只能从锚点派生）+ `record_decision` 写一条
         grading 判定行。仅当 event_log 是 SqliteEventLog（有这些方法）时
         生效，FakeLog/JSONL 下静默跳过（保持向后兼容）。
+        referee_verdicts（Q59 接线）：裁判子进程的判定 dict 列表，只写
+        decisions（referee/verdict/score_id），**不参与分数合成**——裁判
+        不产分数是结构红线（白纸 v2 §2.4）。
         """
         debate_quality = compute_debate_quality(debate_divergence)
         codegen_quality = 1.0 if codegen_admitted else 0.0
@@ -104,7 +108,8 @@ class NightlyGrader:
 
         # 【v6.25 续·任务 2】锚点与决策接入真实评分链：落 scores / decisions。
         if anchor is not None:
-            self._project_score(event, anchor, target_skill, skill_score)
+            self._project_score(event, anchor, target_skill, skill_score,
+                                referee_verdicts)
 
         return NightlyGrade(
             date=grade.date, fid=grade.fid,
@@ -117,7 +122,7 @@ class NightlyGrader:
         )
 
     def _project_score(self, event, anchor, target_skill: str,
-                       skill_score: float) -> None:
+                       skill_score: float, referee_verdicts=None) -> None:
         """把评分投影到 scores / decisions（派生表，非事实源）。
 
         防御式：event_log 必须是 SqliteEventLog（有 record_anchored_score /
@@ -155,6 +160,22 @@ class NightlyGrader:
                 },
                 score_id=score_id, verdict="graded",
             )
+            # Q59 接线：裁判判定写 decisions，带 score_id 外键与 referee 角色。
+            # 这里只读裁判 verdict 的布尔/文本，不读任何分数字段（类型上也没有）。
+            for verdict in referee_verdicts or []:
+                record_decision(
+                    event_ref=event_ref, agent=producer, action="referee",
+                    input_snapshot={
+                        "target_skill": target_skill,
+                        "experiment_id": anchor.experiment_id,
+                        "evidence_hash": verdict.get("evidence_hash", ""),
+                        "reason": verdict.get("reason", ""),
+                    },
+                    score_id=score_id,
+                    referee=verdict.get("role", ""),
+                    verdict=("admitted" if verdict.get("admitted")
+                             else "rejected"),
+                )
 
 # TODO(v5.4): skill_graded 的 target_skill 目前由调用方传入；
 #   若 NightlyGrade 需长期携带 target_skill，应加进 dataclass 而非仅事件 payload。

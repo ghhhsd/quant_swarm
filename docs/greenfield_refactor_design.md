@@ -6,7 +6,9 @@
 > `archive/q59_dead_code_tests/`（主套件保留 69 个不依赖死模块的用例），再删余下
 > 55 个文件（6,344 行）。静态删除守卫扩至 8 项（§3.5 第 1 条）；随后补上
 > 分层依赖守卫（`tests/architecture/test_layer_dependencies.py`，2 项：冻结 10 条
-> 现存反向边 + 合成违规负向对照）。目标拓扑与 G0–G5 重装配仍未实施。
+> 现存反向边 + 合成违规负向对照）；第三批把删除的 6 个模块从 git 历史恢复并
+> 真正接进写口：锚点→scores、裁判子进程判定→decisions、运维门面→组合根。
+> 选项 1 三步全部完成；目标拓扑与 G0–G5 重装配仍未实施（建议按选项 2 留档）。
 > 与既有文档的关系：`greenfield_architecture_layers.md`（v1，历史留档）与
 > `greenfield_architecture_layers_v2.md`（v2，设计定稿）回答的是「白纸需要哪些图层、五件事
 > 如何沉进结构」；本文回答的是「**按模块看当前项目由什么组成、按业务流程看它实际怎么跑、
@@ -15,7 +17,7 @@
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
-> `CURRENT_BASELINE: 1286 passed / 5 skipped / 0 failed`（`README.md:232`、
+> `CURRENT_BASELINE: 1352 passed / 5 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 231 个迁出主套件的
 > 用例（其中 1 项为 lightgbm skip）+ 1 项删除守卫 + 2 项分层依赖守卫；5 skip = 1 lightgbm + 4 真机门控。
 > §0 的表内数字为 2026-12-14 Q59 删除后实测，已含 Q87/Q59 变更；其中「生产可达性」一行经 2026-12-14 重算，
@@ -37,7 +39,7 @@
 | 事件词汇 | `ALL_EVENTS = 218`，与 `events.py` 模块内大写字符串常量数一致 | `core/events.py:341-347`；`python -c` 导入实测 |
 | 事实源 | SQLite 四表 `events/decisions/scores/trials` + Effect 表达式 partial 唯一索引 | `core/event_log/sqlite_event_log.py:53-115,232-268` |
 | Effect 层 | `core/effect/` 9 个文件（骨架 / LLM / N / 工具 / 状态写 / 聚合恢复）；Q87 又加 `read_only_log.py`（写屏障），共 10 文件 | 目录实测；Q79–Q85、Q87 |
-| **已落地但未接生产链的能力** | 删除前：`core/experiment_anchor.py` 150L、`core/invariant/referee_isolate.py` 177L 生产零 import，`orchestrator.py:1687-1689` 构造 `NightlyGrader` 不传 `anchor`。**Q59 第二档已把这两个文件及 `core/ops/` 按死代码删除（测试先迁归档）；以下 §3.4 描述为删除前事实，后续接线须从零重建** | 2026-12-14 本机 `grep` + 行号实测（详见 §3.4）；Q59 第二档 `git rm` 与归档守卫 |
+| **Q59 第三批已接线（原「已落地未接线」）** | 恢复 6 模块：`core/experiment_anchor.py` 150L、`core/invariant/referee_isolate.py` 177L、`core/ops/` 4f/669L；锚点由组合根构造并进 `NightlyGrader.grade(anchor=)` 落 `scores`，裁判子进程三票判定落 `decisions(referee,score_id)`，`RunContext`/`RunCheckpoint`/`CostBenefitFeedback` 接进 `run_agent_cycle.py` 写口。原第二档删档事实保留在 §3.5 | 2026-12-14 本机接线 + 12 项守卫（`test_anchor_wiring.py` 6、`test_referee_wiring.py` 3、`test_ops_wiring.py` 3）；全量 1352/5/0 |
 
 **口径纠偏（有据，不改历史）**：v2 文档写「233 个事件常量」在写作时正确
 （`git show ad73ab9:src/quant_swarm/core/events.py` = 233），但当前工作树是 **218**：
@@ -261,17 +263,24 @@ subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
 - N 由系统派生 → LLM 契约 schema **没有 N 字段**；`qledger.trials` 只经
   `TrialRecorder` 写入（v2 §2.2，Q81 验证门面层是有效落点）。**门面已落地，可搬。**
 - 评估锚点一等键 → `qledger.scores.experiment_id` 必填，跨锚点比较在类型层抛错。
-  **从零接线，不是搬**：`core/experiment_anchor.py`（150L）生产链零 import
-  （全库仅注释与测试引用），`orchestrator.py:1687-1689` 构造 `NightlyGrader` 时
-  不传 `anchor`——库存在≠纪律生效，G0 必须把锚点接进写口并加拒收断言。
+  **Q59 第三批已接线**：`core/experiment_anchor.py` 从 git 历史恢复，组合根
+  `build_experiment_anchor()` 用数据指纹/包版本/provider+实际 model/冻结 prompt
+  与阈值哈希/seed 构造，经契约白名单进 ctx，`orchestrator._l7_learning_write_cycle`
+  传给 `NightlyGrader.grade(anchor=)`，只由锚点派生 `experiment_id` 写 `scores`。
+  不传锚点的直接调用仍只写事件、不落派生表（负向对照）。
 - 裁判物理隔离 → `qverdict` 独立进程/权限/import，不共享进化侧符号。
-  **从零接线，不是搬**：`core/invariant/referee_isolate.py`（177L）同样生产零引用，
-  现有 `InvariantRefereePanel` 是同进程规则对象，不是部署边界隔离。
+  **Q59 第三批已接线**：`core/invariant/referee_isolate.py` 恢复；编排器默认用
+  `IsolatedReferee().run_in_subprocess()` 对叙事证据投票，判定 dict 传评分写口，
+  以 `action=referee`/`referee=角色`/`verdict=admitted|rejected`/`score_id` 写
+  `decisions`；判定类型无分数字段且不参与分数合成（负向对照锁死）。
 - 三态语义 → `qpanel` 的 `Some/Missing/Unavailable` 贯穿数据、回测与成本
   （v2 §2.5；`quant_panel/tristate.py`）。**中立包已落地，可搬。**
 - 运维门面（run 身份 / 模式门控 / 成本 / trace）→ `qops` 组合根从脚本回收到包内。
-  **从零接线**：`core/ops/` 整包（4f/669L）在唯一生产入口的 import 闭包中不可达
-  （§0 实测），现有装配全压在 `run_agent_cycle.py:150-213`。
+  **Q59 第三批已接线**：`core/ops/` 4f/669L 恢复并把 `quant_swarm.core.tristate`
+  import 改到中立包；组合根构造 `RunContext`（close 写运行摘要）、每轮用
+  `RunCheckpoint(FULL_RUN_STAGES)` 落 MINE→GRADE→PROMOTE 恢复点、
+  `CostBenefitFeedback.evaluate()` 写成本收益决策。门面必须在 READ_ONLY 写屏障
+  之后构造——此前顺序错误导致零 append 回归 +2 条事件，已加静态守卫。
 
 > **Q59 第二档现场更新（2026-12-14）**：上述 `experiment_anchor.py`、
 > `referee_isolate.py`、`core/ops/` 三项已被判定生产不可达，测试迁至
@@ -296,7 +305,7 @@ subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
 | `core/effect/{key,event_meta,state,llm_replay,trial_replay,tool_replay,state_replay,recovery}` | qledger + qorchestrator 的 Effect 子系统 | **搬并上升为必填装配** | 四批实测同源 fold 成立（Q80–Q85、Q87）；当前可选注入是过渡缝 |
 | `orchestration/orchestrator.py` 12 步 action | qorchestrator 步骤定义 | **保留顺序与因果，重写 ctx 装配** | 12 步线性是 Saga 语义（Q69）；ctx 里 panel/llm 等服务对象应由组合根注入，不进 state（Q78） |
 | `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验 |
-| **从零接线项（不是搬）**：分层静态守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | G0/G3/G5 的新增能力 | **④ 接线（代价最高）** | 守卫不存在（§3.2，8 处反向 import 在盲区）；原 `experiment_anchor.py`/`referee_isolate.py`/`core/ops/` 生产零引用（§3.4）且已在 Q59 第二档删除，目标组件必须新建并配负向断言 |
+| **Q59 已接线项**（目标拓扑归 G0/G3/G5）：分层守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | 当前拓扑已闭合；目标拓扑仍须重装配 | **④ 接线（已完成于当前拓扑）** | 六个模块从 git 历史恢复并接真实写口（§3.4），12 项接线守卫 + 静态删除/分层守卫；目标拓扑的物理分层禁止仍属 G0 |
 
 **删除守卫（第 1、2 条都是守卫，缺一不可；第 3 条是连带清理）**——本节 ① 的
 「可证明零行为变更」成立的前提；Q59 两批删档均已逐条落地：
@@ -304,27 +313,33 @@ subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
 1. **静态（已建成）**：`tests/architecture/test_dead_code_guard.py`（8 项）固化 §6
    四类解析闭包。含负向对照 `test_naive_closure_would_kill_narrator`——只用初稿两类
    解析必然把活代码 `narrator.py` 判死，证明守卫能抓住 Q88 初稿的错误；
-   `test_declared_dead_modules_are_proven_unreachable` 对两批共 64 模块逐个验证生产不可达；
-   `test_no_production_import_of_deleted` 删除后防复活引用；新增
-   `test_no_active_test_imports_deleted`（主套件 import 闭包不得触达已删模块）与
-   `test_archived_tests_are_outside_active_suite`（归档 44 文件留在 `testpaths` 外）。
+   `test_declared_dead_modules_are_proven_unreachable` 对两批 64 模块（第三批恢复
+   6 个后声明 58 个）逐个验证生产不可达；`test_no_production_import_of_deleted`
+   删除后防复活引用；`test_no_active_test_imports_deleted`（主套件 import 闭包
+   不得触达已删模块）与 `test_archived_tests_are_outside_active_suite`（归档
+   39 文件留在 `testpaths` 外，第三批迁回 5 个测试文件）。
    第二档删除前 7 passed / 1 预期红（`test_no_deleted_module_present` 检出 55 文件仍在），
    删除后 8 passed。分层守卫另见 `tests/architecture/test_layer_dependencies.py`（2 项，
    §3.2）：冻结 10 条现存反向边，新增/修复均须显式改清单，合成违规负向对照；
    冻结而非消除的理由是领域类型归属属 G0 目标态（本批零生产变更）。
-2. **动态（已跑通）**：删后 STUB 12 步 Saga `--synthetic --rounds 1` exit=0（N=9），
-   全量 pytest **1286 passed / 5 skipped / 0 failed** = 1513 − 231 迁出用例 + 1 删除守卫 + 2 分层守卫。
+2. **动态（已跑通）**：删后与接线后 STUB 12 步 Saga `--synthetic --rounds 1` 均
+   exit=0（N=9）；全量 pytest **1352 passed / 5 skipped / 0 failed** =
+   1513 − 231 迁出用例 + 1 删除守卫 + 2 分层守卫 + 54 迁回用例 + 12 接线守卫。
+   中途真实捕获并修复一次回归：运维门面在 READ_ONLY 写屏障之前构造，
+   `close/evaluate` 绕过屏障追加 2 条事件；移到屏障后并加静态守卫。
 3. **连带清理（第二档已处理）**：`main_tier/l1_favor/__init__.py` 的 PEP 562 `_LAZY`
    与 `__all__` 中 `FavorLayer/FactorGate/FavorResult` 已移除——它们指向已删模块；
    `core/config.py:376,382`、`core/role_taxonomy.py:42`、`llm_client.py:121`、
    `core/events.py:302-303` 中的 `"semantic_probe"` 是**角色名/事件名**而非模块引用
    （角色分类仍被存活的 `test_semantic_probe_reposition.py` 2 项断言保护），保持不动。
 
-**归档代价（明示）**：随模块删除，其专用守卫也退出默认套件——`version_truth` 9 项、
-`projection_governance` 6 项、`guardrail_integrity` 6 项、`governance_reachability` 7 项、
-`run_lifecycle` 18 项、`tristate` 12 项、`experiment_anchor` 8 项等共 231 用例归档。
-这些纪律在目标拓扑（G0/G3/G5）重建时必须**另写新守卫**；归档原文仅是历史规格，
-不构成当前防漂移保护。这是用户选择「拆分后归档」而非「随代码迁进新包」的明确代价。
+**归档代价（明示）**：随模块删除，其专用守卫退出默认套件共 231 用例；第三批
+接线时已把 `experiment_anchor` 8 项、`referee_isolate` 7 项（原主套件留 1 项）、
+`run_lifecycle` 18 项、`cost_benefit_feedback` 11 项、`run_context` 10 项迁回
+主套件，归档余 39 文件。其余 `version_truth` 9、`projection_governance` 6、
+`guardrail_integrity` 6、`governance_reachability` 7、`tristate` 12 等仍归档；
+目标拓扑 G0/G3/G5 重建时必须**另写新守卫**，归档原文仅是历史规格，不构成
+当前防漂移保护。这是用户选择「拆分后归档」而非「随代码迁进新包」的明确代价。
 
 ### 3.6 路线与每阶段判据（greenfield 无兼容）
 
@@ -401,15 +416,16 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
    - 补守卫：已建 `core ← main_tier ← orchestration` 分层静态断言（§3.2，
      原 8 处反向 import 在盲区；现冻结删除后的 10 条实测反向边，含四类解析与
      合成违规负向对照；物理分层禁止仍属 G0）；
-   - 接线：G0/G3/G5 新建锚点、裁判隔离与运维门面并接进写口。**注意**：原计划
-     「把已存在但零引用的 `experiment_anchor.py`/`referee_isolate.py`/`core/ops/`
-     接进写口」的前提已因 Q59 第二档删除而消失，这三件现在是**从零重建**，
-     不再是低成本选项的一部分。
+   - 接线（已完成）：从 git 历史恢复 `experiment_anchor.py`/`referee_isolate.py`/
+     `core/ops/` 六个模块并**接进真实写口**（不是只恢复库）；锚点→scores、
+     裁判子进程判定→decisions、运维门面→组合根。三件在目标拓扑里归 G0/G3/G5，
+     但当前拓扑的纪律缺口已闭合；目标拓扑的物理分层仍属后续重装配。
    三步均可沿用 Q87 的「可选注入 + 负向对照 + 全量零回归」做法逐批收口，
    每步独立可回滚，不需要动消融基线。
-   **进度（2026-12-14）**：删档两批完成——64f/7,497L 全部删除（①a 9f 零测试引用；
-   ①b 55f 先迁 44 个测试文件再删）；补守卫已落地（§3.5 第 1 条删除守卫 8 项 +
-   §3.2 分层依赖守卫 2 项）；仅剩从零接线一步未启动，转归 G0/G3/G5。
+   **进度（2026-12-14）**：三步全部完成——删档两批 64f/7,497L；补守卫（删除 8 项 +
+   分层 2 项）；接线第三批恢复 6 模块 + 迁回 5 测试文件（54 用例）+ 新增 12 项接线守卫，
+   全量 **1352 passed / 5 skipped / 0 failed**，STUB 12 步 Saga exit=0（N=9）。
+   目标拓扑 G0–G5 未启动，按选项 2 留档。
 2. **暂不启动重装配，把本文当目标态留档**：Q79–Q87 九批已证明同类纪律能增量落地，
    generator 化要动消融基线（Q59 已记代价），边际收益递减。此选项与选项 1
    不互斥——建议至少做选项 1 再留档。
@@ -418,10 +434,10 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 4. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
    需重做 12 步协议与消融基线；本文不推荐在当下启动。
 
-**本文建议**：选项 1 已获用户授权，删档（两批 64f）、静态删除守卫与分层依赖
-冻结守卫均已完成；余下的从零接线归 G0/G3/G5，未拍板不启动；随后退到选项 2
-留档。只有出现「Effect 逐点接线仍漏」的实测证据才升级到 3/4。Q59 结论更新为
-「选项 1 删档与守卫完成、从零接线待拍板」——2–4（重装配/generator 化）仍未拍板。
+**本文建议（已执行完）**：选项 1 三步（删档 64f、静态/分层守卫、三件接线）
+全部完成；下一步按选项 2 把目标拓扑留档，不启动 3/4。只有出现「Effect 逐点
+接线仍漏」的实测证据才升级到 G0–G2 重装配或 generator 化。Q59 结论更新为
+「选项 1 完成并收口」；选项 2 是此刻的建议状态，3/4 未启动。
 
 ### 5.3 不做的与不承诺的
 

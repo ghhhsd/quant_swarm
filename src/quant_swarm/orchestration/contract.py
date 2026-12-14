@@ -31,6 +31,11 @@ EXTERNAL_CONTEXT_KEYS: Set[str] = {
     "prompt_gate", "performance_facts", "thresholds", "drift_sentinel",
     "learnings_provider", "debate_summary", "gate", "degradation_policy",
     "user_narratives", "data_version_hash",
+    # Q59 接线：实验锚点在组合根构造（数据指纹/代码版本/provider/阈值/seed），
+    # 经契约白名单进入阶段 ctx，最终由 NightlyGrader 写 scores（无锚点不落分）。
+    "experiment_anchor", "run_context", "run_lifecycle",
+    # 裁判judge 可注入（默认子进程隔离实现）；只产判定，不参与评分。
+    "referee_judge_fn",
 }
 
 # 少数键有明确类型约束。

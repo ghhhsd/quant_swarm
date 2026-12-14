@@ -161,8 +161,11 @@ def test_naive_closure_would_kill_narrator():
 
 # ---- 删除清单守卫：声明即基准，防止误删与漏删 -----------------------------------
 
-# 两批共 64 个文件：首档 9 个（测试闭包零引用），第二档 55 个（先把测试迁到
-# archive/q59_dead_code_tests/ 再删，见台账 Q59）。删除后这些模块从 ALL 消失。
+# 两批共删 64 个文件：首档 9 个（测试闭包零引用），第二档 55 个（先把测试迁到
+# archive/q59_dead_code_tests/ 再删，见台账 Q59）。Q59 接线阶段又把其中 6 个
+# （experiment_anchor / referee_isolate / core.ops 及其 3 个模块）从 git 历史
+# 恢复并接进生产写口，已从本清单移除——恢复件必须在生产闭包内可达。
+# 当前仍声明删除 58 个。
 DELETED_THIS_BATCH = {
     "quant_swarm.ablation.research_policy_ablation",
     "quant_swarm.core.portfolio.regime_aware_weighting",
@@ -202,19 +205,13 @@ DELETED_THIS_BATCH = {
     "quant_swarm.candidate_tier.c7_ml_synthesis.synthesis_gate",
     "quant_swarm.candidate_tier.shadow_output",
     "quant_swarm.core.execution",
-    "quant_swarm.core.ops",
     "quant_swarm.core.storage",
     "quant_swarm.core.execution.broker_adapter",
-    "quant_swarm.core.experiment_anchor",
-    "quant_swarm.core.invariant.referee_isolate",
     "quant_swarm.core.llm.fake_llm_stubs",
     "quant_swarm.core.observability.guardrail",
     "quant_swarm.core.observability.projection_governance",
     "quant_swarm.core.observability.reachability",
     "quant_swarm.core.observability.version_truth",
-    "quant_swarm.core.ops.cost_benefit_feedback",
-    "quant_swarm.core.ops.run_context",
-    "quant_swarm.core.ops.run_lifecycle",
     "quant_swarm.core.storage.backup",
     "quant_swarm.core.storage.duckdb_projection",
     "quant_swarm.core.storage.holdout_isolation",
@@ -236,7 +233,7 @@ DEFERRED_DEAD: set[str] = set()
 
 
 def test_declared_dead_modules_are_proven_unreachable():
-    """删除前：两批声明的 64 模块必须真的生产不可达（可失败判据）。
+    """删除前：两批 64 模块（其中 6 个已恢复接线，现声明 58 个）必须生产不可达。
 
     若有任一模块生产可达（例如被动态 import 触达），本断言失败，阻止误删。
     删除后这些模块不在 ALL，REACHABLE 也不含它们，断言仍成立。
@@ -254,7 +251,7 @@ def test_dead_set_has_no_undeclared_entry():
 
 
 def test_no_deleted_module_present():
-    """删除后：两批 64 模块不得仍存在于源码树。"""
+    """删除后：58 个仍声明删除的模块不得仍存在于源码树（6 个已恢复接线）。"""
     present = sorted(m for m in DELETED_THIS_BATCH if m in ALL)
     assert not present, f"声明删除但仍存在: {present}"
 
@@ -309,5 +306,7 @@ def test_archived_tests_are_outside_active_suite():
     """归档测试必须保留在主套件之外（pytest testpaths 不含 archive/）。"""
     assert (ARCHIVE / "README.md").is_file(), "归档目录缺说明文件"
     archived = sorted(p.relative_to(ARCHIVE).as_posix() for p in ARCHIVE.rglob("test_*.py"))
-    assert len(archived) >= 44, f"归档测试文件不足（应至少 44 个）: {len(archived)}"
+    # Q59 接线阶段从归档迁回 5 个测试文件（experiment_anchor / referee_isolate /
+    # run_lifecycle / cost_benefit_feedback / run_context），44 → 39。
+    assert len(archived) >= 39, f"归档测试文件不足（应至少 39 个）: {len(archived)}"
     assert not ARCHIVE.is_relative_to(TESTS), "归档目录不能位于 pytest testpaths 内"

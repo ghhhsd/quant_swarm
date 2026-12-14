@@ -1684,6 +1684,9 @@ class Orchestrator:
         try:
             from quant_swarm.main_tier.l7_agent_evolution import NightlyGrader
             from quant_swarm.core.research.research_policy import ResearchPolicy
+            from quant_swarm.core.invariant.referee_isolate import (
+                RefereeEvidence, IsolatedReferee,
+            )
             grader = ctx.get("nightly_grader") or NightlyGrader(
                 self.event_log, ctx.get("research_policy") or ResearchPolicy())
             debate = ctx.get("debate_summary")
@@ -1694,10 +1697,33 @@ class Orchestrator:
             if divergence is None:
                 divergence = 0.3
             n_graded = 0
+            # Q59 接线：裁判默认在**子进程**对证据投票（不同进程/不同 import
+            # 空间），只产判定、不产分数；可注入 judge 供测试与部署替换。
+            judge = ctx.get("referee_judge_fn") or IsolatedReferee().run_in_subprocess
             for item in backtested:
                 metrics = item["metrics"]
                 sharpe = float(getattr(metrics, "sharpe", 0.0))
                 family = item["narrative"].mechanism_family
+                verdicts = []
+                if ctx.get("experiment_anchor") is not None:
+                    evidence_metrics = {}
+                    for key in ("sharpe", "net_sharpe", "turnover"):
+                        value = getattr(metrics, key, None)
+                        if value is not None:
+                            evidence_metrics[key] = float(value)
+                    narrative = item["narrative"]
+                    evidence = RefereeEvidence(
+                        hid=item["hid"], metrics=evidence_metrics,
+                        expression=json.dumps(
+                            narrative.to_dict() if hasattr(narrative, "to_dict")
+                            else str(narrative),
+                            sort_keys=True, ensure_ascii=False, default=str,
+                        ),
+                    )
+                    verdicts = [
+                        v if isinstance(v, dict) else v.to_dict()
+                        for v in judge(evidence)
+                    ]
                 grader.grade(
                     date=f"round_{ctx.get('round_idx', 1)}",
                     fid=item["hid"],
@@ -1707,6 +1733,10 @@ class Orchestrator:
                         item["hid"] in ctx.get("promoted", [])),
                     realized_sharpe_raw=sharpe,
                     regime=ctx.get("regime", "sideways"),
+                    # Q59 接线：锚点由组合根构造，直接调用 Orchestrator 时
+                    # 未注入则保持原行为（只写事件，不落 scores 派生表）。
+                    anchor=ctx.get("experiment_anchor"),
+                    referee_verdicts=verdicts,
                 )
                 n_graded += 1
             ctx["n_graded"] = n_graded

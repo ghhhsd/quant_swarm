@@ -16,7 +16,7 @@ from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.core.llm.cost_tracker import CostTracker
 from quant_swarm.core.ops import RunContext, close_context
 from quant_swarm.core.runmode import RuntimeMode, RunMode
-from quant_swarm.core.tristate import Some, Missing, Unavailable
+from quant_panel import Some, Missing, Unavailable
 
 
 def _real_mode() -> RuntimeMode:
