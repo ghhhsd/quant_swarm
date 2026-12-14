@@ -821,7 +821,7 @@
 ### Q88 三方对 Greenfield 设计稿的评估复核（2026-12-14，用户问「你觉得如何」）——`CONCLUDED`（结论：诊断成立、处方三处均成立；已按建议改设计稿，纯文档零行为变更）
 - **前提核实**：设计稿当前 306 行，`git hash-object` = HEAD blob `db13cb83`，工作树干净——自上次读后确无改动（第三方前提成立）。
 - **第三方三处质疑逐条复核**：
-  - ① §0 缺"生产可达性"维度——**成立且低估被确认**：本机静态 import 闭包（唯一入口 `run_agent_cycle.py`）实测生产包不可达 103 文件 / 11,194 行 / 29.2%（第三方称 65f/7,683L/20.0%，口径差在是否把 `tests` 与 `ablation` 侧引用算可达；两组核心数字吻合：candidate_tier 27f/2,397L、`core/storage` 8f/1,243L、`core/ops` 4f/669L）。§0 仅写 `candidate_tier` 27f，确未点出大头。
+  - ① §0 缺"生产可达性"维度——**成立，但初稿数字被第三方反过来纠正**：初稿静态闭包（唯一入口 `run_agent_cycle.py`）实测不可达 103 文件 / 11,194 行 / 29.2% **已作废**——闭包漏解析三类 import（相对 import、祖先包 `__init__`、PEP 562 `_LAZY` 表 + `importlib` 字面量），把活代码 `l1_favor/narrator.py`（199L）也列入删除清单；`orchestrator.py:603` 正在惰性构造它（12 步 Saga 第 3 步唯一实现），照初稿删会断主链。第三方给的 65f/7,683L/20.0% 反而正确：本机用修正闭包复算为**可达 237f/30,711L、不可达 65f/7,683L，扣除子进程调用的 `sandbox_runner.py`(186L) 后死代码 64f/7,497L=19.5%**。三组核心数字两版吻合：candidate_tier 2,397L、`core/storage` 1,243L、`core/ops` 669L。§0 仅写 candidate_tier 27f，确未点出大头。初稿称 103 是「保守下界」也说反了——把 48 个 ETL 脚本与 tests 当入口只会让死代码更少，103 是上界。
   - ② §3.5「搬」排在「删」前——**成立**：矩阵首行即"整包搬"，删死代码只在倒数第二行一句带过；删零引用文件是唯一可证明零行为变更的动作，应前置。
   - ③ §5.2 假三分——**成立**：缺"删死代码 + 补守卫 + 接线"这一代价最低档，而 Q87 已证明该路径可行。
 - **两处措辞问题复核**：§3.2「用静态守卫断言」读似守卫已存在——**成立**，`tests/architecture/` 4 文件无一条断言 `core ← main_tier ← orchestration`（唯一相关是 `test_quant_ingest_extraction.py:132` 中立包反向依赖）；§3.4 把"从零接线"写成"搬"——**成立且实证**：`experiment_anchor.py` 150L / `referee_isolate.py` 177L 生产零 import，`orchestrator.py:1687-1689` 构造 `NightlyGrader` 不传 anchor。文档漂移补充 3 处均属实：`core/data/`（文件实迁 `quant_ingest/`）、`scripts/run_research.py`、`core/replay/` 三个路径全不存在（本机 existence 实测），比原举 README:336 更硬。
@@ -829,6 +829,8 @@
 - **决策与实施**：先只给评估与建议（不改文档）；用户 15:39「不影响功能的前提下，请你按照自己的节奏挨个实现」→ 逐处改 `greenfield_refactor_design.md`（306→348 行，纯 markdown、零 `.py` 改动）：§0 加生产可达列并刷新 Q87 后数字、§1.2 补三处不存在路径、§3.2 标注守卫不存在且为 G0 首项、§3.4 标注锚点/裁判/运维从零接线、§3.5 按「可证明零行为变更」降序重排并补全 103f 清单、§5.2 三选项改四选项（插入最低代价档）。README:367 指针同步。Q59 重装配仍未拍板，不因本评估自动启动。
 - **验证**：无生产代码改动，不跑全量 pytest（基线保持 1506/6/0）；文档基线守卫 `test_doc_baseline.py` 须 5 passed（§0 顶部 `CURRENT_BASELINE: 1506` 带标记，与真相源一致）。
 - **出处**：用户 2026-12-14 转述三方评估 + 15:39 实施授权；本机 `git hash-object`/`ast` import 闭包/文件 existence/grep 实测；继承 Q86/Q87、`docs/greenfield_refactor_design.md`。
+- **2026-12-14 复核补丁（Q88 初稿数字作废，工作树 15:50 版）**：初稿闭包漏解析三类 import，误把活代码 `l1_favor/narrator.py` 判为死代码——`orchestrator.py:603` 经 `l1_favor/__init__.py:26-32` 的 PEP 562 `_LAZY` 表惰性加载 Narrator，是 12 步 Saga 第 3 步唯一实现；另 `main_tier/l3_evolution` 12 文件中 11 个经 `fast_loop.py:8`/`diversity_gate.py:82` 相对 import 可达、`ablation` 13 文件中 12 个经急切 `__init__` 可达、`core/observability/__init__.py` 经 `network.py:21` 祖先包执行可达。设计稿已就地纠偏：§0 新增口径纠偏段、§3.5 死链改 64f/7,497L + 补「删除守卫」两条（静态四类解析 + 动态 STUB Saga 与全量 pytest）、§5.2 同步、新增 §6 复算脚本。本机执行 §6 脚本复算 **302f/38,394L → 可达 237f/30,711L、不可达 65f/7,683L、死代码 64f/7,497L=19.5%**，与纠偏数字一致。README:367 指针同步。
+- **Q59 状态**：仍 `PARTIAL`；用户 18:01「Q59 重装配现在自动启动了」经本轮澄清为引用我此前的结论文本「未因这次评估自动启动」，并非授权启动——现场核实无自动化任务、无新提交、无 `.py` 改动，重装配未启动，不因本补丁自动启动。
 
 ## 统计（截至 2026-12-13）
 

@@ -12,7 +12,9 @@
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q87 实施后当前基线
 > `CURRENT_BASELINE: 1506 passed / 6 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）。§0 的表内数字为
-> 2026-12-14 工作树实测，已含 Q87 变更。
+> 2026-12-14 工作树实测，已含 Q87 变更；其中「生产可达性」一行经 2026-12-14 重算，
+> **Q88 初稿的 103f/11,194L/29.2% 已作废**（漏解析三类 import，且把活代码
+> `l1_favor/narrator.py` 列入删除清单），纠偏依据见 §0 口径纠偏，复算脚本见 §6。
 
 ---
 
@@ -21,7 +23,7 @@
 | 事实 | 实测口径 | 出处 |
 |---|---|---|
 | 生产包规模（物理） | `core` 176 文件 / 21,557 行；`main_tier` 79 / 10,358；`orchestration` 6 / 2,373；`ablation` 13 / 1,694；`candidate_tier` 27 / 2,397 | 本机遍历 `src/**/*.py` 计数（2026-12-14；Q87 新增 `core/effect/read_only_log.py` 64 行后刷新） |
-| **生产可达性（关键维度）** | 生产包合计 302 文件 / 38,394 行；唯一入口静态 import 闭包可达 **199 / 27,200**；**不可达 103 文件 / 11,194 行 = 29.2%**。分包不可达：`candidate_tier` 27f/2,397L（全部）、`core` 34f/4,091L、`main_tier` 28f/3,087L、`ablation` 10f/1,258L、`orchestration` 3f/346L | 2026-12-14 本机 AST import 闭包实测（唯一入口 `scripts/run_agent_cycle.py`；含函数内惰性 import，未计 `importlib.import_module` 字符串与测试夹具入口）。**口径声明**：这是保守下界——若把 48 个 ETL 脚本与 `tests/` 当入口，可达集更大；第三方评估的 65f/7,683L/20.0% 属该宽口径，两组核心数字（candidate_tier 2,397L、`core/storage` 1,243L、`core/ops` 669L）与之吻合 |
+| **生产可达性（关键维度）** | 生产包合计 302 文件 / 38,394 行；唯一入口静态 import 闭包可达 **237 / 30,711**；不可达 65 文件 / 7,683 行；扣除子进程调用（非 import 到达）的 `core/executor/sandbox_runner.py` 186L，**死代码 64 文件 / 7,497 行 = 19.5%**。逐组清单见 §3.5 | 2026-12-14 本机 AST import 闭包实测，唯一入口 `scripts/run_agent_cycle.py`。**闭包必须解析四类**：函数内惰性 import、相对 import、祖先包 `__init__`、PEP 562 `_LAZY` 表与 `importlib.import_module` 字面量；复算脚本见 §6。Q88 初稿的 103f/11,194L/29.2% 已作废，见下方口径纠偏 |
 | 中立包规模 | `quant_ingest` 29 / 6,408；`quant_panel` 10 / 1,066；`quant_stats` 8 / 951 | 同上；三者**无任何 `from/import quant_swarm` 语句**（全量 grep 验证） |
 | 测试与脚本 | `tests` 215 文件 / 25,840 行；`scripts` 48 个 `.py` / 7,137 行 | 同上 |
 | 生产入口 | 唯一链 B 入口 `scripts/run_agent_cycle.py`；链 A 四入口已删除 | `scripts/` 目录实测；Q68（净删约 2056 行） |
@@ -35,6 +37,28 @@
 （`git show ad73ab9:src/quant_swarm/core/events.py` = 233），但当前工作树是 **218**：
 Q68 删链 A 从 219 降到 216（`4e8bc00^` → `4e8bc00`），随后 Effect 批次加回 2。
 因此本文一律用 218，v2 的历史数字已就地标注为写作时快照。
+
+**可达性口径纠偏（2026-12-14，Q88 初稿作废）**：Q88 初稿写「不可达 103 文件 /
+11,194 行 = 29.2%」，该数字由闭包漏解析三类 import 造成，**已作废**，改用上表
+的 65f/7,683L（死代码 64f/7,497L）。三处漏解析各自的代码事实：
+
+1. **PEP 562 `_LAZY` 表**（`l1_favor/__init__.py:26-32` 用 `importlib.import_module`
+   取模块，模块名是变量而非字面量）：初稿据此把 `l1_favor/narrator.py`（199L）判为
+   不可达，而 `orchestrator.py:604-606` 正在构造它——12 步 Saga 第 3 步 `l1_narrator`
+   的唯一实现。**按初稿清单删除会打断生产主链**，这是本次纠偏最要紧的一条。
+2. **相对 import**（`from .factor import Factor` 未解析）：使 `main_tier/l3_evolution`
+   整片误判——初稿记 10f/1,183L，实测 12 个文件里 11 个可达（经
+   `l6_skillstore/fast_loop.py:8`、`l5_vag/diversity_gate.py:82`），仅
+   `subset_selector` 140L 不可达；`ablation` 同理——初稿记 10f/1,258L，实测 13 个
+   文件里 12 个可达（`ablation/__init__.py` 急切导入全部子模块），仅
+   `research_policy_ablation` 84L 不可达。
+3. **祖先包 `__init__`**（import 子模块会执行父包 `__init__`）：初稿把
+   `core/observability/__init__.py` 记为不可达，而
+   `main_tier/l2_agents/network.py:21` 的 import 会执行它。
+
+四组合计多算 2,420 行（占初稿 11,194 的 21.6%）。另：初稿口径声明称 103 是
+「保守下界」、把 65f/7,683L 称为「宽口径」，方向说反——把 48 个 ETL 脚本与 `tests/`
+当入口会让可达集更大、死代码更少，故 103 是死代码的**上界**而非下界。
 
 ---
 
@@ -243,7 +267,7 @@ qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对�
 
 | 现状 | 目标 | 动作 | 理由（出处） |
 |---|---|---|---|
-| **生产不可达死链：103 文件 / 11,194 行（§0 实测）** | 不进任何目标包 | **① 删（前置，唯一可证明零行为变更）** | 唯一入口静态闭包判定不可达；分组清单 `ablation` 10f/1,258L、`candidate_tier` 27f/2,397L、`core/storage` 8f/1,243L、`main_tier/l3_evolution` 10f/1,183L、`core/ops` 4f/669L、`core/observability` 5f/644L、`l1_favor` 4f/741L、`l2_agents` 5f/523L，其余 30f 零散。**删前用测试断言逐组钉死零引用**（负向对照：故意 import 被删模块应失败） |
+| **生产不可达死链：64 文件 / 7,497 行（§0 实测；Q88 初稿的 103f/11,194L 已作废）** | 不进任何目标包 | **① 删（前置，唯一可证明零行为变更）** | 唯一入口静态闭包判定不可达（闭包解析要求见 §0，复算脚本见 §6）。逐组：`core/storage` 8f/1,243L、`core/ops` 4f/669L、`core/observability` 4f/640L、`candidate_tier` 27f/2,397L（整包）、`main_tier/l1_favor` 3f/542L、`main_tier/l2_agents` 5f/523L、`orchestration` 2f/336L、`core/invariant` 1f/177L、`main_tier/l7_agent_evolution` 2f/170L、`core/experiment_anchor` 1f/150L、`core/execution` 2f/146L、`main_tier/l3_evolution` 1f/140L、`core/portfolio` 1f/138L、`core/llm` 1f/119L、`ablation` 1f/84L、`core/tristate` 1f/23L。**删除前置条件见下方「删除守卫」，两条缺一不可** |
 | `core/event_log` JSONL 备份读取器 | 不进 qledger | **删** | 生产 DI 目标已改 SQLite，JSONL 仅兼容夹具（v2 §7.1） |
 | `README.md:270/336/408/409/413` 等过时描述 | ADR + 单一真相源 | **② 改** | 三个路径已不存在 + 文件锁口径过时（§1.2 症状 4）；漂移本身就是 H1 要消除的风险 |
 | `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬** | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分 |
@@ -251,6 +275,21 @@ qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对�
 | `orchestration/orchestrator.py` 12 步 action | qorchestrator 步骤定义 | **保留顺序与因果，重写 ctx 装配** | 12 步线性是 Saga 语义（Q69）；ctx 里 panel/llm 等服务对象应由组合根注入，不进 state（Q78） |
 | `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验 |
 | **从零接线项（不是搬）**：分层静态守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | G0/G3/G5 的新增能力 | **④ 接线（代价最高）** | 守卫不存在（§3.2，8 处反向 import 在盲区）、`experiment_anchor.py`/`referee_isolate.py`/`core/ops/` 生产零引用（§3.4）；库存在≠纪律生效，必须新建装配与负向断言 |
+
+**删除守卫（第 1、2 条都是守卫，缺一不可；第 3 条是连带清理）**——本节 ① 的
+「可证明零行为变更」成立的前提：
+
+1. **静态**：闭包必须解析函数内惰性 import、相对 import、祖先包 `__init__`、
+   PEP 562 `_LAZY` 表与 `importlib.import_module` 字面量（§6 脚本）。
+   Q88 初稿的 103f 清单正是因为漏了后三类才把活代码 `l1_favor/narrator.py` 放进去；
+   **守卫若复用同一套有缺陷的闭包实现，会放过同一个错误**——所以守卫的判据不是
+   「闭包说不可达」，而是「闭包在解析四类之后仍判定不可达」。
+2. **动态**：删完跑一次真实 STUB 12 步 Saga
+   （`python scripts/run_agent_cycle.py --synthetic --rounds 1`）+ 全量 `pytest` 仍绿。
+   `narrator` 这类「静态漏判、运行时才炸」的模块只有这条能抓住。
+3. **连带清理（非断裂，但会留悬空项）**：`core/config.py:376,382` 与
+   `core/role_taxonomy.py:42` 用字符串键 `"semantic_probe"` 登记了角色与路由，
+   删 `l1_favor/semantic_probe.py` 时须一并删键。
 
 ### 3.6 路线与每阶段判据（greenfield 无兼容）
 
@@ -319,8 +358,10 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 收益最确定的增量一档）：
 
 1. **删死代码 + 补守卫 + 接线三项（推荐先做，零/低行为变更）**：
-   - 删：§0 实测的 103 文件 / 11,194 行生产不可达链，逐组静态断言钉死零引用后删除
-     （Q88 复核，删零引用文件是唯一可被闭包证明零行为变更的动作）；
+   - 删：§0 实测的 64 文件 / 7,497 行生产不可达链，按 §3.5「删除守卫」两条
+     （静态四类解析 + 动态 STUB Saga 与全量 pytest）逐组钉死后删除。
+     Q88 初稿的 103f/11,194L 已作废（漏解析三类 import，含活代码
+     `l1_favor/narrator.py`，见 §0 口径纠偏）；
    - 补守卫：新建 `core ← main_tier ← orchestration` 分层静态断言（§3.2，
      当前 8 处反向 import 在盲区，扫描器还漏相对 import 与 importlib 字符串）；
    - 接线：把已存在但生产零引用的 `experiment_anchor.py`/`referee_isolate.py`/
@@ -346,3 +387,151 @@ Q59 仍 `PARTIAL`。
 - **不承诺兼容**：Q74 已裁定 greenfield 无存量库兼容，不做迁移双轨；历史 JSONL 仅留档。
 - **写屏障的边界**：detached Event 只在 READ_ONLY 的一次性重建中供内存投影续用，
   不得写库、不得作为事实引用；off/RESUME 完全不经过该层。
+
+---
+
+## 6. 附录：可达性闭包复算脚本（§0 / §3.5 数字的真相源）
+
+§0 的 302 / 237 / 65 / 64 与 §3.5 的逐组清单均由下述脚本产出。判据是「从唯一生产
+入口 `scripts/run_agent_cycle.py` 出发的静态 import 闭包」，**解析四类**是本数字
+区别于 Q88 初稿（103f/11,194L，已作废）的关键。运行方式：存为任意 `.py`，在仓库
+根目录用 `.venv/Scripts/python.exe` 执行。行数口径为 `splitlines()`（与 §0 物理
+规模一致；`cat | wc -l` 会少数无尾换行的文件，core 差 93 行）。
+
+```python
+"""生产可达性闭包复算。
+
+判据：从唯一生产入口 scripts/run_agent_cycle.py 出发的静态 import 闭包。
+解析四类：函数内惰性 import、相对 import、祖先包 __init__、
+         PEP 562 _LAZY 表、importlib.import_module / __import__ 字面量。
+"""
+import ast
+from pathlib import Path
+
+SRC = Path("src")
+ROOT = SRC / "quant_swarm"
+ENTRY = Path("scripts/run_agent_cycle.py")
+# 子进程调用（非 import 到达），静态闭包必然漏判，须人工排除
+SUBPROCESS_INVOKED = {"quant_swarm.core.executor.sandbox_runner"}
+
+
+def modname(p: Path) -> str:
+    parts = list(p.relative_to(SRC).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+ALL = {modname(p): p for p in ROOT.rglob("*.py") if "tests" not in p.parts}
+
+
+def lazy_table() -> dict:
+    """抽各 __init__.py 的 _LAZY 映射 {("pkg", "Name"): "pkg.module"}。"""
+    out = {}
+    for m, p in ALL.items():
+        if p.name != "__init__.py":
+            continue
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for n in tree.body:
+            if not (isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == "_LAZY" for t in n.targets)):
+                continue
+            if not isinstance(n.value, ast.Dict):
+                continue
+            for k, v in zip(n.value.keys, n.value.values):
+                if (isinstance(k, ast.Constant) and isinstance(v, ast.Tuple)
+                        and len(v.elts) == 2
+                        and all(isinstance(e, ast.Constant) for e in v.elts)):
+                    out[(m, k.value)] = v.elts[0].value
+    return out
+
+
+LAZY = lazy_table()
+
+
+def imports_of(p: Path) -> set:
+    out = set()
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except Exception:
+        return out
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            out |= {a.name for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            base = n.module or ""
+            if n.level:                                  # 相对 import
+                pkg = modname(p if p.name == "__init__.py" else p.parent)
+                for _ in range(n.level - 1):
+                    pkg = pkg.rsplit(".", 1)[0] if "." in pkg else pkg
+                base = f"{pkg}.{base}" if base else pkg
+            out.add(base)
+            for a in n.names:
+                out.add(f"{base}.{a.name}")
+                if (base, a.name) in LAZY:              # PEP 562
+                    out.add(LAZY[(base, a.name)])
+        elif isinstance(n, ast.Call):                   # importlib 字面量
+            name = getattr(n.func, "attr", getattr(n.func, "id", ""))
+            if (name in ("import_module", "__import__") and n.args
+                    and isinstance(n.args[0], ast.Constant)):
+                out.add(n.args[0].value)
+    return out
+
+
+def resolve(name: str) -> set:
+    """精确语义：只加存在的模块 + 祖先包（其 __init__ 会被执行），不加后代。"""
+    hits = {name} if name in ALL else set()
+    parts = name.split(".")
+    for i in range(1, len(parts)):
+        anc = ".".join(parts[:i])
+        if anc in ALL:
+            hits.add(anc)
+    return hits
+
+
+seen, stack = set(), []
+for imp in imports_of(ENTRY):
+    for m in resolve(imp):
+        if m not in seen:
+            seen.add(m)
+            stack.append(m)
+while stack:
+    p = ALL.get(stack.pop())
+    if p is None:
+        continue
+    for imp in imports_of(p):
+        for m in resolve(imp):
+            if m not in seen:
+                seen.add(m)
+                stack.append(m)
+
+
+def sl(p: Path) -> int:
+    return len(p.read_text(encoding="utf-8", errors="ignore").splitlines())
+
+
+total = sum(sl(p) for p in ALL.values())
+unreach = sorted(set(ALL) - seen)
+unreach_lines = sum(sl(ALL[m]) for m in unreach)
+dead = [m for m in unreach if m not in SUBPROCESS_INVOKED]
+dead_lines = sum(sl(ALL[m]) for m in dead)
+
+print(f"非测试 {len(ALL)}f / {total}L")
+print(f"可达   {len(seen)}f / {total - unreach_lines}L")
+print(f"不可达 {len(unreach)}f / {unreach_lines}L")
+print(f"死代码 {len(dead)}f / {dead_lines}L = {dead_lines / total * 100:.1f}%")
+for m in dead:
+    print(f"  {sl(ALL[m]):5d}L  {m}")
+```
+
+**本脚本的已知边界（不要用它做超出判据的结论）**：
+
+- 只覆盖静态 import；子进程/外部进程调用须人工排除（已排除 `sandbox_runner.py`）。
+- `importlib.import_module(变量)` 只在变量来自 `_LAZY` 字面量表时才解析；其它动态
+  形态仍会漏判——所以 §3.5「删除守卫」第 2 条（动态跑 Saga + 全量 pytest）不可省。
+- 入口只取 `scripts/run_agent_cycle.py`；把 48 个 ETL 脚本或 `tests/` 当入口会让
+  可达集更大、死代码更少，即本数字是死代码的**上界**。
+
