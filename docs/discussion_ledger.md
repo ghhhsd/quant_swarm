@@ -510,13 +510,14 @@
 - **结论**：分清三种含义——① 投影状态只读重建 = 能；② 三阶段结果摘要只读读回 = 能（Q55）；③ 12 个 Saga 阶段「只读重放执行」 = 不能（无 replay 入口、无 scope、步骤有副作用）。用户若指③，与 Q56 同属「恢复/重放语义未接入 Saga 主链」缺口。
 - **出处**：用户 08:31 提问；逐行核查 `checkpoint.py:204-234`、`factor_memory.py:52`、`orchestrator.py:144-210`、`test_orchestrator.py:139-159`。
 
-### Q58 5 个入口的行级幂等恢复 + 只读重建方案 —— `PARTIAL`（方案稿已交，待用户拍板边界后实施）
+### Q58 5 个入口的行级幂等恢复 + 只读重建方案 —— `CONCLUDED`（方案稿历史留档；五入口随 Q68 删除、能力按 Q79–Q87 在链 B 重建）
 - **用户 08:51 给出定义并要求**：只读重建=零副作用从事件+版本还原上下文/决策链/工具调用结果（事故取证/合规审计）；断点续跑=加载最后成功快照、跳过已完成、从崩溃点续跑、严格幂等；补充「行级」——LLM 出 response 后崩要能直接拿 response 继续，纯函数崩前后重算无差别。要求 `run_full/run_ablation/run_min_kernel/run_shadow/run_single_round` 五个入口都支持。
 - **AskUserQuestion 裁决**：① 重建口径 = **事件快照重建**（入口在关键节点落结构化快照，只读重建=从事件读回快照，零副作用、不重跑计算）；② 续跑粒度 = 不按层，要**行级幂等恢复**（用户原话"恢复到拿出 response 继续下一步"）；③ `run_single_round` **同样纳入**，用同一套机制。
 - **代码事实**：5 入口现状与副作用点已核（`run_min_kernel`/`run_shadow`/`run_ablation`/`run_full`/`run_single_round`）；可复用底座三件——`ToolExecutor._replay()`（`core/tool/executor.py:97-155` 已实现 pure 重算/executed_record 读回/unreplayable 拒绝）、LLM response 固化（`LLM_CALL_COMPLETED` 带 `resp_ref` + `SnapshotStore.load`）、`RunCheckpoint` 阶段恢复点（Q55）；缺口 = 三底座没串成统一入口，Saga 事件无 scope。
 - **方案**：`docs/idempotent_replay_design.md`（新建方案稿）——核心 `ExecutionJournal`（step_key 幂等键含 impl_version + output_fp 校验 + 结果快照/读回 + 带 run_id scope）+ `JournalRebuilder`（只读视图，接口层禁 append）；五入口按节点接入；10 条可失败断言；4 批次实施顺序。
 - **待拍板 3 点**（方案 §6）：① LLM 请求已发未落快照崩 → 重做（可能重复计费）vs pending 预占+拒绝自动重做；② 新增 2 事件 + journal 抽象是行为变更，确认授权；③ Saga 12 步加 scope 的历史库兼容处理。
 - **出处**：用户 08:51 定义与要求；逐行核查 5 个入口、`executor.py:97-155`、`audited_client.py:304-314,550-565`、`snapshot_store.py:44-47`、`run_lifecycle.py`、`events.py`。
+- **2026-12-14 消解（转 `CONCLUDED`，非按原方案实施）**：本条三待拍板点已被后续决策分别覆盖——① LLM 请求已发未落盘窗口按 Q75 拍板「接受重做+重复计费，唯一解」；② journal 抽象/行为变更被 Q79–Q85 以 Effect 记账骨架落地（并非按 `idempotent_replay_design.md` 的五入口方案，而是统一进链 B 的 Effect 读回）；③ Saga 12 步 scope 的历史库兼容按 Q74「greenfield 无兼容负担」取消。原方案的五个实施对象（`run_full`/`run_ablation`/`run_min_kernel`/`run_shadow`/`run_single_round`）已随 Q68「连底座一起删」全部删除（本机核实 `core/replay/` 整包不存在、四入口脚本已删、Orchestrator 无 `run_full` 等方法），只读重建/断点续跑能力改由 Q87/Q59 在 Saga 12 步链上闭合。方案稿 `docs/idempotent_replay_design.md` 保留为历史留档，不再有实施对象；本条由 `PARTIAL` 转 `CONCLUDED`。
 
 ### Q59 白板设计会怎么做？——`CONCLUDED`（选项 1 三步：删档 64f + 静态/分层守卫 + 锚点/裁判/ops 接线全部完成；目标拓扑按选项 2 留档，G0–G5 未启动）
 - **用户 09:10**：「先讨论一下，如果是白板，你会怎么设计？」
@@ -596,7 +597,7 @@
 - **实测**：合成 full run（interval=4）自动落 1 检查点；只读重建命中、回放 163 vs 全量 172 条、结果完全相等、事件流零追加、哈希链 OK；新增 9 项断言全绿（含触发点不漏 / 加速==真相 / 漂移退化 / 跨 run 隔离 / 失败不阻断 / 透传）。
 - **出处**：用户 10:04 要求；逐行核查 `checkpoint.py:150-193,278-284,416-477`、`journal.py:40-154`、`run_research.py:86-176`、`run_full.py:19-121`；真实组合根 e2e 库 `q63_cli.db`。
 
-### Q64 断点续跑/只读重放是不是只针对多 agent 治理、不该扩散到其它入口？——`PARTIAL`（范围确认：是；已落地代码接错地方，处理方式待拍板）
+### Q64 断点续跑/只读重放是不是只针对多 agent 治理、不该扩散到其它入口？——`CONCLUDED`（范围确认：是；Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）
 - **用户 10:16 提问**：「不对不对，我这个断点续跑和只读重放，是针对多agent治理的，是不是不需要扩散到其它的地方？」
 - **代码事实 1：目标的准确所指**。「多 agent 治理」在本项目 = `orchestration/orchestrator.py` 的 `run_research_cycle()` 注册的 12 步 Saga 主链（l0_freeze → l1_research_policy/narrator/proxy_screen → l2_agent_coding → l4_sandbox → l5_referees/vag_gate/ablation → l6_shadow/promotion → l7_evolution_tick），由 `SagaExecutor.execute()` 线性驱动。不可自动重算的治理副作用都在这条链上：LLM 调用、agent 辩论、effectful 工具、N 计数、VAG gate 决策。
 - **代码事实 2：Q58 的范围扩张是误读**。Q58 把需求记成 `run_full/run_ablation/run_min_kernel/run_shadow/run_single_round` 五个入口全支持——这五个是实验/验证入口，不是治理主链；`run_min_kernel` 更是固定 seed 的确定性 numpy 计算，无 LLM/无 agent，崩了重算即可。把范围铺到这里与「多 agent 治理」无关。
@@ -604,6 +605,7 @@
 - **初步结论**：是，不需要扩散到其它入口；范围应收窄到 Saga 12 步治理链。Q58→Q63 方向错位——底座建在价值最低的纯计算内核上，治理主链零覆盖。
 - **待拍板**：已提交的 Q62/Q63 如何处理——① 保留底座并把接线重定向到 `SagaExecutor`（给 12 步加 scope + checkpoint + replay，真正覆盖治理链）；② 保留底座与现状、仅澄清范围，治理链另开批次；③ 回滚 Q62/Q63。
 - **出处**：用户 10:16 提问；逐行核查 `orchestrator.py:144-210,447-484`、`run_full.py:20-164`、`run_min_kernel.py:110-178`、本台账 Q56/Q58/Q62/Q63。
+- **2026-12-14 消解（转 `CONCLUDED`）**：待拍板的三处理方式中，实际执行的是③的彻底版——Q68 用户拍板「连底座一起删」，`core/replay/` 整包 + Q62/Q63 底座全部删除（本机核实目录不存在），接错的 `run_min_kernel`/`run_full` 入口也随链 A 删除。范围结论（只针对多 agent 治理链）保留：Q87 给 Saga 12 步 `SAGA_STEP_*` 补 run scope + READ_ONLY 全链写屏障，Q59 把恢复点 `RunCheckpoint(FULL_RUN_STAGES)` 接进唯一生产入口 `run_agent_cycle.py`——治理链的恢复/只读能力已闭合，其它入口已不存在。本条由 `PARTIAL` 转 `CONCLUDED`。
 
 ### Q65 五个入口各自的存在意义？哪个才涉及 agent 研究？——`CONCLUDED`（纯代码事实核查）
 - **用户 10:29 提问**：「我们这几个入口的存在意义是什么，哪个才涉及到agent研究」。
@@ -619,7 +621,7 @@
 - **结论**：只有 `run_single_round`（经 Orchestrator 12 步 Saga）涉及真正的多 agent 研究；其余四个是确定性统计验证流水线（LLM 处是桩）。呼应 Q64——断点续跑/只读重放该接链 B，而链 B 尚未接进生产组合根。
 - **出处**：用户 10:29 提问；逐行核查 `run_min_kernel.py:21-178`、`run_shadow.py:27-140`、`run_ablation.py:21-117`、`run_full.py:20-164`、`run_single_round.py:56-62`、`orchestrator.py:343-360,516-529,1001-1023,1642-1645`、`heterogeneous.py:51-52`、`scripts/run_research.py:163-189`。
 
-### Q66 链 A 四个入口能否删除？项目本质是挖掘/回测/晋升治理/自进化 —— `PARTIAL`（能否删已判定：当前不能；删除/扶正顺序待拍板）
+### Q66 链 A 四个入口能否删除？项目本质是挖掘/回测/晋升治理/自进化 —— `CONCLUDED`（Q68 已按①→②→③执行删除）
 - **用户 10:42 提问**：「那其他几个有存在的意义吗，是不是可以删除，我们其实就是挖掘因子、回测、晋升生命周期治理、自进化」。
 - **代码事实 1：四能力全在链 B 且真实现**。挖掘=`_l2_agent_coding:1000`（MultiAgentNetwork+analyst/debate LLM）；回测=`_l4_sandbox_and_backtest:1098`（FactorEvaluator+record_trial+BACKTESTED+生命周期）；晋升治理=`_l6_shadow:1394`+`_l6_promotion:1435`（Lifecycle FSM+`_guard_lifecycle_transition`+skill_store+PromptGate）；自进化=`_l7_evolution_tick:1693`（finalize_due+写路径+漂移+三层记忆）。链 A 对应处是模板桩/统计验证：`MinimalKernel._generate_hypotheses:65` 明写"模板桩"+seed42；`run_shadow.generate_llm` 是桩；`run_ablation` 写死 f1/f2/f3+功效预算；`run_min_kernel` 只算组合 Sharpe/MDD。
 - **代码事实 2：消融不同源**。链 A `run_ablation` 用 `AblationOrchestrator`+功效预算；链 B `_l5_ablation:1330` 用 `ablation.runner.run_ablation`。删链 A 不丢链 B 消融。
@@ -627,6 +629,7 @@
 - **结论**：就四能力而言链 A 无独立贡献（能力齐全的是链 B）；但**不能直接删**——删了生产 CLI 无入口、治理成果与测试大面积失根。正确顺序：① 先把链 B 接进 `scripts/` 并跑通一轮；② 把 A′/mode/identity/replay 治理迁到链 B 入口或沉淀为公共层；③ 再把链 A 四入口降为消融基线夹具或删除。
 - **待拍板**：是否按①→②→③执行；Q62/Q63 是否随链 A 一起降级/回滚（关联 Q64）。
 - **出处**：用户 10:42 提问；逐行核查 `orchestrator.py:1000,1098,1327,1394,1435,1693`、`ablation/minimal_kernel.py:49-70`、`run_ablation.py:21-117`、`scripts/run_research.py:163-189`、全仓 `run_*` 引用与测试依赖。
+- **2026-12-14 消解（转 `CONCLUDED`）**：待拍板的①→②→③已由 Q68 全部执行——① 链 B 接入 `scripts/run_agent_cycle.py` 并 STUB 真跑 12 步（N=9、agent_hop=45）；② A′/mode/identity 治理迁到链 B 入口、replay 底座整体删除；③ 链 A 四入口（`run_min_kernel`/`run_shadow`/`run_ablation`/`run_full`）+ `scripts/run_research.py` 删除。本机核实四入口脚本与 `core/replay/` 均不存在、Orchestrator 无 `run_full` 等方法、唯一生产入口为 `run_agent_cycle.py`。本条最初结论「当前不能删」的前提（删了无入口/治理失根）已被 Q68 消除，由 `PARTIAL` 转 `CONCLUDED`。
 
 ### Q67 「有可执行研究流程」是伪理由——链 A 研究不了任何东西，真研究（链 B）没跑 —— `CONCLUDED`（推翻 Q66 的保留理由）
 - **用户 10:50 提问**：「真正要做的没跑，不明白就算有可执行研究流程，你能研究什么？」
@@ -855,6 +858,6 @@
 
 ## 统计（截至 2026-12-14）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q59、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（83 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行，接线按 Q87/Q59 闭合）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）；Q59 已于 2026-12-14 22:16 转 `CONCLUDED`（选项 1 三步完成，目标态按选项 2 留档），移入上方列表
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（86 项）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）；2026-12-14 又有四条随其实施对象消解或收口完成而转 `CONCLUDED` 并移入上方列表——Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
