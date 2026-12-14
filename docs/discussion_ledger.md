@@ -818,8 +818,20 @@
 
 ---
 
+### Q88 三方对 Greenfield 设计稿的评估复核（2026-12-14，用户问「你觉得如何」）——`CONCLUDED`（结论：诊断成立、处方三处均成立；已按建议改设计稿，纯文档零行为变更）
+- **前提核实**：设计稿当前 306 行，`git hash-object` = HEAD blob `db13cb83`，工作树干净——自上次读后确无改动（第三方前提成立）。
+- **第三方三处质疑逐条复核**：
+  - ① §0 缺"生产可达性"维度——**成立且低估被确认**：本机静态 import 闭包（唯一入口 `run_agent_cycle.py`）实测生产包不可达 103 文件 / 11,194 行 / 29.2%（第三方称 65f/7,683L/20.0%，口径差在是否把 `tests` 与 `ablation` 侧引用算可达；两组核心数字吻合：candidate_tier 27f/2,397L、`core/storage` 8f/1,243L、`core/ops` 4f/669L）。§0 仅写 `candidate_tier` 27f，确未点出大头。
+  - ② §3.5「搬」排在「删」前——**成立**：矩阵首行即"整包搬"，删死代码只在倒数第二行一句带过；删零引用文件是唯一可证明零行为变更的动作，应前置。
+  - ③ §5.2 假三分——**成立**：缺"删死代码 + 补守卫 + 接线"这一代价最低档，而 Q87 已证明该路径可行。
+- **两处措辞问题复核**：§3.2「用静态守卫断言」读似守卫已存在——**成立**，`tests/architecture/` 4 文件无一条断言 `core ← main_tier ← orchestration`（唯一相关是 `test_quant_ingest_extraction.py:132` 中立包反向依赖）；§3.4 把"从零接线"写成"搬"——**成立且实证**：`experiment_anchor.py` 150L / `referee_isolate.py` 177L 生产零 import，`orchestrator.py:1687-1689` 构造 `NightlyGrader` 不传 anchor。文档漂移补充 3 处均属实：`core/data/`（文件实迁 `quant_ingest/`）、`scripts/run_research.py`、`core/replay/` 三个路径全不存在（本机 existence 实测），比原举 README:336 更硬。
+- **第三方出处纠错（有据不照单全收）**：称"`research_policy.py:15` 为反向依赖"不确——该文件第 15 行实为 `from quant_swarm.ablation.regime_split import MarketRegime`（反向依赖对象应为 `ablation`）；core→main_tier 的反向 import 实测 8 处（非 10），且 §0 的 core 175/21,489 已被 Q87 推翻为 176/21,557（新增 `read_only_log.py` 64L）。
+- **决策与实施**：先只给评估与建议（不改文档）；用户 15:39「不影响功能的前提下，请你按照自己的节奏挨个实现」→ 逐处改 `greenfield_refactor_design.md`（306→348 行，纯 markdown、零 `.py` 改动）：§0 加生产可达列并刷新 Q87 后数字、§1.2 补三处不存在路径、§3.2 标注守卫不存在且为 G0 首项、§3.4 标注锚点/裁判/运维从零接线、§3.5 按「可证明零行为变更」降序重排并补全 103f 清单、§5.2 三选项改四选项（插入最低代价档）。README:367 指针同步。Q59 重装配仍未拍板，不因本评估自动启动。
+- **验证**：无生产代码改动，不跑全量 pytest（基线保持 1506/6/0）；文档基线守卫 `test_doc_baseline.py` 须 5 passed（§0 顶部 `CURRENT_BASELINE: 1506` 带标记，与真相源一致）。
+- **出处**：用户 2026-12-14 转述三方评估 + 15:39 实施授权；本机 `git hash-object`/`ast` import 闭包/文件 existence/grep 实测；继承 Q86/Q87、`docs/greenfield_refactor_design.md`。
+
 ## 统计（截至 2026-12-13）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87（81 项）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q60、Q61、Q62、Q63、Q65、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（82 项）
 - `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q58（5 入口行级幂等恢复+只读重建方案稿已交；Q64/Q68 已收窄范围并删链 A，方案稿历史留档）、Q59（白板设计讨论中：三原则已给出，是否推倒重来未拍板）、Q64（范围确认只针对多 agent 治理链；Q68 已按"连底座一起删"执行）、Q66（链 A 四入口已按 Q68 拍板删除，结论由"当前不能删"变为"已删、顺序①→②→③执行完"）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）
 - `TODO`：无

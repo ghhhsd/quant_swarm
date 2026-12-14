@@ -364,7 +364,7 @@ quant_swarm/
 - **主设计**：`docs/factor_mining_implementation_plan.md`（早期章节 v5.4–v6.1 为自由编号，§23 起采用 `## §N` 统一编号；最新章节 §48 / v6.19。各版本演进摘要见本文「版本演进」表）
 - 架构：`docs/architecture.md`
 - 白纸设计定稿 v2：`docs/greenfield_architecture_layers_v2.md`（五件事沉结构；历史快照 233 事件常量，当前口径 218 见下）
-- 双视角现状分析 × Greenfield 重构设计：`docs/greenfield_refactor_design.md`（Q86，PROPOSED 未实施：模块/业务流程两视角、目标模块拓扑、搬迁矩阵、G0–G5 路线与理由追溯；不改基线）
+- 双视角现状分析 × Greenfield 重构设计：`docs/greenfield_refactor_design.md`（Q86 出稿、Q88 据三方评估复核补充，PROPOSED 未实施：模块/业务流程两视角、目标模块拓扑、搬迁矩阵、G0–G5 路线与理由追溯；Q88 新增 §0「生产可达性」列——唯一入口静态闭包实测 103 文件/11,194 行不可达=29.2%、§3.5 删死代码前置、§3.2/§3.4 区分「已落地可搬」与「从零接线」、§5.2 四选项加入「删死代码+补守卫+接线」最低代价档；不改基线）
 - 数据契约：`docs/data_contract.md`
 - DSL 参考：`docs/dsl_reference.md`
 - 术语：`docs/glossary.md`

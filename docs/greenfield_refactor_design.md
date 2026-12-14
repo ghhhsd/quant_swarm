@@ -9,8 +9,10 @@
 > （外键≠哈希链、口径进主键、checkpoint 是投影、裁判不产分数等）本文全部继承，不重新讨论。
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
-> 基线口径：`HEAD=6aba248`，CURRENT_BASELINE 1491 passed / 6 skipped / 0 failed
-> （`README.md:414`、`docs/test_baseline.json`）。
+> 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q87 实施后当前基线
+> `CURRENT_BASELINE: 1506 passed / 6 skipped / 0 failed`（`README.md:232`、
+> `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）。§0 的表内数字为
+> 2026-12-14 工作树实测，已含 Q87 变更。
 
 ---
 
@@ -18,14 +20,16 @@
 
 | 事实 | 实测口径 | 出处 |
 |---|---|---|
-| 生产包规模 | `core` 175 文件 / 21,489 行；`main_tier` 79 / 10,336；`orchestration` 6 / 2,312；`ablation` 13 / 1,694；`candidate_tier` 27 / 2,397 | 本机遍历 `src/**/*.py` 计数（2026-12-13） |
+| 生产包规模（物理） | `core` 176 文件 / 21,557 行；`main_tier` 79 / 10,358；`orchestration` 6 / 2,373；`ablation` 13 / 1,694；`candidate_tier` 27 / 2,397 | 本机遍历 `src/**/*.py` 计数（2026-12-14；Q87 新增 `core/effect/read_only_log.py` 64 行后刷新） |
+| **生产可达性（关键维度）** | 生产包合计 302 文件 / 38,394 行；唯一入口静态 import 闭包可达 **199 / 27,200**；**不可达 103 文件 / 11,194 行 = 29.2%**。分包不可达：`candidate_tier` 27f/2,397L（全部）、`core` 34f/4,091L、`main_tier` 28f/3,087L、`ablation` 10f/1,258L、`orchestration` 3f/346L | 2026-12-14 本机 AST import 闭包实测（唯一入口 `scripts/run_agent_cycle.py`；含函数内惰性 import，未计 `importlib.import_module` 字符串与测试夹具入口）。**口径声明**：这是保守下界——若把 48 个 ETL 脚本与 `tests/` 当入口，可达集更大；第三方评估的 65f/7,683L/20.0% 属该宽口径，两组核心数字（candidate_tier 2,397L、`core/storage` 1,243L、`core/ops` 669L）与之吻合 |
 | 中立包规模 | `quant_ingest` 29 / 6,408；`quant_panel` 10 / 1,066；`quant_stats` 8 / 951 | 同上；三者**无任何 `from/import quant_swarm` 语句**（全量 grep 验证） |
-| 测试与脚本 | `tests` 214 文件 / 25,595 行；`scripts` 48 个 `.py` / 7,132 行 | 同上 |
+| 测试与脚本 | `tests` 215 文件 / 25,840 行；`scripts` 48 个 `.py` / 7,137 行 | 同上 |
 | 生产入口 | 唯一链 B 入口 `scripts/run_agent_cycle.py`；链 A 四入口已删除 | `scripts/` 目录实测；Q68（净删约 2056 行） |
 | 主链 | 12 步 Saga，`SagaExecutor.execute()` 线性执行 + 逆序补偿 | `orchestration/orchestrator.py:455-481,144-210` |
 | 事件词汇 | `ALL_EVENTS = 218`，与 `events.py` 模块内大写字符串常量数一致 | `core/events.py:341-347`；`python -c` 导入实测 |
 | 事实源 | SQLite 四表 `events/decisions/scores/trials` + Effect 表达式 partial 唯一索引 | `core/event_log/sqlite_event_log.py:53-115,232-268` |
-| Effect 层 | `core/effect/` 9 个文件（骨架 / LLM / N / 工具 / 状态写 / 聚合恢复） | 目录实测；Q79–Q85 |
+| Effect 层 | `core/effect/` 9 个文件（骨架 / LLM / N / 工具 / 状态写 / 聚合恢复）；Q87 又加 `read_only_log.py`（写屏障），共 10 文件 | 目录实测；Q79–Q85、Q87 |
+| **已落地但未接生产链的能力** | `core/experiment_anchor.py` 150L、`core/invariant/referee_isolate.py` 177L：`grep` 全库仅注释与测试引用，生产零 import；`orchestrator.py:1687-1689` 构造 `NightlyGrader` 不传 `anchor` | 2026-12-14 本机 `grep` + 行号实测（详见 §3.4） |
 
 **口径纠偏（有据，不改历史）**：v2 文档写「233 个事件常量」在写作时正确
 （`git show ad73ab9:src/quant_swarm/core/events.py` = 233），但当前工作树是 **218**：
@@ -80,8 +84,13 @@ l4_sandbox / l5_vag / l6_skillstore / l7_agent_evolution`（目录实测），�
 4. **文档真相源漂移。** `README.md:336` 仍把 v5.9 文件锁写为现行写序列化点，而
    `core/event_log/sqlite_event_log.py:243-268` 已是 `BEGIN IMMEDIATE` 事务内回读
    （v2 §2.1/Q13 已裁定）；`docs/architecture.md:19-20` 仍列四个研究入口，而
-   当前 `scripts/` 只有 `run_agent_cycle.py`。这类漂移正是 v2 H1「文档单一真相源」
-   要治理的对象。
+   当前 `scripts/` 只有 `run_agent_cycle.py`。**更硬的三处是路径已不存在**：
+   `README.md:270-275` 的 `core/data/` 目录树（文件实已迁至 `src/quant_ingest/`，
+   Q68 阶段 2）、`README.md:408-409` 的 `scripts/run_research.py`（组合根已收进
+   `run_agent_cycle.py`）、`README.md:413` 的 `core/replay/`（Q62 实施时用的是
+   `core/effect/state.py`/`ExecutionJournal`，本文 §0 实测三个路径均不存在）。
+   这类漂移正是 v2 H1「文档单一真相源」要治理的对象——注意本文自身 §0 的数字
+   也必须随代码提交刷新（Q87 已让 core 规模从 175/21,489 变为 176/21,557）。
 
 5. **入口与纪律接线错位。** 数据侧 48 个脚本承担 ETL/校验/迁移，生产研究只有 1 个
    入口；研究模式声明、双态门控、恢复装配的责任在 Q68 删链 A 后**全部压到**
@@ -179,7 +188,13 @@ N 由系统派生、补偿追加而非删除、用户内容进 `<untrusted_data>
 
 **依赖方向**：`qdata/qpanel/qstats → qledger → qkernel → {qagents, qverdict} →
 qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对照）。
-任何层不得 import 上层；用静态守卫测试断言，而不是只写在 README 里。
+任何层不得 import 上层，不能只写在 README 里——**但当前这条守卫还不存在**：
+`tests/architecture/` 现有 4 个文件无一条断言 `core ← main_tier ← orchestration`
+（唯一相关是 `test_quant_ingest_extraction.py:132` 的「中立包不得反向依赖 quant_swarm」），
+而生产代码实测有 8 处 core→main_tier 的反向 import（`core/dsl/dsl_checker.py:16`、
+`core/intake/narrative_intake.py:26,29`、`core/llm/fake_llm_stubs.py:38` 等），
+扫描器还漏掉相对 import 与 `importlib.import_module` 字符串。这条静态守卫是
+**G0 第一项要新建的能力**，不是可从现状搬过去的东西。
 
 ### 3.3 目标业务流程（八段式，每段一个可审计边界）
 
@@ -203,25 +218,39 @@ qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对�
 ### 3.4 五件事如何落进新结构（继承 v2，落到本文模块）
 
 - SQLite 事实源 + 哈希链 + partial 唯一索引 → `qledger`；写口只暴露 `insert()`，
-  进化侧只读连接（`sqlite_event_log.py:110,232-268`）。
+  进化侧只读连接（`sqlite_event_log.py:110,232-268`）。**库机制已落地，可搬。**
 - N 由系统派生 → LLM 契约 schema **没有 N 字段**；`qledger.trials` 只经
-  `TrialRecorder` 写入（v2 §2.2，Q81 验证门面层是有效落点）。
+  `TrialRecorder` 写入（v2 §2.2，Q81 验证门面层是有效落点）。**门面已落地，可搬。**
 - 评估锚点一等键 → `qledger.scores.experiment_id` 必填，跨锚点比较在类型层抛错。
+  **从零接线，不是搬**：`core/experiment_anchor.py`（150L）生产链零 import
+  （全库仅注释与测试引用），`orchestrator.py:1687-1689` 构造 `NightlyGrader` 时
+  不传 `anchor`——库存在≠纪律生效，G0 必须把锚点接进写口并加拒收断言。
 - 裁判物理隔离 → `qverdict` 独立进程/权限/import，不共享进化侧符号。
+  **从零接线，不是搬**：`core/invariant/referee_isolate.py`（177L）同样生产零引用，
+  现有 `InvariantRefereePanel` 是同进程规则对象，不是部署边界隔离。
 - 三态语义 → `qpanel` 的 `Some/Missing/Unavailable` 贯穿数据、回测与成本
-  （v2 §2.5；`quant_panel/tristate.py`）。
+  （v2 §2.5；`quant_panel/tristate.py`）。**中立包已落地，可搬。**
+- 运维门面（run 身份 / 模式门控 / 成本 / trace）→ `qops` 组合根从脚本回收到包内。
+  **从零接线**：`core/ops/` 整包（4f/669L）在唯一生产入口的 import 闭包中不可达
+  （§0 实测），现有装配全压在 `run_agent_cycle.py:150-213`。
 
 ### 3.5 搬迁矩阵（从现状到目标）
 
+**动作排序原则**（据 2026-12-14 三方评估复核，Q88）：按「可证明零行为变更」程度降序——
+删零引用死链 > 改文档 > 整包搬（改 import + 迁测试）> 从零接线。删死代码之所以
+排第一，是因为没有任何生产路径能到达它，风险可被静态闭包证明为零；把它放到最后
+会让「模块目录存在 = 能力在用」的误读贯穿整个重装配过程。
+
 | 现状 | 目标 | 动作 | 理由（出处） |
 |---|---|---|---|
-| `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **整包搬** | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分 |
+| **生产不可达死链：103 文件 / 11,194 行（§0 实测）** | 不进任何目标包 | **① 删（前置，唯一可证明零行为变更）** | 唯一入口静态闭包判定不可达；分组清单 `ablation` 10f/1,258L、`candidate_tier` 27f/2,397L、`core/storage` 8f/1,243L、`main_tier/l3_evolution` 10f/1,183L、`core/ops` 4f/669L、`core/observability` 5f/644L、`l1_favor` 4f/741L、`l2_agents` 5f/523L，其余 30f 零散。**删前用测试断言逐组钉死零引用**（负向对照：故意 import 被删模块应失败） |
 | `core/event_log` JSONL 备份读取器 | 不进 qledger | **删** | 生产 DI 目标已改 SQLite，JSONL 仅兼容夹具（v2 §7.1） |
-| `core/effect/{key,event_meta,state,llm_replay,trial_replay,tool_replay,state_replay,recovery}` | qledger + qorchestrator 的 Effect 子系统 | **搬并上升为必填装配** | 四批实测同源 fold 成立（Q80–Q85）；当前可选注入是过渡缝 |
+| `README.md:270/336/408/409/413` 等过时描述 | ADR + 单一真相源 | **② 改** | 三个路径已不存在 + 文件锁口径过时（§1.2 症状 4）；漂移本身就是 H1 要消除的风险 |
+| `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬** | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分 |
+| `core/effect/{key,event_meta,state,llm_replay,trial_replay,tool_replay,state_replay,recovery}` | qledger + qorchestrator 的 Effect 子系统 | **搬并上升为必填装配** | 四批实测同源 fold 成立（Q80–Q85、Q87）；当前可选注入是过渡缝 |
 | `orchestration/orchestrator.py` 12 步 action | qorchestrator 步骤定义 | **保留顺序与因果，重写 ctx 装配** | 12 步线性是 Saga 语义（Q69）；ctx 里 panel/llm 等服务对象应由组合根注入，不进 state（Q78） |
-| `main_tier/l3_evolution`、`candidate_tier/` | qkernel 的候选/精英能力 | **显式登记为阶段或删除死链** | 当前不在 12 步调用图（`orchestrator.py:455-481` vs `:1810`），保留会造成「模块存在=能力在用」的误读 |
 | `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验 |
-| `README.md:336` 等过时描述 | ADR + 单一真相源 | **改** | 现行写口已是 SQLite 事务（Q13/v2 §2.1），漂移本身就是 H1 要消除的风险 |
+| **从零接线项（不是搬）**：分层静态守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | G0/G3/G5 的新增能力 | **④ 接线（代价最高）** | 守卫不存在（§3.2，8 处反向 import 在盲区）、`experiment_anchor.py`/`referee_isolate.py`/`core/ops/` 生产零引用（§3.4）；库存在≠纪律生效，必须新建装配与负向断言 |
 
 ### 3.6 路线与每阶段判据（greenfield 无兼容）
 
@@ -285,17 +314,30 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 
 ### 5.2 未决：是否启动 G0–G5 重装配（Q59 仍 `PARTIAL`，需用户拍板）
 
-决策清单（按代价从低到高）：
+决策清单（按代价从低到高；2026-12-14 据三方评估复核 Q88 补入选项 1——
+原三选项是「不动 / 大面积搬 / 全量 generator 化」的假三分，漏了代价最低、
+收益最确定的增量一档）：
 
-1. **暂不启动，把本文当目标态留档**：Q79–Q87 九批已证明同类纪律能增量落地，
-   generator 化要动消融基线（Q59 已记代价），边际收益递减。
-2. **只做 G0–G2 的「重装配」**：把已落地的 Effect/事实源整包搬成目标拓扑，
+1. **删死代码 + 补守卫 + 接线三项（推荐先做，零/低行为变更）**：
+   - 删：§0 实测的 103 文件 / 11,194 行生产不可达链，逐组静态断言钉死零引用后删除
+     （Q88 复核，删零引用文件是唯一可被闭包证明零行为变更的动作）；
+   - 补守卫：新建 `core ← main_tier ← orchestration` 分层静态断言（§3.2，
+     当前 8 处反向 import 在盲区，扫描器还漏相对 import 与 importlib 字符串）；
+   - 接线：把已存在但生产零引用的 `experiment_anchor.py`/`referee_isolate.py`/
+     `core/ops/` 接进写口（§3.4，从零接线而非搬）。
+   三步均可沿用 Q87 的「可选注入 + 负向对照 + 全量零回归」做法逐批收口，
+   每步独立可回滚，不需要动消融基线。
+2. **暂不启动重装配，把本文当目标态留档**：Q79–Q87 九批已证明同类纪律能增量落地，
+   generator 化要动消融基线（Q59 已记代价），边际收益递减。此选项与选项 1
+   不互斥——建议至少做选项 1 再留档。
+3. **只做 G0–G2 的「重装配」**：把已落地的 Effect/事实源整包搬成目标拓扑，
    不改研究行为；风险最低但仍是大面积 import 与测试迁移。
-3. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
+4. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
    需重做 12 步协议与消融基线；本文不推荐在当下启动。
 
-**本文建议**：选项 1，直到出现「Effect 逐点接线仍漏」的实测证据再升级到 2/3；
-该建议未替代用户拍板。
+**本文建议**：先做选项 1（三步各自成批、每批 commit），完成后退到选项 2 留档；
+只有出现「Effect 逐点接线仍漏」的实测证据才升级到 3/4。该建议未替代用户拍板，
+Q59 仍 `PARTIAL`。
 
 ### 5.3 不做的与不承诺的
 
