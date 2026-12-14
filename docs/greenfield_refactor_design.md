@@ -4,8 +4,9 @@
 > 单独实施（默认零行为变更）；2026-12-14 Q59 按 §5.2 选项 1 完成删档两批：首档删 9 个
 > 零测试引用死代码文件（1,153 行），第二档先迁测试再删——44 个测试文件归档到
 > `archive/q59_dead_code_tests/`（主套件保留 69 个不依赖死模块的用例），再删余下
-> 55 个文件（6,344 行）。静态删除守卫扩至 8 项（§3.5 第 1 条）。目标拓扑与
-> G0–G5 重装配仍未实施。
+> 55 个文件（6,344 行）。静态删除守卫扩至 8 项（§3.5 第 1 条）；随后补上
+> 分层依赖守卫（`tests/architecture/test_layer_dependencies.py`，2 项：冻结 10 条
+> 现存反向边 + 合成违规负向对照）。目标拓扑与 G0–G5 重装配仍未实施。
 > 与既有文档的关系：`greenfield_architecture_layers.md`（v1，历史留档）与
 > `greenfield_architecture_layers_v2.md`（v2，设计定稿）回答的是「白纸需要哪些图层、五件事
 > 如何沉进结构」；本文回答的是「**按模块看当前项目由什么组成、按业务流程看它实际怎么跑、
@@ -14,9 +15,9 @@
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
-> `CURRENT_BASELINE: 1284 passed / 5 skipped / 0 failed`（`README.md:232`、
+> `CURRENT_BASELINE: 1286 passed / 5 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 231 个迁出主套件的
-> 用例（其中 1 项为 lightgbm skip）+ 1 项新增静态守卫；5 skip = 1 lightgbm + 4 真机门控。
+> 用例（其中 1 项为 lightgbm skip）+ 1 项删除守卫 + 2 项分层依赖守卫；5 skip = 1 lightgbm + 4 真机门控。
 > §0 的表内数字为 2026-12-14 Q59 删除后实测，已含 Q87/Q59 变更；其中「生产可达性」一行经 2026-12-14 重算，
 > **Q88 初稿的 103f/11,194L/29.2% 已作废**（漏解析三类 import，且把活代码
 > `l1_favor/narrator.py` 列入删除清单），纠偏依据见 §0 口径纠偏，复算脚本见 §6。
@@ -217,13 +218,22 @@ N 由系统派生、补偿追加而非删除、用户内容进 `<untrusted_data>
 
 **依赖方向**：`qdata/qpanel/qstats → qledger → qkernel → {qagents, qverdict} →
 qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对照）。
-任何层不得 import 上层，不能只写在 README 里——**但当前这条守卫还不存在**：
-`tests/architecture/` 现有 4 个文件无一条断言 `core ← main_tier ← orchestration`
-（唯一相关是 `test_quant_ingest_extraction.py:132` 的「中立包不得反向依赖 quant_swarm」），
-而生产代码实测有 8 处 core→main_tier 的反向 import（`core/dsl/dsl_checker.py:16`、
-`core/intake/narrative_intake.py:26,29`、`core/llm/fake_llm_stubs.py:38` 等），
-扫描器还漏掉相对 import 与 `importlib.import_module` 字符串。这条静态守卫是
-**G0 第一项要新建的能力**，不是可从现状搬过去的东西。
+任何层不得 import 上层，不能只写在 README 里。原设计稿时点这条守卫不存在，
+生产代码有 8 处 core→main_tier 反向 import（`core/dsl/dsl_checker.py:16`、
+`core/intake/narrative_intake.py:26,29`、`core/llm/fake_llm_stubs.py:38` 等）。
+**2026-12-14 已补**：新增 `tests/architecture/test_layer_dependencies.py`（2 项），
+用与 §6 一致的四类解析扫描直接静态边，把 Q59 删除后的**实测 10 条反向边冻结为
+受控例外**（新增即红、修复也须显式改清单；合成 `core → main_tier` 违规的负向对照
+证明检测器不是恒真）。冻结清单构成：`FailureType` ×5（`core/dsl/dsl_checker.py:16`、
+`core/dsl/result.py:12`、`core/executor/{docker_executor.py:39,result.py:12,
+subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
+`core/research/research_policy.py:15 → ablation/regime_split` ×1、
+`main_tier/l4_sandbox/sandbox.py:202 → ablation/regime_split` ×1、
+`main_tier/l7_agent_evolution/mde_provider.py:8 → ablation/efficacy_budget` ×1。
+原记录的 `core/llm/fake_llm_stubs.py:38` 已随 Q59 第二档删除，不再是现存违规。
+**本批不改这些反向边**：`FailureType`/`Narrative`/`MarketRegime`/`EfficacyBudgetRegistry`
+是仍定义在高层、被低层引用的领域类型，迁回 core 会改 import 路径与调用方，
+属 G0 目标态，不是低成本的零行为变更档。目标拓扑里的物理分层禁止仍是 G0 能力。
 
 ### 3.3 目标业务流程（八段式，每段一个可审计边界）
 
@@ -299,9 +309,11 @@ qorchestrator → qops`，`qharness` 横切所有层（只读注入 + 负向对�
    `test_no_active_test_imports_deleted`（主套件 import 闭包不得触达已删模块）与
    `test_archived_tests_are_outside_active_suite`（归档 44 文件留在 `testpaths` 外）。
    第二档删除前 7 passed / 1 预期红（`test_no_deleted_module_present` 检出 55 文件仍在），
-   删除后 8 passed。
+   删除后 8 passed。分层守卫另见 `tests/architecture/test_layer_dependencies.py`（2 项，
+   §3.2）：冻结 10 条现存反向边，新增/修复均须显式改清单，合成违规负向对照；
+   冻结而非消除的理由是领域类型归属属 G0 目标态（本批零生产变更）。
 2. **动态（已跑通）**：删后 STUB 12 步 Saga `--synthetic --rounds 1` exit=0（N=9），
-   全量 pytest **1284 passed / 5 skipped / 0 failed**（1513 − 231 迁出用例 + 1 新增守卫）。
+   全量 pytest **1286 passed / 5 skipped / 0 failed** = 1513 − 231 迁出用例 + 1 删除守卫 + 2 分层守卫。
 3. **连带清理（第二档已处理）**：`main_tier/l1_favor/__init__.py` 的 PEP 562 `_LAZY`
    与 `__all__` 中 `FavorLayer/FactorGate/FavorResult` 已移除——它们指向已删模块；
    `core/config.py:376,382`、`core/role_taxonomy.py:42`、`llm_client.py:121`、
@@ -386,8 +398,9 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
      （静态四类解析 + 动态 STUB Saga 与全量 pytest）逐组钉死后删除。
      Q88 初稿的 103f/11,194L 已作废（漏解析三类 import，含活代码
      `l1_favor/narrator.py`，见 §0 口径纠偏）；
-   - 补守卫：新建 `core ← main_tier ← orchestration` 分层静态断言（§3.2，
-     当前 8 处反向 import 在盲区，扫描器还漏相对 import 与 importlib 字符串）；
+   - 补守卫：已建 `core ← main_tier ← orchestration` 分层静态断言（§3.2，
+     原 8 处反向 import 在盲区；现冻结删除后的 10 条实测反向边，含四类解析与
+     合成违规负向对照；物理分层禁止仍属 G0）；
    - 接线：G0/G3/G5 新建锚点、裁判隔离与运维门面并接进写口。**注意**：原计划
      「把已存在但零引用的 `experiment_anchor.py`/`referee_isolate.py`/`core/ops/`
      接进写口」的前提已因 Q59 第二档删除而消失，这三件现在是**从零重建**，
@@ -395,8 +408,8 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
    三步均可沿用 Q87 的「可选注入 + 负向对照 + 全量零回归」做法逐批收口，
    每步独立可回滚，不需要动消融基线。
    **进度（2026-12-14）**：删档两批完成——64f/7,497L 全部删除（①a 9f 零测试引用；
-   ①b 55f 先迁 44 个测试文件再删）；补守卫（§3.5 第 1 条 8 项）已落地；
-   分层断言与从零接线两步未启动，转归 G0/G3/G5。
+   ①b 55f 先迁 44 个测试文件再删）；补守卫已落地（§3.5 第 1 条删除守卫 8 项 +
+   §3.2 分层依赖守卫 2 项）；仅剩从零接线一步未启动，转归 G0/G3/G5。
 2. **暂不启动重装配，把本文当目标态留档**：Q79–Q87 九批已证明同类纪律能增量落地，
    generator 化要动消融基线（Q59 已记代价），边际收益递减。此选项与选项 1
    不互斥——建议至少做选项 1 再留档。
@@ -405,10 +418,10 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 4. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
    需重做 12 步协议与消融基线；本文不推荐在当下启动。
 
-**本文建议**：选项 1 已获用户授权，删档（两批 64f）与静态守卫已完成；余下的
-分层断言和从零接线归 G0/G3/G5，未拍板不启动；随后退到选项 2 留档。只有出现
-「Effect 逐点接线仍漏」的实测证据才升级到 3/4。Q59 结论更新为「选项 1 删档完成、
-补守卫/接线待拍板」——2–4（重装配/generator 化）仍未拍板。
+**本文建议**：选项 1 已获用户授权，删档（两批 64f）、静态删除守卫与分层依赖
+冻结守卫均已完成；余下的从零接线归 G0/G3/G5，未拍板不启动；随后退到选项 2
+留档。只有出现「Effect 逐点接线仍漏」的实测证据才升级到 3/4。Q59 结论更新为
+「选项 1 删档与守卫完成、从零接线待拍板」——2–4（重装配/generator 化）仍未拍板。
 
 ### 5.3 不做的与不承诺的
 
