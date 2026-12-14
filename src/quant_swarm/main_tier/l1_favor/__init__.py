@@ -23,12 +23,12 @@ from quant_swarm.main_tier.l1_favor.consistency import (
 )
 from quant_swarm.main_tier.l1_favor.facts import FactChecker, FactCheckResult
 
+# Q59 删档（2026-12-14）：favor/factor_gate/semantic_probe 生产不可达，
+# 测试已迁 archive/q59_dead_code_tests/，其 PEP 562 入口一并移除，
+# 避免 __all__ 暴露指向已删模块的悬空符号。
 _LAZY = {
     "Narrator": ("quant_swarm.main_tier.l1_favor.narrator", "Narrator"),
     "NarrationResult": ("quant_swarm.main_tier.l1_favor.narrator", "NarrationResult"),
-    "FavorLayer": ("quant_swarm.main_tier.l1_favor.favor", "FavorLayer"),
-    "FactorGate": ("quant_swarm.main_tier.l1_favor.factor_gate", "FactorGate"),
-    "FavorResult": ("quant_swarm.main_tier.l1_favor.factor_gate", "FavorResult"),
 }
 
 
@@ -45,9 +45,6 @@ def __getattr__(name: str) -> Any:
 __all__ = [
     # 门（新）
     "NarrativeGate", "NarrativeGateResult",
-    "FactorGate",
-    # 兼容层
-    "FavorLayer", "FavorResult",
     # 叙事
     "Narrative", "NarrativeCommitment", "NarrativeCommitter",
     "Direction", "DecayPattern",

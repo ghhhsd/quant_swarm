@@ -15,12 +15,6 @@ from quant_panel import (
 from quant_panel.tristate import Some as _P_Some
 
 
-def test_shim_forwards_same_class():
-    """主项目 tristate 是中立包 tristate 的薄 shim，两者是同一个类。"""
-    from quant_swarm.core.tristate import Some as _CoreSome
-    from quant_swarm.core.tristate import missing as _core_missing
-    assert _CoreSome is _P_Some
-    assert _core_missing(1) == missing(1)  # 同一实现，值相等
 
 
 def test_panel_get_tri_distinguishes_three_states():

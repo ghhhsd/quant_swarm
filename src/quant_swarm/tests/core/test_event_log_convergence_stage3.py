@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from quant_swarm.core.event_log import EventLog
-from quant_swarm.core.storage.backup import BackupManager
 
 
 def _append_segmented(log: EventLog, n: int) -> None:
@@ -34,20 +33,6 @@ def test_eventlog_reads_segments_without_knowing_size(tmp_path):
     assert not reloaded.verify_chain()
 
 
-def test_backup_restore_segment_via_eventlog(tmp_path):
-    """分段格式备份后恢复，验链走 EventLog 统一读路径。"""
-    log = EventLog(str(tmp_path / "events.jsonl"), segment_size=5)
-    _append_segmented(log, 12)  # 3 段：5+5+2
-
-    manager = BackupManager()
-    record = manager.backup(str(tmp_path), str(tmp_path / "backup"))
-    assert record.n_segments == 3
-    assert record.max_committed_seq == 12
-
-    result = manager.restore(
-        str(tmp_path / "backup"), str(tmp_path / "restore"))
-    assert result["ok"] is True
-    assert result["verify_errors"] == []
 
 
 def test_final_replay_after_delete_cold_and_head(tmp_path):

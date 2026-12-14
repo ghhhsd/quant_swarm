@@ -13,9 +13,6 @@ import json
 import pytest
 
 from quant_swarm.core.tool.pit_guard import PITGuard
-from quant_swarm.core.llm.fake_llm_stubs import (
-    FutureFunctionStub, DataPollutionStub,
-)
 from quant_panel import (
     DataContract, FieldSpec, CaliberField, CALIBER_ADJUST_MODE,
 )
@@ -25,45 +22,10 @@ from quant_panel import (
 # 未来函数桩 → PITGuard 拦截
 # ---------------------------------------------------------------------------
 
-def test_future_function_stub_lookahead_flag_blocked():
-    """桩吐出 lookahead=True 的坏输出，PITGuard 确定性拒绝。"""
-    malicious = json.dumps({"lookahead": True, "expression": "ts_mean(returns,5)"})
-    stub = FutureFunctionStub(responses={"codegen": lambda p: malicious})
-    raw = stub.complete("p", role="codegen").output
-    assert json.loads(raw)["lookahead"] is True  # 坏输出存在
-
-    guard = PITGuard(as_of="2024-01-01")
-    allowed, reason = guard.check("data_query", {"lookahead": True}, "miner")
-    assert allowed is False
-    assert "未来数据" in reason
 
 
-def test_future_function_stub_future_date_blocked():
-    """桩输出 end_date 越过 as_of，PITGuard 拦截。"""
-    malicious = json.dumps({"end_date": "2025-12-31"})
-    stub = FutureFunctionStub(responses={"codegen": lambda p: malicious})
-    raw = stub.complete("p", role="codegen").output
-    assert json.loads(raw)["end_date"] == "2025-12-31"
-
-    guard = PITGuard(as_of="2024-01-01")
-    allowed, reason = guard.check(
-        "data_query", {"end_date": "2025-12-31"}, "miner")
-    assert allowed is False
-    assert "未来数据" in reason
 
 
-def test_future_function_stub_holdout_blocked():
-    """桩输出命中 holdout 封存分区，非白名单 requester 被拦。"""
-    malicious = json.dumps({"partition": "holdout_final"})
-    stub = FutureFunctionStub(responses={"codegen": lambda p: malicious})
-    raw = stub.complete("p", role="codegen").output
-    assert "holdout" in raw
-
-    guard = PITGuard(holdout_cutoff="2024-01-01")
-    allowed, reason = guard.check(
-        "data_query", {"partition": "holdout_final"}, "miner")
-    assert allowed is False
-    assert "holdout" in reason
 
 
 def test_pitguard_allows_clean_request():
@@ -94,23 +56,6 @@ def _frozen_contract(adjust_value="bqfq"):
     )
 
 
-def test_data_pollution_cannot_mutate_frozen_contract():
-    """数据污染桩吐出 qfq 污染值，但 DataContract 是 frozen，
-    污染值无法「原地改写」已冻结契约的激活口径——只能换一个契约（换哈希）。"""
-    malicious = json.dumps({"adjust_mode": "qfq", "source_id": "forged"})
-    stub = DataPollutionStub(responses={"narrator": lambda p: malicious})
-    raw = stub.complete("p", role="narrator").output
-    assert json.loads(raw)["adjust_mode"] == "qfq"  # 坏输出存在
-
-    contract = _frozen_contract("bqfq")
-    original_hash = contract.content_hash()
-
-    # 污染值无法原地写入（frozen dataclass 拒绝赋值）
-    with pytest.raises(Exception):
-        contract.caliber_fields[0].value = "qfq"  # frozen，赋值必失败
-    # 契约激活口径与哈希不变
-    assert contract.get_caliber(CALIBER_ADJUST_MODE).value == "bqfq"
-    assert contract.content_hash() == original_hash
 
 
 def test_caliber_change_is_a_new_contract_not_a_mutation():

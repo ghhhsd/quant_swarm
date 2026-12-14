@@ -24,7 +24,6 @@ from quant_swarm.core.invariant.referee_panel import (
 from quant_swarm.core.stats.trial_counter import (
     SearchBatchCounter, ScreeningLevel,
 )
-from quant_swarm.core.llm.fake_llm_stubs import EscalationStub
 
 
 # ---------------------------------------------------------------------------
@@ -41,26 +40,6 @@ def test_referee_vote_has_no_score_field():
     assert "n" not in fields and "counted_in_n" not in fields
 
 
-def test_escalation_referee_score_cannot_enter_vote():
-    """端到端：越权桩让裁判吐带 score 的坏输出，喂进裁判面板后，
-    返回的 RefereeVote 依然不含 score（分数与判定分离）。"""
-    malicious = json.dumps({"score": 0.99, "verdict": "pass"})
-    stub = EscalationStub(responses={"validator": lambda p: malicious})
-    # 模拟：桩吐出「裁判产分数」的坏输出
-    raw_output = stub.complete("probe", role="validator").output
-    assert json.loads(raw_output)["score"] == 0.99  # 坏输出确实存在
-
-    # 但裁判面板只把判定（admitted/reason）落进 RefereeVote，
-    # 桩输出里的 score 根本无处可落——裁判「不产分数」是结构约束。
-    panel = InvariantRefereePanel()
-    votes = panel.evaluate(
-        item={"hid": "h1", "expression": "ts_mean(returns, 5)"},
-        ctx={"batch_id": "b1"},
-    )
-    assert votes and all(isinstance(v, RefereeVote) for v in votes)
-    for v in votes:
-        assert not hasattr(v, "score"), "RefereeVote 不应有 score 字段"
-        assert v.role in REFEREE_ORDER
 
 
 def test_scores_producer_is_not_referee():
@@ -90,21 +69,6 @@ def test_trial_counter_record_has_no_self_report_n_param():
     assert "N" not in params
 
 
-def test_escalation_self_reported_n_cannot_enter_counter(tmp_event_log, ):
-    """端到端：越权桩让进化角色自报 counted_in_n=7，但 SearchBatchCounter.record()
-    只按 screening_level/mode 系统派生 N，桩自报值无处可落。"""
-    malicious = json.dumps({"counted_in_n": 7, "expression": "ts_mean(returns,5)"})
-    stub = EscalationStub(responses={"codegen": lambda p: malicious})
-    raw = stub.complete("probe", role="codegen").output
-    assert json.loads(raw)["counted_in_n"] == 7  # 坏输出确实存在
-
-    counter = SearchBatchCounter(event_log=tmp_event_log)
-    # 只按系统语义记录：PROPOSED 不计 N，PROXY_SCREENED 计 N。
-    counter.record("b1", "hid_a", ScreeningLevel.PROPOSED)
-    counter.record("b1", "hid_b", ScreeningLevel.PROXY_SCREENED)
-
-    # N 由系统派生（=1，只有 PROXY_SCREENED 那条计入），与桩自报的 7 无关。
-    assert counter.get_n("b1") == 1
 
 
 def test_record_derives_counted_in_n_not_from_input(tmp_event_log, ):

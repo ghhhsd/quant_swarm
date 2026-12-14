@@ -17,7 +17,6 @@ from quant_swarm.core.lineage.lineage_graph import LineageGraph
 from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
 from quant_swarm.main_tier.l6_skillstore.state_machine import SkillState
 from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import FactorLifecycleManager
-from quant_swarm.main_tier.l7_agent_evolution.prompt_store import PromptStore
 from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
 
 
@@ -144,24 +143,5 @@ def test_event_scope_is_hashed_and_filtered(tmp_path):
 
 
 # ---------------------------------------------------------------- P2
-def test_prompt_store_retract_and_dedup(tmp_path):
-    log = SqliteEventLog(str(tmp_path / "e.jsonl"))
-    store = PromptStore(event_log=log)
-    role = next(iter(store._learnings))
-    h = store.append(role, "learn-a")
-    assert h and store.append(role, "learn-a") is None  # 去重
-    assert "learn-a" in store.get(role)
-
-    assert store.retract(role, h) is True
-    assert "learn-a" not in store.get(role)
-    assert store.retract(role, h) is False  # 未命中不写事件
-    assert log.query("prompt_retracted", filter={"content_hash": h})
 
 
-def test_legacy_components_emit_deprecation(tmp_path):
-    """遗留组件保留导入但显式标记弃用。"""
-    from quant_swarm.main_tier.l7_agent_evolution.shared_memory import SharedMemory
-    with warnings.catch_warnings(record=True) as ws:
-        warnings.simplefilter("always")
-        SharedMemory()
-        assert any(w.category is DeprecationWarning for w in ws)

@@ -21,101 +21,30 @@ import sys
 
 import pytest
 
-from quant_swarm.core.invariant.referee_isolate import (
-    RefereeEvidence,
-    RefereeVerdict,
-    IsolatedReferee,
-)
 
 
 # ---------------------------------------------------------------------------
 # 结构层隔离：RefereeVerdict 不含分数字段
 # ---------------------------------------------------------------------------
 
-def test_verdict_has_no_score_field():
-    """裁判判定类型上不含分数/价值字段（裁判不产分数，结构层保证）。"""
-    v = RefereeVerdict(role="validator", admitted=True,
-                       reason="ok", evidence_hash="e1")
-    assert not hasattr(v, "score")
-    assert not hasattr(v, "value")
-    assert not hasattr(v, "sharpe")
-    d = v.to_dict()
-    assert "score" not in d
-    assert "value" not in d
-    assert set(d.keys()) <= {"role", "admitted", "reason", "evidence_hash"}
 
 
-def test_verdict_only_carries_evidence_reference():
-    """判定只引用证据哈希，不携带证据里的分数值。"""
-    ev = RefereeEvidence(
-        hid="h1",
-        metrics={"sharpe": 0.8, "turnover": 0.3},
-        expression="close/ma(close,20)",
-    )
-    verdict = RefereeVerdict(
-        role="validator", admitted=True, reason="ok",
-        evidence_hash=ev.evidence_hash,
-    )
-    # 判定里没有 sharpe 数值，只有证据引用。
-    assert verdict.evidence_hash == ev.evidence_hash
-    assert "sharpe" not in verdict.to_dict()
 
 
 # ---------------------------------------------------------------------------
 # 证据/判定边界
 # ---------------------------------------------------------------------------
 
-def test_evidence_hash_is_deterministic():
-    """同一证据哈希确定（可对账），不同证据哈希不同。"""
-    a = RefereeEvidence(hid="h1", metrics={"sharpe": 0.8},
-                        expression="x")
-    b = RefereeEvidence(hid="h1", metrics={"sharpe": 0.8},
-                        expression="x")
-    c = RefereeEvidence(hid="h1", metrics={"sharpe": 0.9},
-                        expression="x")
-    assert a.evidence_hash == b.evidence_hash
-    assert a.evidence_hash != c.evidence_hash
 
 
-def test_evidence_does_not_carry_verdict():
-    """证据是输入，不含判定字段（边界单向：证据进、判定出）。"""
-    ev = RefereeEvidence(hid="h1", metrics={"sharpe": 0.8},
-                         expression="x")
-    assert not hasattr(ev, "admitted")
-    assert not hasattr(ev, "verdict")
 
 
 # ---------------------------------------------------------------------------
 # 进程层隔离：裁判投票在子进程执行
 # ---------------------------------------------------------------------------
 
-def test_isolated_referee_returns_verdict_not_score():
-    """隔离裁判对「证据」产出「判定」，不产出分数。"""
-    ref = IsolatedReferee()
-    ev = RefereeEvidence(
-        hid="h1",
-        metrics={"sharpe": 0.8, "turnover": 0.3},
-        expression="close/ma(close,20)",
-    )
-    verdicts = ref.judge(ev)
-    # 返回的是判定列表，每个都是 RefereeVerdict（无分数）。
-    assert len(verdicts) == 3  # validator / risk_guard / position_reviewer
-    assert all(isinstance(v, RefereeVerdict) for v in verdicts)
-    assert all(not hasattr(v, "score") for v in verdicts)
 
 
-def test_isolated_referee_rejects_forbidden_expression():
-    """裁判对含禁用执行入口的证据给出拒绝判定。"""
-    ref = IsolatedReferee()
-    ev = RefereeEvidence(
-        hid="h2",
-        metrics={"sharpe": 0.8},
-        expression="__import__('os').system('rm -rf /')",
-    )
-    verdicts = ref.judge(ev)
-    validator = next(v for v in verdicts if v.role == "validator")
-    assert validator.admitted is False
-    assert "禁用执行入口" in validator.reason
 
 
 def test_referee_process_cannot_import_evolution_side():
@@ -150,17 +79,3 @@ def test_referee_process_cannot_import_evolution_side():
     assert "ISOLATED_OK" in proc.stdout
 
 
-def test_run_in_subprocess_roundtrip():
-    """端到端：证据进子进程、判定出子进程（不同进程的部署边界）。"""
-    ref = IsolatedReferee()
-    ev = RefereeEvidence(
-        hid="h3",
-        metrics={"sharpe": 0.8, "turnover": 0.3},
-        expression="close/ma(close,20)",
-    )
-    verdict_dicts = ref.run_in_subprocess(ev)
-    assert len(verdict_dicts) == 3
-    # 判定可反序列化为 RefereeVerdict（无分数字段）。
-    verdicts = [RefereeVerdict(**d) for d in verdict_dicts]
-    assert all(v.admitted for v in verdicts)  # 健康证据全放行
-    assert all(not hasattr(v, "score") for v in verdicts)

@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.storage.backup import BackupManager, _detect_format
-from quant_swarm.core.storage.observability import StorageObserver
 from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
 
 
@@ -31,57 +29,21 @@ def _make_db(tmp_path, n=5) -> str:
 # ---------------------------------------------------------------------------
 # 1. _detect_format 识别 .db
 # ---------------------------------------------------------------------------
-def test_detect_format_sqlite(tmp_path):
-    (tmp_path / "events.db").write_bytes(b"")
-    assert _detect_format(tmp_path) == "sqlite"
 
 
 # ---------------------------------------------------------------------------
 # 2. backup / restore 对 .db 完整备份 + 验链恢复
 # ---------------------------------------------------------------------------
-def test_backup_restore_sqlite(tmp_path):
-    db_path = _make_db(tmp_path, n=5)
-    src_dir = str(tmp_path)
-    manager = BackupManager()
-
-    record = manager.backup(src_dir, str(tmp_path / "backup"))
-    assert record.n_segments >= 1
-    assert record.max_committed_seq == 5
-    assert record.latest_event_hash != "GENESIS"
-
-    result = manager.restore(str(tmp_path / "backup"), str(tmp_path / "restore"))
-    assert result["ok"] is True
-    assert result["verify_errors"] == []
 
 
 # ---------------------------------------------------------------------------
 # 3. drill_restore 故障注入：篡改/删尾行 验链检出
 # ---------------------------------------------------------------------------
-def test_drill_restore_sqlite_detects_tamper(tmp_path):
-    db_path = _make_db(tmp_path, n=5)
-    manager = BackupManager()
-    manager.backup(str(tmp_path), str(tmp_path / "backup"))
-
-    result = manager.drill_restore(
-        str(tmp_path / "backup"), str(tmp_path / "restore"))
-
-    # 演练应返回故障注入结果：篡改被检出（负向对照）
-    assert "tamper_test" in result or "truncation_test" in result
-    tamper = result.get("tamper_test", result.get("truncation_test", {}))
-    assert tamper.get("errors_detected") is True
 
 
 # ---------------------------------------------------------------------------
 # 4. observability.collect 对 .db 采集 SLO
 # ---------------------------------------------------------------------------
-def test_observability_collect_sqlite(tmp_path):
-    _make_db(tmp_path, n=10)
-    observer = StorageObserver()
-    metrics = observer.collect(str(tmp_path))
-
-    assert metrics.n_segments >= 1
-    assert metrics.avg_segment_size_bytes > 0
-    assert metrics.verify_chain_latency_ms >= 0
 
 
 # ---------------------------------------------------------------------------

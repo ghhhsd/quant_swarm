@@ -31,27 +31,6 @@ def test_data_version_drifts_on_caliber_change():
     assert hfq.get(CALIBER_ADJUST_MODE) == "hfq"
 
 
-def test_view_switch_drifts_experiment_anchor():
-    """锚点联动：视图切换 → data_version 变 → experiment_id 变。"""
-    from quant_swarm.core.experiment_anchor import ExperimentAnchor
-
-    def _anchor(view):
-        return ExperimentAnchor(
-            data_version=view.data_version(),
-            code_version="v6.24",
-            provider="openai", model="gpt-4o",
-            prompt_hash="p", threshold_version="t1", seed=1,
-        )
-
-    qfq = activate_caliber((
-        CaliberField(name=CALIBER_ADJUST_MODE, value="qfq"),))
-    hfq = activate_caliber((
-        CaliberField(name=CALIBER_ADJUST_MODE, value="hfq"),))
-
-    a_qfq = _anchor(qfq)
-    a_hfq = _anchor(hfq)
-    # 切口径 → 换锚点：experiment_id 必变，评分切段
-    assert a_qfq.experiment_id != a_hfq.experiment_id
 
 
 def test_empty_caliber_has_stable_sentinel_data_version():

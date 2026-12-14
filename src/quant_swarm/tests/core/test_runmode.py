@@ -116,38 +116,8 @@ def test_enter_mode_fingerprint_in_hash_chain(tmp_path):
 # ---------------------------------------------------------------------------
 # 4. create_llm_client 门控接入 + 向后兼容
 # ---------------------------------------------------------------------------
-def test_factory_explicit_stub_mode_ok(tmp_path):
-    from quant_swarm.core.llm import (
-        create_llm_client, RunMode, RuntimeMode,
-    )
-    from quant_swarm.core.llm.fake_llm_stubs import ProgrammableStubLLM
-
-    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
-    client = create_llm_client(
-        event_log=log,
-        mode=RuntimeMode(mode=RunMode.STUB),
-        stub_backend=ProgrammableStubLLM(responses={}),
-    )
-    assert client is not None
-    # 模式进入事件已落库
-    types = [e.event_type for e in log.query()]
-    assert flow_events.RUN_MODE_ENTERED in types
 
 
-def test_factory_explicit_mode_violation_rejected(tmp_path):
-    """显式 REAL 却传桩后端 → 工厂拒绝（负向对照）。"""
-    from quant_swarm.core.llm import create_llm_client, RunMode, RuntimeMode
-    from quant_swarm.core.llm.fake_llm_stubs import ProgrammableStubLLM
-
-    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
-    with pytest.raises(ModeViolationError):
-        create_llm_client(
-            event_log=log,
-            mode=RuntimeMode(mode=RunMode.REAL,
-                             providers=frozenset({"deepseek"})),
-            stub_backend=ProgrammableStubLLM(responses={}),
-            real_deps_ready=True,
-        )
 
 
 def test_factory_no_mode_backward_compatible(tmp_path):

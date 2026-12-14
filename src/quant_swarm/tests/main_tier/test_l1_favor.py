@@ -13,12 +13,7 @@ L1 FaVOR 测试（拆门后）。
 import pytest
 import numpy as np
 
-from quant_swarm.main_tier.l1_favor import (
-    NarrativeGate, FactorGate, FavorLayer, FavorResult,
-    Narrative, Direction, DecayPattern,
-    NarrativeCommitter, FailureType,
-    NarrativeConsistencyChecker,
-)
+from quant_swarm.main_tier.l1_favor import NarrativeGate, Narrative, Direction, DecayPattern, NarrativeCommitter, FailureType, NarrativeConsistencyChecker
 from quant_swarm.main_tier.l1_favor.facts import FactChecker
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
 from quant_swarm.main_tier.l0_governance import GovernanceLayer
@@ -96,107 +91,24 @@ def test_narrative_gate_second_commit_rejected(tmp_path):
 # FactorGate 测试
 # ============================================================
 
-def test_factor_gate_pass(tmp_path):
-    """因子门通过。"""
-    gov, log = _make_gov(tmp_path)
-    ng = NarrativeGate(log)
-    n = _make_narrative()
-    ng_result = ng.commit(n)
-
-    fg = FactorGate(
-        StubLLMClient("validator", seed=99), gov,
-        codegen_llm=StubLLMClient("codegen", seed=1),
-        event_log=log,
-    )
-    # 用通过事实校验的表达式
-    result = fg.validate(n, ng_result.commitment, "ts_mean(returns, 20)")
-    # 结果可能是 pass 或 fail（取决于 Stub LLM），但结构完整
-    assert result.hid == "h_test"
-    assert result.narrative_commitment == ng_result.commitment
 
 
-def test_factor_gate_precondition_no_commitment(tmp_path):
-    """无 commitment 被拒。"""
-    gov, log = _make_gov(tmp_path)
-    fg = FactorGate(
-        StubLLMClient("validator"), gov, event_log=log,
-    )
-    n = _make_narrative()
-    result = fg.validate(n, None, "ts_mean(returns, 20)")
-    assert not result.passed
-    assert result.failure_type == FailureType.LOGIC
-    assert result.failure_trace.stage == "precondition"
 
 
-def test_factor_gate_precondition_hid_mismatch(tmp_path):
-    """hid 不一致被拒。"""
-    gov, log = _make_gov(tmp_path)
-    ng = NarrativeGate(log)
-    n1 = _make_narrative(hid="h1")
-    n2 = _make_narrative(hid="h2")
-    ng_result = ng.commit(n1)
-
-    fg = FactorGate(StubLLMClient("validator"), gov, event_log=log)
-    result = fg.validate(n2, ng_result.commitment, "ts_mean(returns, 20)")
-    assert not result.passed
-    assert result.failure_trace.stage == "precondition"
 
 
-def test_factor_gate_fact_fail_short_circuits(tmp_path):
-    """事实校验失败短路。"""
-    gov, log = _make_gov(tmp_path)
-    ng = NarrativeGate(log)
-    n = _make_narrative(family="liquidity")
-    ng_result = ng.commit(n)
-
-    fg = FactorGate(StubLLMClient("validator"), gov, event_log=log)
-    # liquidity 机制族要求 turnover/volume，但表达式用 returns
-    result = fg.validate(n, ng_result.commitment, "ts_mean(returns, 20)")
-    assert not result.passed
-    assert result.failure_type == FailureType.LOGIC
-    assert result.failure_trace.stage == "fact_check"
-    assert result.semantic_probe_verdict is None
 
 
 # ============================================================
 # 组合测试：NarrativeGate → FactorGate
 # ============================================================
 
-def test_two_gates_pipeline(tmp_path):
-    """两个门串联。"""
-    gov, log = _make_gov(tmp_path)
-    n = _make_narrative()
-
-    ng = NarrativeGate(log)
-    ng_result = ng.commit(n)
-    assert ng_result.passed
-
-    fg = FactorGate(
-        StubLLMClient("validator", seed=99), gov,
-        codegen_llm=StubLLMClient("codegen", seed=1),
-        event_log=log,
-    )
-    result = fg.validate(n, ng_result.commitment, "ts_mean(returns, 20)")
-    assert result.narrative_hash == ng_result.commitment.hash
 
 
 # ============================================================
 # 兼容层测试（保留）
 # ============================================================
 
-def test_favor_layer_compat(tmp_path):
-    """旧 FavorLayer 接口仍然可用。"""
-    gov, log = _make_gov(tmp_path)
-    favor = FavorLayer(
-        semantic_probe_llm=StubLLMClient("validator", seed=99),
-        governance=gov,
-        codegen_llm=StubLLMClient("codegen", seed=1),
-        event_log=log,
-    )
-    n = _make_narrative()
-    result = favor.validate(n, "ts_mean(returns, 20)")
-    # 结果结构完整（pass/fail 取决于 Stub）
-    assert result.hid == "h_test"
 
 
 def test_fact_check_data_observability():
@@ -220,28 +132,3 @@ def test_direction_inconsistency():
 
 """L1 FaVOR 测试（v3.3：加因果隔离）。"""
 
-def test_causal_isolation_check(tmp_path):
-    """因果隔离检查：反向生成相似度高时被拒。"""
-    from quant_swarm.main_tier.l1_favor import NarrativeGate, FactorGate
-    from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
-    from quant_swarm.core.config import KernelConfig
-    from quant_swarm.core.event_log import EventLog
-
-    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
-    gov = GovernanceLayer(KernelConfig(), event_log=log)
-    gov.start_round(budget_n=20)
-
-    ng = NarrativeGate(log)
-    n = _make_narrative()
-    ng_result = ng.commit(n)
-
-    # 用因果隔离 LLM（Stub 可能返回相似/不相似）
-    fg = FactorGate(
-        StubLLMClient("validator"), gov,
-        causal_isolation_llm=StubLLMClient("causal", seed=999),
-        event_log=log,
-    )
-    result = fg.validate(n, ng_result.commitment, "ts_mean(returns, 20)")
-    # 结构完整即可（Stub 行为不确定）
-    assert result.causal_isolation is not None

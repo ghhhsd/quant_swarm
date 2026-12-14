@@ -12,8 +12,6 @@ import polars as pl
 import pytest
 
 from quant_ingest import ManifestBuilder, compute_version_hash
-from quant_swarm.core.storage import RetentionManager
-from quant_swarm.core.storage.retention import StorageTier
 from quant_swarm.core.event_log import SqliteEventLog
 
 
@@ -87,40 +85,5 @@ def test_stream_hash_matches_legacy_on_small_df(tmp_event_log, ):
 # P0-2 保留策略安全化
 # =============================================================================
 
-def test_retention_dry_run_does_not_delete(tmp_event_log, tmp_path):
-    """dry_run=True（默认）不产生实际删除。"""
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    old_file = data_dir / "old.parquet"
-    old_file.write_bytes(b"x" * 10)
-    # 造一个 mtime 很旧的（超过 180 天）
-    old_ts = time.time() - 200 * 86400
-    import os
-    os.utime(old_file, (old_ts, old_ts))
-
-    mgr = RetentionManager(dry_run=True, event_log=tmp_event_log)  # 默认 dry_run=True
-    deleted = mgr.enforce(StorageTier.L1_MATERIALIZED, str(data_dir))
-
-    # dry_run 下不删文件
-    assert old_file.exists()
-    # 但会报告"would delete"
-    assert len(deleted) >= 1
 
 
-def test_retention_deletes_with_event(tmp_path):
-    """真实删除（dry_run=False）走事件流留痕。"""
-    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
-    data_dir = tmp_path / "data"
-    data_dir.mkdir()
-    old_file = data_dir / "old.parquet"
-    old_file.write_bytes(b"x" * 10)
-    old_ts = time.time() - 200 * 86400
-    import os
-    os.utime(old_file, (old_ts, old_ts))
-
-    mgr = RetentionManager(dry_run=False, event_log=log)
-    mgr.enforce(StorageTier.L1_MATERIALIZED, str(data_dir))
-
-    assert not old_file.exists()
-    # 删除留 data_retired 事件
-    assert log.query("data_retired")

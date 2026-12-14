@@ -67,22 +67,3 @@ def test_minimal_kernel_candidates_sharpe_finite():
     assert np.isfinite(result.portfolio.net_sharpe)
 
 
-def test_economic_gate_sparse_scenario_sharpe_finite():
-    """稀疏上市下 EconomicGate 三档场景夏普全为有限值。"""
-    from quant_swarm.candidate_tier.c5_5_economic import EconomicGate
-
-    panel = _make_sparse_listing_panel()
-    log = SqliteEventLog(":memory:")
-    gate = EconomicGate(panel, min_stress_sharpe=0.1,
-                        min_sharpe_threshold=0.3, event_log=log)
-
-    decision = gate.evaluate("f1", "ts_mean(returns, 20)")
-    for name, sc in decision.scenario_sharpes.items():
-        assert np.isfinite(sc.net_sharpe), \
-            f"场景 {name} net_sharpe 为 NaN（稀疏上市未处理）"
-        assert np.isfinite(sc.gross_sharpe)
-
-    # stress_100 应 <= base（成本更高），判定不因 NaN 失真
-    s_base = decision.scenario_sharpes["base"].net_sharpe
-    s_100 = decision.scenario_sharpes["stress_100"].net_sharpe
-    assert s_100 <= s_base

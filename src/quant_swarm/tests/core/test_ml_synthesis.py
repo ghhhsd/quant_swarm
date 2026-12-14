@@ -6,7 +6,6 @@ from quant_ingest import PanelBuilder
 from quant_swarm.main_tier.l3_evolution import (
     Factor, EvolutionTree, MLSynthesizer,
 )
-from quant_swarm.candidate_tier.c7_ml_synthesis import MLSynthesisGate
 from quant_swarm.core.event_log import SqliteEventLog
 
 
@@ -55,24 +54,3 @@ def test_synthesis_with_lightgbm():
     assert result.factor.family == "ml_synthesis"
 
 
-def test_synthesis_gate_shadow():
-    """C7 门是 shadow mode。"""
-    try:
-        import lightgbm  # noqa
-    except ImportError:
-        pytest.skip("lightgbm 未安装")
-
-    panel, fr = _make_env()
-    tree = EvolutionTree()
-    gate = MLSynthesisGate(panel, tree=tree)
-    factors = [
-        Factor("f1", "momentum", "ts_mean(returns, 20)", 2),
-        Factor("f2", "volatility", "ts_std(returns, 20)", 2),
-        Factor("f3", "value", "1.0 / pe_ratio", 2),
-    ]
-    for f in factors:
-        tree.add(f)
-    decision = gate.evaluate(factors, fr, new_fid="synth_001")
-    if decision.ok:
-        assert decision.shadow  # 恒为 True
-        assert "synth_001" in tree.nodes

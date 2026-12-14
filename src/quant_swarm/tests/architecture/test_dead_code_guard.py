@@ -10,6 +10,10 @@ import + importlib 字面量」两类解析（初稿口径）必然把 narrator 
 而本文件的四类解析把它判活——守卫确实能抓住那个错误。
 
 删除后本文件仍须全绿：被删模块不在生产闭包、也不得有任何生产 import 引用。
+第二批（2026-12-14 晚）先把 44 个测试文件迁到 `archive/q59_dead_code_tests/`
+（28 个纯死代码测试整档归档、16 个混合文件拆分后归档原文，主套件保留 69 个
+不依赖死模块的用例），再把余下 55 模块删除。`test_no_active_test_imports_deleted`
+守住主套件不再引用已删模块——这是"先迁测试再删"的可失败判据。
 """
 from __future__ import annotations
 
@@ -19,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 SRC = ROOT / "src"
 PKG = SRC / "quant_swarm"
+TESTS = PKG / "tests"
+ARCHIVE = ROOT / "archive" / "q59_dead_code_tests"
 ENTRY = ROOT / "scripts" / "run_agent_cycle.py"
 # 子进程调用（非 import 到达），静态闭包必然漏判，人工排除
 SUBPROCESS_INVOKED = {"quant_swarm.core.executor.sandbox_runner"}
@@ -155,8 +161,8 @@ def test_naive_closure_would_kill_narrator():
 
 # ---- 删除清单守卫：声明即基准，防止误删与漏删 -----------------------------------
 
-# 本批实际删除的 9 个文件（测试闭包判定零引用，见台账 Q59）；
-# 删除后这些模块从 ALL 消失，断言「不在 ALL 且不在任何生产 import 中」。
+# 两批共 64 个文件：首档 9 个（测试闭包零引用），第二档 55 个（先把测试迁到
+# archive/q59_dead_code_tests/ 再删，见台账 Q59）。删除后这些模块从 ALL 消失。
 DELETED_THIS_BATCH = {
     "quant_swarm.ablation.research_policy_ablation",
     "quant_swarm.core.portfolio.regime_aware_weighting",
@@ -167,11 +173,7 @@ DELETED_THIS_BATCH = {
     "quant_swarm.main_tier.l3_evolution.subset_selector",
     "quant_swarm.orchestration.factor_yield_pipeline",
     "quant_swarm.orchestration.paper_trading_stub",
-}
-
-# 被测试闭包触碰、本批**不删**的死代码（下一档候选）；删除前必须先迁移测试。
-DEFERRED_DEAD = {
-    # candidate_tier 整包（被 7 个专用测试 + 2 个混合测试引用）
+    # ---- 第二档 55f/6,344L：测试已迁出主套件后删除 ----
     "quant_swarm.candidate_tier",
     "quant_swarm.candidate_tier.c1_5_novelty",
     "quant_swarm.candidate_tier.c1_5_novelty.ast_distance",
@@ -199,7 +201,6 @@ DEFERRED_DEAD = {
     "quant_swarm.candidate_tier.c7_ml_synthesis",
     "quant_swarm.candidate_tier.c7_ml_synthesis.synthesis_gate",
     "quant_swarm.candidate_tier.shadow_output",
-    # 包 __init__（生产不可达但被测试 import）
     "quant_swarm.core.execution",
     "quant_swarm.core.ops",
     "quant_swarm.core.storage",
@@ -230,14 +231,17 @@ DEFERRED_DEAD = {
     "quant_swarm.main_tier.l7_agent_evolution.shared_memory",
 }
 
+# 延后档已全部迁测试并删除；保留空集合声明供历史对照与守卫兼容。
+DEFERRED_DEAD: set[str] = set()
+
 
 def test_declared_dead_modules_are_proven_unreachable():
-    """删除前：本批声明删的 9 模块必须真的生产不可达（可失败判据）。
+    """删除前：两批声明的 64 模块必须真的生产不可达（可失败判据）。
 
     若有任一模块生产可达（例如被动态 import 触达），本断言失败，阻止误删。
-    删除后这些模块不在 ALL，断言退化为「声明集与现存集无交集」，仍成立。
+    删除后这些模块不在 ALL，REACHABLE 也不含它们，断言仍成立。
     """
-    live = sorted(m for m in (DELETED_THIS_BATCH & DEAD) if m in REACHABLE)
+    live = sorted(m for m in DELETED_THIS_BATCH if m in REACHABLE)
     assert not live, f"声明删除但生产可达，禁止删: {live}"
 
 
@@ -250,7 +254,7 @@ def test_dead_set_has_no_undeclared_entry():
 
 
 def test_no_deleted_module_present():
-    """删除后：本批 9 模块不得仍存在于源码树。"""
+    """删除后：两批 64 模块不得仍存在于源码树。"""
     present = sorted(m for m in DELETED_THIS_BATCH if m in ALL)
     assert not present, f"声明删除但仍存在: {present}"
 
@@ -268,7 +272,42 @@ def test_no_production_import_of_deleted():
     assert not offenders, f"存活的生产代码仍引用已删模块: {offenders}"
 
 
-def test_deferred_dead_not_silently_deleted():
-    """延后档不得被本批顺手删掉（它们有测试保护，须单独迁移后处理）。"""
-    missing = sorted(m for m in DEFERRED_DEAD if m in ALL and m not in DEAD)
-    assert not missing, f"延后档被判为生产可达，需更新声明: {missing}"
+TEST_MODULES = {_modname(p): p for p in TESTS.rglob("*.py")}
+
+
+def _test_closure(p: Path) -> set[str]:
+    """从单个测试文件出发的 import 闭包（含测试 helper 模块）。"""
+    seen: set[str] = set()
+    stack: list[str] = list(_imports_of(p, full=True))
+    while stack:
+        imp = stack.pop()
+        targets = _resolve(imp) | ({imp} if imp in TEST_MODULES else set())
+        for m in targets:
+            if m in seen:
+                continue
+            seen.add(m)
+            q = ALL.get(m) or TEST_MODULES.get(m)
+            if q is not None:
+                stack.extend(_imports_of(q, full=True))
+    return seen
+
+
+def test_no_active_test_imports_deleted():
+    """「先迁测试再删」判据：主套件不得再以任何路径引用已删模块。
+
+    负向对照：若把任一归档测试文件放回 TESTS，此断言会立即变红。
+    """
+    offenders = []
+    for p in sorted(TESTS.rglob("test_*.py")):
+        touched = _test_closure(p) & DELETED_THIS_BATCH
+        if touched:
+            offenders.append((p.relative_to(TESTS).as_posix(), sorted(touched)))
+    assert not offenders, f"主套件仍引用已删模块（须先迁测试）: {offenders}"
+
+
+def test_archived_tests_are_outside_active_suite():
+    """归档测试必须保留在主套件之外（pytest testpaths 不含 archive/）。"""
+    assert (ARCHIVE / "README.md").is_file(), "归档目录缺说明文件"
+    archived = sorted(p.relative_to(ARCHIVE).as_posix() for p in ARCHIVE.rglob("test_*.py"))
+    assert len(archived) >= 44, f"归档测试文件不足（应至少 44 个）: {len(archived)}"
+    assert not ARCHIVE.is_relative_to(TESTS), "归档目录不能位于 pytest testpaths 内"
