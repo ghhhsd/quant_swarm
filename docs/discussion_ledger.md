@@ -463,7 +463,7 @@
 - **实施结果（2026-12-13 08:15 用户拍板「加 scope 或 progress 摘要都行」，选 progress 方案）**：`run_full.py` 增内嵌 `_progress(phase, result)`，三阶段 `mark_completed` 挂 JSON 可序列化的结果摘要（MINE：n_tested/n_admitted/portfolio_sharpe/portfolio_mdd；GRADE：n_total/n_flagged/flag_rate/mean_metric；PROMOTE：final_states/overall_sharpe_mean），不可序列化显式 `RuntimeError` 拒收（负向对照）。摘要随 `RUN_PHASE_COMPLETED` 带 run_id scope 落事件流，`RunRecovery.recover().progress[phase]["result"]` **只读重建**即得——时间窗猜归属的查法作废。新增 3 项断言（只读重建/续跑保留前序摘要+落新摘要/不可序列化拒绝）+ 修 3 处 fake 返回合法摘要结构。真实端到端（合成 full run + 崩在 GRADE 后续跑）实测：三阶段摘要全落盘、`scope=run_id` 精确查 3 条、哈希链 OK。实施中发现并修复 `report.baseline` 是 `FalsifiableBaseline` 对象（须 `to_dict()` 非 `.get()`）——守卫按设计拦住了错误摘要，fake 因用 dict 曾假绿，已同步为 `to_dict()` 对象。Q52 的时间窗查法作为历史留档保留，但不再是推荐查法。
 - **出处**：用户 07:51 提问；逐行核查 `run_lifecycle.py:206-234`、`run_full.py:81,91,101`、`minimal_kernel.py:143`、`run_shadow.py:126-130`、`falsifiable_baseline.py:83-84`、`ablation/orchestrator.py:165`、`research_policy_ablation.py:58-63`、`shadow_output.py:60-65`、`event.py:31-47`、`sqlite_event_log.py:218-227`；实测脚本工作树外（内存 `-c`，未落盘）。
 
-### Q53 业界有成熟方案，为什么重构完还要自制、治理精力花在这值不值？ — `PARTIAL`（中层结论：治理内核必须自建，编排调度层可用框架；是否重选待用户拍板）
+### Q53 业界有成熟方案，为什么重构完还要自制、治理精力花在这值不值？ — `CONCLUDED`（按路线①维持自研；治理内核自建、中层自研的语义债已由 Q52/Q87/Q59 补齐）
 - **用户 07:58 质疑**：「无语了，这个流程业界都有成熟方案，为什么我们重构完还是需要自制，为什么要花治理精力在这？」。
 - **代码事实：项目当前零编排框架**。 `pyproject.toml:16-21` 运行时依赖只有 polars/numpy/scipy，无 LangGraph/Airflow/Prefect/Temporal；`scripts/run_research.py` 手写组合根、`run_lifecycle.py` 手写 5 阶段 FSM + 恢复点、`run_full.py` 手写阶段调度。
 - **不是历史无知，是白纸评审后的反向决策链（要讲清，否则显得像固执）**：
@@ -477,6 +477,7 @@
   - **代价现实**：Q50–Q52 连续三个问题（run_id 参数、恢复怎么跑、结果怎么查）全在补中层自研的语义债；但换框架也要改事件流边界（框架 checkpoint 必须投影化）、重写组合根、重做消融基线，**不是零成本**。
 - **待拍板**：是否把「编排调度/恢复/结果关联」中层改回框架（保留事实源与治理内核自建）？三条路：① 维持自研（现状，补 Q52 scope/progress）；② 引入框架仅做控制流、checkpoint 仍落事件流（合 v2 裁定）；③ 全量换框架（与 v5.6 冲突，需重做消融）。用户没拍板前不擅自动。
 - **出处**：用户 07:58 质疑；逐行核查 `pyproject.toml:16-21`、`scripts/run_research.py:135-176`、`run_full.py:19-115`、`run_lifecycle.py:1-308`、`greenfield_architecture_layers.md:87-139`、`greenfield_architecture_layers_v2.md:182-188,245-250`、`factor_mining_implementation_plan.md:304-308`、`agent_interview_qa.md:21-30`。
+- **2026-12-14 收口（转 `CONCLUDED`，按路线①维持自研）**：三条路中路线①「维持自研 + 补 scope/progress」的补债部分已落地——Q52 补结果事件 run_id scope、Q87 补 SAGA_STEP scope 与 READ_ONLY 全链写屏障、Q59 把恢复点接进唯一生产入口并闭合锚点/裁判/ops 三件，Q79–Q85 把 Effect 记账逐点做进自研链（骨架/LLM/N/工具/唯一索引/FSM），全量 1352/5/0。设计稿 §5.2 已论证路线②/③的升级门槛是「出现 Effect 逐点接线仍漏的实测证据」，而 Q79–Q87 正是逐点补齐；用户连续三次「不需要问我，你自己选最优解，一直到做完」授权在此收口。故采纳路线①：治理内核与中层调度维持自研，不引入框架、不启动 generator 化；若未来出现新的实测缺口，另立新条目重开评估，本条不再挂 PARTIAL。
 
 ### Q54 v5.6「无隐式行为公理」为什么没做到？——措辞错位：是「无隐式传话」纪律，且框架理由指向 LLM 生成分布，不指向 run 调度 — `CONCLUDED`（澄清 + 修正台账措辞）
 - **用户 08:05 追问**：引用 Q53 里「v5.6 定自研最小内核：框架隐式默认行为与『无隐式行为』公理冲突，框架升级改默认=改生成分布=重做消融」——「为什么没有做到？」
@@ -859,6 +860,6 @@
 
 ## 统计（截至 2026-12-14）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（87 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）；2026-12-14 又有五条随其实施对象消解或收口完成而转 `CONCLUDED` 并移入上方列表——Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（88 项，Q1–Q88 全部闭合）
+- `PARTIAL`：无。2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
