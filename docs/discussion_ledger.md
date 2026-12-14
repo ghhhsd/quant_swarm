@@ -724,7 +724,7 @@
 - **用户 12:37 裁决**：「按照你的默认选项」→ 采纳设计建议，**硬失败**：抛 `DuplicateEffectError`，不记软拒事件。理由：唯一索引是最后防线，软拒会静默吞重复事实、违反「显式失败不静默丢」；生产中断靠恢复兜底。
 - **出处**：用户 12:12 提问 + 12:37 拍板；grep `DuplicateEffectError` 全仓仅设计稿/台账（类未实现）；设计稿 §3.5/§6.4；本台账 Q73。
 
-### Q78 state/checkpoint 实现设想评审（12:37，用户提出设想，评审意见待确认）——`PARTIAL`
+### Q78 state/checkpoint 实现设想评审（12:37，用户提出设想，评审意见待确认）——`CONCLUDED`（粒度修正经 Q79 授权确认，Q79–Q85 已全量落地）
 - **用户设想**：① state 存每步名称+状态+其它字段；② checkpoint 环绕非幂等动作插点；③ 重放/新跑共用同一方法；④ 每步执行前按 state 决定跳过还是执行。
 - **代码事实**：`SagaStep`（`orchestrator.py:86-91`）已有 name/action/compensation/status，但 status 是内存态、`execute()` 结束即丢；`SAGA_STEP_*` 事件无 run_id scope（Q56）。现存两套 checkpoint 均非为 Saga 步服务：投影级（`checkpoint.py`，last_seq/last_hash + `Projection`，`verify_checkpoint`/`replay_from` 已实现）、run 级六阶段（`run_lifecycle.py`，链 A 遗留、链 B 入口不调）。链 B 入口无 checkpoint/resume 参数。
 - **评审意见（待确认）**：方向正确，三条成立一条改粒度。
@@ -735,6 +735,7 @@
   - **补充（用户未提）**：恢复后 `SagaExecutor.completed` 为空，失败时无人补偿——state 必须带"已完成且需补偿的步栈"；步级 progress 只做摘要（Q55）不做判定；对账失败退化全量 fold，不带错状态继续。
 - **卡点**：待用户确认"步级→Effect 级"粒度修正与 per-run checkpoint 对账方案；确认后按设计稿 §5 第 1 步落骨架。
 - **出处**：用户 12:37 设想；逐行核查 `orchestrator.py:24-30,86-210`、`checkpoint.py`、`run_lifecycle.py`、`run_agent_cycle.py`；设计稿 §4/§5；本台账 Q55/Q56/Q70/Q73。
+- **2026-12-14 消解（转 `CONCLUDED`）**：四待确认点已全部拍板落地——「步级→Effect 级」粒度修正在 Q79 的 12:52 用户授权（「你来做吧」）中明确确认，并据此实现 `compute_effect_key`（签名无 step 参数）；per-run 对账随 `ExecutionState.from_events` 严格 run 隔离实现；补偿栈由 state fold 落地（Q79）；同源 fold 与 RESUME/READ_ONLY 分叉由 Q80–Q85 五批读回/拦截实现。Q87/Q59 进一步把 scope、恢复点、全链写屏障接进 Saga 12 步生产链。评审意见不再是"待确认"，而是已实施的规格；本条由 `PARTIAL` 转 `CONCLUDED`。
 
 ### Q79 Effect 记账骨架实施（12:52 用户授权「你来做吧」）——`CONCLUDED`（第 1 步已落地，零行为变更）
 - **用户授权**：12:52「🆗，你来做吧，好了我看看代码，不行也可以回滚掉」——确认 Q78 的粒度修正（步级→Effect 级），授权按设计稿 §5 第 1 步开工。
@@ -858,6 +859,6 @@
 
 ## 统计（截至 2026-12-14）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（86 项）
-- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）、Q78（state/checkpoint 设想已评审，步级→Effect 级粒度修正待用户确认）；2026-12-14 又有四条随其实施对象消解或收口完成而转 `CONCLUDED` 并移入上方列表——Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q59（选项 1 三步完成，目标态按选项 2 留档）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（87 项）
+- `PARTIAL`：Q53（自研编排层的取舍：治理留、管道换框架待用户拍板）；2026-12-14 又有五条随其实施对象消解或收口完成而转 `CONCLUDED` 并移入上方列表——Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
