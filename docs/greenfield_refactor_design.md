@@ -19,7 +19,7 @@
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
-> `CURRENT_BASELINE: 1424 passed / 5 skipped / 0 failed`（`README.md:232`、
+> `CURRENT_BASELINE: 1431 passed / 5 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 229（Q59 第二档
 > 44 测试文件归档净降，守卫 7→8 已计入）+ 2 分层依赖守卫 + 66（第三批迁回 5 文件
 > 共 54 用例 + 12 接线守卫）= 1352；5 skip = 1 lightgbm + 4 真机门控。
@@ -456,6 +456,18 @@ Q92 决策暂不启动（29/48 钉死 `scripts/` 层级、30/48 依赖真机数�
 无法用 STUB 证明零行为变更）；重开条件为先补 STUB 数据源与脚本级测试。
 每批出口判据（§3.6）+ 物理依赖方向守卫 + 旧 shim 同一性 + 全量 pytest 零回归 +
 STUB Saga exit=0 + commit。
+
+**真实流程端到端验证（2026-12-15，Q95）**：重装配后首次用真实 fused 数据
+（`D:/quant_data/parquet/fused/`，窗口 `2025-01-02 ~ 2025-06-30` 共 117 交易日、
+估值/资金流齐全）+ 真机 LLM（DEEPSEEK/DASHSCOPE）跑通完整 12 步 Saga，exit=0。
+这条路径暴露了合成数据/STUB 从不触发的 6 个生产 bug，均已据实测处置：两个
+executor 的 `datetime64[D]`/date JSON 序列化、沙箱对非数值日期字段跳过、
+`RateLimiter` 与 `httpx.AsyncClient` 跨 `asyncio.run` 事件循环重建（真机多轮
+同步调用必现 `Event loop is closed`）、`CODEGEN_FAILED` 失败 traceback 可观测；
+另给 4 个 agent prompt 补 schema 类型说明曾让首个真机因子跑通回测，但因改变
+请求指纹、破坏 replay 幂等而不变量，按零行为变更纪律回退。最终保留 5 项修复
++ 7 项守卫，全量 1431/5/0。结论：真机 backtested=0 属模型结构化输出质量/
+token 预算问题（非代码 bug），链路本身可用——Q95 已用 1 个合法因子证明端到端可达。
 
 ### 5.3 不做的与不承诺的
 

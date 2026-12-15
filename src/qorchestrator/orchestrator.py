@@ -1120,8 +1120,12 @@ class Orchestrator:
             try:
                 result = network.run(narrative, commitment)
             except Exception as e:
+                # Q95：真机多 agent 链失败根因需可诊断；traceback 进事件 payload，
+                # 不改变控制流（仍记 CODEGEN_FAILED + 0 分 trial），STUB 不触发。
+                import traceback as _tb
                 self._append_flow(flow_events.CODEGEN_FAILED, {
                     "hid": narrative.hid, "error": str(e),
+                    "traceback": _tb.format_exc()[-2000:],
                 })
                 ctx["gov"].record_trial(
                     ctx["batch_id"], narrative.hid, 0.0, 0,

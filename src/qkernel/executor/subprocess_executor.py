@@ -107,6 +107,28 @@ class SubprocessExecutor:
 
         return self._parse_result(stdout, duration)
 
+    @staticmethod
+    def _jsonable(item: Any) -> Any:
+        """把单个值归一化为 JSON 可序列化形态（Q95 真实 fused 数据）。
+
+        真实 fused 的 ``announce_date`` 是 ``datetime64[D]``，``.tolist()``
+        后元素是 ``datetime.date``，直接 ``json.dumps`` 会抛
+        ``Object of type date is not JSON serializable``；合成数据用数值日期
+        故此前未暴露。此处把 date/datetime 转 ISO 字符串、numpy 标量转 Python
+        标量，递归处理嵌套 list。数值字段保持原值，零行为变更。
+        """
+        import datetime as _dt
+        import numpy as np
+        if isinstance(item, (_dt.datetime, _dt.date, np.datetime64)):
+            return str(item) if isinstance(item, np.datetime64) else item.isoformat()
+        if isinstance(item, np.generic):
+            return item.item()
+        if isinstance(item, np.ndarray):
+            return [SubprocessExecutor._jsonable(x) for x in item.tolist()]
+        if isinstance(item, (list, tuple)):
+            return [SubprocessExecutor._jsonable(x) for x in item]
+        return item
+
     def _serialize_env(self, env_globals: Dict[str, Any]) -> Dict:
         """把 env_globals 里的 numpy 数组转成 JSON 可序列化列表。"""
         env_data: Dict[str, Any] = {}
@@ -116,11 +138,13 @@ class SubprocessExecutor:
                 continue
             try:
                 if isinstance(v, np.ndarray):
-                    env_data[k] = v.tolist()
+                    env_data[k] = self._jsonable(v)
                 elif isinstance(v, (list, tuple)):
-                    env_data[k] = list(v)
+                    env_data[k] = self._jsonable(v)
                 elif isinstance(v, (int, float)):
                     env_data[k] = v
+                elif isinstance(v, (np.datetime64,)) or hasattr(v, "isoformat"):
+                    env_data[k] = self._jsonable(v)
             except Exception:  # noqa: BLE001
                 continue
         return env_data

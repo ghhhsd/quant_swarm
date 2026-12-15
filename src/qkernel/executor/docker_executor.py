@@ -147,6 +147,26 @@ class DockerExecutor:
         ]
         return cmd
 
+    @staticmethod
+    def _jsonable(item: Any) -> Any:
+        """归一化单值为 JSON 可序列化形态（与 SubprocessExecutor 同款，Q95）。
+
+        真实 fused ``announce_date`` 为 ``datetime64[D]``，tolist 后元素是
+        ``datetime.date``；不归一化则 ``json.dumps`` 失败。合成数据用数值日期
+        故此前未暴露。两条执行路径必须共用同一套求值/序列化语义。
+        """
+        import datetime as _dt
+        import numpy as np
+        if isinstance(item, (_dt.datetime, _dt.date, np.datetime64)):
+            return str(item) if isinstance(item, np.datetime64) else item.isoformat()
+        if isinstance(item, np.generic):
+            return item.item()
+        if isinstance(item, np.ndarray):
+            return [DockerExecutor._jsonable(x) for x in item.tolist()]
+        if isinstance(item, (list, tuple)):
+            return [DockerExecutor._jsonable(x) for x in item]
+        return item
+
     def _serialize_env(self, env_globals: Optional[Dict[str, Any]]) -> Dict:
         """把 env_globals 里的 numpy 数组转成 JSON 可序列化列表。"""
         env_data: Dict[str, Any] = {}
@@ -158,11 +178,13 @@ class DockerExecutor:
                     continue
                 try:
                     if isinstance(v, np.ndarray):
-                        env_data[k] = v.tolist()
+                        env_data[k] = self._jsonable(v)
                     elif isinstance(v, (list, tuple)):
-                        env_data[k] = list(v)
+                        env_data[k] = self._jsonable(v)
                     elif isinstance(v, (int, float)):
                         env_data[k] = v
+                    elif isinstance(v, (np.datetime64,)) or hasattr(v, "isoformat"):
+                        env_data[k] = self._jsonable(v)
                     # 其它（函数/对象）不注入，容器内白名单已重建
                 except Exception:  # noqa: BLE001
                     continue

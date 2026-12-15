@@ -233,3 +233,64 @@ def test_testset_cases():
     stages = {c.expected_stage for c in cases}
     assert "ast" in stages
     assert "ok" in stages
+
+def test_serialize_env_handles_datetime64_fields():
+    """Q95 回归：真实 fused 的 datetime64[D] 字段（announce_date）须可 JSON 序列化。
+
+    合成数据无 date 字段，此前 _serialize_env 对 ndarray.tolist() 的 date 元素
+    直接 json.dumps 抛 'Object of type date is not JSON serializable'，真实数据
+    主链路必崩。两个 executor 路径共用同一语义。
+    """
+    import datetime
+    import json
+
+    from qkernel.executor.docker_executor import DockerExecutor
+    from qkernel.executor.subprocess_executor import SubprocessExecutor
+
+    env = {
+        "returns": np.array([[1.0, 2.0], [3.0, 4.0]]),
+        "announce_date": np.array(
+            [["2024-01-01", "2024-01-02"], ["2024-01-03", "2024-01-04"]],
+            dtype="datetime64[D]",
+        ),
+        "dates": [datetime.date(2024, 1, 1), datetime.date(2024, 1, 2)],
+    }
+    for cls in (SubprocessExecutor, DockerExecutor):
+        inst = cls.__new__(cls)  # 只测序列化，不触发构造依赖
+        out = inst._serialize_env(env)
+        # 可失败断言：真能 json 序列化
+        json.dumps({"env": out})
+        assert out["announce_date"][0][0] == "2024-01-01"
+        assert out["dates"][0] == "2024-01-01"
+        # 数值字段不变（零行为变更）
+        assert out["returns"] == [[1.0, 2.0], [3.0, 4.0]]
+
+
+def test_negative_control_date_not_json_serializable():
+    """负向对照：未归一化的 date 确实不可 json 序列化（证明守卫非恒真）。"""
+    import datetime
+    import json
+
+    try:
+        json.dumps({"d": datetime.date(2024, 1, 1)})
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("负向对照失效：date 竟可 json 序列化")
+
+
+def test_sandbox_build_globals_skips_non_numeric_fields():
+    """Q95 回归：沙箱 _build_globals 对日期/元数据字段跳过而非抛错。
+
+    真实 fused 的 announce_date 归一化成 ISO 字符串后，np.asarray(dtype=float)
+    会抛 ValueError；日期元数据不参与因子 DSL，跳过即零行为变更。
+    """
+    import qkernel.executor.sandbox_runner as sr
+
+    g = sr._build_globals({
+        "returns": [[1.0, 2.0], [3.0, 4.0]],
+        "announce_date": ["2024-01-01", "2024-01-02"],  # 非数值，应跳过
+    })
+    assert np.asarray(g["returns"]).shape == (2, 2)
+    assert "announce_date" not in g, "日期元数据不应进数值求值环境"
+    assert "ts_mean" in g  # 白名单函数照常

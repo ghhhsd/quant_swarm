@@ -346,3 +346,56 @@ def test_reconcile_rolling_aliases_skips_when_http_fails(tmp_path, monkeypatch):
     # 不应抛异常——对账失败静默跳过，冷启动继续
     result = client.reconcile_rolling_aliases_sync()
     assert result == {}
+
+
+def test_http_client_rebuilt_across_event_loops(tmp_path):
+    """Q95 回归：complete_sync 每次 asyncio.run 新建 loop，httpx client 须跨 loop 重建。
+
+    真机多轮同步调用中，AsyncClient 连接池绑定首次 loop，第二次调用复用抛
+    'Event loop is closed'；STUB 不发 HTTP 故此前全部测试未暴露。外部注入
+    （_http_loop=None）须尊重不重建。
+    """
+    import asyncio
+
+    from quant_swarm.core.llm import create_llm_client
+
+    log = _log(tmp_path)
+    client = create_llm_client(event_log=log, enforce_role_routing=False,
+                               stub_backend=None)
+
+    async def get():
+        return id(client._get_http())
+
+    a = asyncio.run(get())
+    b = asyncio.run(get())
+    assert a != b, "跨 loop 未重建 httpx client（真机第二轮会 Event loop is closed）"
+
+    # 同一 loop 内复用
+    async def twice():
+        return (id(client._get_http()), id(client._get_http()))
+    x, y = asyncio.run(twice())
+    assert x == y, "同 loop 内应复用 client"
+
+
+def test_injected_http_client_not_rebuilt(tmp_path):
+    """负向/兼容对照：外部注入的 http client（_http_loop=None）不得被重建。"""
+    import asyncio
+
+    from quant_swarm.core.llm import create_llm_client
+
+    log = _log(tmp_path)
+    client = create_llm_client(event_log=log, enforce_role_routing=False,
+                               stub_backend=None)
+
+    class FakeHttp:
+        pass
+
+    fake = FakeHttp()
+    client._http = fake
+    client._http_loop = None  # 外部注入标记
+
+    async def get():
+        return client._get_http()
+
+    assert asyncio.run(get()) is fake
+    assert asyncio.run(get()) is fake

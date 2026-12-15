@@ -135,9 +135,27 @@ class AuditedLLMClient:
         # httpx 是可选依赖（pyproject 未列入运行时依赖）。延迟到真正发
         # HTTP 时才导入，保证桩后端/测试在没有 httpx 的环境也能用。
         self._http = None
+        # Q95：complete_sync 每次 asyncio.run 新建 loop，httpx.AsyncClient 的
+        # 连接池绑定首次请求的 loop，跨 loop 复用抛 'Event loop is closed'。
+        self._http_loop = None
 
     def _get_http(self):
-        """懒加载 httpx.AsyncClient。"""
+        """懒加载 httpx.AsyncClient；跨事件循环自动重建（Q95 真机同步链修复）。
+
+        同一 loop 内复用同一 client（连接保持）；loop 变化时丢弃旧 client
+        引用（旧 loop 已关、不能 aclose，交给 GC）并新建，避免连接池绑定
+        死循环导致后续真机调用全部失败。STUB 路径不调用本方法，零行为变更。
+        """
+        import asyncio
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        # _http_loop is None 表示由外部注入（测试 mock / 自定义 client），
+        # 尊重注入、不因 loop 变化丢弃（保持可注入性）。
+        if (self._http is not None and self._http_loop is not None
+                and loop is not None and self._http_loop is not loop):
+            self._http = None  # 旧 loop 已关闭，不 aclose（会再抛 Event loop is closed）
         if self._http is None:
             try:
                 import httpx
@@ -147,6 +165,7 @@ class AuditedLLMClient:
                 ) from e
             self._http = httpx.AsyncClient(
                 limits=httpx.Limits(max_connections=64))
+            self._http_loop = loop
         return self._http
 
     def _try_replay(self, *, fp: "RequestFingerprint", provider: str,

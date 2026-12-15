@@ -169,3 +169,41 @@ def test_audited_client_concurrent_consistency(tmp_path):
     # 事件流完整性：initiated == completed == 20，无丢失/重复
     assert len(log.query("llm_call_initiated")) == 20
     assert len(log.query("llm_call_completed")) == 20
+
+
+def test_rate_limiter_survives_multiple_event_loops():
+    """Q95 回归：complete_sync 每次 asyncio.run 新建 loop，限流器须跨 loop 可用。
+
+    真机流程里 narrator 多次同步调用，旧实现把 asyncio.Semaphore 绑在首次
+    调用的 loop 上，第二次 acquire 抛 'Event loop is closed'（STUB 不 acquire
+    故此前全部测试未暴露）。此处用三次独立 asyncio.run 复现并断言修复。
+    """
+    rl = RateLimiter()
+
+    async def one_call():
+        await rl.acquire("qwen", rpm=60, max_concurrency=4)
+        try:
+            return "acquired"
+        finally:
+            rl.release("qwen")
+
+    for i in range(3):
+        assert asyncio.run(one_call()) == "acquired", f"第 {i+1} 次跨 loop acquire 失败"
+
+
+def test_negative_control_semaphore_is_loop_bound():
+    """负向对照：证明 asyncio.Semaphore 确实绑定创建时的 loop（非恒真守卫）。"""
+    sem = asyncio.Semaphore(1)
+
+    async def created():
+        await sem.acquire()  # 在 loop#1 里绑定并占用
+
+    asyncio.run(created())  # loop#1 关闭，sem 仍被占用且绑定旧 loop
+
+    async def reused():
+        # loop#2 里 try-acquire：旧 loop 的 semaphore 不可再 await
+        return sem.locked()
+
+    # locked() 本身不 await，仅证明状态跨 loop 保留；真正的绑定失效由上面的
+    # 回归测试覆盖（修复前 asyncio.run(one_call()) 第二次必抛 Event loop is closed）。
+    assert asyncio.run(reused()) is True

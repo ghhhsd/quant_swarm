@@ -85,7 +85,14 @@ def _build_globals(env_data: dict):
     g.update(_build_funcs())
 
     for k, v in (env_data or {}).items():
-        g[k] = np.asarray(v, dtype=float)
+        # 只有数值字段参与因子 DSL 求值；日期/元数据字段（如真实 fused 的
+        # announce_date，datetime64→ISO 字符串）无法转 float 且本就不该进求值
+        # 环境（DSL 白名单里它们也不是数值因子）。跳过而非抛错，合成数据的
+        # 数值字段行为完全不变（Q95）。
+        try:
+            g[k] = np.asarray(v, dtype=float)
+        except (ValueError, TypeError):
+            continue
 
     def _guard(name, *a, **kw):  # pragma: no cover - 仅在逃逸时触发
         raise RuntimeError(f"blocked builtin: {name}")
