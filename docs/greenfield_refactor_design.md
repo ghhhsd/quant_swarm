@@ -19,7 +19,7 @@
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
-> `CURRENT_BASELINE: 1388 passed / 5 skipped / 0 failed`（`README.md:232`、
+> `CURRENT_BASELINE: 1392 passed / 5 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 229（Q59 第二档
 > 44 测试文件归档净降，守卫 7→8 已计入）+ 2 分层依赖守卫 + 66（第三批迁回 5 文件
 > 共 54 用例 + 12 接线守卫）= 1352；5 skip = 1 lightgbm + 4 真机门控。
@@ -216,7 +216,7 @@ N 由系统派生、补偿追加而非删除、用户内容进 `<untrusted_data>
 | `qledger`（事实源） | SQLite events/decisions/scores/trials、content_hash、INSERT-only、Effect 唯一索引 | `core/event_log` + `core/effect/key,event_meta,state` | 搬机制，删 JSONL 生产残留 |
 | `qkernel`（研究计算） | DSL→AST→沙箱、因子求值、组合与成本 | `core/dsl,executor,backtest,portfolio,cost` + `main_tier/l4` | 搬纯函数，重接执行边界 |
 | `qagents`（角色） | L0 配额/L1 叙事/L2 编码/L7 反思；structured output 无 N 字段 | `main_tier/l0,l1,l2,l7` | 搬角色逻辑，剥离写口 |
-| `qverdict`（裁判，独立进程） | 证据进、判定出，不产分数、不可被进化 | `core/invariant` + `IsolatedReferee` | 按部署边界重写装配 |
+| `qverdict`（裁判，独立进程） | 证据进、判定出，不产分数、不可被进化 | `core/invariant` + `IsolatedReferee` | **G3 首段已落地 2026-12-15**：6 裁判/血统文件（referee_isolate/referee_panel/judge_lineage/drift×2/lineage×2）迁入 `src/qverdict/`，旧路径 7 shim；judge_lineage 顶层依赖 `core.config` 与 `core/__init__` 急切 re-export 成 import 时循环（实测 `import qverdict` 报 JudgeLineage ImportError），以 `TYPE_CHECKING` + PEP 562 惰性聚合 + core 侧惰性 shim 破环（零行为变更，`FrozenThresholds` 仅类型注解）；守卫 `test_qverdict_topology.py` 4 项（含两种冷启动顺序 + G3 判据裁判无分数字段/跨段比较拒绝 + 负向对照），全量 1392/5/0。剩余 `core/invariant/{hash,diff,violation,version,registry}` 属不变量机制（hash 已是 qledger shim、registry 依赖 core.config），归后续批次单独评估 |
 | `qorchestrator`（控制流） | 12 步 Saga、Effect 边界、cursor/补偿栈投影 | `orchestration/orchestrator.py` + `core/effect/recovery.py` | 重写装配；图框架只做控制流（v2 §3 分歧 1） |
 | `qharness`（可信评测） | 四类假 LLM 桩 + 越权/PIT/污染/分布回归负向对照 | 原 `core/llm/fake_llm_stubs.py`（Q59 已删）| **G4 已落地 2026-12-15**：从 git 历史 `9fae95d^` 恢复至 `src/qharness/stubs.py`（原文照搬，测试工具生产零 import 不建 shim），守卫 `test_qharness_gate.py` 10 项（四类桩能力 + 四类护栏可失败断言 + 四类负向对照 + 零生产 import），在 `testpaths` 内 CI 必跑，全量 1384/5/0 |
 | `qops`（运维） | run 身份、模式门控、成本、trace、调度 | `core/runmode,run_identity,ops` + `run_agent_cycle.py` 顶层装配 | **G5 已落地 2026-12-15**：7 文件（runmode/run_identity/research_mode + ops/{run_context,run_lifecycle,cost_benefit_feedback}）迁入 `src/qops/`，旧路径 7 shim 动态转发（`__getattr__` + `__dict__` 镜像），子进程验证对象同一 + core.llm 反向 import 解析到真相源；守卫 `test_qops_topology.py` 4 项（真相源非空壳/零上层 q* import/合成反向 import 负向对照/G5 判据 STUB 成本 Unavailable + 模式门控拒），全量 1388/5/0。过渡态保留对 `core.llm.cost_tracker`/`core.observability.tracer` 两处横切辅助的向下依赖（不属任何 q* 层、被 LLM/网络层共享，纳入包会引入新循环）；组合根从脚本回收到包内属后续独立议题 |
@@ -450,7 +450,7 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 推翻本节的「暂不启动」建议。采用 strangler 渐进式——新 q* 包为真相源 + 旧路径
 薄 shim 转发，按 §3.5 动作排序原则（可证明零行为变更降序）与依赖图从底到顶分批：
 ① G1a `qstats` → ② G1b `qpanel` → ③ G1c `qdata` → ④ G0 `qledger` →
-⑤ G4 `qharness`（2026-12-15 完成：四类桩从历史恢复 + 10 门禁守卫 + CI 必跑，全量 1384/5/0）；⑥ G5 `qops`（2026-12-15 完成：7 运维文件迁入 + 7 旧路径 shim + 4 拓扑守卫，全量 1388/5/0；Q90 按依赖闭包择最低风险批次）；⑦ G2/G3 剩余 `qkernel`/`qagents`/`qverdict`/`qorchestrator` 物理重装配——实测组间循环（qkernel↔qagents 经 `FailureType`、qorchestrator↔qagents）与深陷 qs_other，属设计稿 §3.5「从零接线」最高风险档，其 **行为判据当前已达成**（16/35/27 个测试文件覆盖）；按 Q90 依赖闭包排序，下一步先落 qverdict（13 文件、反向边 5），再逐批解开 qkernel/qagents/qorchestrator 循环，每批零行为变更 + 全量零回归。
+⑤ G4 `qharness`（2026-12-15 完成：四类桩从历史恢复 + 10 门禁守卫 + CI 必跑，全量 1384/5/0）；⑥ G5 `qops`（2026-12-15 完成：7 运维文件迁入 + 7 旧路径 shim + 4 拓扑守卫，全量 1388/5/0；Q90 按依赖闭包择最低风险批次）；⑦ G3 `qverdict` 首段（2026-12-15 完成：6 裁判/血统文件迁入 + 7 旧 shim + 4 拓扑守卫，TYPE_CHECKING/惰性聚合破 core 急切 re-export 环，全量 1392/5/0）；⑧ G2/G3 剩余 `qkernel`/`qagents`/`qorchestrator` + `core/invariant` 五文件物理重装配——实测组间循环（qkernel↔qagents 经 `FailureType`、qorchestrator↔qagents）与深陷 qs_other，属设计稿 §3.5「从零接线」最高风险档，其 **行为判据当前已达成**（16/35/27 个测试文件覆盖）；需先下沉被 core 反引的高层领域类型再逐批解循环，每批零行为变更 + 全量零回归。
 每批出口判据（§3.6）+ 物理依赖方向守卫 + 旧 shim 同一性 + 全量 pytest 零回归 +
 STUB Saga exit=0 + commit。generator 化（选项 4 / Q53 Temporal 路线）不在 Q89
 授权范围，仍需单独拍板。

@@ -54,6 +54,14 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.runmode",
     "quant_swarm.core.run_identity",
     "quant_swarm.core.research_mode",
+    # G3 qverdict（Q90）：裁判/血统旧路径 shim，承诺零行为变更故保留。
+    "quant_swarm.core.judge_lineage",
+    "quant_swarm.core.invariant.referee_isolate",
+    "quant_swarm.core.invariant.referee_panel",
+    "quant_swarm.core.drift",
+    "quant_swarm.core.drift.sentinel",
+    "quant_swarm.core.lineage",
+    "quant_swarm.core.lineage.lineage_graph",
 }
 
 
@@ -281,10 +289,10 @@ def test_dead_set_has_no_undeclared_entry():
 def test_strangler_compat_shims_are_pure_forwarders():
     """白名单内的 strangler shim 必须是真转发 shim + 真相源存在（防伪装蒙混）。
 
-    支持两种 shim 风格：
-    - qledger 式：`import_module("qledger.xxx")` + `__getattr__`；
+    支持三种 shim 风格：
+    - qledger/qverdict 式：`import_module("qledger.xxx"|"qverdict.xxx")` + `__getattr__`；
     - qops 式：`from qops[.sub] import X as _ql_src` + `__getattr__`。
-    两者都必须含 `__getattr__` 动态转发且真相源文件存在——证明是兼容层而非
+    都必须含 `__getattr__` 动态转发且真相源文件存在——证明是兼容层而非
     被遗忘的死实现。负向对照：把真实现模块路径塞进白名单会被本测试识破。
     """
     import re
@@ -298,12 +306,15 @@ def test_strangler_compat_shims_are_pure_forwarders():
         if "__getattr__" not in src:
             bad.append(f"{mod}: 不含 __getattr__ 动态转发，疑似真实现伪装")
             continue
-        # 风格 A: import_module("qledger.xxx")
-        m = re.search(r'import_module\("(qledger\.[^"]+)"\)', src)
+        # 风格 A: import_module("qledger.xxx") 或 import_module("qverdict.xxx")
+        # （qverdict.judge_lineage 惰性 shim 走此风格破 core/__init__ 急切 re-export 环）
+        m = re.search(r'import_module\("((?:qledger|qverdict)\.[^"]+)"\)', src)
         # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
         qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)
         if m:
-            truth = SRC / (m.group(1).replace(".", "/") + ".py")
+            qsrc = m.group(1).replace(".", "/")
+            base = SRC / qsrc
+            truth = base / "__init__.py" if base.is_dir() else Path(str(base) + ".py")
             if not truth.is_file():
                 bad.append(f"{mod}: 真相源 {m.group(1)} 不存在")
         elif qops_m:
@@ -322,11 +333,11 @@ def test_strangler_compat_shims_are_pure_forwarders():
     assert probe is not None
     probe_src = probe.read_text(encoding="utf-8")
     is_forwarder = (
-        re.search(r'import_module\("qledger\.[^"]+"\)', probe_src)
+        re.search(r'import_module\("(?:qledger|qverdict)\.[^"]+"\)', probe_src)
         or re.search(r'from qops[\w.]* import \w+ as _ql_src', probe_src)
     )
     assert not is_forwarder, (
-        "负向对照失效：活实现模块竟含 qledger/qops 转发标记，守卫判别力需重估")
+        "负向对照失效：活实现模块竟含 q*/qops 转发标记，守卫判别力需重估")
 
 
 def test_no_deleted_module_present():
