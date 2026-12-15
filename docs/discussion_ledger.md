@@ -910,8 +910,17 @@
 - **踩坑与修复**：① qops 顶层只 re-export `run_single_round`，`Orchestrator` 须从 `qorchestrator.orchestrator` 直引（实测 ImportError）；② 组合根改直引 qledger 后 `core.event_log.bootstrap`/`core.experiment_anchor` 两个旧 shim 退出静态闭包，登记 `STRANGLER_COMPAT_SHIMS`，并把纯转发守卫扩展到 `from qledger import X as _ql_src` 风格（G0a 原写法；负向对照仍用 core.config 活实现）；③ `LIVE_MODULES` 删 `quant_swarm.orchestration.orchestrator`，其运行时同一性由 qorchestrator 拓扑守卫子进程覆盖；④ `%TEMP%\pytest-of-Galaxy` 再次累积至 C 盘 100% 满，清理 9 个当日 pytest 临时目录后释放 1.6G；`--basetemp` 重跑在 4% 卡滞（此前同因），改回默认临时目录取权威结果。
 - **验证**：定向 70 passed；STUB 12 步 Saga exit=0（N=9、cost_state=Unavailable，经脚本 shim 主链）；全量 pytest **1416 passed / 5 skipped / 0 failed**（1412 + 4，零回归）；基线 1412→1416 同步真相源 + 8 处标记；文档基线守卫 5 passed；测试产物按纪律清理。commit `577101e`。
 
+### Q92 收官复核与最后两项目标态处置（2026-12-15 用户「继续」）——`CONCLUDED`
+- **问题**：Q91 收官后复核设计稿 §3.5 搬迁矩阵与 §5.2 边界段，发现两项从未明确处置的目标态——「`scripts/` 48 ETL 脚本收编 qdata CLI」（§3.5 标"收编"但十批均未触及）与 generator 化；另 §5.2 仍留"Q1–Q88 已全部闭合/G0–G5 此前未启动"等时点漂移，与下文 Q89 实施进度自相矛盾。
+- **代码事实（出处：本机勘察 48 个 `scripts/*.py`）**：① 入口形态——48 全有 `__main__` guard、47 有 `main()`、38 用 argparse，是独立可执行运维工具，非可装配函数；② 路径耦合——29/48 用 `Path(__file__).resolve().parents[1] / "src"`（或等价 `os.path.dirname(os.path.dirname(__file__))`）把项目根钉在 `scripts/` 的上一层，物理迁入 `src/qdata/cli/` 后 `parents[1]` 变成 `src/`，全部路径解析错位，须逐个改行为才能运行；③ 真机依赖——30/48 import akshare/efinance/ftshare/neodata/tushare/wudao/同花顺 等外部数据源或读 API key；④ 零测试覆盖——`src/quant_swarm/tests` 与生产代码无一处 `from scripts`/`import scripts`；⑤ 不在 Q89 授权的 10 个 q* 目标包批次列表内。
+- **决策（自主，按授权「自己选最优解」）**：**不启动 48 脚本收编**。判据是与 Q91 组合根的本质差异——组合根是纯装配逻辑、可用 STUB 12 步 Saga 证明 shim 零行为变更；48 脚本的路径语义改动 + 真机数据源依赖 + 零测试覆盖，无法构造可证明零行为变更的验证闭环，强行 strangler 只会把"已完成"建立在未验证之上，违反 §3.5「可证明零行为变更降序」纪律。此决策不推翻 §3.5 的原始设计判断（脚本确在包外、无法随版本发布），只是把"收编"从待办降级为"需先补 STUB 数据源与脚本测试才可重开"的条件项。
+- **generator 化**：维持 Q53 路线①结论不启动（改 12 步协议 + 消融基线，属高代价行为变更，缺新实测缺口）。
+- **设计稿漂移修复**：§5.2 时点段改为「2026-12-14 时点（已由 Q89 推翻）」，明确"全闭合"仅指当时边界；合并两处重复的"generator 化需单独拍板"为按 Q53 不启动的单一表述。commit `c2afbe9`。
+- **验证**：文档基线守卫 5 passed（本条不改任何 `CURRENT_BASELINE:` 声明，基线保持 1416/5/0）；全量 pytest 与 STUB Saga 无代码改动、沿用 Q91 结果。
+- **结论**：Greenfield 目标态至此全部有明确处置——10 个 q* 目标包 + 生产组合根已落地；generator 化按 Q53 不启动；48 脚本收编按本条不启动（附重开条件）。Q1–Q92 全部闭合，无 `PARTIAL`/`TODO`。
+
 ## 统计（截至 2026-12-14）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91（91 项，Q1–Q91 全部闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92（92 项，Q1–Q92 全部闭合）
 - `PARTIAL`：无。2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无

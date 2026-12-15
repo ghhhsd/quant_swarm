@@ -307,7 +307,7 @@ subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
 | `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬**（G1a qstats、G1b qpanel、G1c qdata 已完成 2026-12-15） | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分。**G1a**：`quant_stats`→`qstats`（8 文件真相源 + 旧薄 shim + core/stats 7 shim 改指 qstats），守卫 `test_qstats_topology.py` 5 项；**G1b**：`quant_panel`→`qpanel`（10 文件真相源 + 旧薄 shim），守卫 `test_qpanel_topology.py` 4 项；**G1c**：`quant_ingest`→`qdata`（29 文件真相源 + 旧薄 shim，内部依赖改 qpanel），守卫 `test_qdata_topology.py` 5 项，全量 1366/5/0 零回归；**G0a**：qledger 地基 hash+锚点 2 模块迁入（4 守卫），全量 1370/5/0；**G0b**：event_log(9)+effect(10)+events+trial_counter+trial_recorder 迁入 qledger 子包（3 守卫，qledger 可独立 import），全量 1373/5/0；G0b 同时把 events 真相源迁入 qledger 闭合依赖环（否则 qledger 无法独立 import），core/events 留 shim；死代码守卫 `ALL` 保持仅 quant_swarm（扩展 q* 会误判 39 模块），11 个 strangler 兼容 shim 登记白名单 + 防漂移守卫（+1），全量 1374/5/0；G0 地基完成 |
 | `core/effect/{key,event_meta,state,llm_replay,trial_replay,tool_replay,state_replay,recovery}` | qledger + qorchestrator 的 Effect 子系统 | **搬并上升为必填装配** | 四批实测同源 fold 成立（Q80–Q85、Q87）；当前可选注入是过渡缝 |
 | `orchestration/orchestrator.py` 12 步 action | qorchestrator 步骤定义 | **保留顺序与因果，重写 ctx 装配** | 12 步线性是 Saga 语义（Q69）；ctx 里 panel/llm 等服务对象应由组合根注入，不进 state（Q78） |
-| `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验 |
+| `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编（Q92 决策：暂不启动，附重开条件）** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验；但本机勘察 29/48 用 `parents[1]/"src"` 钉死 `scripts/` 层级、30/48 依赖真机数据源、零测试覆盖，迁入包内无法用 STUB 证明零行为变更（与 Q91 组合根可验证性本质不同）。重开条件：先补 STUB 数据源与脚本级测试。出处：台账 Q92 |
 | **Q59 已接线项**（目标拓扑归 G0/G3/G5）：分层守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | 当前拓扑已闭合；目标拓扑仍须重装配 | **④ 接线（已完成于当前拓扑）** | 六个模块从 git 历史恢复并接真实写口（§3.4），12 项接线守卫 + 静态删除/分层守卫；目标拓扑的物理分层禁止仍属 G0 |
 
 **删除守卫（第 1、2 条都是守卫，缺一不可；第 3 条是连带清理）**——本节 ① 的
@@ -451,7 +451,9 @@ Q52/Q87/Q59 补齐」收口）——「全闭合」仅指当时边界内无未�
 ① G1a `qstats` → ② G1b `qpanel` → ③ G1c `qdata` → ④ G0 `qledger` →
 ⑤ G4 `qharness`（2026-12-15 完成：四类桩从历史恢复 + 10 门禁守卫 + CI 必跑，全量 1384/5/0）；⑥ G5 `qops`（2026-12-15 完成：7 运维文件迁入 + 7 旧路径 shim + 4 拓扑守卫，全量 1388/5/0；Q90 按依赖闭包择最低风险批次）；⑦ G3 `qverdict` 首段（2026-12-15 完成：6 裁判/血统文件迁入 + 7 旧 shim + 4 拓扑守卫，TYPE_CHECKING/惰性聚合破 core 急切 re-export 环，全量 1392/5/0）；⑧ G2 `qkernel`（2026-12-15 两段完成：cost 6 文件 + 38 文件闭包迁入，38 旧 shim + 4 拓扑守卫，5 条跨层反向边消除，全量 1396/5/0）；⑨ G3 `qagents`（2026-12-15 完成：4 角色子包 33 文件迁入 + 33 旧 shim + 4 拓扑守卫，顶层急切反射改 PEP 562 惰性聚合破 import 时环，全量 1400/5/0）；⑩ G2 收尾 `qkernel/l4_sandbox`（2026-12-15 完成：2 文件迁入 + 2 旧 shim + 4 拓扑守卫，惰性 `qops` 破冷启动环，全量 1404/5/0）；⑪ G3 收尾 `qorchestrator`（2026-12-15 完成：4 文件迁入 + 4 旧 shim + 4 拓扑守卫，静态 monkeypatch/路径扫描改指真相源，全量 1408/5/0）；⑫ `core/invariant`（2026-12-15 完成：hash 原语已在 qledger，diff/violation/version/registry 4 文件迁入 qverdict + 4 旧 shim + 4 拓扑守卫，registry 函数内延迟取 INVARIANT_CORE 破环，全量 1412/5/0）。⑬ `qops.composition_root`（2026-12-15 完成：Q91 把生产组合根从脚本收编到 qops 包内，脚本留 shim；入口层装配 qledger/qops/qagents/qorchestrator 四层，作为 qops 零反向依赖守卫的唯一显式例外；4 项拓扑守卫 + 两冷启动顺序 + CLI shim 判据，全量 1416/5/0）。至此 G0–G5 物理重装配与组合根收编全部落地；generator 化（选项 4 / Q53 Temporal
 路线）按 Q53 路线①结论不启动（维持自研、不引入框架），仅当出现新的「Effect
-逐点接线仍漏」实测证据才重开评估。
+逐点接线仍漏」实测证据才重开评估。`scripts/` 48 个 ETL 脚本收编 qdata CLI 按
+Q92 决策暂不启动（29/48 钉死 `scripts/` 层级、30/48 依赖真机数据源、零测试覆盖，
+无法用 STUB 证明零行为变更）；重开条件为先补 STUB 数据源与脚本级测试。
 每批出口判据（§3.6）+ 物理依赖方向守卫 + 旧 shim 同一性 + 全量 pytest 零回归 +
 STUB Saga exit=0 + commit。
 
