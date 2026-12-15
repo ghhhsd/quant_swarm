@@ -1,6 +1,13 @@
-"""运维门面（v2 §7 阶段 5：调度 / 成本 / trace 的统一入口）。"""
-from quant_swarm.core.ops.run_context import (
-    RunContext, RunSummary, close_context,
-)
+"""兼容 shim：运维门面真相源已迁至 qops.ops（Q89 G5）。
 
-__all__ = ["RunContext", "RunSummary", "close_context"]
+旧路径 `from quant_swarm.core.ops import X` 零改动，对象/值同一。
+"""
+import sys as _ql_sys
+from qops import ops as _ql_src
+
+def __getattr__(name):
+    return getattr(_ql_src, name)
+
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_src"}})

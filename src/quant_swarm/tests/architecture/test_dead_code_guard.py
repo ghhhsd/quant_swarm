@@ -46,6 +46,14 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.event_log.event_log",
     "quant_swarm.core.event_log.query",
     "quant_swarm.core.event_log.sqlite_event_log",
+    # G5 qops（Q90）：运维门面旧路径 shim，承诺零行为变更故保留。
+    "quant_swarm.core.ops",
+    "quant_swarm.core.ops.run_context",
+    "quant_swarm.core.ops.run_lifecycle",
+    "quant_swarm.core.ops.cost_benefit_feedback",
+    "quant_swarm.core.runmode",
+    "quant_swarm.core.run_identity",
+    "quant_swarm.core.research_mode",
 }
 
 
@@ -273,10 +281,11 @@ def test_dead_set_has_no_undeclared_entry():
 def test_strangler_compat_shims_are_pure_forwarders():
     """白名单内的 strangler shim 必须是真转发 shim + 真相源存在（防伪装蒙混）。
 
-    正判据：每个 shim 含 `import_module("qledger.*")` 与 `__getattr__` 动态转发，
-    且对应真相源文件存在——证明它是兼容层而非被遗忘的死实现。
-    负向对照：把一个真实现模块（无转发标记）路径塞进白名单会被本测试识破，
-    证明本守卫不是恒真断言。
+    支持两种 shim 风格：
+    - qledger 式：`import_module("qledger.xxx")` + `__getattr__`；
+    - qops 式：`from qops[.sub] import X as _ql_src` + `__getattr__`。
+    两者都必须含 `__getattr__` 动态转发且真相源文件存在——证明是兼容层而非
+    被遗忘的死实现。负向对照：把真实现模块路径塞进白名单会被本测试识破。
     """
     import re
     bad: list[str] = []
@@ -286,22 +295,38 @@ def test_strangler_compat_shims_are_pure_forwarders():
             bad.append(f"{mod}: 声明的 shim 文件不存在")
             continue
         src = p.read_text(encoding="utf-8")
-        # 提取转发目标 import_module("qledger.xxx")
-        m = re.search(r'import_module\("(qledger\.[^"]+)"\)', src)
-        if not m or "__getattr__" not in src:
-            bad.append(f"{mod}: 不含 qledger 转发标记/__getattr__，疑似真实现伪装")
+        if "__getattr__" not in src:
+            bad.append(f"{mod}: 不含 __getattr__ 动态转发，疑似真实现伪装")
             continue
-        truth = SRC / (m.group(1).replace(".", "/") + ".py")
-        if not truth.is_file():
-            bad.append(f"{mod}: 真相源 {m.group(1)} 不存在")
+        # 风格 A: import_module("qledger.xxx")
+        m = re.search(r'import_module\("(qledger\.[^"]+)"\)', src)
+        # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
+        qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)
+        if m:
+            truth = SRC / (m.group(1).replace(".", "/") + ".py")
+            if not truth.is_file():
+                bad.append(f"{mod}: 真相源 {m.group(1)} 不存在")
+        elif qops_m:
+            # 真相源：`from qops.X import ... as _ql_src` → src/qops/X.py（包 → 目录/__init__.py）
+            qsrc = qops_m.group(1).replace(".", "/")
+            base = SRC / qsrc
+            truth = base / "__init__.py" if base.is_dir() else Path(str(base) + ".py")
+            if not truth.is_file():
+                bad.append(f"{mod}: qops 真相源 {truth} 不存在")
+        else:
+            bad.append(f"{mod}: 不含 qledger/qops 转发标记，疑似真实现伪装")
     assert not bad, f"strangler shim 白名单含伪项，禁止登记: {bad}"
 
     # 负向对照：真实现模块（DELETED_THIS_BATCH 里任一已被删，故用一个恒存在的活模块）
     probe = ALL.get("quant_swarm.orchestration.orchestrator")
     assert probe is not None
     probe_src = probe.read_text(encoding="utf-8")
-    assert not re.search(r'import_module\("qledger\.[^"]+"\)', probe_src), (
-        "负向对照失效：活实现模块竟含 qledger 转发标记，守卫判别力需重估")
+    is_forwarder = (
+        re.search(r'import_module\("qledger\.[^"]+"\)', probe_src)
+        or re.search(r'from qops[\w.]* import \w+ as _ql_src', probe_src)
+    )
+    assert not is_forwarder, (
+        "负向对照失效：活实现模块竟含 qledger/qops 转发标记，守卫判别力需重估")
 
 
 def test_no_deleted_module_present():
