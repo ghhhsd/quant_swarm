@@ -934,7 +934,7 @@
 - **修复（零行为变更）**：① `smoke_l7_real_llm.py:65` 传 `event_log=log`（复用已构造的内存库）；② `smoke_llm_main.py` 加 `SqliteEventLog` import + 构造 `:memory:` 库并传 `event_log=event_log`；③ 两个 `verify_gvisor_*` 在访问 `sandbox_runtime` 前加前置断言（mode != DOCKER 或无属性 → 打印 WSL2 docker 运行指引 + `return 1`），目标 docker 环境行为零变更，误跑从难懂的 `AttributeError` 变为清晰指引。真机 API 调用本身仍未在本机执行（无对应密钥/WSL2 gVisor 环境），不冒充跑通。
 - **回归守卫**：`test_qdata_cli_scripts.py` +3 项（8 项总计）——`test_create_llm_client_calls_pass_event_log` 静态判所有脚本调用点必带 event_log（含两个 smoke 正向对照）；`test_verify_gvisor_scripts_guard_runtime_env` 判前置断言先于首次 `sandbox_runtime` 访问；`test_negative_control_detects_missing_event_log` 合成缺参调用必须被抓（证明非恒真）。
 - **验证**：脚本守卫定向 8 passed；全量 pytest **1424 passed / 5 skipped / 0 failed**（1421 + 3，零回归，退出码 0）；文档基线 5 passed；基线 1421→1424 同步真相源 + 6 处带标记行；STUB 12 步 Saga `run_agent_cycle.py --synthetic --rounds 1` exit=0（N=9）。
-- **结论**：Q93 搁置的 4 个脚本 bug 全部处置（2 修 + 2 环境守卫），另 2 个 `fetch_wudao_price`/`finalize_deep_pipeline` 的「非 argparse、--help 走真机路径」是设计如此、非 bug，维持豁免。Q1–Q94 全部闭合，无 `PARTIAL`/`TODO`。
+- **结论**：Q93 搁置的 4 个脚本 bug 全部处置（2 修 + 2 环境守卫），另 2 个 `fetch_wudao_price`/`finalize_deep_pipeline` 的「非 argparse、--help 走真机路径」是设计如此、非 bug，维持豁免。Q1–Q94 全部闭合，无 `PARTIAL`/`TODO`。commit `f141fb5`。
 
 ## 统计（截至 2026-12-14）
 
