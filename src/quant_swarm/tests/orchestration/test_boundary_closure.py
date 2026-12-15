@@ -22,7 +22,8 @@ from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
     FactorLifecycleManager, FactorLifecycleRecord, FactorState,
 )
-from quant_swarm.orchestration import orchestrator as orch_mod
+# Q90 G3：模块级 monkeypatch 必须打在真相源上；旧路径现为只读转发 shim。
+from qorchestrator import orchestrator as orch_mod
 from quant_swarm.orchestration.orchestrator import Orchestrator, SagaExecutor
 
 

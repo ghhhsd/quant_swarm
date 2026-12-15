@@ -1,10 +1,13 @@
-"""主流程编排（研究侧入口：只接受 Panel）。
+"""兼容 shim：转发到 qorchestrator（Q90 G3 收尾；旧路径保留零行为变更）。"""
+import importlib as _ql_imp
+import sys as _ql_sys
+_ql_src = _ql_imp.import_module("qorchestrator")
 
-链 B（多 agent 治理主链）入口：`Orchestrator.run_research_cycle()` 的 12 步
-Saga，生产装配见 `scripts/run_agent_cycle.py`。链 A 四入口（run_min_kernel /
-run_shadow / run_ablation / run_full）已删除——它们是模板桩统计 demo，
-不承载挖掘/回测/晋升治理/自进化（Q65/Q67）。
-"""
-from quant_swarm.orchestration.run_single_round import run_single_round
 
-__all__ = ["run_single_round"]
+def __getattr__(name):
+    return getattr(_ql_src, name)
+
+
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_imp", "_ql_sys", "_ql_src"}})

@@ -146,6 +146,11 @@ STRANGLER_COMPAT_SHIMS = {
     # 迁入 qkernel 后改直引真相源，shim 仅剩测试/子进程引用，仍须保留。
     "quant_swarm.core.dsl",
     "quant_swarm.core.executor",
+    # G3 qorchestrator 收尾批（Q90）：编排旧路径 4 shim，承诺零行为变更故保留。
+    "quant_swarm.orchestration",
+    "quant_swarm.orchestration.contract",
+    "quant_swarm.orchestration.orchestrator",
+    "quant_swarm.orchestration.run_single_round",
 }
 
 
@@ -157,6 +162,19 @@ def _modname(p: Path) -> str:
 
 
 ALL = {_modname(p): p for p in PKG.rglob("*.py") if "tests" not in p.parts}
+
+# Q90 G3 收尾：strangler 旧路径 shim 的 `import_module("qorchestrator.xxx")` 等
+# 必须能把静态闭包带到 q* 真相源，否则真相源里的生产 import（ablation/stats/
+# session/skill 等 qs_other）会从旧包视角全部被判死。TRUTH 只作为可达性图的
+# 中转节点，不进 DEAD 候选集（死代码删除对象仍限 quant_swarm 旧包）。
+Q_PACKAGES = {
+    "qledger", "qpanel", "qstats", "qdata", "qkernel", "qagents",
+    "qverdict", "qorchestrator", "qharness", "qops",
+}
+TRUTH = {
+    _modname(p): p for p in SRC.rglob("*.py")
+    if p.relative_to(SRC).parts[0] in Q_PACKAGES and "tests" not in p.parts
+}
 
 
 def _lazy_table() -> dict:
@@ -216,12 +234,17 @@ def _imports_of(p: Path, *, full: bool) -> set[str]:
 
 
 def _resolve(name: str) -> set[str]:
-    """精确语义：只加存在的模块 + 祖先包（其 __init__ 会被执行）。"""
-    hits = {name} if name in ALL else set()
+    """精确语义：只加存在的模块 + 祖先包（其 __init__ 会被执行）。
+
+    Q90 G3 起同时解析 q* 真相源模块作为中转（shim 转发目标），不把它们计入
+    DEAD 候选；这样旧包视角的可达性与真实生产闭包一致。
+    """
+    known = ALL.keys() | TRUTH.keys()
+    hits = {name} if name in known else set()
     parts = name.split(".")
     for i in range(1, len(parts)):
         anc = ".".join(parts[:i])
-        if anc in ALL:
+        if anc in known:
             hits.add(anc)
     return hits
 
@@ -235,7 +258,8 @@ def _closure(*, full: bool) -> set[str]:
                 seen.add(m)
                 stack.append(m)
     while stack:
-        p = ALL.get(stack.pop())
+        cur = stack.pop()
+        p = ALL.get(cur) or TRUTH.get(cur)
         if p is None:
             continue
         for imp in _imports_of(p, full=full):
@@ -403,7 +427,9 @@ def test_strangler_compat_shims_are_pure_forwarders():
             continue
         # 风格 A: import_module("qledger|qverdict|qkernel|qagents.xxx")
         # （qverdict.judge_lineage 惰性 shim 走此风格破 core/__init__ 急切 re-export 环）
-        m = re.search(r'import_module\("((?:qledger|qverdict|qkernel|qagents)\.[^"]+)"\)', src)
+        m = re.search(
+            r'import_module\("((?:qledger|qverdict|qkernel|qagents|qorchestrator)'
+            r'(?:\.[^"]+)?)"\)', src)
         # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
         qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)
         if m:
@@ -424,11 +450,14 @@ def test_strangler_compat_shims_are_pure_forwarders():
     assert not bad, f"strangler shim 白名单含伪项，禁止登记: {bad}"
 
     # 负向对照：真实现模块（DELETED_THIS_BATCH 里任一已被删，故用一个恒存在的活模块）
-    probe = ALL.get("quant_swarm.orchestration.orchestrator")
+    # 编排器本体已迁 qorchestrator，旧路径现为 shim，不能再用它当负向对照。
+    probe = ALL.get("quant_swarm.core.config")
     assert probe is not None
     probe_src = probe.read_text(encoding="utf-8")
     is_forwarder = (
-        re.search(r'import_module\("(?:qledger|qverdict|qkernel|qagents)\.[^"]+"\)', probe_src)
+        re.search(
+            r'import_module\("(?:qledger|qverdict|qkernel|qagents|qorchestrator)\.[^"]+"\)',
+            probe_src)
         or re.search(r'from qops[\w.]* import \w+ as _ql_src', probe_src)
     )
     assert not is_forwarder, (

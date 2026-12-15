@@ -18,7 +18,8 @@ from quant_swarm.core.invariant.referee_isolate import (
 from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
 
 ROOT = Path(__file__).resolve().parents[4]
-ORCHESTRATOR = ROOT / "src" / "quant_swarm" / "orchestration" / "orchestrator.py"
+# Q90 G3：编排器真相源已迁 qorchestrator；旧路径是 shim，静态扫描须指向真相源。
+ORCHESTRATOR = ROOT / "src" / "qorchestrator" / "orchestrator.py"
 
 
 def _anchor() -> ExperimentAnchor:
