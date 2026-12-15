@@ -40,7 +40,7 @@ def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
     from quant_swarm.core.event_log import SqliteEventLog
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
     from quant_swarm.core.skill.registry import SkillRegistry
     from quant_swarm.core.skill.schema import Skill, SkillMetadata
     from quant_swarm.core.research.research_policy import ResearchPolicy

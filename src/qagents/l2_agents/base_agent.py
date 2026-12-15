@@ -22,7 +22,7 @@ import uuid
 from qagents.l2_agents.llm_client import LLMCallRecord
 from qagents.l2_agents.schema import validate_schema, schema_contract_text
 from qkernel.failure import FailureType
-from quant_swarm.core.llm import AuditedLLMClient, Priority
+from qllm import AuditedLLMClient, Priority
 
 from qledger.events import AGENT_TRACE
 # 预算异常：core.llm.errors.BudgetExceeded 与 L0 governance 的同名异常
@@ -30,7 +30,7 @@ from qledger.events import AGENT_TRACE
 try:
     from qagents.l0_governance.quota import BudgetExceeded
 except ImportError:  # pragma: no cover
-    from quant_swarm.core.llm import BudgetExceeded
+    from qllm import BudgetExceeded
 
 
 class AgentFailure(Exception):

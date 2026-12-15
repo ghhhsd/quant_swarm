@@ -65,7 +65,7 @@ from qorchestrator import run_single_round  # noqa: E402
 from qorchestrator.orchestrator import Orchestrator  # noqa: E402
 import quant_swarm  # noqa: E402
 from quant_swarm.core.config import GLOBAL_THRESHOLDS  # noqa: E402
-from quant_swarm.core.llm import create_llm_client  # noqa: E402
+from qllm import create_llm_client  # noqa: E402
 
 
 def _load_env(path: str) -> None:

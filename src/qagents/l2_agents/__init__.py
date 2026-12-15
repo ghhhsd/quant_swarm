@@ -1,5 +1,5 @@
 """L2 多 Agent 协作网络。"""
-from quant_swarm.core.llm import AuditedLLMClient, create_llm_client
+from qllm import AuditedLLMClient, create_llm_client
 from qagents.l2_agents.llm_client import (
     LLMClient, StubLLMClient, OpenAIClient, LLMCallRecord,
 )

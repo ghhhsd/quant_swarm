@@ -19,7 +19,7 @@ import json
 
 from qledger import events as flow_events
 from qledger.event_log import SqliteEventLog
-from quant_swarm.core.llm import AuditedLLMClient, Priority
+from qllm import AuditedLLMClient, Priority
 from quant_swarm.core.research.research_policy import ResearchPolicyResult
 from qagents.l1_favor.narrative import (
     Narrative, Direction, DecayPattern,

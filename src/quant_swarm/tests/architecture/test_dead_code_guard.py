@@ -35,6 +35,25 @@ SUBPROCESS_INVOKED = {"quant_swarm.core.executor.sandbox_runner"}
 # 登记为显式白名单；test_strangler_compat_shims_are_pure_forwarders 证明它们
 # 每个都是真转发 shim 且真相源存在，防止把真死代码伪装成 shim 借白名单蒙混。
 STRANGLER_COMPAT_SHIMS = {
+    # G6-1：LLM 基础设施迁入 qllm，旧路径仅兼容转发。
+    "quant_swarm.core.llm",
+    "quant_swarm.core.llm.adapter",
+    "quant_swarm.core.llm.audited_client",
+    "quant_swarm.core.llm.budget_guard",
+    "quant_swarm.core.llm.cache",
+    "quant_swarm.core.llm.circuit_breaker",
+    "quant_swarm.core.llm.config",
+    "quant_swarm.core.llm.cost_tracker",
+    "quant_swarm.core.llm.defensive_parser",
+    "quant_swarm.core.llm.errors",
+    "quant_swarm.core.llm.fingerprint",
+    "quant_swarm.core.llm.model_lineage",
+    "quant_swarm.core.llm.provider_health",
+    "quant_swarm.core.llm.rate_limiter",
+    "quant_swarm.core.llm.retry_policy",
+    "quant_swarm.core.llm.routing",
+    "quant_swarm.core.llm.snapshot_store",
+    "quant_swarm.core.role_taxonomy",
     "quant_swarm.core.effect.key",
     "quant_swarm.core.effect.read_only_log",
     "quant_swarm.core.effect.recovery",
@@ -405,7 +424,7 @@ def test_deferred_dead_modules_stay_unreachable():
 
 def test_negative_control_detects_reachable_deferred_module():
     """负向对照：合成一个可达模块必须被抓，证明上条断言非恒真。"""
-    probe = "quant_swarm.core.llm.cost_tracker"
+    probe = "quant_swarm.core.features"
     assert probe in REACHABLE
     assert _deferred_but_reachable({probe}) == [probe]
 
@@ -452,7 +471,7 @@ def test_strangler_compat_shims_are_pure_forwarders():
         # 风格 A: import_module("qledger|qverdict|qkernel|qagents.xxx")
         # （qverdict.judge_lineage 惰性 shim 走此风格破 core/__init__ 急切 re-export 环）
         m = re.search(
-            r'import_module\("((?:qledger|qverdict|qkernel|qagents|qorchestrator)'
+            r'import_module\("((?:qledger|qverdict|qkernel|qagents|qorchestrator|qllm|qcommon)'
             r'(?:\.[^"]+)?)"\)', src)
         # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
         qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)

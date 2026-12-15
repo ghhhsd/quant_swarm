@@ -27,7 +27,6 @@ _ALLOWED_LEGACY = (
     "quant_swarm.core.config",
     "quant_swarm.core.context.assembler",
     "quant_swarm.core.intake",
-    "quant_swarm.core.llm",
     "quant_swarm.core.memory.factor_memory",
     "quant_swarm.core.research.research_policy",
     "quant_swarm.core.session.manager",

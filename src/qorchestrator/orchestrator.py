@@ -557,7 +557,7 @@ class Orchestrator:
         时探活（probe_all_async，若被显式调用）与后续真实调用会各自兜底。
         """
         try:
-            from quant_swarm.core.llm.config import check_api_keys
+            from qllm.config import check_api_keys
             keys = check_api_keys(self.llm.providers)
             rolling = {
                 name: cfg for name, cfg in self.llm.providers.items()
@@ -590,7 +590,7 @@ class Orchestrator:
         ctx["gov"] = self.governance
 
         if self.llm is None:
-            from quant_swarm.core.llm import create_llm_client
+            from qllm import create_llm_client
             self.llm = create_llm_client(
                 event_log=self.event_log, replay_context=_llm_ctx)
             # 第 3 批：滚动别名换脑治理接冷启动。仅当有 rolling_alias provider

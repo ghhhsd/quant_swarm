@@ -98,9 +98,9 @@ import quant_swarm.core.ops.cost_benefit_feedback as ocf
 assert ocf.decide is qops.decide and ocf.CostBenefitFeedback is qops.CostBenefitFeedback
 import quant_swarm.core.ops as oo
 assert oo.RunContext is qops.RunContext
-# core.llm 反向 import runmode（旧路径 shim）仍解析到 qops 真相源
-import quant_swarm.core.llm as llm
-assert llm.RunMode is qops.RunMode, "core.llm 的 runmode 未解析到 qops 真相源"
+# qllm 真相源的 runmode 必须解析到 qops
+import qllm as llm
+assert llm.RunMode is qops.RunMode, "qllm 的 runmode 未解析到 qops 真相源"
 # G5 判据 1：STUB 世界成本 Unavailable（假输出不计真机账）
 from qpanel import Unavailable
 class _EL:

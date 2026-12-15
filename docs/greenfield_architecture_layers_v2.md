@@ -33,7 +33,7 @@
   Effect 批次加回 2）。最新数字以 `docs/greenfield_refactor_design.md` §0 为准。
 - `v6.0` provider 血统、`v6.1` 工具 purity、`v6.9` 裁判血统、`v6.13` 滚动别名漂移——
   这些全都是在「发现自我欺骗的新路径」之后才补的防线，而非第一天就有的结构。
-- CURRENT_BASELINE: 1450 passed / 5 skipped（`README.md:231`、`docs/test_baseline.json`；5 skip = 1 lightgbm + 4 真机 LLM 门控；Q59 第二批迁测试再删后数字），
+- CURRENT_BASELINE: 1454 passed / 5 skipped（`README.md:231`、`docs/test_baseline.json`；5 skip = 1 lightgbm + 4 真机 LLM 门控；Q59 第二批迁测试再删后数字），
   几乎全在测**确定性代码**；「假 LLM 越权桩 / 未来函数桩 / 数据污染桩 / 分布回归桩」
   这套测**约束不变量**的 harness 仍属空白。
 

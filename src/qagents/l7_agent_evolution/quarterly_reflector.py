@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, List, Any
 
-from quant_swarm.core.llm import AuditedLLMClient, Priority
+from qllm import AuditedLLMClient, Priority
 from qagents.l2_agents.schema import REFLECTION_SCHEMA, validate_schema
 
 from .schema import PromptLearning, LearningAction

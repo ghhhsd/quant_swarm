@@ -51,8 +51,8 @@ def test_composition_root_wires_all_q_layers():
                 "quant_panel", "quant_ingest"):
         assert any(m == pkg or m.startswith(pkg + ".") for m in mods), (
             f"组合根未装配 {pkg}: {sorted(mods)}")
-    # core.llm 是横切基础设施，按设计稿过渡态例外保留。
-    assert "quant_swarm.core.llm" in mods
+    # LLM 基础设施真相源已迁 qllm（G6-1）。
+    assert any(m == "qllm" or m.startswith("qllm.") for m in mods)
 
 
 def test_detector_catches_synthetic_upper_import(tmp_path: Path):

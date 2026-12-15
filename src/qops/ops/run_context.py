@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
 from qledger import events as flow_events
-from quant_swarm.core.llm.cost_tracker import CostTracker
+from qllm.cost_tracker import CostTracker
 from quant_swarm.core.observability.tracer import Tracer
 from qops.runmode import RuntimeMode, RunMode
 # 三态实现在中立包 qpanel（G1b 真相源），语义与断言保持不变。

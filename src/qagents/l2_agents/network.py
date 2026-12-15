@@ -20,7 +20,7 @@ import uuid
 from qledger import events as flow_events
 from quant_swarm.core.observability.tracer import get_tracer
 from qagents.l2_agents.llm_client import LLMCallRecord, as_audited_client
-from quant_swarm.core.llm import AuditedLLMClient
+from qllm import AuditedLLMClient
 from qagents.l2_agents.analyst import AnalystAgent, AnalystReport
 from qagents.l2_agents.debate import DebateAgent, DebateSession, DebateSummary
 from qagents.l2_agents.codegen import CodegenAgent, CodegenReport

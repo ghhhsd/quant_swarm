@@ -82,7 +82,7 @@ class PromptGate:
         # v5.6 批次 C：角色真相源的代码级裁判守卫。
         # 即使某 Skill 被错标为 evolvable，invariant 裁判仍永久拒绝进化。
         try:
-            from quant_swarm.core.role_taxonomy import is_referee
+            from qcommon.role_taxonomy import is_referee
             if is_referee(learning.target_skill):
                 return False, (
                     f"裁判角色 {learning.target_skill} 永久不可被 Learnings 修改"
@@ -400,7 +400,7 @@ class PromptGate:
         避免旧数据把新逻辑卡死；只有「明确标注了不同 anchor」的评分才触发
         硬拒绝——新旧模型的评分不得混在同一段内做截距检验。
         """
-        from quant_swarm.core.llm.model_lineage import ScorePoint, assert_series_same_segment
+        from qllm.model_lineage import ScorePoint, assert_series_same_segment
 
         def _points(grades):
             pts = []
@@ -436,7 +436,7 @@ class PromptGate:
         - 因此这里不改 segment、不派生新 eval_anchor、不影响后续截距检验
           的判定，只把「同段内有解释不了的漂移」落成可追查的告警。
         """
-        from quant_swarm.core.llm.model_lineage import detect_checkpoint_drift
+        from qllm.model_lineage import detect_checkpoint_drift
 
         # 合并前后段，按时间排序，取 eval_anchor 与 skill_score。
         merged = sorted(
