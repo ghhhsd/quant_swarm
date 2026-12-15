@@ -123,11 +123,8 @@ def scan_reverse_edges(root: Path) -> set[tuple[str, str]]:
 # 领域类型（FailureType / Narrative / MarketRegime / EfficacyBudgetRegistry）仍定义在
 # 高层，被低层直接引用；把它们迁回 core 属于 G0 目标态，不是本批的无行为变更范围。
 FROZEN_REVERSE_EDGES: frozenset[tuple[str, str]] = frozenset({
-    ("quant_swarm.core.dsl.dsl_checker", "quant_swarm.main_tier.l1_favor.failure"),
-    ("quant_swarm.core.dsl.result", "quant_swarm.main_tier.l1_favor.failure"),
-    ("quant_swarm.core.executor.docker_executor", "quant_swarm.main_tier.l1_favor.failure"),
-    ("quant_swarm.core.executor.result", "quant_swarm.main_tier.l1_favor.failure"),
-    ("quant_swarm.core.executor.subprocess_executor", "quant_swarm.main_tier.l1_favor.failure"),
+    # Q90 G2：原 5 条 core.dsl/executor → l1_favor.failure 反向边已随
+    # failure.py 下沉 qkernel 消除（双方同包），按「修复须显式改清单」移除。
     ("quant_swarm.core.intake.narrative_intake", "quant_swarm.main_tier.l1_favor.narrative"),
     ("quant_swarm.core.intake.narrative_intake", "quant_swarm.main_tier.l1_favor.narrative_gate"),
     ("quant_swarm.core.research.research_policy", "quant_swarm.ablation.regime_split"),

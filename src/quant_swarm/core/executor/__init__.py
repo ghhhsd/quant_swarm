@@ -1,33 +1,12 @@
-"""
-core.executor 包入口。
+"""兼容 shim：executor 真相源已迁至 qkernel.executor（Q90）。
 
-re-export 受限执行的所有公开接口。
+旧路径导入零改动，对象/值同一。
 """
-from quant_swarm.core.executor.result import ExecutorResult
-from quant_swarm.core.executor.env import RestrictedEnv
-from quant_swarm.core.executor.subprocess_executor import SubprocessExecutor
-from quant_swarm.core.executor.docker_executor import DockerExecutor, SandboxUnavailableError
-from quant_swarm.core.executor.executor import Executor, ExecutorMode
-from quant_swarm.core.executor.engine import EngineBackend, EngineConfig
-from quant_swarm.core.executor.runtime import SandboxRuntime, RuntimeConfig
-from quant_swarm.core.executor.testset import (
-    TestCase, AST_ATTACK_CASES, SEMANTIC_DANGER_CASES,
-    RESOURCE_ABUSE_CASES, LEGIT_CASES, all_test_cases,
-)
-from quant_swarm.core.executor.metrics import (
-    ExecutorSecurityMetrics, compute_metrics,
-)
-
-__all__ = [
-    "ExecutorResult",
-    "RestrictedEnv",
-    "SubprocessExecutor",
-    "DockerExecutor",
-    "SandboxUnavailableError",
-    "Executor", "ExecutorMode",
-    "EngineBackend", "EngineConfig",
-    "SandboxRuntime", "RuntimeConfig",
-    "TestCase", "AST_ATTACK_CASES", "SEMANTIC_DANGER_CASES",
-    "RESOURCE_ABUSE_CASES", "LEGIT_CASES", "all_test_cases",
-    "ExecutorSecurityMetrics", "compute_metrics",
-]
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qkernel.executor")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

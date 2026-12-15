@@ -1,11 +1,12 @@
-"""面板薄 shim：Panel 本体在中立包 `quant_panel`。
+"""兼容 shim：backtest.panel 真相源已迁至 qkernel.backtest.panel（Q90）。
 
-`PanelBuilder`（long→wide pivot）属数据整形，已归生产侧
-（`core/data/panel_builder.py`），研究侧不持有。
+旧路径导入零改动，对象/值同一。
 """
-from quant_panel import Panel
-
-# 研究侧历史类型名，指向同一个值对象。
-PanelData = Panel
-
-__all__ = ["Panel", "PanelData"]
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qkernel.backtest.panel")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

@@ -1,25 +1,12 @@
-"""
-core.portfolio 包入口。
+"""兼容 shim：portfolio 真相源已迁至 qkernel.portfolio（Q90）。
 
-re-export 组合层的所有公开接口。
+旧路径导入零改动，对象/值同一。
 """
-from quant_swarm.core.portfolio.config import PortfolioConfig, WeightingScheme
-from quant_swarm.core.portfolio.weighting import (
-    WeightingSchemeImpl, compute_weights,
-)
-from quant_swarm.core.portfolio.turnover import (
-    TurnoverBreakdown, compute_turnover,
-)
-from quant_swarm.core.portfolio.result import (
-    PortfolioResult, BatchPortfolioSummary,
-)
-from quant_swarm.core.portfolio.portfolio_builder import PortfolioBuilder
-from quant_swarm.core.portfolio.batch_pnl import BatchPortfolioBuilder
-
-__all__ = [
-    "PortfolioConfig", "WeightingScheme",
-    "WeightingSchemeImpl", "compute_weights",
-    "TurnoverBreakdown", "compute_turnover",
-    "PortfolioResult", "BatchPortfolioSummary",
-    "PortfolioBuilder", "BatchPortfolioBuilder",
-]
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qkernel.portfolio")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

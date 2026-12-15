@@ -1,28 +1,12 @@
-"""
-core.backtest 包入口。
+"""兼容 shim：backtest 真相源已迁至 qkernel.backtest（Q90）。
 
-re-export 向量化回测的所有公开接口。
+旧路径导入零改动，对象/值同一。
 """
-from quant_swarm.core.backtest.panel import Panel, PanelData
-from quant_swarm.core.backtest.factor_eval import FactorEvaluator
-from quant_swarm.core.backtest.positions import PositionBuilder
-from quant_swarm.core.backtest.result import FactorBacktestResult, BatchBacktestResult
-from quant_swarm.core.backtest.batch_backtest import BatchBacktester
-from quant_swarm.core.backtest.oos_slice import OOSBatch, generate_oos_batches
-from quant_swarm.core.backtest.tradable import (
-    build_tradable_mask, ensure_tradable_mask, apply_mask_to_positions,
-)
-from quant_swarm.core.backtest.neutralize import (
-    industry_neutralize, industry_neutralize_batch,
-)
-
-__all__ = [
-    "Panel", "PanelData",
-    "FactorEvaluator",
-    "PositionBuilder",
-    "FactorBacktestResult", "BatchBacktestResult",
-    "BatchBacktester",
-    "OOSBatch", "generate_oos_batches",
-    "build_tradable_mask", "ensure_tradable_mask", "apply_mask_to_positions",
-    "industry_neutralize", "industry_neutralize_batch",
-]
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qkernel.backtest")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

@@ -1,43 +1,12 @@
+"""兼容 shim：dsl 真相源已迁至 qkernel.dsl（Q90）。
+
+旧路径导入零改动，对象/值同一。
 """
-core.dsl 包入口。
-
-re-export 三层检查 + 兼容旧接口。
-"""
-from quant_swarm.core.dsl.functions import (
-    FunctionSignature, FUNCTION_SIGNATURES,
-    ALLOWED_FUNCS, ALLOWED_NODES,
-    BINOP_TYPE_RULES, COMPARE_TYPE_RULES,
-)
-from quant_swarm.core.dsl.result import (
-    ASTCheckResult, SemanticCheckResult, ContractCheckResult,
-    DSLCheckResult,
-)
-from quant_swarm.core.dsl.ast_layer import check_ast
-from quant_swarm.core.dsl.semantic_layer import SemanticChecker, SemanticConfig
-from quant_swarm.core.dsl.type_inference import TypeInference, TypeInferenceResult
-from quant_swarm.core.dsl.contract_layer import ContractChecker
-from quant_swarm.core.dsl.dsl_checker import DSLChecker
-
-# 兼容旧接口
-from quant_swarm.core.dsl.compat import (
-    ALLOWED_FIELDS, semantic_check,
-    check_ast as check_ast_compat,
-)
-
-__all__ = [
-    # 函数签名
-    "FunctionSignature", "FUNCTION_SIGNATURES",
-    "ALLOWED_FUNCS", "ALLOWED_NODES",
-    "BINOP_TYPE_RULES", "COMPARE_TYPE_RULES",
-    # 结果
-    "ASTCheckResult", "SemanticCheckResult", "ContractCheckResult",
-    "DSLCheckResult",
-    # 层
-    "check_ast",
-    "SemanticChecker", "SemanticConfig",
-    "TypeInference", "TypeInferenceResult",
-    "ContractChecker",
-    "DSLChecker",
-    # 兼容旧接口
-    "ALLOWED_FIELDS", "semantic_check",
-]
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qkernel.dsl")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})
