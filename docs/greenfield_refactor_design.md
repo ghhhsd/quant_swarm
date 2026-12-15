@@ -19,7 +19,7 @@
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
-> `CURRENT_BASELINE: 1416 passed / 5 skipped / 0 failed`（`README.md:232`、
+> `CURRENT_BASELINE: 1421 passed / 5 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 229（Q59 第二档
 > 44 测试文件归档净降，守卫 7→8 已计入）+ 2 分层依赖守卫 + 66（第三批迁回 5 文件
 > 共 54 用例 + 12 接线守卫）= 1352；5 skip = 1 lightgbm + 4 真机门控。
@@ -307,7 +307,7 @@ subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
 | `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬**（G1a qstats、G1b qpanel、G1c qdata 已完成 2026-12-15） | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分。**G1a**：`quant_stats`→`qstats`（8 文件真相源 + 旧薄 shim + core/stats 7 shim 改指 qstats），守卫 `test_qstats_topology.py` 5 项；**G1b**：`quant_panel`→`qpanel`（10 文件真相源 + 旧薄 shim），守卫 `test_qpanel_topology.py` 4 项；**G1c**：`quant_ingest`→`qdata`（29 文件真相源 + 旧薄 shim，内部依赖改 qpanel），守卫 `test_qdata_topology.py` 5 项，全量 1366/5/0 零回归；**G0a**：qledger 地基 hash+锚点 2 模块迁入（4 守卫），全量 1370/5/0；**G0b**：event_log(9)+effect(10)+events+trial_counter+trial_recorder 迁入 qledger 子包（3 守卫，qledger 可独立 import），全量 1373/5/0；G0b 同时把 events 真相源迁入 qledger 闭合依赖环（否则 qledger 无法独立 import），core/events 留 shim；死代码守卫 `ALL` 保持仅 quant_swarm（扩展 q* 会误判 39 模块），11 个 strangler 兼容 shim 登记白名单 + 防漂移守卫（+1），全量 1374/5/0；G0 地基完成 |
 | `core/effect/{key,event_meta,state,llm_replay,trial_replay,tool_replay,state_replay,recovery}` | qledger + qorchestrator 的 Effect 子系统 | **搬并上升为必填装配** | 四批实测同源 fold 成立（Q80–Q85、Q87）；当前可选注入是过渡缝 |
 | `orchestration/orchestrator.py` 12 步 action | qorchestrator 步骤定义 | **保留顺序与因果，重写 ctx 装配** | 12 步线性是 Saga 语义（Q69）；ctx 里 panel/llm 等服务对象应由组合根注入，不进 state（Q78） |
-| `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编（Q92 决策：暂不启动，附重开条件）** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验；但本机勘察 29/48 用 `parents[1]/"src"` 钉死 `scripts/` 层级、30/48 依赖真机数据源、零测试覆盖，迁入包内无法用 STUB 证明零行为变更（与 Q91 组合根可验证性本质不同）。重开条件：先补 STUB 数据源与脚本级测试。出处：台账 Q92 |
+| `scripts/` 48 个 ETL 脚本 | qdata CLI | **不收编（Q93 实测结论；Q92 曾列条件项）** | Q93 补齐脚本级测试 5 守卫（结构/--help 冒烟 38 个/路径自举/生产隔离/负向对照，全量 +5 至 1421/5/0），消除了 Q92 的「零测试覆盖」阻塞。但实测确认更深阻塞不可解：48 脚本全是一次性数据迁移/真机补数/外部 API 冒烟/WSL2 校验工具，带硬编码 `D:/quant_data` 路径、API key、外部服务绑定，迁入包内仍**无法随版本发布**（原始收益不成立），且 29/48 `__file__` 路径语义 + 30/48 真机依赖 + 6 个自身 bug 使零行为变更无法证明。保持脚本在 `scripts/` 原位；6 个 `--help` 失败脚本的签名/属性漂移属真机环境 bug，不在本机盲改。出处：台账 Q92/Q93 |
 | **Q59 已接线项**（目标拓扑归 G0/G3/G5）：分层守卫、锚点进写口、裁判独立进程、`core/ops` 运维门面 | 当前拓扑已闭合；目标拓扑仍须重装配 | **④ 接线（已完成于当前拓扑）** | 六个模块从 git 历史恢复并接真实写口（§3.4），12 项接线守卫 + 静态删除/分层守卫；目标拓扑的物理分层禁止仍属 G0 |
 
 **删除守卫（第 1、2 条都是守卫，缺一不可；第 3 条是连带清理）**——本节 ① 的
