@@ -147,7 +147,7 @@ class IsolatedReferee:
         }, sort_keys=True, ensure_ascii=False)
         snippet = (
             "import json, sys\n"
-            "from quant_swarm.core.invariant.referee_isolate import (\n"
+            "from qverdict.referee_isolate import (\n"
             "    RefereeEvidence, IsolatedReferee,\n"
             ")\n"
             "raw = json.loads(sys.stdin.read())\n"

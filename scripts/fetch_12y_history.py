@@ -33,7 +33,7 @@ from quant_ingest.tencent_source import TencentDataSource
 from quant_ingest.baostock_source import BaostockDataSource
 from quant_ingest.ftshare_source import FTShareDataSource
 from quant_ingest.eastmoney_flow_source import EastmoneyFlowDataSource
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",
@@ -211,7 +211,7 @@ def main() -> int:
             from build_market_cap import (
                 _load_coefficients, build, calibrate,
             )
-            from quant_swarm.core.event_log import SqliteEventLog
+            from qledger.event_log import SqliteEventLog
             event_log = SqliteEventLog(str(layout.events_dir / "market_cap_events.db"))
             coefs = _load_coefficients(layout)
             if not coefs:

@@ -38,7 +38,7 @@ def _load_env(path: str) -> None:
 def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     from qllm import create_llm_client
     from qllm.routing import resolve_provider
 

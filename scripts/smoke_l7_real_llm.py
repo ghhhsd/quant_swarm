@@ -39,16 +39,16 @@ def _load_env(path: str) -> None:
 def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     from qllm import create_llm_client
-    from quant_swarm.core.skill.registry import SkillRegistry
-    from quant_swarm.core.skill.schema import Skill, SkillMetadata
-    from quant_swarm.core.research.research_policy import ResearchPolicy
-    from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
-    from quant_swarm.main_tier.l7_agent_evolution.quarterly_reflector import (
+    from qagents.skill.registry import SkillRegistry
+    from qagents.skill.schema import Skill, SkillMetadata
+    from qkernel.research.research_policy import ResearchPolicy
+    from qagents.l7_agent_evolution.nightly_grader import NightlyGrader
+    from qagents.l7_agent_evolution.quarterly_reflector import (
         QuarterlyReflector, EVOLVABLE_SKILLS,
     )
-    from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+    from qagents.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
     # 1. 真实组件装配
     log = SqliteEventLog(":memory:")

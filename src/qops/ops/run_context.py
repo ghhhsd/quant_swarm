@@ -24,7 +24,7 @@ from typing import Any, Dict, Optional
 
 from qledger import events as flow_events
 from qllm.cost_tracker import CostTracker
-from quant_swarm.core.observability.tracer import Tracer
+from qledger.observability.tracer import Tracer
 from qops.runmode import RuntimeMode, RunMode
 # 三态实现在中立包 qpanel（G1b 真相源），语义与断言保持不变。
 from qpanel import (

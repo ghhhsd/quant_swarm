@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from quant_swarm.ablation.efficacy_budget import (
+from qkernel.ablation.efficacy_budget import (
     EfficacyBudgetRegistry, BudgetViolation,
 )
 

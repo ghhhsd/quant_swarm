@@ -8,10 +8,10 @@ L0 阈值生命周期管理（唯一保留的薄包装）。
 """
 from typing import Optional
 
-from quant_swarm.core.threshold_commit import (
+from qledger.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
 )
-from quant_swarm.core.config import FrozenThresholds
+from qledger.config import FrozenThresholds
 from qledger.event_log import SqliteEventLog
 
 

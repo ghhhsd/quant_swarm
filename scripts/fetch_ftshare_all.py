@@ -42,7 +42,7 @@ from typing import List, Optional
 import polars as pl
 
 from quant_ingest import DataLayout, FTShareDataSource, IngestPipeline
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 # kind -> (raw 子目录, L1 source_id, 起始日)
 KIND_SPECS = {

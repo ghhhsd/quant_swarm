@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "src")
-import quant_swarm.core.events as E  # noqa: E402
+import qledger.events as E  # noqa: E402
 
 val2const = {
     getattr(E, n): n

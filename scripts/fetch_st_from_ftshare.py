@@ -39,7 +39,7 @@ from quant_ingest.ftshare_source import (  # noqa: E402
 from quant_ingest.cninfo_source import (  # noqa: E402
     classify_title,
 )
-from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
+from qledger.event_log import SqliteEventLog  # noqa: E402
 
 BATCH = 50
 # 独立路径：旧的巨潮重拉任务仍在后台运行，避免它完成后覆盖本表。

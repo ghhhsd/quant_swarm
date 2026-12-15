@@ -32,7 +32,7 @@ sys.path.insert(0, _SRC)
 from quant_ingest import (
     WudaoDataSource, DataLayout, IngestPipeline,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 BASE_URL = "https://stock.quicktiny.cn/api/mcp"
 API_KEY = os.environ.get(

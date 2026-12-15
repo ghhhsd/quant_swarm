@@ -16,8 +16,8 @@ import json
 from dataclasses import dataclass, asdict
 from typing import Dict, Optional
 
-from quant_swarm.core.config import FrozenThresholds
-from quant_swarm.core.threshold_commit import (
+from qledger.config import FrozenThresholds
+from qledger.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, CommittedThreshold,
 )
 from qledger.event_log import SqliteEventLog

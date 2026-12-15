@@ -85,7 +85,7 @@ ALLOWED_FIELDS = set(DATA_CONTRACT.keys())
 # =============================================================================
 
 try:
-    from quant_swarm.core.features import FEATURE_NAMES
+    from qkernel.features.library import FEATURE_NAMES
 
     EXTENDED_ALLOWED_FIELDS = ALLOWED_FIELDS | FEATURE_NAMES
 except ImportError:

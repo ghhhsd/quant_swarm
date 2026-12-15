@@ -29,6 +29,9 @@ _ALLOWED_LEGACY = (
     "quant_swarm.core.features",
     "quant_swarm.core.runmode",
     "quant_swarm.ablation.regime_split",  # 函数内局部 import，分层例外见台账
+    # G6：runmode 脚本改写为 qops 真相源，语义是 qops 上层门面的横切工具（原 shim
+    # 例外同上），登记为例外；features 迁入 qkernel 后已为本包，此处仅留历史兼容。
+    "qops.runmode",
 )
 
 
@@ -62,10 +65,11 @@ def test_qkernel_no_upper_q_import_except_declared_legacy():
     for p in _QKERNEL.rglob("*.py"):
         bad = []
         for m in _imports_of(p):
+            if any(m.startswith(x) for x in _ALLOWED_LEGACY):
+                continue  # G6：显式登记的横切例外（含 qops.runmode 真相源）
             if any(m == q or m.startswith(q + ".") for q in _UPPER):
                 bad.append(m)
-            if m.startswith("quant_swarm.") and not any(
-                    m.startswith(x) for x in _ALLOWED_LEGACY):
+            if m.startswith("quant_swarm."):
                 bad.append(m)
         if bad:
             offenders[str(p.relative_to(_QKERNEL))] = bad

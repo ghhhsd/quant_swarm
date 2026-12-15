@@ -123,15 +123,13 @@ def scan_reverse_edges(root: Path) -> set[tuple[str, str]]:
 # 领域类型（FailureType / Narrative / MarketRegime / EfficacyBudgetRegistry）仍定义在
 # 高层，被低层直接引用；把它们迁回 core 属于 G0 目标态，不是本批的无行为变更范围。
 FROZEN_REVERSE_EDGES: frozenset[tuple[str, str]] = frozenset({
-    # Q90 G2：原 5 条 core.dsl/executor → l1_favor.failure 反向边已随
-    # failure.py 下沉 qkernel 消除（双方同包），按「修复须显式改清单」移除。
-    ("quant_swarm.core.intake.narrative_intake", "quant_swarm.main_tier.l1_favor.narrative"),
-    ("quant_swarm.core.intake.narrative_intake", "quant_swarm.main_tier.l1_favor.narrative_gate"),
-    ("quant_swarm.core.research.research_policy", "quant_swarm.ablation.regime_split"),
-    # Q90 G2 收尾：原 l4_sandbox.sandbox → ablation.regime_split 反向边随模块
-    # 迁入 qkernel 离开 main_tier 扫描域，按「修复须显式改清单」移除。
-    # Q90 G3：原 l7_agent_evolution.mde_provider → ablation.efficacy_budget 反向边
-    # 随 mde_provider 迁入 qagents 不再是 main_tier → ablation 跨层，按纪律移除。
+    # G6：原 3 条反向边随模块迁入 q* 全部离开 quant_swarm 扫描域：
+    #   core.intake.narrative_intake → l1_favor.narrative / narrative_gate（迁入 qledger）
+    #   core.research.research_policy → ablation.regime_split（迁入 qkernel/qagents）
+    # 按「修复须显式改清单」纪律移除。历次移除记录：
+    # Q90 G2：core.dsl/executor → l1_favor.failure ×5（failure 下沉 qkernel）；
+    # Q90 G2 收尾：l4_sandbox.sandbox → ablation.regime_split；
+    # Q90 G3：mde_provider → ablation.efficacy_budget。
 })
 
 

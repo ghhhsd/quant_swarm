@@ -19,7 +19,7 @@ from qkernel.dsl.ast_layer import check_ast
 from qkernel.dsl.semantic_layer import SemanticChecker, SemanticConfig
 from qkernel.dsl.contract_layer import ContractChecker
 from qkernel.dsl.result import DSLCheckResult
-from quant_swarm.core.features import FEATURE_DTYPES
+from qkernel.features.resolver import FEATURE_DTYPES
 
 
 class DSLChecker:

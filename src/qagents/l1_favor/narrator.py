@@ -20,7 +20,7 @@ import json
 from qledger import events as flow_events
 from qledger.event_log import SqliteEventLog
 from qllm import AuditedLLMClient, Priority
-from quant_swarm.core.research.research_policy import ResearchPolicyResult
+from qkernel.research.research_policy import ResearchPolicyResult
 from qagents.l1_favor.narrative import (
     Narrative, Direction, DecayPattern,
 )
@@ -169,7 +169,7 @@ class Narrator:
         if self.gov is None:
             return
         try:
-            from quant_swarm.core.stats import ScreeningLevel
+            from qledger.trial_counter import ScreeningLevel
             self.gov.record_trial(
                 batch_id=policy_result.policy_hash[:12] or "policy",
                 hid=hid,

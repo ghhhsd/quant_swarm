@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from quant_swarm.core.research.research_policy import ResearchPolicy
+from qkernel.research.research_policy import ResearchPolicy
 
 from .frozen_params import GRADING_PARAMS
 from .schema import NightlyGrade

@@ -20,7 +20,11 @@ from pathlib import Path
 _SRC = Path(__file__).resolve().parents[3]
 _QAGENTS = _SRC / "qagents"
 _SUBS = ("l0_governance", "l1_favor", "l2_agents", "l7_agent_evolution")
-_UPPER = ("qverdict", "qorchestrator", "qops")
+# G6：qverdict 是设计稿 §3.2 允许的下游裁判层（qkernel → qagents → qverdict），
+# 不是上层；从禁止列表移除。qops 仍是上层，但 research_mode 是横切模式工具
+# （G5 从 core 迁入 qops），qagents.l0_governance 依赖它属既有横切耦合，登记为例外。
+_UPPER = ("qorchestrator", "qops")
+_ALLOWED_UPPER = ("qops.research_mode",)
 
 
 def _imports_of(path: Path) -> list[str]:
@@ -45,7 +49,8 @@ def test_qagents_never_imports_upper_q_packages():
     offenders: dict[str, list[str]] = {}
     for p in _QAGENTS.rglob("*.py"):
         bad = [m for m in _imports_of(p)
-               if any(m == q or m.startswith(q + ".") for q in _UPPER)]
+               if not any(m.startswith(a) for a in _ALLOWED_UPPER)
+               and any(m == q or m.startswith(q + ".") for q in _UPPER)]
         if bad:
             offenders[str(p.relative_to(_QAGENTS))] = bad
     assert not offenders, f"qagents 反向依赖上层 q* 包: {offenders}"

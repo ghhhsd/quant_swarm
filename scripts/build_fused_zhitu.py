@@ -45,7 +45,7 @@ import polars as pl
 from quant_ingest import DataLayout, IngestPipeline
 from quant_ingest.aligner import MultiSourceAligner
 from quant_ingest.parquet_source import ParquetDataSource
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 from quant_ingest.zhitu_source import ZhituDataSource
 
 DEFAULT_CODES = [

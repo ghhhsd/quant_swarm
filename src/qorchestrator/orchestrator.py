@@ -607,7 +607,7 @@ class Orchestrator:
         ctx["narrator"] = self.narrator
 
         if self.proxy_screener is None:
-            from quant_swarm.main_tier.l5_vag.proxy_screener import ProxyScreener
+            from qagents.l5_vag.proxy_screener import ProxyScreener
             self.proxy_screener = ProxyScreener(event_log=self.event_log)
         ctx["proxy_screener"] = self.proxy_screener
 
@@ -617,7 +617,7 @@ class Orchestrator:
         ctx["sandbox"] = self.sandbox
 
         if self.skill_store is None:
-            from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
+            from qagents.l6_skillstore.skill_store import SkillStore
             self.skill_store = SkillStore(
                 event_log=self.event_log, replay_context=_state_write_ctx)
         ctx["skill_store"] = self.skill_store
@@ -630,7 +630,8 @@ class Orchestrator:
         # 拒绝全部提案——这是 L7 写路径断裂的根因之一。
         if self.skill_registry is None:
             try:
-                from quant_swarm.core.skill import SkillLoader, SkillRegistry
+                from qagents.skill.loader import SkillLoader
+                from qagents.skill.registry import SkillRegistry
                 registry = SkillRegistry(event_log=self.event_log)
                 skills = SkillLoader("skills/", registry=registry).load_all()
                 if skills:
@@ -647,7 +648,7 @@ class Orchestrator:
         if self.skill_state_tracker is None:
             try:
                 from qagents import SkillStateTracker
-                from quant_swarm.core.skill import SkillRegistry
+                from qagents.skill.registry import SkillRegistry
                 registry = self.skill_registry or SkillRegistry(
                     event_log=self.event_log)
                 self.skill_state_tracker = SkillStateTracker(
@@ -663,8 +664,8 @@ class Orchestrator:
             try:
                 from qagents import (
                     PromptGate, SerializationManager, MdeProvider)
-                from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
-                from quant_swarm.core.skill import load_spec
+                from qkernel.ablation.efficacy_budget import EfficacyBudgetRegistry
+                from qagents.skill.spec import load_spec
                 # v5.7 E3：从 skill 目录加载契约 spec，开启评估锚点准入。
                 # 加载失败（历史 Skill 无 spec.yaml）不阻断，spec_by_skill 为空
                 # 时准入跳过——保持向后兼容。
@@ -718,7 +719,7 @@ class Orchestrator:
         #   投影对账，对账失败由 SessionManager 内部退化全量 rebuild）；
         # - 否则普通构造（全量 rebuild），不写 checkpoint_rejected 噪声事件。
         if self.session_manager is None:
-            from quant_swarm.core.session.manager import SessionManager
+            from qledger.session.manager import SessionManager
             ckpt_name = "session_default"
             try:
                 existing = [
@@ -739,7 +740,7 @@ class Orchestrator:
         # 交给 L2 agents；按 (session_id, role) 缓存，避免重复压缩事件。
         if ctx.get("session_memory_provider") is None and \
                 self.session_manager is not None:
-            from quant_swarm.core.context.assembler import ContextAssembler, ContextBlock
+            from qledger.context.assembler import ContextAssembler, ContextBlock
             assembler = ContextAssembler(self.event_log)
             memory_cache: Dict[str, str] = {}
 
@@ -793,14 +794,14 @@ class Orchestrator:
             ctx["session_memory_provider"] = _session_memory_provider
 
         if self.lifecycle is None:
-            from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
+            from qagents.l6_skillstore.factor_lifecycle import (
                 FactorLifecycleManager)
             self.lifecycle = FactorLifecycleManager(
                 event_log=self.event_log, replay_context=_state_write_ctx)
         ctx["lifecycle"] = self.lifecycle
 
         if self.factor_memory is None:
-            from quant_swarm.core.memory.factor_memory import FactorMemory
+            from qledger.memory.factor_memory import FactorMemory
             self.factor_memory = FactorMemory(event_log=self.event_log)
         ctx["factor_memory"] = self.factor_memory
 
@@ -811,19 +812,19 @@ class Orchestrator:
 
         # v5.4：政策输入 / 预算 / 双入口 / post_hoc 检测。
         if self.policy_input_builder is None:
-            from quant_swarm.core.intake import PolicyInputBuilder
+            from qledger.intake.budget import PolicyInputBuilder
             self.policy_input_builder = PolicyInputBuilder(
                 event_log=self.event_log)
         ctx["policy_input_builder"] = self.policy_input_builder
 
         if self.budget_split is None:
-            from quant_swarm.core.intake import BudgetSplit
+            from qledger.intake.budget import BudgetSplit
             self.budget_split = BudgetSplit()
         ctx["budget_split"] = self.budget_split
 
         if self.post_hoc_detector is None:
             try:
-                from quant_swarm.core.stats import PostHocDetector
+                from qledger.stats.post_hoc import PostHocDetector
                 self.post_hoc_detector = PostHocDetector(
                     event_log=self.event_log)
             except ImportError:
@@ -831,13 +832,13 @@ class Orchestrator:
 
         if self.taxonomy is None:
             try:
-                from quant_swarm.core.taxonomy import TaxonomyRegistry
+                from qledger.taxonomy.registry import TaxonomyRegistry
                 self.taxonomy = TaxonomyRegistry(event_log=self.event_log)
             except ImportError:
                 self.taxonomy = None
 
         if self.narrative_intake is None:
-            from quant_swarm.core.intake import (
+            from qledger.intake.narrative_intake import (
                 AutonomousExplorer, NarrativeIntake, UserNarrativeIntake,
             )
             user_intake = UserNarrativeIntake(
@@ -898,11 +899,11 @@ class Orchestrator:
         # 注册 invariant_core / thresholds / kernel 三类的初始版本，此后任何
         # 变更都需走 register_update 留痕（对齐 provider 血统的版本治理）。
         try:
-            from quant_swarm.core.config import (
+            from qledger.config import (
                 ConfigVersionManager, INVARIANT_CORE, GLOBAL_THRESHOLDS,
                 GLOBAL_KERNEL,
             )
-            from quant_swarm.core.threshold_commit import ThresholdCommitter
+            from qledger.threshold_commit import ThresholdCommitter
             mgr = ConfigVersionManager(self.event_log)
             # 幂等：只注册 initial 一次；阈值若已被 ThresholdCommitter commit，
             # 用 committed 的阈值对象注册，保证哈希与真实生效阈值一致。
@@ -921,7 +922,7 @@ class Orchestrator:
 
     # 阶段 1
     def _l1_research_policy(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        from quant_swarm.core.research.research_policy import ResearchPolicy
+        from qkernel.research.research_policy import ResearchPolicy
         result = ResearchPolicy().compute(
             pool_family_counts=ctx.get("pool_family_counts", {}),
             regime=ctx.get("regime", "sideways"),
@@ -962,7 +963,7 @@ class Orchestrator:
 
     # 阶段 2：双入口汇合（用户叙事 + 自主探索）
     def _l1_narrator(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        from quant_swarm.core.intake import NarrativeMode
+        from qledger.intake.schema import NarrativeMode
 
         records = ctx["narrative_intake"].collect(
             ctx["policy"],
@@ -1021,7 +1022,7 @@ class Orchestrator:
 
     # 阶段 3
     def _l1_proxy_screen(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        from quant_swarm.core.stats import ScreeningLevel
+        from qledger.trial_counter import ScreeningLevel
         screener = ctx["proxy_screener"]
         gov = ctx["gov"]
         # 去重参照物：显式传入优先；否则从 FactorMemory 的 active 因子投影。
@@ -1079,7 +1080,7 @@ class Orchestrator:
     # 阶段 4
     def _l2_agent_coding(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         from qagents import MultiAgentNetwork
-        from quant_swarm.core.stats import ScreeningLevel
+        from qledger.trial_counter import ScreeningLevel
 
         from qledger.events import LEARNING_INJECTED
 
@@ -1180,7 +1181,7 @@ class Orchestrator:
 
     # 阶段 5
     def _l4_sandbox_and_backtest(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        from quant_swarm.core.stats import ScreeningLevel
+        from qledger.trial_counter import ScreeningLevel
         sandbox = ctx["sandbox"]
         panel = ctx.get("panel")
         backtested: List[Dict[str, Any]] = []
@@ -1378,7 +1379,7 @@ class Orchestrator:
         return expressions, pool_returns, pool_sharpes
 
     def _build_default_gate(self, ctx):
-        from quant_swarm.main_tier.l5_vag import VaGGate
+        from qagents.l5_vag.gate import VaGGate
         panel = ctx.get("panel")
 
         def portfolio_sharpe_fn(codes):
@@ -1411,7 +1412,7 @@ class Orchestrator:
     def _l5_ablation(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         import time
 
-        from quant_swarm.ablation.runner import run_ablation
+        from qagents.ablation.runner import run_ablation
 
         ablation_fn = ctx.get("ablation_fn")
         panel = ctx.get("panel")
@@ -1478,7 +1479,7 @@ class Orchestrator:
     def _l6_shadow(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         import time
 
-        from quant_swarm.core.config import GLOBAL_THRESHOLDS
+        from qledger.config import GLOBAL_THRESHOLDS
 
         shadowed: List[Dict[str, Any]] = []
         threshold = float(GLOBAL_THRESHOLDS.min_oos_sharpe)
@@ -1629,9 +1630,9 @@ class Orchestrator:
         并抛错（由 Saga 捕获走补偿），绝不静默放行。
         """
         try:
-            from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
+            from qagents.l6_skillstore.factor_lifecycle import (
                 is_legal_transition)
-            from quant_swarm.core.memory.factor_memory import FactorState
+            from qledger.memory.factor_memory import FactorState
             current = None
             get_state = getattr(lifecycle, "get_state", None)
             if get_state is not None:
@@ -1687,7 +1688,7 @@ class Orchestrator:
         # --- grade：逐个因子写 skill_graded 事件（数值全部代码计算）---------
         try:
             from qagents import NightlyGrader
-            from quant_swarm.core.research.research_policy import ResearchPolicy
+            from qkernel.research.research_policy import ResearchPolicy
             from qverdict import (
                 RefereeEvidence, IsolatedReferee,
             )

@@ -31,7 +31,7 @@ if _SRC not in sys.path:
 
 from quant_ingest import DataLayout  # noqa: E402
 from quant_ingest.parquet_source import ParquetDataSource  # noqa: E402
-from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
+from qledger.event_log import SqliteEventLog  # noqa: E402
 
 OUT_ID = "fused_all"
 BASE_GLOB = "date=*/*.parquet"

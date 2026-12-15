@@ -30,7 +30,7 @@ from quant_ingest.baostock_source import BaostockDataSource
 from quant_ingest.ftshare_source import FTShareDataSource
 from quant_ingest.eastmoney_flow_source import EastmoneyFlowDataSource
 from quant_ingest.parquet_source import ParquetDataSource
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"
 

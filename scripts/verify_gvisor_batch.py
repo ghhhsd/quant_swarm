@@ -16,7 +16,7 @@ import numpy as np
 
 
 def _build_panel():
-    from quant_swarm.core.backtest.panel import PanelData
+    from qkernel.backtest.panel import PanelData
     rng = np.random.default_rng(7)
     T, A = 60, 8
     returns = rng.normal(0.001, 0.02, size=(T, A))
@@ -33,9 +33,9 @@ def main() -> int:
     print("主链路 gVisor 批量求值验证（v6.18）")
     print("=" * 60)
 
-    from quant_swarm.main_tier.l4_sandbox.sandbox import SandboxLayer
-    from quant_swarm.core.backtest import FactorEvaluator
-    from quant_swarm.core.executor import SandboxRuntime, ExecutorMode
+    from qkernel.l4_sandbox.sandbox import SandboxLayer
+    from qkernel.backtest import FactorEvaluator
+    from qkernel.executor import SandboxRuntime, ExecutorMode
 
     sandbox = SandboxLayer()
     impl = sandbox.executor._impl

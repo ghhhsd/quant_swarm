@@ -9,7 +9,7 @@ import re
 from qagents.l1_favor.narrative import Narrative, Direction
 from quant_panel import DATA_CONTRACT
 from qkernel.dsl.functions import ALLOWED_FUNCS
-from quant_swarm.core.features import FEATURE_LIBRARY, FEATURE_NAMES
+from qkernel.features.library import FEATURE_LIBRARY, FEATURE_NAMES
 
 
 @dataclass

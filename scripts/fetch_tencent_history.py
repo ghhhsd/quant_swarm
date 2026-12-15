@@ -29,8 +29,8 @@ from pathlib import Path
 import polars as pl
 
 from quant_ingest import TencentDataSource, DataLayout, IngestPipeline
-from quant_swarm.core.backtest.oos_slice import generate_oos_batches
-from quant_swarm.core.event_log import SqliteEventLog
+from qkernel.backtest.oos_slice import generate_oos_batches
+from qledger.event_log import SqliteEventLog
 
 
 DEFAULT_CODES = [

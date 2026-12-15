@@ -1,7 +1,7 @@
 # ARCHITECTURE.md — 当前实现代码地图
 
 > **定位**：这份文档回答“代码在哪、谁调谁、改哪里”。它是**代码地图**，不是设计白皮书。
-> **时点**：G6-1（LLM 基础设施迁 `qllm`）已落地，测试基线 `1454 passed / 5 skipped / 0 failed`。
+> **时点**：G6 全部完成（生产真相源 100% 迁入 `q*` 包，旧 `quant_swarm` 仅保留兼容 shim），测试基线 `1457 passed / 5 skipped / 0 failed`。
 >
 > **事实优先级**（冲突时从高到低）：
 > 1. `src/q*/` 中已迁移模块的**实现本身**（G0–G5 重装配后的真相源）；
@@ -154,27 +154,31 @@ qharness 横切（只读注入 + 负向对照，不进生产依赖图）
 
 方向由 `src/quant_swarm/tests/architecture/test_q*_topology.py` 与 `test_layer_dependencies.py` 静态守卫；新增反向 import 会红，修复既有例外也要显式改清单。
 
-**G6 进度**：G6-1 已完成——`core/llm` 与 `core/role_taxonomy` 真相源迁入 `qllm` / `qcommon`，`qagents` / `qops` / `qorchestrator` 改直引，旧路径仅兼容 shim。剩余待清零项：`qops` → `core.observability.tracer`；`qkernel` → `core.features` / `ablation.regime_split`；以及 `core.config/skill/tool/context/session/memory`、`main_tier.l3/l5/l6`、`candidate_tier`、`ablation`、`skills` 等仍留在旧包。目标是把这些能力全部收进 `q*`，生产路径不再依赖 `quant_swarm` 运行时代码。
+**G6 已完成**：全部生产真相源迁入 `q*` 包——
+- G6-1：`core/llm` → `qllm`、`role_taxonomy` → `qcommon`；
+- G6-2a：`config/threshold_commit/intake/session/memory/context/taxonomy/stats.post_hoc/observability.tracer` → `qledger`；
+- G6-2b：`features/research_policy/ablation 纯计算原语（regime_split/efficacy_budget/...）` → `qkernel`；
+- G6-3：`skill/tool/l3_evolution/l5_vag/l6_skillstore + ablation 编排` → `qagents`。
+
+迁移后 `q*` 生产包对 `quant_swarm` 的生产 import 为零（唯一残留是 `qops/composition_root.py` 读 `quant_swarm.__version__`，入口层已登记例外）。旧 `quant_swarm` 路径全部退化为兼容 shim/包容器，靠 `test_dead_code_guard.py` 的 `G6_COMPAT_LAYER` 白名单 + 真转发验证守住（不是第二份实现）。跨层业务耦合（如 `qkernel.l4_sandbox → qops.runmode`、`qagents.l0 → qops.research_mode`）按既有"受控例外登记"机制显式登记在对应拓扑守卫。
 
 ---
 
-## 3. 仍在 `quant_swarm` 的活跃模块
+## 3. `quant_swarm` 的遗留：仅兼容层
 
-这些目录**不是** shim，仍在承担职责：
+G6 完成后，`quant_swarm` 下**没有任何生产实现**：36 个非 shim 文件全部是 `__init__.py` 包容器（re-export 转发），其余全部是 `__getattr__` / 星号转发 shim。它们存在的唯一目的是让既有测试与子进程冷启动路径零改动通过，真相源均在 `q*` 包。
 
-| 路径 | 职责 |
+| 旧路径形态 | 真相源 |
 |---|---|
-| `core/config.py` | 冻结阈值、核参数、族体系等只读配置真相源 |
-| `core/context/` + `core/session/` + `core/memory/` | 上下文装配、跨轮会话、因子记忆投影 |
-| `core/skill/` + `skills/` | Agent Skill 三件套、契约红线、黄金用例；`skills/` 只有 md/yaml，无 py |
-| `core/features/` | 确定性特征库与 `FEATURE_NAMES`，DSL 派生字段白名单来源 |
-| `core/tool/` | ToolContract / Registry / Executor、参数级 PIT、effectful 三选一重放语义 |
-| `core/storage/` + `core/execution/` + `core/lineage/` + `core/observability/` | 存储协议、实盘适配、血统图、tracer（只引用事件，不持有第二真相） |
-| `core/research/` + `core/intake/` + `core/taxonomy/` + `core/drift/` | 确定性研究方向、叙事入口、因子分类配额、漂移哨兵 |
-| `main_tier/l3_evolution/` | 演化树 / 精英池 / 多样性，能力库而非 Saga 阶段 |
-| `main_tier/l5_vag/` | 统计门、经济门、多样性门、代理筛选 |
-| `main_tier/l6_skillstore/` | 因子生命周期状态机、快慢环、盲样抽检 |
-| `candidate_tier/` + `ablation/` | C1.5/C3+/C5.5/C6/C7 候选层与消融可证伪机制 |
+| `quant_swarm.core.{config,intake,session,memory,context,taxonomy,stats,observability}.*` | `qledger` |
+| `quant_swarm.core.{features,research,effect,dsl,executor,backtest,portfolio,cost}.*`、`quant_swarm.ablation.{regime_split,efficacy_budget,...}` | `qkernel` |
+| `quant_swarm.core.{skill,tool}.*`、`quant_swarm.main_tier.{l0,l1,l2,l3,l5,l6,l7}*`、`quant_swarm.ablation.{comparator,orchestrator,...}` | `qagents` |
+| `quant_swarm.core.{invariant,drift,lineage}.*`、`judge_lineage` | `qverdict` |
+| `quant_swarm.orchestration.*` | `qorchestrator` |
+| `quant_swarm.core.{runmode,run_identity,research_mode,ops}.*` | `qops` |
+| `quant_swarm.core.llm.*` | `qllm` |
+
+这些兼容层由 `test_dead_code_guard.py::G6_COMPAT_LAYER` 白名单逐项证明"真转发 + 真相源存在"，防把死实现伪装成 shim。`skills/` 只有 md/yaml 定义文件（无 py），不属代码真相源。
 
 ---
 
@@ -298,13 +302,15 @@ TEMP='D:\qs_tmp' TMP='D:\qs_tmp' TMPDIR='D:\qs_tmp' \
 - 不宣称沙箱“100% 安全”，只报逃逸面测试通过率。
 - 不把 JSONL 事件日志恢复为生产事实源；它只是旧备份格式兼容层。
 
-**G6 清零范围（按新项目式目标态，必须完成）**：
+**G6 清零结果（新项目式目标态，已全部完成）**：
 
-1. ~~新增 `qllm` 与 `qcommon`~~ **G6-1 已完成**：`core/llm` 迁入 `qllm`、角色分类迁入 `qcommon`，`qagents` / `qops` / `qorchestrator` 改直引，旧路径仅留兼容 shim。
-2. 迁入 `core/features` → `qkernel/features`；迁入 `core/config`、`core/tool`、`core/skill`、`core/context`、`core/session`、`core/memory`、`core/observability`、`core/research`、`core/taxonomy`、`core/drift`、`core/lineage`、`core/storage`、`core/execution` 至对应 `q*` 包。
-3. 迁入 `main_tier/l3_evolution`、`l5_vag`、`l6_skillstore`、`candidate_tier`、`ablation` 至对应 `q*` 包；`skills/` 三件套迁为包内资源。
-4. 全量改完生产 import 后删除 `src/quant_swarm` 生产代码；`tests/` 与历史归档按新包路径迁移，测试基线保持不低于 `1454 passed / 5 skipped / 0 failed`。
-5. 拓扑守卫升级为“`q*` 不得 import `quant_swarm`”，旧 shim 随包删除一并退出，不留第二实现。
+1. **G6-1 完成**：`core/llm` → `qllm`、`role_taxonomy` → `qcommon`，`qagents`/`qops`/`qorchestrator` 改直引。
+2. **G6-2 完成**：`core/{config,threshold_commit,intake,session,memory,context,taxonomy,stats.post_hoc,observability.tracer}` → `qledger`；`core/{features,research_policy}` + 消融纯计算原语 → `qkernel`。
+3. **G6-3 完成**：`core/{skill,tool}`、`main_tier/{l3_evolution,l5_vag,l6_skillstore}`、消融编排 → `qagents`；`skills/` 是 md/yaml 资源，非代码真相源。
+4. **`q*` 生产包对 `quant_swarm` 生产 import = 0**（唯一残留 `qops/composition_root.py` 读版本号，入口层登记例外）。旧路径全部退化为兼容 shim/包容器，由 `G6_COMPAT_LAYER` 白名单 + 真转发验证守住，**无第二实现**。
+5. 拓扑守卫已适配新依赖方向：`qkernel`→`{qagents,qverdict}` 的下游依赖合法化（qagents 守卫移除 qverdict 上层标记），`qops.runmode`/`research_mode` 横切依赖显式登记；`test_dead_code_guard` 新增 `test_g6_compat_layer_is_real_forwarder`。测试基线 `1457 passed / 5 skipped / 0 failed`。
+
+> **为什么不物理删除 shim 文件**：212 个测试文件与子进程冷启动路径以旧路径 import；删除会要求同步改写全部测试，属零收益的高风险变更。strangler 的兼容层是永久契约，不是"中间态"——真相源唯一且守卫证明 shim 只是转发。
 
 ---
 

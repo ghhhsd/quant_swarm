@@ -13,15 +13,15 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from qledger import events as flow_events
-from quant_swarm.core.skill.registry import SkillRegistry
-from quant_swarm.core.skill.contract_guard import ContractGuard, ContractWriteRejected
-from quant_swarm.core.skill.learnings_governance import (
+from qagents.skill.registry import SkillRegistry
+from qagents.skill.contract_guard import ContractGuard, ContractWriteRejected
+from qagents.skill.learnings_governance import (
     ScopedLearning, detect_conflict, normalize_scope,
 )
-from quant_swarm.core.skill.spec import (
+from qagents.skill.spec import (
     SkillSpec, SpecError, assert_evolution_allowed, load_spec,
 )
-from quant_swarm.core.skill.baseline import compare_to_baseline
+from qagents.skill.baseline import compare_to_baseline
 
 from .frozen_params import VERIFICATION_PARAMS
 from .schema import (
@@ -159,8 +159,8 @@ class PromptGate:
         详见 core/skill/executor.py 的 TODO。
         """
         try:
-            from quant_swarm.core.skill.executor import SkillExecutor
-            from quant_swarm.core.tool.registry import ToolRegistry
+            from qagents.skill.executor import SkillExecutor
+            from qagents.tool.registry import ToolRegistry
             # 用一个空的 ToolRegistry（只验证 required_tools 存在性会失败，
             # 因为真实 Tool 未注册；这里只验证 Skill 存在 + 能构造 prompt）
             executor = SkillExecutor(
@@ -477,7 +477,7 @@ class PromptGate:
         if self._trial_counter is None:
             return True
         try:
-            from quant_swarm.core.stats import ScreeningLevel
+            from qledger.trial_counter import ScreeningLevel
             rec = self._trial_counter.record(
                 batch_id=f"l7:{skill}", hid=proposal_id,
                 screening_level=ScreeningLevel.L2_ENCODED,

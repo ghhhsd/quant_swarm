@@ -14,7 +14,7 @@
 """
 from typing import List, Optional
 
-from quant_swarm.core.stats import SearchBatchCounter, TrialRecord, ScreeningLevel
+from qledger.trial_counter import SearchBatchCounter, TrialRecord, ScreeningLevel
 from qledger.event_log import SqliteEventLog
 from qagents.l0_governance.quota import QuotaManager
 

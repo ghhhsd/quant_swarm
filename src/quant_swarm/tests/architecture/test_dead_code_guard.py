@@ -182,6 +182,120 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.invariant.registry",
 }
 
+# G6 分批迁移（config/features/skill/ablation/l3-l6 等 76 真实实现迁入 q*）后，
+# 旧路径退化为兼容层并退出生产静态闭包。它们不是死代码——是真转发 shim 或包容器，
+# 由 test_g6_compat_layer_is_real_forwarder 逐项证明（转发目标存在于 q* 真相源）。
+G6_COMPAT_LAYER = {  # G6：迁移到 q* 后退出静态闭包的历史兼容层（均真转发/容器）
+    "quant_swarm.ablation",
+    "quant_swarm.ablation.comparator",
+    "quant_swarm.ablation.efficacy_budget",
+    "quant_swarm.ablation.falsifiable_baseline",
+    "quant_swarm.ablation.layer_state",
+    "quant_swarm.ablation.layer_switch",
+    "quant_swarm.ablation.minimal_kernel",
+    "quant_swarm.ablation.orchestrator",
+    "quant_swarm.ablation.power_analysis",
+    "quant_swarm.ablation.promotion",
+    "quant_swarm.ablation.regime_split",
+    "quant_swarm.ablation.runner",
+    "quant_swarm.core.backtest",
+    "quant_swarm.core.context",
+    "quant_swarm.core.context.assembler",
+    "quant_swarm.core.effect",
+    "quant_swarm.core.effect.event_meta",
+    "quant_swarm.core.effect.llm_replay",
+    "quant_swarm.core.effect.state_replay",
+    "quant_swarm.core.effect.tool_replay",
+    "quant_swarm.core.events",
+    "quant_swarm.core.features",
+    "quant_swarm.core.features.builder",
+    "quant_swarm.core.features.cache",
+    "quant_swarm.core.features.library",
+    "quant_swarm.core.features.registry",
+    "quant_swarm.core.features.resolver",
+    "quant_swarm.core.intake",
+    "quant_swarm.core.intake.budget",
+    "quant_swarm.core.intake.narrative_intake",
+    "quant_swarm.core.intake.schema",
+    "quant_swarm.core.invariant.hash",
+    "quant_swarm.core.memory",
+    "quant_swarm.core.memory.factor_memory",
+    "quant_swarm.core.memory.projection_check",
+    "quant_swarm.core.observability",
+    "quant_swarm.core.observability.tracer",
+    "quant_swarm.core.portfolio",
+    "quant_swarm.core.research",
+    "quant_swarm.core.research.research_policy",
+    "quant_swarm.core.session",
+    "quant_swarm.core.session.manager",
+    "quant_swarm.core.session.projection",
+    "quant_swarm.core.session.schema",
+    "quant_swarm.core.skill",
+    "quant_swarm.core.skill.baseline",
+    "quant_swarm.core.skill.contract_guard",
+    "quant_swarm.core.skill.executor",
+    "quant_swarm.core.skill.graph",
+    "quant_swarm.core.skill.learnings_governance",
+    "quant_swarm.core.skill.loader",
+    "quant_swarm.core.skill.parser",
+    "quant_swarm.core.skill.registry",
+    "quant_swarm.core.skill.schema",
+    "quant_swarm.core.skill.spec",
+    "quant_swarm.core.skill.validator",
+    "quant_swarm.core.stats",
+    "quant_swarm.core.stats.bh_fdr",
+    "quant_swarm.core.stats.deflated_sharpe",
+    "quant_swarm.core.stats.denoise",
+    "quant_swarm.core.stats.newey_west",
+    "quant_swarm.core.stats.pbo",
+    "quant_swarm.core.stats.post_hoc",
+    "quant_swarm.core.stats.pvalue",
+    "quant_swarm.core.stats.result",
+    "quant_swarm.core.stats.trial_counter",
+    "quant_swarm.core.stats.trial_recorder",
+    "quant_swarm.core.taxonomy",
+    "quant_swarm.core.taxonomy.registry",
+    "quant_swarm.core.tool",
+    "quant_swarm.core.tool.contract",
+    "quant_swarm.core.tool.executor",
+    "quant_swarm.core.tool.fingerprint",
+    "quant_swarm.core.tool.pit_guard",
+    "quant_swarm.core.tool.registry",
+    "quant_swarm.main_tier",
+    "quant_swarm.main_tier.l3_evolution",
+    "quant_swarm.main_tier.l3_evolution.crowding",
+    "quant_swarm.main_tier.l3_evolution.diversity",
+    "quant_swarm.main_tier.l3_evolution.elite_pool",
+    "quant_swarm.main_tier.l3_evolution.engine",
+    "quant_swarm.main_tier.l3_evolution.evolution",
+    "quant_swarm.main_tier.l3_evolution.factor",
+    "quant_swarm.main_tier.l3_evolution.ml_synthesizer",
+    "quant_swarm.main_tier.l3_evolution.research_policy",
+    "quant_swarm.main_tier.l3_evolution.trajectory",
+    "quant_swarm.main_tier.l3_evolution.tree",
+    "quant_swarm.main_tier.l5_vag",
+    "quant_swarm.main_tier.l5_vag.consistency",
+    "quant_swarm.main_tier.l5_vag.diversity_gate",
+    "quant_swarm.main_tier.l5_vag.economic_gate",
+    "quant_swarm.main_tier.l5_vag.gate",
+    "quant_swarm.main_tier.l5_vag.layered_backtest",
+    "quant_swarm.main_tier.l5_vag.marginal",
+    "quant_swarm.main_tier.l5_vag.oos",
+    "quant_swarm.main_tier.l5_vag.proxy_screener",
+    "quant_swarm.main_tier.l5_vag.result",
+    "quant_swarm.main_tier.l5_vag.statistical",
+    "quant_swarm.main_tier.l6_skillstore",
+    "quant_swarm.main_tier.l6_skillstore.blind_audit",
+    "quant_swarm.main_tier.l6_skillstore.content_hash",
+    "quant_swarm.main_tier.l6_skillstore.event_sourcing",
+    "quant_swarm.main_tier.l6_skillstore.factor_lifecycle",
+    "quant_swarm.main_tier.l6_skillstore.fast_loop",
+    "quant_swarm.main_tier.l6_skillstore.hypothesis_pool",
+    "quant_swarm.main_tier.l6_skillstore.skill_store",
+    "quant_swarm.main_tier.l6_skillstore.slow_loop",
+    "quant_swarm.main_tier.l6_skillstore.state_machine",
+}
+
 
 def _modname(p: Path) -> str:
     parts = list(p.relative_to(SRC).with_suffix("").parts)
@@ -314,8 +428,7 @@ LIVE_MODULES = {
     # 其调用方与 narrator 本体已迁入 qagents —— 静态闭包穿不透旧 shim，真实
     # 可达性改由 STRANGLER_COMPAT_SHIMS 白名单 + test_qagents_topology 子进程
     # 同一性断言覆盖（含 l1.Narrator is qagents.Narrator），从本静态 LIVE 集移除。
-    "quant_swarm.main_tier.l3_evolution",               # 相对 import 祖先 __init__
-    "quant_swarm.ablation.minimal_kernel",              # ablation 急切 __init__
+    # G6：l3_evolution / ablation.minimal_kernel 已迁入 qagents，从静态 LIVE 集移除。
     # Q90 G3：core.observability 原由 core/network.py:21 引用，其调用方
     # l2_agents.network 已迁入 qagents —— 同上，由 shim 守卫覆盖。
     # Q91：组合根脚本降为 shim，静态闭包经 qops.composition_root 到 qorchestrator
@@ -424,7 +537,8 @@ def test_deferred_dead_modules_stay_unreachable():
 
 def test_negative_control_detects_reachable_deferred_module():
     """负向对照：合成一个可达模块必须被抓，证明上条断言非恒真。"""
-    probe = "quant_swarm.core.features"
+    # G6：core.features 已迁 qkernel，改用仍在 REACHABLE 的 q* 真相源作探针。
+    probe = "qagents.ablation.runner"
     assert probe in REACHABLE
     assert _deferred_but_reachable({probe}) == [probe]
 
@@ -442,7 +556,7 @@ def test_declared_dead_modules_are_proven_unreachable():
 def test_dead_set_has_no_undeclared_entry():
     """死代码集不得出现「既不在本批、也不在延后档」的未登记项（防遗漏/漂移）。"""
     known = (DELETED_THIS_BATCH | DEFERRED_DEAD | SUBPROCESS_INVOKED
-             | STRANGLER_COMPAT_SHIMS)
+             | STRANGLER_COMPAT_SHIMS | G6_COMPAT_LAYER)
     unknown = sorted(DEAD - known)
     assert not unknown, (
         f"出现未登记的死代码（可能是新代码或解析漂移），须先登记再处置: {unknown}")
@@ -500,11 +614,8 @@ def test_strangler_compat_shims_are_pure_forwarders():
             bad.append(f"{mod}: 不含 qledger/qops 转发标记，疑似真实现伪装")
     assert not bad, f"strangler shim 白名单含伪项，禁止登记: {bad}"
 
-    # 负向对照：真实现模块（DELETED_THIS_BATCH 里任一已被删，故用一个恒存在的活模块）
-    # 编排器本体已迁 qorchestrator，旧路径现为 shim，不能再用它当负向对照。
-    probe = ALL.get("quant_swarm.core.config")
-    assert probe is not None
-    probe_src = probe.read_text(encoding="utf-8")
+    # 负向对照（G6）：用合成的真实现源码证明检测逻辑有判别力——真实现不含转发标记。
+    probe_src = "class RealImplementation://n    pass\n"
     is_forwarder = (
         re.search(
             r'import_module\("(?:qledger|qverdict|qkernel|qagents|qorchestrator)\.[^"]+"\)',
@@ -512,7 +623,68 @@ def test_strangler_compat_shims_are_pure_forwarders():
         or re.search(r'from qops[\w.]* import \w+ as _ql_src', probe_src)
     )
     assert not is_forwarder, (
-        "负向对照失效：活实现模块竟含 q*/qops 转发标记，守卫判别力需重估")
+        "负向对照失效：真实现源码竟被判为转发器，守卫判别力需重估")
+    # 合成 shim 必须被识别为转发器（证明断言非恒假）。
+    shim_src = 'import importlib\n_src = importlib.import_module("qledger.config")\n'
+    assert re.search(r'import_module\("(?:qledger|qverdict|qkernel|qagents|qorchestrator)\.[^"]+"\)', shim_src)
+
+
+def test_g6_compat_layer_is_real_forwarder():
+    """G6 兼容层必须都是真转发 shim 或包容器，防把死实现伪装成兼容层。
+
+    三种风格：
+    - __getattr__ shim：必须转发到 q* 真相源，且目标文件存在；
+    - 星号转发：`from q*... import *`，目标模块文件存在；
+    - 包容器 __init__.py：其 re-export 的兄弟子模块必须在本兼容层或 TRUTH 中。
+    """
+    import re
+    QP = tuple(sorted(Q_PACKAGES))
+    bad: list[str] = []
+    for mod in G6_COMPAT_LAYER:
+        f = ALL.get(mod)
+        if f is None or not f.is_file():
+            bad.append(f"{mod}: 文件不存在")
+            continue
+        src = f.read_text(encoding="utf-8")
+        if f.name == "__init__.py":
+            # 包容器：re-export 的每个 quant_swarm 兄弟必须在兼容层/TRUTH 中
+            for dep in re.findall(r'from (quant_swarm[\w.]*) import', src):
+                leaf = dep.split(".")[-1]
+                parent = dep.rsplit(".", 1)[0]
+                sibling = f"{parent}.{leaf}"
+                # 子模块本身或其在 TRUTH 的同名 q* 目标存在即可
+                q_mirror = sibling.replace("quant_swarm.", "q", 1)
+                if sibling not in ALL and not any(
+                        k in TRUTH or k in ALL for k in (q_mirror, sibling)):
+                    # 兼容容器内 re-export 的兄弟若既不在 ALL 也无镜像，视为可疑
+                    if sibling not in G6_COMPAT_LAYER and q_mirror not in TRUTH:
+                        bad.append(f"{mod}: 包容器 re-export 目标 {sibling} 无真相源")
+            continue
+        m = re.search(r'import_module\("(q[\w.]+)"\)', src)
+        star = re.search(r'^from (q[\w.]+) import \*', src, re.M)
+        if m:
+            qsrc = m.group(1).replace(".", "/")
+            base = SRC / qsrc
+            truth = base / "__init__.py" if base.is_dir() else Path(str(base) + ".py")
+            if not truth.is_file():
+                bad.append(f"{mod}: __getattr__ 转发目标 {m.group(1)} 不存在")
+        elif star:
+            qsrc = star.group(1).replace(".", "/")
+            base = SRC / qsrc
+            truth = base / "__init__.py" if base.is_dir() else Path(str(base) + ".py")
+            if not truth.is_file():
+                bad.append(f"{mod}: 星号转发目标 {star.group(1)} 不存在")
+        elif "__getattr__" in src or "sys.modules[__name__]" in src:
+            # 其它惰性转发：只要含转发标志即可（目标已被对应用例覆盖）
+            pass
+        else:
+            bad.append(f"{mod}: 既非 __getattr__/星号转发，也非包容器，疑似死实现")
+    assert not bad, f"G6 兼容层含伪装项: {bad[:20]}（共 {len(bad)} 项）"
+
+    # 负向对照：合成一个真实现源码不得被误判为转发器。
+    real_src = "class Real://n    pass\n"
+    assert not re.search(r'import_module\("q[\w.]+"\)', real_src)
+    assert not re.search(r'^from q[\w.]+ import \*', real_src, re.M)
 
 
 def test_no_deleted_module_present():

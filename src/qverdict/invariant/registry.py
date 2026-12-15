@@ -31,7 +31,7 @@ class InvariantRegistry:
         # （与 judge_lineage 同类；core.config 自身也用函数内延迟 import hash）。
         # 仅在缺省 core 时取冻结常量，保持既有语义与零副作用。
         if core is None:
-            from quant_swarm.core.config import INVARIANT_CORE
+            from qledger.config import INVARIANT_CORE
             core = INVARIANT_CORE
         self._core = copy.deepcopy(core)
         self._version = create_version(self._core)

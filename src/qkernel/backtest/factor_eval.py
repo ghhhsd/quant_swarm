@@ -43,27 +43,44 @@ class FactorEvaluator:
             "zscore": _cross_zscore,
         }
 
+    def _resolve_features(self, code: str) -> dict:
+        """解析表达式引用的扩展特征（如 skewness_60/kurtosis_20）。
+
+        DSL 白名单（EXTENDED_ALLOWED_FIELDS）允许特征名像字段一样被引用，
+        AST 检查因此放行；沙箱/进程内求值必须同步把这些特征面板注入 globals，
+        否则会出现「AST 通过但求值 NameError」的口径裂缝（真机实测）。
+        无 panel_data 或解析失败时返回空字典，行为与旧版一致。
+        """
+        try:
+            from qkernel.features.resolver import FeatureResolver
+            resolved = FeatureResolver(self.panel).resolve_expr(code)
+            return resolved.features or {}
+        except Exception:
+            return {}
+
     def evaluate(self, code: str) -> np.ndarray:
         """求值表达式，返回 (T, A) 因子值矩阵。
 
         若注入 executor（Docker/子进程），则走隔离求值；否则进程内 eval。
         """
+        features = self._resolve_features(code)
         if self._executor is not None:
-            return self._evaluate_isolated(code)
+            return self._evaluate_isolated(code, features)
 
         env = {"__builtins__": {}}
         env.update(self._funcs)
         env.update(self.panel.fields)
+        env.update(features)
         try:
             result = eval(code, env, {})
         except Exception as e:
             raise ValueError(f"表达式求值失败: {e}")
         return np.asarray(result, dtype=float)
 
-    def _evaluate_isolated(self, code: str) -> np.ndarray:
+    def _evaluate_isolated(self, code: str, features: dict = None) -> np.ndarray:
         """通过 executor 在隔离环境求值，返回因子值矩阵。"""
         from qkernel.executor import RestrictedEnv
-        env = RestrictedEnv(self.panel.fields)
+        env = RestrictedEnv(self.panel.fields, features=features or {})
         result = self._executor.execute(code, env.build_globals())
         if not result.ok:
             raise ValueError(f"隔离求值失败: {result.reason}")

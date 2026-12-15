@@ -28,7 +28,7 @@ if _SRC not in sys.path:
 from quant_ingest.adjust import apply_adjust, build_factors  # noqa: E402
 from quant_ingest import DataLayout  # noqa: E402
 from quant_ingest.parquet_source import ParquetDataSource  # noqa: E402
-from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
+from qledger.event_log import SqliteEventLog  # noqa: E402
 
 EARLY_DIR = Path(r"D:\quant_data\raw\ths_early_history")
 DUMP_DIR = Path(r"D:\quant_data\raw\ths_dump\2026-12-04")

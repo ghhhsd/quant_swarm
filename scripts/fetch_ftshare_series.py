@@ -28,7 +28,7 @@ from typing import List
 import polars as pl
 
 from quant_ingest import DataLayout, IngestPipeline, FTShareDataSource
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 DEFAULT_CODES = [

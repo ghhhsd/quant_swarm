@@ -76,7 +76,7 @@ def main():
         print(f"[ERROR] 事件流文件不存在: {path}")
         return 1
 
-    from quant_swarm.core.event_log import EventLog, SqliteEventLog
+    from qledger.event_log import EventLog, SqliteEventLog
     # 生产默认只读 SQLite 事实源；.jsonl 分支仅用于读取历史备份，不是 DI 回退。
     log = SqliteEventLog(str(path)) if path.suffix == ".db" else EventLog(str(path))
 

@@ -41,7 +41,7 @@ import polars as pl
 
 from quant_ingest import DataLayout, IngestPipeline
 from quant_ingest.tencent_source import TencentDataSource
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 SINA_FINANCE_REPORT_URL = (
     "https://quotes.sina.cn/cn/api/openapi.php/"

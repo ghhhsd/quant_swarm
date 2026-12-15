@@ -257,7 +257,9 @@ def test_agent_hop_spans_only_reference_events(tmp_path):
 def test_tracer_has_no_duplicated_definitions():
     """负向对照：tracer.py 曾被重复写入两遍，Span/Tracer 只能各定义一次。"""
     from pathlib import Path
-    import quant_swarm.core.observability.tracer as tracer_mod
+    import importlib
+    # G6：真相源已迁 qledger，旧路径是 shim；读真相源文件防重复定义。
+    tracer_mod = importlib.import_module("qledger.observability.tracer")
     src = Path(tracer_mod.__file__).read_text(encoding="utf-8")
     assert src.count("class Span:") == 1
     assert src.count("class Tracer:") == 1

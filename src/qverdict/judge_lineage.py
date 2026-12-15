@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Mapping, Optional, TYPE_CHECKING
 # FrozenThresholds 仅作类型注解，且有 `from __future__ import annotations`
 # 延迟求值，移入 TYPE_CHECKING 零行为变更、彻底断开运行时反向依赖。
 if TYPE_CHECKING:
-    from quant_swarm.core.config import FrozenThresholds
+    from qledger.config import FrozenThresholds
 
 from qledger.events import JUDGE_CONFIG_CHANGED
 

@@ -23,8 +23,8 @@ from qkernel.executor import (
 # - core.features 被 core.config 共享，不属任何 q* 层；
 # - core.runmode 是 qops 上层门面的旧路径 shim，qkernel 不得直接 import qops
 #   （设计稿 §3.2 依赖方向），保留 shim 引用维持零行为变更。
-from quant_swarm.core.features import FeatureResolver
-from quant_swarm.core.runmode import RunMode, RuntimeMode
+from qkernel.features.resolver import FeatureResolver
+from qops.runmode import RunMode, RuntimeMode
 from qkernel.failure import FailureType
 
 
@@ -203,7 +203,7 @@ class SandboxLayer:
         """按市场状态输出分层指标，供 VaGGate 叙事一致性判定使用。"""
         import numpy as np
 
-        from quant_swarm.ablation.regime_split import classify_market_regimes
+        from qkernel.ablation.regime_split import classify_market_regimes
 
         returns = np.asarray(panel.get("returns", []), dtype=float)
         if returns.size == 0 or returns.ndim == 0:

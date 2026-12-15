@@ -39,7 +39,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Dict, Optional
 
-from quant_swarm.main_tier.l2_agents.llm_client import (
+from qagents.l2_agents.llm_client import (
     LLMClient, LLMCallRecord,
 )
 

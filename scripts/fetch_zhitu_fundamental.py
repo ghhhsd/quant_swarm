@@ -24,7 +24,7 @@ sys.path.insert(0, _SRC)
 
 from quant_ingest import DataLayout
 from quant_ingest.zhitu_source import ZhituDataSource
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",

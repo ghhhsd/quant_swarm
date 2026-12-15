@@ -29,7 +29,7 @@ import polars as pl
 
 from quant_ingest import DataLayout, IngestPipeline
 from quant_ingest.aligner import MultiSourceAligner
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"
 

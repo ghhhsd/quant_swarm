@@ -41,6 +41,36 @@ def test_factor_eval():
     assert np.allclose(fv[19], expected)
 
 
+def test_factor_eval_resolves_extended_features():
+    """真实回归（G7 真机）：AST 白名单允许特征名像字段一样引用（skewness_60），
+    FactorEvaluator 必须把 FeatureResolver 构造的特征面板注入求值环境，
+    否则出现「AST 通过但沙箱 NameError」的口径裂缝。
+    """
+    panel = _make_panel()
+    evaluator = FactorEvaluator(panel)
+    # 进程内求值：扩展特征不再 NameError
+    fv = evaluator.evaluate("skewness_60")
+    assert fv.shape == (200, 20)
+    assert np.all(np.isfinite(fv[60:]))
+    # 真机那条的完整形态（clip/sign + 两个高阶矩特征）也必须可求值
+    fv2 = evaluator.evaluate(
+        "clip(sign((skewness_60 - (-0.3)) * (kurtosis_20 - 5.0)) * -1, -1, 1)")
+    assert fv2.shape == (200, 20)
+    assert np.all(np.isfinite(fv2[60:]))
+    assert np.all(np.abs(fv2[60:]) <= 1.0 + 1e-9)  # 前 60 行滚动窗口未预热为 NaN
+
+
+def test_factor_eval_isolated_resolves_extended_features():
+    """真机走 subprocess 隔离路径；扩展特征必须注入隔离 globals（非仅进程内）。"""
+    from qkernel.executor import SubprocessExecutor
+    panel = _make_panel()
+    evaluator = FactorEvaluator(panel, executor=SubprocessExecutor(timeout_s=30.0))
+    fv = evaluator.evaluate(
+        "clip(sign((skewness_60 - (-0.3)) * (kurtosis_20 - 5.0)) * -1, -1, 1)")
+    assert fv.shape == (200, 20)
+    assert np.all(np.isfinite(fv[60:]))
+
+
 def test_factor_eval_batch():
     panel = _make_panel()
     evaluator = FactorEvaluator(panel)

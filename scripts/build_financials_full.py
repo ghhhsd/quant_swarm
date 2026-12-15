@@ -28,7 +28,7 @@ if _SRC not in sys.path:
 
 from quant_ingest import DataLayout  # noqa: E402
 from quant_ingest.parquet_source import ParquetDataSource  # noqa: E402
-from quant_swarm.core.event_log import SqliteEventLog  # noqa: E402
+from qledger.event_log import SqliteEventLog  # noqa: E402
 
 THS = Path("D:/quant_data/raw/ths_financials/data.parquet")
 # 披露日来源优先级：efinance（2016+ 全市场真实公告日）> 巨潮（已封禁，仅 20 只半成品）

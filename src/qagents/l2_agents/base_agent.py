@@ -166,7 +166,7 @@ class BaseAgent(ABC):
     def _check_capability(self, capability: str) -> None:
         """执行前检查能力矩阵（硬约束）。"""
         try:
-            from quant_swarm.core.config import AGENT_CAPABILITIES
+            from qledger.config import AGENT_CAPABILITIES
         except ImportError:
             # 配置不可用是基础设施故障，不应静默放行越权调用。
             raise AgentFailure(

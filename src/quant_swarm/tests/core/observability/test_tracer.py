@@ -71,6 +71,8 @@ def test_span_does_not_hold_authority():
     # 权威记录在 event_log，通过 event_log_ref 指向
     assert span.event_log_ref is not None
     # 文档字符串应明确声明"只引用不持有"
-    import quant_swarm.core.observability.tracer as mod
+    # G6：真相源已迁 qledger，旧路径是 shim；读真相源模块的 doc。
+    import importlib
+    mod = importlib.import_module("qledger.observability.tracer")
     doc = mod.__doc__ or ""
     assert "只引用不持有" in doc or "不持有" in doc

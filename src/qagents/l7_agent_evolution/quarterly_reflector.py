@@ -168,7 +168,7 @@ class QuarterlyReflector:
             pid = f"{batch}:{target}:{chash[:8]}:{i}"
             # v5.7 E2：scope 由 reflector 提议，PromptGate 校验合法性。
             # 默认 skill_global；窄条件经验须显式给 scope_value。
-            from quant_swarm.core.skill.learnings_governance import normalize_scope
+            from qagents.skill.learnings_governance import normalize_scope
             raw_scope = str(item.get("scope", "skill_global"))
             scope = normalize_scope(raw_scope) or "skill_global"
             scope_value = str(item.get("scope_value", ""))

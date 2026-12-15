@@ -18,7 +18,7 @@ import json
 import uuid
 
 from qledger import events as flow_events
-from quant_swarm.core.observability.tracer import get_tracer
+from qledger.observability.tracer import get_tracer
 from qagents.l2_agents.llm_client import LLMCallRecord, as_audited_client
 from qllm import AuditedLLMClient
 from qagents.l2_agents.analyst import AnalystAgent, AnalystReport

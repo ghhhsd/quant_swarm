@@ -18,11 +18,11 @@ from qagents.l0_governance.failure_tracker import FailureTracker, FailurePolicy
 from qagents.l0_governance.trial_counter import TrialCounter
 from qagents.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
 from qagents.l0_governance.difficulty_signal import DifficultySignal, SearchSideAdjustment
-from quant_swarm.core.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThresholds
-from quant_swarm.core.research_mode import trial_mode_for
-from quant_swarm.core.stats import SearchBatchCounter
-from quant_swarm.core.threshold_commit import ThresholdDerivation, CommittedThreshold
-from quant_swarm.core.invariant import InvariantRegistry, InvariantViolation
+from qledger.config import GLOBAL_THRESHOLDS, KernelConfig, FrozenThresholds
+from qops.research_mode import trial_mode_for
+from qledger.trial_counter import SearchBatchCounter
+from qledger.threshold_commit import ThresholdDerivation, CommittedThreshold
+from qverdict.invariant import InvariantRegistry, InvariantViolation
 from qledger.event_log import SqliteEventLog
 from qkernel.failure import FailureType
 
@@ -136,7 +136,7 @@ class GovernanceLayer:
         `ResearchModeViolation`（不静默覆盖）——防止探索态结果被悄悄记成
         production 混进 N。未绑定（LLM 编排路径）行为不变，缺省仍是 production。
         """
-        from quant_swarm.core.stats import ScreeningLevel
+        from qledger.trial_counter import ScreeningLevel
         level = screening_level or ScreeningLevel.BACKTESTED
         if self.research_mode is not None:
             derived = trial_mode_for(self.research_mode)

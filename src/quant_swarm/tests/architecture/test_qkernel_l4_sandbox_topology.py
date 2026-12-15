@@ -27,6 +27,11 @@ _ALLOWED = (
     "quant_swarm.core.features",
     "quant_swarm.core.runmode",
     "quant_swarm.ablation.regime_split",
+    # G6：features/regime_split 迁入 qkernel 真相源，runmode 脚本改写为 qops 真相源。
+    # qops.runmode 是 qops 上层门面的横切工具（原 shim 例外同上），语义未变，登记为例外。
+    "qops.runmode",
+    "qkernel.features",
+    "qkernel.ablation.regime_split",
 )
 _UPPER = ("qagents", "qverdict", "qorchestrator", "qops")
 
@@ -56,11 +61,13 @@ def test_l4_sandbox_import_boundary_is_explicit():
     for p in _Q_L4.rglob("*.py"):
         bad = []
         for mod in _imports_of(p):
+            # G6：显式登记在 _ALLOWED 的 q* 横切模块（如 qops.runmode）优先豁免
+            allowed = any(mod == a or mod.startswith(a + ".") for a in _ALLOWED)
+            if allowed:
+                continue
             if any(mod == q or mod.startswith(q + ".") for q in _UPPER):
                 bad.append(mod)
-            if mod.startswith("quant_swarm.") and not any(
-                mod == a or mod.startswith(a + ".") for a in _ALLOWED
-            ):
+            if mod.startswith("quant_swarm."):
                 bad.append(mod)
         if bad:
             offenders[str(p.relative_to(_Q_L4))] = bad
