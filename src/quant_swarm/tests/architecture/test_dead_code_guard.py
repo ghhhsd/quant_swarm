@@ -151,6 +151,12 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.orchestration.contract",
     "quant_swarm.orchestration.orchestrator",
     "quant_swarm.orchestration.run_single_round",
+    # G3 invariant 收尾批（Q90）：四机制旧路径 shim。
+    # core.invariant 聚合本身仍在 core.__init__ 静态闭包内，不登记为 shim。
+    "quant_swarm.core.invariant.diff",
+    "quant_swarm.core.invariant.violation",
+    "quant_swarm.core.invariant.version",
+    "quant_swarm.core.invariant.registry",
 }
 
 

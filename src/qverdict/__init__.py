@@ -39,6 +39,13 @@ _LAZY = {
     "LineageGraph": "qverdict.lineage",
     "LineageNode": "qverdict.lineage",
     "NodeType": "qverdict.lineage",
+    # G3 收尾：不变量机制（哈希原语仍在 qledger.hash，不重复承载）。
+    "diff": "qverdict.invariant.diff",
+    "DiffResult": "qverdict.invariant.diff",
+    "InvariantViolation": "qverdict.invariant.violation",
+    "InvariantVersion": "qverdict.invariant.version",
+    "create_version": "qverdict.invariant.version",
+    "InvariantRegistry": "qverdict.invariant.registry",
 }
 
 __all__ = list(_LAZY)

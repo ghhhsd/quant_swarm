@@ -51,9 +51,15 @@ def test_qverdict_never_imports_upper_q_or_core_at_runtime():
     """qverdict 运行时不得 import 上层 q* 包，也不得 import quant_swarm.core.*。
 
     TYPE_CHECKING 块内的 core.config 是注解用途、运行时不存在，允许。
+    Q90 G3 收尾唯一例外：`invariant/registry.py` 函数内取 core.config 的
+    INVARIANT_CORE 冻结常量（缺省 core 时），避免 qverdict.import 时环。
     """
+    _TRANSITIONAL_CORE = {
+        "invariant/registry.py": {"quant_swarm.core.config"},
+    }
     offenders: dict[str, list[str]] = {}
     for p in _QVERDICT.rglob("*.py"):
+        rel = str(p.relative_to(_QVERDICT)).replace("\\", "/")
         tree = ast.parse(p.read_text(encoding="utf-8"))
         # 收集所有 TYPE_CHECKING 块内的 import 行号（豁免）
         tc_lines: set[int] = set()
@@ -77,10 +83,11 @@ def test_qverdict_never_imports_upper_q_or_core_at_runtime():
                 for m in mods:
                     if any(m == q or m.startswith(q + ".") for q in _UPPER_Q):
                         bad.append(m)
-                    if m == "quant_swarm.core" or m.startswith("quant_swarm.core."):
+                    if (m == "quant_swarm.core" or m.startswith("quant_swarm.core.")) \
+                            and m not in _TRANSITIONAL_CORE.get(rel, set()):
                         bad.append(m)
         if bad:
-            offenders[str(p.relative_to(_QVERDICT))] = bad
+            offenders[rel] = bad
     assert not offenders, f"qverdict 越界依赖（运行时）: {offenders}"
 
 

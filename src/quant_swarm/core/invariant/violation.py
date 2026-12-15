@@ -1,29 +1,13 @@
-"""
-InvariantViolation 异常。
-"""
-from typing import Optional
-from quant_swarm.core.invariant.diff import DiffResult
+"""兼容 shim：转发到 qverdict.invariant.violation（Q90 G3 收尾；旧路径零行为变更）。"""
+import importlib as _ql_imp
+import sys as _ql_sys
+_ql_src = _ql_imp.import_module("qverdict.invariant.violation")
 
 
-class InvariantViolation(Exception):
-    """不变核心被篡改。"""
+def __getattr__(name):
+    return getattr(_ql_src, name)
 
-    def __init__(self,
-                 message: str,
-                 expected_hash: Optional[str] = None,
-                 actual_hash: Optional[str] = None,
-                 diff_result: Optional[DiffResult] = None):
-        super().__init__(message)
-        self.message = message
-        self.expected_hash = expected_hash
-        self.actual_hash = actual_hash
-        self.diff_result = diff_result
 
-    def to_dict(self) -> dict:
-        return {
-            "message": self.message,
-            "expected_hash": self.expected_hash,
-            "actual_hash": self.actual_hash,
-            "diff": (self.diff_result.to_dict()
-                     if self.diff_result else None),
-        }
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_imp", "_ql_sys", "_ql_src"}})

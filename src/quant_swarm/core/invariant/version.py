@@ -1,31 +1,13 @@
-"""
-版本锚定（版本号 + 哈希）。
-"""
-from dataclasses import dataclass
-from quant_swarm.core.invariant.hash import compute_hash
+"""兼容 shim：转发到 qverdict.invariant.version（Q90 G3 收尾；旧路径零行为变更）。"""
+import importlib as _ql_imp
+import sys as _ql_sys
+_ql_src = _ql_imp.import_module("qverdict.invariant.version")
 
 
-@dataclass(frozen=True)
-class InvariantVersion:
-    """不变核心版本锚定。"""
-    version: str
-    content_hash: str
-
-    def to_dict(self) -> dict:
-        return {
-            "version": self.version,
-            "content_hash": self.content_hash,
-        }
-
-    def verify(self, core: dict) -> bool:
-        if core.get("version") != self.version:
-            return False
-        actual_hash = compute_hash(core)
-        return actual_hash == self.content_hash
+def __getattr__(name):
+    return getattr(_ql_src, name)
 
 
-def create_version(core: dict) -> InvariantVersion:
-    return InvariantVersion(
-        version=core.get("version", "unknown"),
-        content_hash=compute_hash(core),
-    )
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_imp", "_ql_sys", "_ql_src"}})
