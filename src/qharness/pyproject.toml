@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# qharness：可信评测 harness 的独立发行清单（Q89 G4 新建目标包）。
+# 测试工具包：提供四类假 LLM 桩，供主项目测试套件以只读注入方式使用；
+# 生产路径零 import，不进任何生产写口。
+[project]
+name = "qharness"
+version = "0.1.0"
+description = "可信评测 harness：四类假 LLM 桩 + 约束不变量门禁（越权/PIT/污染/分布回归）"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+
+[tool.setuptools]
+packages = ["qharness"]
+package-dir = {qharness = "."}
+
+[tool.setuptools.package-data]
+qharness = ["*.md"]
