@@ -858,8 +858,23 @@
 - **2026-12-14 复核补丁（Q88 初稿数字作废，工作树 15:50 版）**：初稿闭包漏解析三类 import，误把活代码 `l1_favor/narrator.py` 判为死代码——`orchestrator.py:603` 经 `l1_favor/__init__.py:26-32` 的 PEP 562 `_LAZY` 表惰性加载 Narrator，是 12 步 Saga 第 3 步唯一实现；另 `main_tier/l3_evolution` 12 文件中 11 个经 `fast_loop.py:8`/`diversity_gate.py:82` 相对 import 可达、`ablation` 13 文件中 12 个经急切 `__init__` 可达、`core/observability/__init__.py` 经 `network.py:21` 祖先包执行可达。设计稿已就地纠偏：§0 新增口径纠偏段、§3.5 死链改 64f/7,497L + 补「删除守卫」两条（静态四类解析 + 动态 STUB Saga 与全量 pytest）、§5.2 同步、新增 §6 复算脚本。本机执行 §6 脚本复算 **302f/38,394L → 可达 237f/30,711L、不可达 65f/7,683L、死代码 64f/7,497L=19.5%**，与纠偏数字一致。README:367 指针同步。
 - **Q59 状态**：仍 `PARTIAL`；用户 18:01「Q59 重装配现在自动启动了」经本轮澄清为引用我此前的结论文本「未因这次评估自动启动」，并非授权启动——现场核实无自动化任务、无新提交、无 `.py` 改动，重装配未启动，不因本补丁自动启动。
 
+### Q89 启动 G0–G5 目标拓扑重装配（2026-12-15 用户「启动 G0–G5，分批落地并逐批测试」）——`PARTIAL`（决策已拍板：启动；实施逐批推进中）
+- **问题**：Q53 曾按路线①「维持自研、G0–G5 留档未启动」收口，设计稿 §5.2 把"暂不启动重装配"列为建议状态；用户 2026-12-15 明确指令「启动 G0–G5，分批落地并逐批测试」，推翻 Q53 中「不启动」部分，要求真正实施目标拓扑。
+- **决策**：启动 greenfield_refactor_design.md §3.2/§3.6 定义的 10 个 q* 目标包与 G0–G5 六阶段；采纳 strangler 渐进式——新 q* 包为真相源 + 旧路径保留薄 shim 转发，保证每批零行为变更、全量 pytest 零回归、可独立 commit/回滚。这与 Q74「无兼容迁移」不冲突：Q74 指不保留历史库/数据双轨，本决策保留的是 import 路径兼容层（项目已有 `core/stats`→`quant_stats`、`core/tristate`→`quant_panel/tristate` 同类先例）。
+- **批次顺序（按依赖图从底到顶 + §3.5「可证明零行为变更」降序）**：
+  1. G1a 纯函数包 `qstats`（本批）
+  2. G1b 纯函数包 `qpanel`
+  3. G1c 数据包 `qdata`
+  4. G0 地基包 `qledger`（event_log + effect + 三态 + 锚点 + 口径主键）
+  5. G2/G3 计算与编排 `qkernel`/`qagents`/`qverdict`/`qorchestrator`
+  6. G4/G5 门禁与运维 `qharness`/`qops`
+- **每批判据**：新包物理存在 + 物理依赖方向守卫（低层不得 import 上层）+ 旧路径 shim 同一性断言 + 全量 pytest 零回归 + STUB 12 步 Saga exit=0 + commit 收尾。
+- **出处**：用户 2026-12-15 12:21 指令；`docs/greenfield_refactor_design.md` §3.2（10 目标包与依赖方向）、§3.6（G0–G5 出口判据）、§3.5（动作排序原则）；台账 Q53/Q59/Q74/Q86/Q87/Q88。
+- **G1a 落地（2026-12-15，批次 1/6）**：`git mv src/quant_stats → src/qstats`（8 实现文件，内部 import 改 `qstats.`、pyproject 改 `name="qstats"`），旧 `src/quant_stats` 重建为薄 shim（8 模块 + `__init__` 转发到 qstats，保留 `name="quant-stats"` 兼容清单），`core/stats` 7 个 shim 从指向 quant_stats 改为直接指向 qstats 真相源。新增守卫 `tests/architecture/test_qstats_topology.py`（5 项：真相源 8 模块物理存在且非空壳、零 quant_swarm import、合成反向 import 负向对照、shim/core.stats→qstats 对象同一性经**子进程隔离**验证——避免 `importlib.import_module` 触发 Python 包顶层属性覆盖污染同进程测试）。**踩坑与修复**：首版守卫用主进程 `importlib.import_module(f"quant_stats.{mod}")` 把包顶层同名属性覆盖成子模块，污染 `test_quant_stats_independence::test_shim_reexports_identical_objects`（定向过、全量红 1）；改子进程隔离后全绿——此即"全量零回归"纪律捕获的真实测试间污染，非生产回归。
+- **G1a 验证**：全量 pytest **1357 passed / 5 skipped / 0 failed**（1352 + 5 拓扑守卫，零回归）；STUB 12 步 Saga `--synthetic --rounds 1` exit=0（N=9）；文档基线守卫 5 passed；基线 1352→1357 同步 `test_baseline.json` + 8 处 `CURRENT_BASELINE:` 标记 + README 演进/指针。测试产物按纪律清理。
+
 ## 统计（截至 2026-12-14）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88（88 项，Q1–Q88 全部闭合）
-- `PARTIAL`：无。2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
+- `PARTIAL`：Q89（G0–G5 重装配，2026-12-15 用户授权启动，逐批实施中）。2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无

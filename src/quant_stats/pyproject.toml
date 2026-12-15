@@ -2,7 +2,7 @@
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-# quant-stats：统计纯函数层的独立发行清单（v2 §7 阶段 2「可独立发包」）。
+# quant-stats 兼容发行清单（Q89 G1a）：真相源已迁至 qstats，此清单保留旧发行名以兼容既有打包流程。
 # 与主项目解耦：只依赖 numpy + scipy，不依赖主项目任何模块。
 [project]
 name = "quant-stats"
@@ -17,8 +17,8 @@ dependencies = [
 ]
 
 [tool.setuptools]
-# 本文件位于 src/quant_stats/，build root 即该目录；把当前目录显式映射为
-# 顶层包 quant_stats，使 `pip wheel ./src/quant_stats` 脱离主项目可用。
+# 本文件位于 src/qstats/，build root 即该目录；把当前目录显式映射为
+# 顶层包 qstats，使 `pip wheel ./src/qstats` 脱离主项目可用。
 packages = ["quant_stats"]
 package-dir = {quant_stats = "."}
 

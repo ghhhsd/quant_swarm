@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# qstats：统计纯函数层的独立发行清单（Q89 G1a 从 quant-stats 迁入的新真相源）。
+# 与主项目解耦：只依赖 numpy + scipy，不依赖主项目任何模块。
+[project]
+name = "qstats"
+version = "0.1.0"
+description = "量化科研统计纯函数层（DSR/BH-FDR/PBO/MP 去噪/Newey-West）"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+]
+
+[tool.setuptools]
+# 本文件位于 src/qstats/，build root 即该目录；把当前目录显式映射为
+# 顶层包 qstats，使 `pip wheel ./src/qstats` 脱离主项目可用。
+packages = ["qstats"]
+package-dir = {qstats = "."}
+
+[tool.setuptools.package-data]
+qstats = ["*.md"]
