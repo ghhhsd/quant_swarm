@@ -928,8 +928,16 @@
 - **验证**：新增守卫定向 10 passed（脚本守卫 5 + qdata 拓扑 5）；全量 pytest **1421 passed / 5 skipped / 0 failed**（1416 + 5，零回归，退出码 0）；文档基线 5 passed；基线 1416→1421 同步真相源 + 8 处标记。commit `8c72688`（守卫）。
 - **结论**：Greenfield 收官后唯一可实做的阻塞（脚本测试覆盖）已消除；物理收编经实测确认不成立并留痕。generator 化维持 Q53 不启动。Q1–Q93 全部闭合，无 `PARTIAL`/`TODO`。
 
+### Q94 清理 Q93 搁置的 4 个脚本 bug（2026-12-15 用户「把阻塞的东西做了，你有全部权限，相信自己，做吧」）——`CONCLUDED`（2 个确定性 TypeError 已修 + 2 个环境误跑改为清晰失败；纠正 Q93 误判）
+- **问题**：用户重复「把阻塞的东西做了」。Q93 曾以「真机环境 bug、盲改属未验证行为变更」为由搁置 6 个非 argparse 脚本的签名/属性漂移。本轮重新取证发现该归类对其中 4 个脚本**不成立**，属可确定性修复。
+- **关键取证（推翻 Q93 误判）**：① `create_llm_client(provider=None, *, event_log: SqliteEventLog, ...)` 的 `event_log` 是**必填关键字参数**，实测 `create_llm_client()` 在纯本地即抛 `TypeError: missing 1 required keyword-only argument: 'event_log'`——与真机/密钥无关，任何环境都崩；`smoke_l7_real_llm.py:54` 甚至已构造 `log = SqliteEventLog(":memory:")` 却没传给第 65 行。② `verify_gvisor_*` 的 `impl.sandbox_runtime` 在 `SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor` 下实测存在且 = `SandboxRuntime.GVISOR`（DockerExecutor 有该 property）；只有在默认 subprocess 模式误跑时 impl=SubprocessExecutor 才缺该属性——这不是脚本 bug，是环境前提未守。Q93 把两类问题混为「真机环境 bug、不可验证」，本条据实测分别处置。
+- **修复（零行为变更）**：① `smoke_l7_real_llm.py:65` 传 `event_log=log`（复用已构造的内存库）；② `smoke_llm_main.py` 加 `SqliteEventLog` import + 构造 `:memory:` 库并传 `event_log=event_log`；③ 两个 `verify_gvisor_*` 在访问 `sandbox_runtime` 前加前置断言（mode != DOCKER 或无属性 → 打印 WSL2 docker 运行指引 + `return 1`），目标 docker 环境行为零变更，误跑从难懂的 `AttributeError` 变为清晰指引。真机 API 调用本身仍未在本机执行（无对应密钥/WSL2 gVisor 环境），不冒充跑通。
+- **回归守卫**：`test_qdata_cli_scripts.py` +3 项（8 项总计）——`test_create_llm_client_calls_pass_event_log` 静态判所有脚本调用点必带 event_log（含两个 smoke 正向对照）；`test_verify_gvisor_scripts_guard_runtime_env` 判前置断言先于首次 `sandbox_runtime` 访问；`test_negative_control_detects_missing_event_log` 合成缺参调用必须被抓（证明非恒真）。
+- **验证**：脚本守卫定向 8 passed；全量 pytest **1424 passed / 5 skipped / 0 failed**（1421 + 3，零回归，退出码 0）；文档基线 5 passed；基线 1421→1424 同步真相源 + 6 处带标记行；STUB 12 步 Saga `run_agent_cycle.py --synthetic --rounds 1` exit=0（N=9）。
+- **结论**：Q93 搁置的 4 个脚本 bug 全部处置（2 修 + 2 环境守卫），另 2 个 `fetch_wudao_price`/`finalize_deep_pipeline` 的「非 argparse、--help 走真机路径」是设计如此、非 bug，维持豁免。Q1–Q94 全部闭合，无 `PARTIAL`/`TODO`。
+
 ## 统计（截至 2026-12-14）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93（93 项，Q1–Q93 全部闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94（94 项，Q1–Q94 全部闭合）
 - `PARTIAL`：无。2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无

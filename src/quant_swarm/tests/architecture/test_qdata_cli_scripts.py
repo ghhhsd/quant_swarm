@@ -161,6 +161,65 @@ def test_production_never_imports_scripts():
     assert not offenders, f"生产代码 import scripts 破坏隔离：{offenders}"
 
 
+def _create_llm_client_calls(tree: ast.Module) -> list[ast.Call]:
+    """收集 create_llm_client(...) 调用（Name 与 attribute 两种形态）。"""
+    out: list[ast.Call] = []
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        fn = n.func
+        name = fn.id if isinstance(fn, ast.Name) else (
+            fn.attr if isinstance(fn, ast.Attribute) else None)
+        if name == "create_llm_client":
+            out.append(n)
+    return out
+
+
+def _call_has_event_log(call: ast.Call) -> bool:
+    return any(k.arg == "event_log" for k in call.keywords)
+
+
+def test_create_llm_client_calls_pass_event_log():
+    """回归守卫：所有脚本里的 create_llm_client 调用必须传必填 event_log。
+
+    Q94 修复了 smoke_l7/smoke_llm_main 的确定性 TypeError（缺 event_log 在
+    任何环境都崩，与真机无关）。此判据防止再次漂移；静态、不触发真机调用。
+    """
+    offenders: list[str] = []
+    covered = 0
+    for p in _script_files():
+        for call in _create_llm_client_calls(_parse(p)):
+            covered += 1
+            if not _call_has_event_log(call):
+                offenders.append(f"{p.name}:{call.lineno}")
+    # 正向对照：确实覆盖到两个 smoke 脚本的调用点（防止 vacuous pass）
+    smoke_calls = sum(
+        len(_create_llm_client_calls(_parse(p)))
+        for p in _script_files() if p.name in ("smoke_l7_real_llm.py", "smoke_llm_main.py")
+    )
+    assert smoke_calls >= 2, f"回归守卫失效：未覆盖两个 smoke 脚本调用点（{smoke_calls}）"
+    assert covered >= 2, f"守卫覆盖不足：create_llm_client 调用点仅 {covered}"
+    assert not offenders, f"create_llm_client 缺必填 event_log：{offenders}"
+
+
+def test_verify_gvisor_scripts_guard_runtime_env():
+    """回归守卫：两个 verify_gvisor 脚本须在访问 sandbox_runtime 前断言 docker 模式。
+
+    Q94 把默认 subprocess 模式误跑的 AttributeError 改为清晰指引 + 非 0 返回。
+    静态检查前置断言存在且在 sandbox_runtime 首次访问之前；目标环境行为零变更。
+    """
+    for name in ("verify_gvisor_batch.py", "verify_gvisor_mainline.py"):
+        src = (SCRIPTS / name).read_text(encoding="utf-8")
+        assert "ExecutorMode.DOCKER" in src, f"{name}: 缺 docker 模式前置断言"
+        assert "hasattr(impl, \"sandbox_runtime\")" in src, f"{name}: 缺 sandbox_runtime 属性守卫"
+        assert "return 1" in src, f"{name}: 环境不满足时未返回非 0"
+        # 前置断言必须先于任何 sandbox_runtime 访问（否则仍会 AttributeError）
+        guard_pos = src.find("if sandbox.executor.mode != ExecutorMode.DOCKER")
+        first_access = src.find("impl.sandbox_runtime")
+        assert guard_pos != -1 and first_access != -1 and guard_pos < first_access, (
+            f"{name}: 前置断言未先于 sandbox_runtime 访问")
+
+
 def test_negative_control_detects_missing_main():
     """负向对照：合成无 main 的脚本，结构判据必须判失败（证明非恒真）。"""
     bad = ast.parse("x = 1\n\nif __name__ == '__main__':\n    print(x)\n")
@@ -169,3 +228,16 @@ def test_negative_control_detects_missing_main():
     # 正向对照：真实脚本必须两项齐全
     real = _parse(_script_files()[0])
     assert _has_main(real) and _has_main_guard(real)
+
+
+def test_negative_control_detects_missing_event_log():
+    """负向对照：合成缺 event_log 的 create_llm_client 调用，判据必须判失败。"""
+    bad = ast.parse("create_llm_client()\n")
+    calls = _create_llm_client_calls(bad)
+    assert len(calls) == 1 and not _call_has_event_log(calls[0]), (
+        "负向对照失效：缺 event_log 调用未被识别")
+    # 正向对照：带 event_log 的调用必须被识别为合规
+    good = ast.parse("create_llm_client(event_log=log)\n")
+    gcalls = _create_llm_client_calls(good)
+    assert len(gcalls) == 1 and _call_has_event_log(gcalls[0]), (
+        "正向对照失效：合规调用被误判")

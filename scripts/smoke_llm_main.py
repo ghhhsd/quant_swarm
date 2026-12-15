@@ -38,6 +38,7 @@ def _load_env(path: str) -> None:
 def main() -> int:
     _load_env(os.path.join(_ROOT, ".env"))
 
+    from quant_swarm.core.event_log import SqliteEventLog
     from quant_swarm.core.llm import create_llm_client
     from quant_swarm.core.llm.routing import resolve_provider
 
@@ -50,7 +51,10 @@ def main() -> int:
     print(f"    table_hash={decision.table_hash[:16]}...")
 
     # 2. 构造真实后端 client（默认开角色路由）
-    client = create_llm_client()
+    # event_log 为工厂必填的审计出口；真机主链路的 LLM 血统/成本落此 log。
+    # 冒烟脚本用内存库即可（验证链路而非持久化），与 smoke_l7_real_llm 一致。
+    event_log = SqliteEventLog(":memory:")
+    client = create_llm_client(event_log=event_log)
 
     # 3. 真实调用
     messages = [

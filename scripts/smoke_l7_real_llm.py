@@ -62,7 +62,7 @@ def main() -> int:
             body="base body",
         ))
     tracker = SkillStateTracker(log, registry)
-    llm = create_llm_client()  # 真实后端（读 .env）
+    llm = create_llm_client(event_log=log)  # 真实后端（读 .env）；event_log 为工厂必填审计出口
     reflector = QuarterlyReflector(log, tracker, llm)
 
     # 2. 塞 90 条 skill_graded（覆盖多个 evolvable skill + 不同 regime/root_cause）

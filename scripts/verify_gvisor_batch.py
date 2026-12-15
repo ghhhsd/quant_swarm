@@ -35,10 +35,18 @@ def main() -> int:
 
     from quant_swarm.main_tier.l4_sandbox.sandbox import SandboxLayer
     from quant_swarm.core.backtest import FactorEvaluator
-    from quant_swarm.core.executor import SandboxRuntime
+    from quant_swarm.core.executor import SandboxRuntime, ExecutorMode
 
     sandbox = SandboxLayer()
     impl = sandbox.executor._impl
+    # 环境前置断言：本脚本验证 gVisor 强隔离，只在 docker 模式下 impl 才具备
+    # sandbox_runtime 属性。默认 subprocess 模式误跑会抛难懂的 AttributeError，
+    # 改为清晰指引并返回非 0（目标环境行为零变更）。
+    if sandbox.executor.mode != ExecutorMode.DOCKER or not hasattr(impl, "sandbox_runtime"):
+        print("[环境不满足] 本脚本验证 gVisor 批量求值，须在 WSL2 内以 docker 模式运行：")
+        print("  SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor python3 scripts/verify_gvisor_batch.py")
+        print(f"  当前 executor mode = {sandbox.executor.mode.value}（需要 docker）")
+        return 1
     assert impl.sandbox_runtime == SandboxRuntime.GVISOR
     print(f"[1] 隔离运行时 = {impl.sandbox_runtime.value}")
 

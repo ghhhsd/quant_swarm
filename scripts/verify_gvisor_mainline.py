@@ -50,9 +50,15 @@ def main() -> int:
     sandbox = SandboxLayer()
     impl = sandbox.executor._impl
     print(f"[1] executor mode = {sandbox.executor.mode.value}")
+    # 环境前置断言：subprocess 模式下 impl 无 sandbox_runtime 属性，原先抛
+    # AttributeError；改为清晰指引并返回非 0（目标 docker 环境行为零变更）。
+    if sandbox.executor.mode != ExecutorMode.DOCKER or not hasattr(impl, "sandbox_runtime"):
+        print("[环境不满足] 本脚本验证 gVisor 主链路，须在 WSL2 内以 docker 模式运行：")
+        print("  SANDBOX_EXECUTOR_MODE=docker SANDBOX_RUNTIME=gvisor python3 scripts/verify_gvisor_mainline.py")
+        print(f"  当前 executor mode = {sandbox.executor.mode.value}（需要 docker）")
+        return 1
     print(f"    隔离运行时   = {impl.sandbox_runtime.value}")
     print(f"    docker --runtime = {impl.runtime}")
-    assert sandbox.executor.mode == ExecutorMode.DOCKER
     assert impl.sandbox_runtime == SandboxRuntime.GVISOR, \
         "未启用 gVisor：SANDBOX_RUNTIME 未生效"
 
