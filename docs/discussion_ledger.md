@@ -947,7 +947,7 @@
 - **修复 6（真机链路收敛的探针，最终未保留）**：真机 backtested=0 的根因逐层定位为 analyst/debate/plan/codegen 四个 prompt 未写 schema 枚举/类型（模型输出自由文本、空 content）+ max_tokens 不足（推理模型思考吃光 token）。给 4 个 prompt 补类型说明、debate max_tokens 512→2048 后，短窗口真机 backtested 从 0→1（首个因子完整走通叙事→分析→辩论→编码→DSL→沙箱回测），bear 空内容 0/25。但**prompt/max_tokens 改动使 replay 幂等测试 `test_resume_replay_reads_back_without_duplicate` 稳定失败**（请求指纹含 prompt/max_tokens，RESUME 未命中多一次调用），git stash 二分确认是 debate+prompt 改动引起。按「零行为变更 + 核心不变量优先」纪律**全部回退 4 个 prompt 文件**，保留前 5 项修复。最终结论：真机 backtested=0 是模型输出质量/token 预算问题（9 假设里 1 个曾跑通证明链路可用），非代码 bug，不用破坏 replay 幂等去换。
 - **回归守卫**：`test_executor.py` +3（两个 executor 的 datetime64/date 序列化 + 负向对照 date 不可 json、sandbox 跳过非数值字段）；`test_concurrency.py` +2（RateLimiter 三次独立 asyncio.run 跨 loop acquire 成功 + semaphore loop-bound 负向对照）；`test_rolling_alias_drift.py` +2（httpx client 跨 loop 重建 + 同 loop 复用、外部注入不重建）。
 - **验证**：全量 pytest **1431 passed / 5 skipped / 0 failed**（1424 + 7，零回归，退出码 0，253s）；文档基线 5 passed（8 处带标记行 1424→1431）；基线 1424→1431 同步真相源 + 带标记行；真机 12 步 Saga exit=0。query 用的窗口与 provider 配置均未改 `.env`（用户配置），仅本次运行覆盖过环境变量做对照。
-- **结论**：用户要求的「真实数据 + 真机 LLM 完整流程」端到端跑通（exit=0、12 步走完、LLM 调用从 7/7 失败修为 0 失败），并顺带修复 6 个仅真实路径暴露的生产 bug（5 项保留 + 1 项探针回退）。generator 化与 48 脚本物理收编仍按 Q53/Q93 不启动。Q1–Q95 全部闭合，无 `PARTIAL`/`TODO`。
+- **结论**：用户要求的「真实数据 + 真机 LLM 完整流程」端到端跑通（exit=0、12 步走完、LLM 调用从 7/7 失败修为 0 失败），并顺带修复 6 个仅真实路径暴露的生产 bug（5 项保留 + 1 项探针回退）。generator 化与 48 脚本物理收编仍按 Q53/Q93 不启动。Q1–Q95 全部闭合，无 `PARTIAL`/`TODO`。commit `1e06f72`。
 
 ## 统计（截至 2026-12-14）
 
