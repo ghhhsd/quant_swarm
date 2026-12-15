@@ -1,25 +1,16 @@
-"""事件日志注入接口：生产侧与组合根之间唯一的跨包接口。
+"""兼容 shim：转发到目标包 qdata.event_sink（Q89 G1c；旧路径保留零行为变更）。
 
-生产侧不依赖任何具体事件日志实现，只声明自己需要的两个能力：
+用模块级 __getattr__ 动态转发，兼顾下划线私有符号（测试直接 import 的
+_safe_float / _to_bs_code / _to_asset 等），保证对象同一而非副本。"""
+import sys as _qdata_shim_sys
+from qdata import event_sink as _qdata_shim_src
+_RESERVED = {"__getattr__", "_qdata_shim_sys", "_qdata_shim_src", "_RESERVED"}
 
-- `append(event_type, payload)`：落审计事件；
-- `query(event_type)`：读回某类事件（`BatchCommitLog` 的批次提交对账），
-  返回对象只需带 `.payload`。
+def __getattr__(name):
+    return getattr(_qdata_shim_src, name)
 
-组合根（scripts / 测试 fixture）注入满足本协议的对象（主项目用
-`SqliteEventLog`）。这是结构化类型：不继承、不适配、不包装，生产侧
-不知道被注入的实现是谁。
-
-纪律：**没有默认实现、没有全局单例、没有 NullSink**——所有 `event_log`
-参数都无默认值，缺注入即 `TypeError`。
-"""
-from typing import Any, Iterable, Protocol, runtime_checkable
-
-
-@runtime_checkable
-class EventSink(Protocol):
-    def append(self, event_type: str, payload: dict) -> Any:
-        ...
-
-    def query(self, event_type: str) -> Iterable[Any]:
-        ...
+# 镜像真相源符号到本模块字典，使 `from ... import *` 与静态导入器可见；
+# 排除 shim 自身保留键，避免覆盖转发目标引用。
+_qdata_shim_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_qdata_shim_src).items()
+      if not k.startswith("__") and k not in _RESERVED})

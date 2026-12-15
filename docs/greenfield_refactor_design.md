@@ -19,7 +19,7 @@
 > 出处约定：`路径:行号` 为当前工作树实测；`Q#` 为 `docs/discussion_ledger.md` 条目；
 > 「代码事实 / 设计推断 / 待拍板」三类陈述严格分开，不把规划当已实现（项目讨论纪律）。
 > 基线口径：设计基线写于 `HEAD=6aba248`（Q86 时点）；Q59 两批删档后当前基线
-> `CURRENT_BASELINE: 1361 passed / 5 skipped / 0 failed`（`README.md:232`、
+> `CURRENT_BASELINE: 1366 passed / 5 skipped / 0 failed`（`README.md:232`、
 > `docs/test_baseline.json`，受 `test_doc_baseline.py` 守卫）= 1513 − 229（Q59 第二档
 > 44 测试文件归档净降，守卫 7→8 已计入）+ 2 分层依赖守卫 + 66（第三批迁回 5 文件
 > 共 54 用例 + 12 接线守卫）= 1352；5 skip = 1 lightgbm + 4 真机门控。
@@ -304,7 +304,7 @@ subprocess_executor.py:25}`）、`core/intake/narrative_intake.py:26,29` ×2、
 | **①b 已删（2026-12-14 Q59 第二档）：55 文件 / 6,344 行** | 不进任何目标包 | **先迁测试，再删（已完成）** | 生产入口不可达，但 44 个测试文件（函数级实测 300 个 test* 函数）经传递 import 触达全部 55 模块。按「拆分后归档」口径：28 个纯死代码测试整档 `git mv`；16 个混合文件归档原稿后从主套件删掉 44 个死依赖用例、保留 69 个不依赖死模块的用例（定向 68 passed / 1 skipped）。再 `git rm` 55 文件；`archive/q59_dead_code_tests/` 不在 pytest `testpaths` 内，守卫锁定主套件零引用。原 `DEFERRED_DEAD` 声明并入删除清单 |
 | `core/event_log` JSONL 备份读取器 | 不进 qledger | **删** | 生产 DI 目标已改 SQLite，JSONL 仅兼容夹具（v2 §7.1） |
 | `README.md:270/336/408/409/413` 等过时描述 | ADR + 单一真相源 | **② 改** | 三个路径已不存在 + 文件锁口径过时（§1.2 症状 4）；漂移本身就是 H1 要消除的风险 |
-| `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬**（G1a qstats、G1b qpanel 已完成 2026-12-15） | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分。**G1a**：`quant_stats`→`qstats`（8 文件真相源 + 旧薄 shim + core/stats 7 shim 改指 qstats），守卫 `test_qstats_topology.py` 5 项；**G1b**：`quant_panel`→`qpanel`（10 文件真相源 + 旧薄 shim），守卫 `test_qpanel_topology.py` 4 项，全量 1361/5/0 零回归；G1c qdata 待续 |
+| `quant_panel` / `quant_ingest` / `quant_stats` | qpanel/qdata/qstats | **③ 整包搬**（G1a qstats、G1b qpanel、G1c qdata 已完成 2026-12-15） | 已零反向依赖，7+ 项独立性断言（README:113,406）；白纸不重写已正确部分。**G1a**：`quant_stats`→`qstats`（8 文件真相源 + 旧薄 shim + core/stats 7 shim 改指 qstats），守卫 `test_qstats_topology.py` 5 项；**G1b**：`quant_panel`→`qpanel`（10 文件真相源 + 旧薄 shim），守卫 `test_qpanel_topology.py` 4 项；**G1c**：`quant_ingest`→`qdata`（29 文件真相源 + 旧薄 shim，内部依赖改 qpanel），守卫 `test_qdata_topology.py` 5 项，全量 1366/5/0 零回归；G0 qledger 待续 |
 | `core/effect/{key,event_meta,state,llm_replay,trial_replay,tool_replay,state_replay,recovery}` | qledger + qorchestrator 的 Effect 子系统 | **搬并上升为必填装配** | 四批实测同源 fold 成立（Q80–Q85、Q87）；当前可选注入是过渡缝 |
 | `orchestration/orchestrator.py` 12 步 action | qorchestrator 步骤定义 | **保留顺序与因果，重写 ctx 装配** | 12 步线性是 Saga 语义（Q69）；ctx 里 panel/llm 等服务对象应由组合根注入，不进 state（Q78） |
 | `scripts/` 48 个 ETL 脚本 | qdata CLI | **收编** | 脚本不属于包（pyproject.toml:43-47），无法随版本发布与核验 |

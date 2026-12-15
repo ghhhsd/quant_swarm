@@ -1,47 +1,16 @@
-"""
-数据源注册表（v3.1 修正⑥：数据版本可追溯）。
-"""
-from typing import Dict, List, Optional
-import polars as pl
+"""兼容 shim：转发到目标包 qdata.registry（Q89 G1c；旧路径保留零行为变更）。
 
-from quant_ingest.source import DataSource, DataSourceError
-from quant_ingest.version import DataVersion
-from quant_ingest.event_sink import EventSink
+用模块级 __getattr__ 动态转发，兼顾下划线私有符号（测试直接 import 的
+_safe_float / _to_bs_code / _to_asset 等），保证对象同一而非副本。"""
+import sys as _qdata_shim_sys
+from qdata import registry as _qdata_shim_src
+_RESERVED = {"__getattr__", "_qdata_shim_sys", "_qdata_shim_src", "_RESERVED"}
 
-from quant_ingest.events import DATA_SOURCE_REGISTERED
+def __getattr__(name):
+    return getattr(_qdata_shim_src, name)
 
-class DataSourceRegistry:
-    """数据源注册表。"""
-
-    def __init__(self, event_log: EventSink):
-        self.event_log = event_log
-        self._sources: Dict[str, DataSource] = {}
-        self._versions: Dict[str, List[DataVersion]] = {}
-
-    def register(self, name: str, source: DataSource) -> None:
-        if name in self._sources:
-            raise ValueError(f"数据源 {name} 已注册")
-        self._sources[name] = source
-        self._versions[name] = []
-        self.event_log.append(DATA_SOURCE_REGISTERED, {
-            "name": name,
-            "source_id": source.source_id(),
-            "contract_hash": source.contract.content_hash(),
-        })
-
-    def load(self, name: str) -> pl.DataFrame:
-        if name not in self._sources:
-            raise DataSourceError(f"数据源 {name} 未注册")
-        source = self._sources[name]
-        df = source.load_and_validate()
-        version = source.get_last_version()
-        if version:
-            self._versions[name].append(version)
-        return df
-
-    def get_versions(self, name: str) -> List[DataVersion]:
-        return list(self._versions.get(name, []))
-
-    def get_latest_version(self, name: str) -> Optional[DataVersion]:
-        versions = self._versions.get(name, [])
-        return versions[-1] if versions else None
+# 镜像真相源符号到本模块字典，使 `from ... import *` 与静态导入器可见；
+# 排除 shim 自身保留键，避免覆盖转发目标引用。
+_qdata_shim_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_qdata_shim_src).items()
+      if not k.startswith("__") and k not in _RESERVED})

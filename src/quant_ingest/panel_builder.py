@@ -1,62 +1,16 @@
-"""面板构建（生产侧）：long → wide pivot。
+"""兼容 shim：转发到目标包 qdata.panel_builder（Q89 G1c；旧路径保留零行为变更）。
 
-pivot 属数据整形，归生产侧；研究侧不持有 PanelBuilder。
-可交易性掩码由研究侧按自身撮合假设推导（`core/backtest/tradable.py`），
-产物不固化——同一份数据在不同撮合假设下可交易性不同。
-"""
-import numpy as np
-import polars as pl
+用模块级 __getattr__ 动态转发，兼顾下划线私有符号（测试直接 import 的
+_safe_float / _to_bs_code / _to_asset 等），保证对象同一而非副本。"""
+import sys as _qdata_shim_sys
+from qdata import panel_builder as _qdata_shim_src
+_RESERVED = {"__getattr__", "_qdata_shim_sys", "_qdata_shim_src", "_RESERVED"}
 
-from quant_panel import Panel, DEFAULT_DATA_CONTRACT
+def __getattr__(name):
+    return getattr(_qdata_shim_src, name)
 
-
-class PanelBuilder:
-    """把契约长表 pivot 成 (T, A) 面板。"""
-
-    def __init__(self, contract=None):
-        self.contract = contract or DEFAULT_DATA_CONTRACT
-
-    def build(self, df: pl.DataFrame) -> Panel:
-        """从 long-format DataFrame 构建面板。"""
-        time_field = self.contract.time_index_field
-        asset_field = self.contract.asset_id_field
-
-        dates = sorted(df[time_field].unique().to_list())
-        assets = sorted(df[asset_field].unique().to_list())
-
-        fields = {}
-        df_columns = set(df.columns)
-        for spec in self.contract.get_data_fields():
-            field_name = spec.name
-            # 契约是"允许字段全集"，实际数据可能是子集，跳过缺失字段。
-            if field_name not in df_columns:
-                continue
-            pivot = df.pivot(
-                values=field_name, index=time_field, on=asset_field,
-            ).sort(time_field)
-            data_cols = [c for c in pivot.columns if c != time_field]
-            data_cols = sorted(data_cols)
-            arr = np.array([
-                pivot[c].to_numpy() for c in data_cols
-            ]).T
-            fields[field_name] = arr
-
-        industry = None
-        if "industry" in df_columns:
-            ind_map = {}
-            for asset, ind in zip(
-                df[asset_field].to_list(), df["industry"].to_list()
-            ):
-                if ind is not None and str(ind).strip() != "":
-                    ind_map[asset] = str(ind)
-            industry = np.array(
-                [ind_map.get(a, "") for a in assets], dtype=object,
-            )
-
-        return Panel(
-            fields=fields,
-            dates=[str(d) for d in dates],
-            assets=assets,
-            contract_hash=self.contract.content_hash(),
-            industry=industry,
-        )
+# 镜像真相源符号到本模块字典，使 `from ... import *` 与静态导入器可见；
+# 排除 shim 自身保留键，避免覆盖转发目标引用。
+_qdata_shim_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_qdata_shim_src).items()
+      if not k.startswith("__") and k not in _RESERVED})

@@ -2,8 +2,8 @@
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-# quant-ingest：数据接入侧（生产侧）独立包。
-# 只依赖中立契约包 quant-panel 与数值栈，不依赖主项目任何模块。
+# qdata：数据接入侧（生产侧）独立包兼容发行清单（Q89 G1c：真相源已迁至 qdata）。
+# 只依赖中立契约包 qpanel 与数值栈，不依赖主项目任何模块。
 [project]
 name = "quant-ingest"
 version = "0.1.0"
@@ -21,7 +21,7 @@ dependencies = [
 market-data = ["baostock>=0.9.4"]
 
 [tool.setuptools]
-# 本文件位于 src/quant_ingest/，build root 即该目录；把当前目录显式映射为
+# 本文件位于 src/qdata/，build root 即该目录；把当前目录显式映射为
 # 顶层包 quant_ingest，使 `pip wheel ./src/quant_ingest` 脱离主项目可用。
 packages = ["quant_ingest"]
 package-dir = {quant_ingest = "."}
