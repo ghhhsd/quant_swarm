@@ -43,6 +43,12 @@ class DefensiveParser:
             raise SchemaViolation("未找到 JSON 块")
         # 2) 容错解析（只容错尾逗号）
         data = DefensiveParser._lenient_json_loads(block)
+        # Q96 真机取证：模型把可选字符串字段输出为 null（如 debate 的
+        # rebuttal_target），下游 `.get(key, "")` 本就按缺省处理，但严格
+        # jsonschema 将 null 判类型违规。这里在校验前把"可选字段的 null"
+        # 归一化为缺省（删除键），与字段缺失完全等价；必填字段的 null 仍拒。
+        # 不改请求指纹/消息/schema，replay 幂等零影响。
+        data = DefensiveParser._drop_null_optional(data, schema)
         # 3) 本地严格校验：优先 jsonschema；缺失时用内置最小校验兜底
         # （项目 schema 只会用 type/required/properties/items/enum，无需强依赖）
         try:
@@ -57,6 +63,32 @@ class DefensiveParser:
             except Exception as e:
                 raise SchemaViolation(f"schema 校验失败: {e}")
         return {"text": text, "data": data}
+
+    @staticmethod
+    def _drop_null_optional(data: Any, schema: Optional[Dict]) -> Any:
+        """递归把可选字段的 null 归一化为缺省（Q96）。
+
+        仅处理 schema 显式声明的 object/array；未在 properties 中的字段不
+        猜测、不改动。必填字段的 null 保留，交给后续严格校验拒绝。
+        """
+        if not schema:
+            return data
+        expected = schema.get("type")
+        if expected == "object" and isinstance(data, dict):
+            required = set(schema.get("required", []))
+            props = schema.get("properties", {})
+            out: Dict[str, Any] = {}
+            for key, val in data.items():
+                if val is None and key not in required:
+                    continue
+                out[key] = DefensiveParser._drop_null_optional(
+                    val, props.get(key))
+            return out
+        if expected == "array" and isinstance(data, list):
+            item_schema = schema.get("items")
+            return [DefensiveParser._drop_null_optional(x, item_schema)
+                    for x in data]
+        return data
 
     @staticmethod
     def _minimal_validate(data: Any, schema: Dict) -> tuple[bool, str]:

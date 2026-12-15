@@ -220,6 +220,26 @@ def test_verify_gvisor_scripts_guard_runtime_env():
             f"{name}: 前置断言未先于 sandbox_runtime 访问")
 
 
+def test_connectivity_smoke_models_match_pinned_models():
+    """C1：探测旁路模型名必须与生产 pinned_model 对齐，否则探测绿色无意义。"""
+    from quant_swarm.core.llm.config import PROVIDERS
+
+    tree = _parse(SCRIPTS / "smoke_connectivity.py")
+    targets = None
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "TARGETS"
+                        for t in node.targets)):
+            targets = ast.literal_eval(node.value)
+            break
+    assert targets, "smoke_connectivity.py 缺 TARGETS 清单"
+    models = {name: model for name, _base, model, _env in targets}
+    for provider in ("deepseek", "qwen"):
+        assert models[provider] == PROVIDERS[provider].pinned_model, (
+            f"{provider} 探测模型 {models[provider]} 与生产 "
+            f"{PROVIDERS[provider].pinned_model} 不一致")
+
+
 def test_negative_control_detects_missing_main():
     """负向对照：合成无 main 的脚本，结构判据必须判失败（证明非恒真）。"""
     bad = ast.parse("x = 1\n\nif __name__ == '__main__':\n    print(x)\n")

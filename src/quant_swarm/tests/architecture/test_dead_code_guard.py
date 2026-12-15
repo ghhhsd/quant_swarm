@@ -387,14 +387,27 @@ DELETED_THIS_BATCH = {
 }
 
 # 延后档已全部迁测试并删除；保留空集合声明供历史对照与守卫兼容。
-DEFERRED_DEAD: set[str] = {
-    # Q90 G3：qagents 迁入独立包后，静态闭包以 quant_swarm 为 ENTRY 穿不透
-    # qagents → 本模块，被判死；但 qagents/l2_agents/network.py:21 真实引用
-    # get_tracer（子进程实测 orchestrator 链可加载）。延后档登记，待 tracer
-    # 真相源随 qops.trace 或独立可观测包搬迁后消除口径差。
-    "quant_swarm.core.observability",
-    "quant_swarm.core.observability.tracer",
-}
+# Q96 接受评审 D3-1：原登记的两个 observability 模块经实测在 REACHABLE 中
+# （qops/ops/run_context.py:27 模块级 import + 闭包穿透 q* 真相源），登记已
+# 失真，故清空。保留空集合 + 下方"必须不可达"断言，防止未来再静默误登记。
+DEFERRED_DEAD: set[str] = set()
+
+
+def _deferred_but_reachable(deferred: set[str]) -> list[str]:
+    return sorted(m for m in deferred if m in REACHABLE)
+
+
+def test_deferred_dead_modules_stay_unreachable():
+    """D3-1：延后档必须与删除档同构——登记即须证明生产不可达。"""
+    live = _deferred_but_reachable(DEFERRED_DEAD)
+    assert not live, f"延后档登记失真（生产可达），须先纠偏: {live}"
+
+
+def test_negative_control_detects_reachable_deferred_module():
+    """负向对照：合成一个可达模块必须被抓，证明上条断言非恒真。"""
+    probe = "quant_swarm.core.llm.cost_tracker"
+    assert probe in REACHABLE
+    assert _deferred_but_reachable({probe}) == [probe]
 
 
 def test_declared_dead_modules_are_proven_unreachable():

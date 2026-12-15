@@ -89,7 +89,10 @@ class DebateAgent(BaseAgent):
     """
 
     role = "debate"
-    max_tokens = 512
+    # Q96 真机取证：bear 在 512 与 1024 两轮都恰好用满预算被截断
+    # （output_tokens=512/512、1024/1024，均为 "Unterminated string"）。
+    # 辩论角色产出中文长论点，2048 给结构化输出留足预算；STUB 短输出零行为变更。
+    max_tokens = 2048
     default_temperature = 0.8  # 辩手温度略高，鼓励不同角度
 
     def __init__(self, llm, governance, side: str):

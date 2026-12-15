@@ -5,7 +5,9 @@
   2. 端点可达、模型名可用
   3. 返回格式符合 OpenAI-compatible
 
-不写入任何事件流 / 成本追踪，独立于 quant_swarm 主链路。
+不写入任何事件流 / 成本追踪，独立于 quant_swarm 主链路——这是**探测专用旁路**：
+真实计费请求不计入账本，模型名必须与 `core/llm/config.py` 的 pinned_model 对齐，
+否则"探测通过"不能证明生产配置可用（Q96 接受评审 C1）。
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ def _load_env(path: str) -> None:
 
 # 目标清单：(provider 名, base_url, 模型, 环境变量键)
 TARGETS = [
-    ("deepseek", "https://api.deepseek.com/v1", "deepseek-chat", "DEEPSEEK_API_KEY"),
+    ("deepseek", "https://api.deepseek.com/v1", "deepseek-flash", "DEEPSEEK_API_KEY"),
     ("qwen",     "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "DASHSCOPE_API_KEY"),
 ]
 

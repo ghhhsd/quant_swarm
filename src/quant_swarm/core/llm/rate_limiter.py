@@ -34,6 +34,11 @@ class RateLimiter:
     （真机多轮调用必现，STUB 不 acquire 故此前未暴露，Q95）。此处检测 loop
     变化就重建 semaphore（保留令牌桶 token 状态与并发上限），使限流器跨
     多次 asyncio.run 可用；同一 loop 内行为完全不变。
+
+    已知边界（Q96 接受评审 C2）：重建 semaphore 会清零**在途并发占用计数**，
+    令牌桶 token 与 rpm 维度不受影响。当前同步门面是串行调用，故不会突破
+    bulkhead；若将来多线程各自 asyncio.run 并发调用同一 provider，需改为与
+    事件循环无关的计数（threading.Semaphore 或集中式账本），不能依赖本重建逻辑。
     """
 
     def __init__(self):

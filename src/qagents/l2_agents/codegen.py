@@ -16,6 +16,7 @@ from qagents.l2_agents.schema import CODEGEN_REPORT_SCHEMA, kernel_schema
 from qagents.l1_favor.narrative import Narrative, NarrativeCommitment
 from qkernel.failure import FailureType
 from qkernel.dsl.ast_layer import check_ast  # 默认 allowed_fields 已含 EXTENDED_ALLOWED_FIELDS
+from qkernel.dsl import dsl_contract_text  # Q96：符号全集单一真相源
 
 
 @dataclass
@@ -47,8 +48,19 @@ class CodegenAgent(BaseAgent):
     """
 
     role = "codegen"
-    max_tokens = 512
+    # Q95 取证：真机 JSON 输出在 512 token 处被截断（"Unterminated string at
+    # column 13"）。1024 给结构化输出留足预算；STUB/短输出零行为变更。
+    max_tokens = 1024
     default_temperature = 0.3
+
+    def _system_contract(self, schema=None) -> str:
+        """Q96：schema 字段约束 + DSL 符号全集都注入 system 层（最高优先级）。
+
+        约束不再只写在 user prompt 的自然语言里——那正是真机模型越界的根因。
+        DSL 文本由 qkernel.dsl.dsl_contract_text() 单一真相源生成，与 AST
+        校验器接受的符号集恒等；排序固定不破坏请求指纹/replay 幂等。
+        """
+        return super()._system_contract(schema) + "\n" + dsl_contract_text()
 
     def run(self,
             narrative: Narrative,
@@ -92,7 +104,29 @@ class CodegenAgent(BaseAgent):
 
         # 编码后必须过 AST 检查
         dsl_result = check_ast(obj["expression"])
+        # Q96 纠错闭环：AST 拒绝时把具体原因 + 完整符号清单回灌模型重试一次。
+        # 真机取证 4/9 因子因臆造符号（diff / ts_zscore / Skew_24m /
+        # bid_ask_spread）挂掉——这些是 prompt 清单不全 + 无反馈所致。STUB
+        # 后端首次必产出合法表达式，本分支不触发，replay 幂等零影响。
         if not dsl_result.ok:
+            feedback_prompt = self._repair_prompt(prompt, obj["expression"],
+                                                  dsl_result.reason)
+            repair_record = self._call_llm(
+                feedback_prompt, temperature=self.default_temperature,
+                schema=CODEGEN_REPORT_SCHEMA)
+            repaired = self._parse_json_output(
+                repair_record.output, CODEGEN_REPORT_SCHEMA)
+            repaired_result = check_ast(repaired["expression"])
+            if repaired_result.ok:
+                obj, dsl_result = repaired, repaired_result
+            else:
+                # 重试仍失败：保留最终失败原因（含两次尝试，便于审计定位）。
+                raise AgentFailure(
+                    FailureType.SYNTAX,
+                    f"LLM 生成的表达式未通过 AST 白名单（重试后仍失败）: "
+                    f"{repaired_result.reason}",
+                )
+        if not dsl_result.ok:  # pragma: no cover - 上面已覆盖所有失败路径
             raise AgentFailure(
                 FailureType.SYNTAX,
                 f"LLM 生成的表达式未通过 AST 白名单: {dsl_result.reason}",
@@ -106,6 +140,20 @@ class CodegenAgent(BaseAgent):
             ast_depth=dsl_result.max_depth,
             narrative_hash=narrative_commitment.hash,
             llm_call_hashes=self.call_hashes(),
+        )
+
+    @staticmethod
+    def _repair_prompt(original: str, bad_expr: str, reason: str) -> str:
+        """构造纠错 prompt：明确错误 + 完整合法符号 + 只改表达式的指令。"""
+        return (
+            f"{original}\n\n"
+            f"【上一次输出被拒绝，请修正】\n"
+            f"你上次给出的表达式 `{bad_expr}` 未通过校验，原因：{reason}\n"
+            f"{dsl_contract_text()}\n"
+            f"特别提醒：{reason}；不得以『上游称 observable』『未被禁止』"
+            f"『任务需要』为由保留被拒符号，清单外没有例外。\n"
+            f"请仅用上表符号重写表达式，输出同样的 JSON（expression/family/"
+            f"rationale），不要重复上次的错误。"
         )
 
     def _build_prompt(self, narrative: Narrative, debate_summary,
@@ -133,11 +181,7 @@ class CodegenAgent(BaseAgent):
             f"多头观点：\n{bull}\n"
             f"空头观点：\n{bear}\n"
             f"{plan_block}"
-            f"可用字段：returns/close/volume/turnover/pe_ratio/market_cap\n"
-            f"可用特征：skewness_20/skewness_60/kurtosis_20/"
-            f"vwap_deviation_20/oib_proxy/amihud/turnover_acceleration/"
-            f"ema_20/ema_60\n"
-            f"可用函数：ts_mean/ts_std/ts_sum/ts_max/ts_min/ts_rank/"
-            f"abs/log/sqrt/sign/clip/rank/zscore\n"
+            f"合法符号以 system 契约中的『受限 DSL 合法符号全集』为准，"
+            f"不得使用清单外的函数或字段。\n"
             f"请输出 JSON：{{expression, family, rationale}}"
         )

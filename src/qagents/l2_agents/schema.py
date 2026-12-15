@@ -4,6 +4,7 @@ v3.1 要求全流程结构化报告，因此每个 Agent 输出必须通过 sche
 
 v5.3 新增：REFLECTION_SCHEMA（QuarterlyReflector 的 LLM 输出结构）。
 """
+from typing import Optional
 
 ANALYST_REPORT_SCHEMA = {
     "type": "object",
@@ -115,10 +116,16 @@ def validate_schema(obj: dict, schema: dict) -> tuple:
     for key in schema.get("required", []):
         if key not in obj:
             return False, f"缺少必填字段: {key}"
+    required = set(schema.get("required", []))
     for key, prop in schema.get("properties", {}).items():
         if key not in obj:
             continue
         val = obj[key]
+        # Q96：可选字段的 null 等价于缺省（真机 debate 的 rebuttal_target
+        # 常输出 null，下游 `.get(key, "")` 本就按缺省处理）。必填字段的
+        # null 仍由上面的 required 检查 + 下面的类型检查严格拒绝。
+        if val is None and key not in required:
+            continue
         expected_type = prop.get("type")
         if expected_type == "string" and not isinstance(val, str):
             return False, f"{key} 应为 string"
@@ -137,3 +144,48 @@ def validate_schema(obj: dict, schema: dict) -> tuple:
         if "maximum" in prop and val > prop["maximum"]:
             return False, f"{key} 大于最大值"
     return True, "ok"
+
+# =============================================================================
+# Q96：把 schema 约束翻译成"模型可读"的契约文本（单一真相源）
+# =============================================================================
+
+def schema_contract_text(schema: Optional[dict]) -> str:
+    """把 JSON Schema 的类型/enum/范围约束生成紧凑的自然语言，注入 system 契约。
+
+    Q95/Q96 真机取证：ANALYST_REPORT_SCHEMA 早已声明 view ∈ {bullish,bearish,neutral}
+    且 evidence 是 array，但约束只用于本地 DefensiveParser 校验——模型从未收到，
+    于是输出 `reject`/`plausible`/长中文/字符串 evidence，9/9 假设全挂在 analyst。
+    这就是"约束没传达到模型"的根因：约束存在于校验器，却不在给模型的输入里。
+
+    本函数让 schema（校验真相源）同时成为 prompt 约束真相源——两者恒等，
+    不再逐 agent 手写 prompt 枚举。字段按 schema 顺序输出（dict 插入序稳定），
+    保证请求指纹确定、replay 幂等。
+    """
+    if not schema or schema.get("type") != "object":
+        return ""
+    props = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    if not props:
+        return ""
+    lines = ["输出 JSON 的字段约束（必须严格遵守，否则整条输出被系统拒绝）："]
+    for key, prop in props.items():
+        typ = prop.get("type", "")
+        tmap = {"string": "字符串", "number": "数值", "integer": "整数",
+                "boolean": "布尔", "array": "数组"}
+        parts = [tmap.get(typ, typ)]
+        if "enum" in prop:
+            parts.append("只能是 " + " / ".join(str(x) for x in prop["enum"]))
+        if "minimum" in prop and "maximum" in prop:
+            parts.append(f"范围 {prop['minimum']}~{prop['maximum']}")
+        elif "minimum" in prop:
+            parts.append(f"≥ {prop['minimum']}")
+        elif "maximum" in prop:
+            parts.append(f"≤ {prop['maximum']}")
+        if typ == "array" and "items" in prop:
+            item_t = prop["items"].get("type", "")
+            parts.append(f"元素为 {tmap.get(item_t, item_t)}")
+        if "minItems" in prop:
+            parts.append(f"至少 {prop['minItems']} 个元素")
+        mark = "必填" if key in required else "可选"
+        lines.append(f"- {key}（{mark}）：" + "；".join(p for p in parts if p))
+    return "\n".join(lines)

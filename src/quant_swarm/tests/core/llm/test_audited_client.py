@@ -15,6 +15,7 @@ import pytest
 from quant_swarm.core.llm import (
     RequestFingerprint, SnapshotStore, DefensiveParser, ParseError,
     RateLimiter, Priority, AuditedLLMClient, LLMResponse, create_llm_client,
+    CostTracker, CostBudgetExceeded,
 )
 from quant_swarm.core.event_log import SqliteEventLog
 from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
@@ -140,3 +141,84 @@ def test_factory_default_provider(tmp_event_log, ):
     client = create_llm_client(event_log=tmp_event_log)
     assert isinstance(client, AuditedLLMClient)
     assert client.default_provider in ("openai", "deepseek", "qwen")
+
+
+def _fake_raw_response():
+    return {
+        "model": "gpt-4o-2024-11-20",
+        "choices": [{"message": {"content": "ok"}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2,
+                  "total_tokens": 12},
+    }
+
+
+def test_cost_budget_check_precedes_http(tmp_path, monkeypatch):
+    """A1：真实 HTTP 前必须过金额闸门（顺序断言，非仅存在性）。"""
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
+    client = AuditedLLMClient(
+        event_log=log,
+        snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
+        cost_tracker=CostTracker(daily_budget_cny=1000.0),
+    )
+    order = []
+
+    def fake_check(*a, **kw):
+        order.append("check")
+
+    async def fake_call(*a, **kw):
+        order.append("http")
+        return _fake_raw_response()
+
+    monkeypatch.setattr(client.cost_tracker, "check", fake_check)
+    monkeypatch.setattr(client, "_call_with_retry", fake_call)
+
+    resp = client.complete_sync(
+        messages=[{"role": "user", "content": "hi"}],
+        provider="openai", trace_id="t-cost-order")
+    assert resp.ok
+    assert order == ["check", "http"]
+
+
+def test_cost_budget_exceeded_blocks_http_and_logs(tmp_path, monkeypatch):
+    """A1 负向对照：超限必须拒发 HTTP、写审计事件，不静默降级。"""
+    log = SqliteEventLog(str(tmp_path / "events.jsonl"))
+    tracker = CostTracker(daily_budget_cny=0.0, event_log=log)
+    client = AuditedLLMClient(
+        event_log=log,
+        snapshot_store=SnapshotStore(str(tmp_path / "snapshots")),
+        cost_tracker=tracker,
+    )
+    calls = []
+
+    async def fake_call(*a, **kw):
+        calls.append(1)
+        return _fake_raw_response()
+
+    monkeypatch.setattr(client, "_call_with_retry", fake_call)
+
+    with pytest.raises(CostBudgetExceeded):
+        client.complete_sync(
+            messages=[{"role": "user", "content": "hi"}],
+            provider="openai", trace_id="t-cost-reject")
+
+    assert calls == [], "预算拒绝后不得发 HTTP"
+    assert len(log.query("cost_budget_exceeded")) == 1
+    assert len(log.query("llm_call_initiated")) == 0
+
+
+def test_stub_backend_skips_amount_gate(tmp_path, monkeypatch):
+    """A1 边界：桩后端不发 HTTP、不计费，金额闸门零行为变更。"""
+    tracker = CostTracker(daily_budget_cny=0.0)
+    client = AuditedLLMClient(
+        event_log=SqliteEventLog(str(tmp_path / "events.jsonl")),
+        stub_backend=_StubLLM("ok"), cost_tracker=tracker,
+    )
+
+    def forbidden(*a, **kw):
+        pytest.fail("STUB 路径不得触发金额闸门")
+
+    monkeypatch.setattr(tracker, "check", forbidden)
+    resp = client.complete_sync(
+        messages=[{"role": "user", "content": "hi"}],
+        provider="openai", trace_id="t-cost-stub")
+    assert resp.ok

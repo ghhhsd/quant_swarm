@@ -388,6 +388,16 @@ class AuditedLLMClient:
                     "compacted_hash": budget.compacted_hash,
                 })
 
+            # 4.5) 金额闸门（Q96 接受评审 A1）：真实 HTTP 前必须过每日预算 check。
+            # CostTracker.check 超限时自己写 COST_BUDGET_EXCEEDED 并抛
+            # CostBudgetExceeded——显式拒发、不降级、不切 provider。这里用
+            # 上下文守卫后的 messages 估输入 token + max_tokens 作保守预估；
+            # 调用成功后 8.5 用真实 usage record（只记观测，不回冲闸门）。
+            # 桩后端在 1.5 已返回，READ_ONLY 命中在 1.2 已返回，均不计费。
+            self.cost_tracker.check(
+                provider, self.budget_guard.estimate_tokens(budget.messages),
+                max_tokens, trace_id=trace_id)
+
             # 5) 快照请求
             payload = {
                 "messages": budget.messages,

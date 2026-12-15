@@ -1,0 +1,12 @@
+# Q96 接受评审 D1：快层架构守卫本地自动触发（约 36s）。
+# 慢层（tests/architecture 全量，约 8 分钟）不挂 pre-commit，
+# 用 scripts/check_architecture_all.sh 在合并前/定时手动执行。
+repos:
+  - repo: local
+    hooks:
+      - id: architecture-fast
+        name: architecture fast guards
+        entry: bash scripts/check_architecture_fast.sh
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]

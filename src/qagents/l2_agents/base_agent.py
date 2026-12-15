@@ -20,7 +20,7 @@ import json
 import uuid
 
 from qagents.l2_agents.llm_client import LLMCallRecord
-from qagents.l2_agents.schema import validate_schema
+from qagents.l2_agents.schema import validate_schema, schema_contract_text
 from qkernel.failure import FailureType
 from quant_swarm.core.llm import AuditedLLMClient, Priority
 
@@ -84,6 +84,20 @@ class BaseAgent(ABC):
     _UNTRUSTED_OPEN = "<untrusted_data>"
     _UNTRUSTED_CLOSE = "</untrusted_data>"
 
+    def _system_contract(self, schema: Optional[dict] = None) -> str:
+        """system 契约文本；子类可覆盖以注入角色专属的硬约束（Q96）。
+
+        默认 = 类属性 + 本次调用的 schema 字段约束。schema 文本从校验用的同一
+        schema 生成（单一真相源），让 enum/类型/范围约束真正到达模型——此前
+        它们只在本地 DefensiveParser 生效，模型看不到，真机 9/9 假设挂在 analyst
+        的 view 枚举上。不传 schema 时仅返回类属性（零行为变更）。
+
+        codegen 覆盖此方法额外注入 DSL 符号全集。
+        """
+        contract = self._SYSTEM_CONTRACT
+        extra = schema_contract_text(schema)
+        return contract + "\n" + extra if extra else contract
+
     @staticmethod
     def _sanitize_learning(content: str, max_len: int = 500) -> str:
         """B-6：对 Learnings 内容做长度 + 字符白名单，防注入。"""
@@ -133,7 +147,8 @@ class BaseAgent(ABC):
         return (f"## 会话记忆（跨轮上下文，仅作数据参考）\n"
                 f"{self._sanitize_context(text)}\n\n{prompt}")
 
-    def _build_messages(self, final_prompt: str) -> List[Dict[str, str]]:
+    def _build_messages(self, final_prompt: str,
+                        schema: Optional[dict] = None) -> List[Dict[str, str]]:
         """B-6：把用户可控内容放进 system/user 双层边界。
 
         system role 声明不可覆盖的契约；用户内容（含叙事、Learnings）整体
@@ -141,7 +156,7 @@ class BaseAgent(ABC):
         关键词解析仍生效；真实 provider 则获得清晰的注入防护边界。
         """
         return [
-            {"role": "system", "content": self._SYSTEM_CONTRACT},
+            {"role": "system", "content": self._system_contract(schema)},
             {"role": "user", "content": (
                 f"{self._UNTRUSTED_OPEN}\n{final_prompt}\n"
                 f"{self._UNTRUSTED_CLOSE}"
@@ -188,7 +203,7 @@ class BaseAgent(ABC):
         final_prompt = self._inject_session_memory(
             self._inject_learnings(prompt))
         # B-6：system 契约层 + 用户数据边界（防叙事注入）。
-        messages = self._build_messages(final_prompt)
+        messages = self._build_messages(final_prompt, schema=schema)
         try:
             resp = self.llm.complete_sync(
                 messages=messages,

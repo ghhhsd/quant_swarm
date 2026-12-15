@@ -7,6 +7,7 @@ from qkernel.dsl.functions import (
     FunctionSignature, FUNCTION_SIGNATURES,
     ALLOWED_FUNCS, ALLOWED_NODES,
     BINOP_TYPE_RULES, COMPARE_TYPE_RULES,
+    dsl_contract_text,
 )
 from qkernel.dsl.result import (
     ASTCheckResult, SemanticCheckResult, ContractCheckResult,
@@ -29,6 +30,7 @@ __all__ = [
     "FunctionSignature", "FUNCTION_SIGNATURES",
     "ALLOWED_FUNCS", "ALLOWED_NODES",
     "BINOP_TYPE_RULES", "COMPARE_TYPE_RULES",
+    "dsl_contract_text",
     # 结果
     "ASTCheckResult", "SemanticCheckResult", "ContractCheckResult",
     "DSLCheckResult",
