@@ -19,6 +19,7 @@ import importlib as _ql_imp
 _SUBMODULES = (
     "qkernel.cost", "qkernel.backtest", "qkernel.portfolio",
     "qkernel.dsl", "qkernel.executor", "qkernel.failure",
+    "qkernel.l4_sandbox",
 )
 
 # 静态符号表（不 import 子模块，避免 import 时循环；__getattr__ 按需解析）
@@ -108,6 +109,8 @@ __all__ = [
     "HEAL_STRATEGY",
     "RETRYABLE",
     "FailureTrace",
+    "SandboxLayer",
+    "CheckResult",
 ]
 
 

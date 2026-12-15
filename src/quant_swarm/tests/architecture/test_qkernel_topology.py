@@ -2,11 +2,14 @@
 
 设计稿 §3.2：qkernel 职责 = DSL→AST→沙箱、因子求值、组合与成本。
 Q90 落地：cost/backtest/portfolio/dsl/executor/failure 全部迁入（38 文件），
-新包为真相源，旧路径 core.* / main_tier.l1_favor.failure 留薄 shim。
+收尾批 l4_sandbox（2 文件）迁入，共 40 文件；新包为真相源，旧路径 core.* /
+main_tier.l1_favor.failure / main_tier.l4_sandbox 留薄 shim。
 
 锁死不变量：
-1. qkernel 是真相源：6 子模块物理存在且非空壳；
-2. qkernel 运行时只可向下依赖 qledger/qpanel/qops 与 core.features 横切辅助，
+1. qkernel 是真相源：7 子模块物理存在且非空壳；
+2. qkernel 运行时只可向下依赖 qledger/qpanel 与两处显式过渡态例外
+   （core.features 横切辅助、core.runmode 是 qops 上层门面的旧 shim——
+   设计稿 §3.2 依赖方向禁止 qkernel 直引 qops 真相源，故保留 shim 引用）；
    不得 import 上层 q* 包（qagents/qverdict/qorchestrator/qops）；
 3. 旧路径 shim（core.{cost,backtest,portfolio,dsl,executor} + l1_favor.failure）
    与真相源对象同一（子进程隔离）；
@@ -19,7 +22,14 @@ from pathlib import Path
 
 _SRC = Path(__file__).resolve().parents[3]  # .../src
 _QKERNEL = _SRC / "qkernel"
-_SUBS = ("cost", "backtest", "portfolio", "dsl", "executor")
+_SUBS = ("cost", "backtest", "portfolio", "dsl", "executor", "l4_sandbox")
+# 过渡态显式例外：core.features 是横切辅助；core.runmode 是 qops 上层门面的
+# 旧路径 shim（qkernel 不得直引 qops 真相源，见设计稿 §3.2 依赖方向）。
+_ALLOWED_LEGACY = (
+    "quant_swarm.core.features",
+    "quant_swarm.core.runmode",
+    "quant_swarm.ablation.regime_split",  # 函数内局部 import，分层例外见台账
+)
 
 
 def _imports_of(path: Path) -> list[str]:
@@ -45,8 +55,8 @@ def test_qkernel_is_real_source():
     assert "class BatchBacktester" in (_QKERNEL / "backtest/batch_backtest.py").read_text(encoding="utf-8")
 
 
-def test_qkernel_no_upper_q_import_except_core_features():
-    """qkernel 不得 import 上层 q* 包；core.features 是过渡态横切辅助，允许。"""
+def test_qkernel_no_upper_q_import_except_declared_legacy():
+    """qkernel 不得 import 上层 q* 包；两处过渡态例外须在此显式登记。"""
     _UPPER = ("qagents", "qverdict", "qorchestrator", "qops")
     offenders: dict[str, list[str]] = {}
     for p in _QKERNEL.rglob("*.py"):
@@ -54,7 +64,8 @@ def test_qkernel_no_upper_q_import_except_core_features():
         for m in _imports_of(p):
             if any(m == q or m.startswith(q + ".") for q in _UPPER):
                 bad.append(m)
-            if m.startswith("quant_swarm.") and not m.startswith("quant_swarm.core.features"):
+            if m.startswith("quant_swarm.") and not any(
+                    m.startswith(x) for x in _ALLOWED_LEGACY):
                 bad.append(m)
         if bad:
             offenders[str(p.relative_to(_QKERNEL))] = bad
@@ -104,10 +115,19 @@ assert of.FailureType is qf.FailureType and of.FailureTrace is qf.FailureTrace
 assert of.HEAL_STRATEGY is qf.HEAL_STRATEGY and of.RETRYABLE is qf.RETRYABLE
 import quant_swarm.main_tier.l1_favor as l1
 assert l1.FailureType is qf.FailureType
+# 收尾批：l4_sandbox 包级 + 子模块 shim 同一（含私有 _pit_check）
+import qkernel.l4_sandbox as ql4
+import quant_swarm.main_tier.l4_sandbox as ol4
+import qkernel.l4_sandbox.sandbox as ql4s
+import quant_swarm.main_tier.l4_sandbox.sandbox as ol4s
+assert ol4.SandboxLayer is ql4.SandboxLayer and ol4.CheckResult is ql4.CheckResult
+assert ol4s.SandboxLayer is ql4s.SandboxLayer and ol4s._pit_check is ql4s._pit_check
 # 生产链 orchestrator 可加载
 import quant_swarm.orchestration.orchestrator
-# G2 判据：成本情景表非空 + 失败类型枚举完整
+# G2 判据：成本情景表非空 + 失败类型枚举完整 + 沙箱 PIT 拒绝未来字段
 assert len(qkernel.all_scenarios()) > 0
+assert ql4.SandboxLayer().check("ts_mean(returns, 20)").ok
+assert not ql4.SandboxLayer().check("ts_mean(forward_returns, 20)").ok
 assert {f.value for f in qf.FailureType} >= {"syntax", "logic", "data", "backtest", "gate_rejected", "tool_infra"}
 print("QKERNEL_OK")
 """

@@ -128,7 +128,8 @@ FROZEN_REVERSE_EDGES: frozenset[tuple[str, str]] = frozenset({
     ("quant_swarm.core.intake.narrative_intake", "quant_swarm.main_tier.l1_favor.narrative"),
     ("quant_swarm.core.intake.narrative_intake", "quant_swarm.main_tier.l1_favor.narrative_gate"),
     ("quant_swarm.core.research.research_policy", "quant_swarm.ablation.regime_split"),
-    ("quant_swarm.main_tier.l4_sandbox.sandbox", "quant_swarm.ablation.regime_split"),
+    # Q90 G2 收尾：原 l4_sandbox.sandbox → ablation.regime_split 反向边随模块
+    # 迁入 qkernel 离开 main_tier 扫描域，按「修复须显式改清单」移除。
     # Q90 G3：原 l7_agent_evolution.mde_provider → ablation.efficacy_budget 反向边
     # 随 mde_provider 迁入 qagents 不再是 main_tier → ablation 跨层，按纪律移除。
 })

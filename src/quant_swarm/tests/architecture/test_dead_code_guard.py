@@ -139,6 +139,13 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.main_tier.l7_agent_evolution.serialization",
     "quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker",
     "quant_swarm.main_tier.l7_agent_evolution.within_skill_test",
+    # G2 qkernel 收尾批（Q90）：l4_sandbox 旧路径 shim，承诺零行为变更故保留。
+    "quant_swarm.main_tier.l4_sandbox",
+    "quant_swarm.main_tier.l4_sandbox.sandbox",
+    # 原 l4_sandbox 是 core.dsl/core.executor 包级 shim 的最后一个静态生产引用方；
+    # 迁入 qkernel 后改直引真相源，shim 仅剩测试/子进程引用，仍须保留。
+    "quant_swarm.core.dsl",
+    "quant_swarm.core.executor",
 }
 
 
