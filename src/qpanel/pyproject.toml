@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# qpanel：数据接入与因子研究之间的中立契约包（Q89 G1b 从 quant-panel 迁入的新真相源）。
+# 与主项目解耦：只依赖 numpy + polars，不依赖 quant_swarm 任何模块。
+[project]
+name = "qpanel"
+version = "0.1.0"
+description = "数据产物契约包：契约/面板/产物元数据/只读 Reader 抽象"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = [
+    "numpy>=1.24",
+    "polars>=0.20",
+]
+
+[tool.setuptools]
+# 本文件位于 src/qpanel/，build root 即该目录；把当前目录显式映射为
+# 顶层包 qpanel，使 `pip wheel ./src/qpanel` 脱离主项目可用。
+packages = ["qpanel"]
+package-dir = {qpanel = "."}

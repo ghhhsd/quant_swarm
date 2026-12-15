@@ -2,7 +2,7 @@
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-# quant-panel：数据接入与因子研究之间的中立契约包（独立发行清单）。
+# qpanel：数据接入与因子研究之间的中立契约包兼容发行清单（Q89 G1b：真相源已迁至 qpanel）。
 # 与主项目解耦：只依赖 numpy + polars，不依赖 quant_swarm 任何模块。
 [project]
 name = "quant-panel"
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [tool.setuptools]
-# 本文件位于 src/quant_panel/，build root 即该目录；把当前目录显式映射为
-# 顶层包 quant_panel，使 `pip wheel ./src/quant_panel` 脱离主项目可用。
+# 本文件位于 src/qpanel/，build root 即该目录；把当前目录显式映射为
+# 顶层包 qpanel，使 `pip wheel ./src/qpanel` 脱离主项目可用。
 packages = ["quant_panel"]
 package-dir = {quant_panel = "."}
