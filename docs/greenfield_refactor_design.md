@@ -437,23 +437,23 @@ v2 §6 写作时「存储 ~90%」是历史快照；当前存储已落地 4 表 +
 4. **完整 generator 化**：引入 Durable Runtime（Q53 的 Temporal 路线），
    需重做 12 步协议与消融基线；本文不推荐在当下启动。
 
-**本文建议（已执行完）**：选项 1 三步（删档 64f、静态/分层守卫、三件接线）
-全部完成；下一步按选项 2 把目标拓扑留档，不启动 3/4。只有出现「Effect 逐点
-接线仍漏」的实测证据才升级到 G0–G2 重装配或 generator 化。Q59 结论更新为
-「选项 1 完成并收口」；选项 2 是此刻的建议状态，3/4 未启动。2026-12-14 台账
-`docs/discussion_ledger.md` Q1–Q88 已全部闭合（含原 PARTIAL 的 Q53 按路线①
-「维持自研、中层语义债由 Q52/Q87/Q59 补齐」收口）——「全闭合」指**本轮边界内
-无未决项**，不等于目标拓扑已实现；G0–G5 重装配与 generator 化此前是未启动的
-目标态。
+**本文建议（2026-12-14 时点，已由下文 Q89 推翻）**：选项 1 三步（删档 64f、
+静态/分层守卫、三件接线）全部完成；当时建议按选项 2 把目标拓扑留档、不启动
+3/4，只有出现「Effect 逐点接线仍漏」的实测证据才升级到 G0–G2 重装配或 generator
+化。Q59 当时结论为「选项 1 完成并收口」。该时点台账 `docs/discussion_ledger.md`
+Q1–Q88 全部闭合（含原 PARTIAL 的 Q53 按路线①「维持自研、中层语义债由
+Q52/Q87/Q59 补齐」收口）——「全闭合」仅指当时边界内无未决项，不等于目标拓扑
+已实现；G0–G5 重装配与 generator 化在该时点仍是未启动的目标态。
 
 **实施进度（2026-12-15，Q89）**：用户明确「启动 G0–G5，分批落地并逐批测试」，
 推翻本节的「暂不启动」建议。采用 strangler 渐进式——新 q* 包为真相源 + 旧路径
 薄 shim 转发，按 §3.5 动作排序原则（可证明零行为变更降序）与依赖图从底到顶分批：
 ① G1a `qstats` → ② G1b `qpanel` → ③ G1c `qdata` → ④ G0 `qledger` →
-⑤ G4 `qharness`（2026-12-15 完成：四类桩从历史恢复 + 10 门禁守卫 + CI 必跑，全量 1384/5/0）；⑥ G5 `qops`（2026-12-15 完成：7 运维文件迁入 + 7 旧路径 shim + 4 拓扑守卫，全量 1388/5/0；Q90 按依赖闭包择最低风险批次）；⑦ G3 `qverdict` 首段（2026-12-15 完成：6 裁判/血统文件迁入 + 7 旧 shim + 4 拓扑守卫，TYPE_CHECKING/惰性聚合破 core 急切 re-export 环，全量 1392/5/0）；⑧ G2 `qkernel`（2026-12-15 两段完成：cost 6 文件 + 38 文件闭包迁入，38 旧 shim + 4 拓扑守卫，5 条跨层反向边消除，全量 1396/5/0）；⑨ G3 `qagents`（2026-12-15 完成：4 角色子包 33 文件迁入 + 33 旧 shim + 4 拓扑守卫，顶层急切反射改 PEP 562 惰性聚合破 import 时环，全量 1400/5/0）；⑩ G2 收尾 `qkernel/l4_sandbox`（2026-12-15 完成：2 文件迁入 + 2 旧 shim + 4 拓扑守卫，惰性 `qops` 破冷启动环，全量 1404/5/0）；⑪ G3 收尾 `qorchestrator`（2026-12-15 完成：4 文件迁入 + 4 旧 shim + 4 拓扑守卫，静态 monkeypatch/路径扫描改指真相源，全量 1408/5/0）；⑫ `core/invariant`（2026-12-15 完成：hash 原语已在 qledger，diff/violation/version/registry 4 文件迁入 qverdict + 4 旧 shim + 4 拓扑守卫，registry 函数内延迟取 INVARIANT_CORE 破环，全量 1412/5/0）。⑬ `qops.composition_root`（2026-12-15 完成：Q91 把生产组合根从脚本收编到 qops 包内，脚本留 shim；入口层装配 qledger/qops/qagents/qorchestrator 四层，作为 qops 零反向依赖守卫的唯一显式例外；4 项拓扑守卫 + 两冷启动顺序 + CLI shim 判据，全量 1416/5/0）。至此 G0–G5 物理重装配与组合根收编全部落地；generator 化（选项 4 / Q53 Temporal 路线）仍不在 Q89 授权范围，需单独拍板。
+⑤ G4 `qharness`（2026-12-15 完成：四类桩从历史恢复 + 10 门禁守卫 + CI 必跑，全量 1384/5/0）；⑥ G5 `qops`（2026-12-15 完成：7 运维文件迁入 + 7 旧路径 shim + 4 拓扑守卫，全量 1388/5/0；Q90 按依赖闭包择最低风险批次）；⑦ G3 `qverdict` 首段（2026-12-15 完成：6 裁判/血统文件迁入 + 7 旧 shim + 4 拓扑守卫，TYPE_CHECKING/惰性聚合破 core 急切 re-export 环，全量 1392/5/0）；⑧ G2 `qkernel`（2026-12-15 两段完成：cost 6 文件 + 38 文件闭包迁入，38 旧 shim + 4 拓扑守卫，5 条跨层反向边消除，全量 1396/5/0）；⑨ G3 `qagents`（2026-12-15 完成：4 角色子包 33 文件迁入 + 33 旧 shim + 4 拓扑守卫，顶层急切反射改 PEP 562 惰性聚合破 import 时环，全量 1400/5/0）；⑩ G2 收尾 `qkernel/l4_sandbox`（2026-12-15 完成：2 文件迁入 + 2 旧 shim + 4 拓扑守卫，惰性 `qops` 破冷启动环，全量 1404/5/0）；⑪ G3 收尾 `qorchestrator`（2026-12-15 完成：4 文件迁入 + 4 旧 shim + 4 拓扑守卫，静态 monkeypatch/路径扫描改指真相源，全量 1408/5/0）；⑫ `core/invariant`（2026-12-15 完成：hash 原语已在 qledger，diff/violation/version/registry 4 文件迁入 qverdict + 4 旧 shim + 4 拓扑守卫，registry 函数内延迟取 INVARIANT_CORE 破环，全量 1412/5/0）。⑬ `qops.composition_root`（2026-12-15 完成：Q91 把生产组合根从脚本收编到 qops 包内，脚本留 shim；入口层装配 qledger/qops/qagents/qorchestrator 四层，作为 qops 零反向依赖守卫的唯一显式例外；4 项拓扑守卫 + 两冷启动顺序 + CLI shim 判据，全量 1416/5/0）。至此 G0–G5 物理重装配与组合根收编全部落地；generator 化（选项 4 / Q53 Temporal
+路线）按 Q53 路线①结论不启动（维持自研、不引入框架），仅当出现新的「Effect
+逐点接线仍漏」实测证据才重开评估。
 每批出口判据（§3.6）+ 物理依赖方向守卫 + 旧 shim 同一性 + 全量 pytest 零回归 +
-STUB Saga exit=0 + commit。generator 化（选项 4 / Q53 Temporal 路线）不在 Q89
-授权范围，仍需单独拍板。
+STUB Saga exit=0 + commit。
 
 ### 5.3 不做的与不承诺的
 
