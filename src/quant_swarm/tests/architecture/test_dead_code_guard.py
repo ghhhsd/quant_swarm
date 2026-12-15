@@ -40,6 +40,10 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.effect.recovery",
     "quant_swarm.core.effect.trial_replay",  # Q90 G3：qagents 改直引 qledger 真相源后仅 shim 保留
     "quant_swarm.core.effect.state",
+    # Q91 组合根收编：入口改直引 qledger 真相源，这两个旧 shim 退出静态闭包，
+    # 仍按零行为变更承诺保留（纯转发守卫覆盖）。
+    "quant_swarm.core.event_log.bootstrap",
+    "quant_swarm.core.experiment_anchor",
     "quant_swarm.core.event_log.chain_verifier",
     "quant_swarm.core.event_log.checkpoint",
     "quant_swarm.core.event_log.concurrency",
@@ -295,7 +299,8 @@ LIVE_MODULES = {
     "quant_swarm.ablation.minimal_kernel",              # ablation 急切 __init__
     # Q90 G3：core.observability 原由 core/network.py:21 引用，其调用方
     # l2_agents.network 已迁入 qagents —— 同上，由 shim 守卫覆盖。
-    "quant_swarm.orchestration.orchestrator",           # 主链
+    # Q91：组合根脚本降为 shim，静态闭包经 qops.composition_root 到 qorchestrator
+    # 真相源；旧路径 shim 的运行时同一性由 test_qorchestrator_topology 子进程覆盖。
 }
 
 
@@ -438,6 +443,8 @@ def test_strangler_compat_shims_are_pure_forwarders():
             r'(?:\.[^"]+)?)"\)', src)
         # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
         qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)
+        # 风格 C: from qledger import experiment_anchor as _ql_src（G0a 兼容 shim 原写法）
+        qledger_m = re.search(r'from qledger import (\w+) as _ql_src', src)
         if m:
             qsrc = m.group(1).replace(".", "/")
             base = SRC / qsrc
@@ -451,6 +458,12 @@ def test_strangler_compat_shims_are_pure_forwarders():
             truth = base / "__init__.py" if base.is_dir() else Path(str(base) + ".py")
             if not truth.is_file():
                 bad.append(f"{mod}: qops 真相源 {truth} 不存在")
+        elif qledger_m:
+            qsrc = f"qledger/{qledger_m.group(1)}"
+            base = SRC / qsrc
+            truth = base / "__init__.py" if base.is_dir() else Path(str(base) + ".py")
+            if not truth.is_file():
+                bad.append(f"{mod}: qledger 真相源 {truth} 不存在")
         else:
             bad.append(f"{mod}: 不含 qledger/qops 转发标记，疑似真实现伪装")
     assert not bad, f"strangler shim 白名单含伪项，禁止登记: {bad}"

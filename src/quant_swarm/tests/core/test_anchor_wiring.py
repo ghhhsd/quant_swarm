@@ -17,7 +17,8 @@ from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrade
 from quant_swarm.orchestration.contract import ResearchContext
 
 ROOT = Path(__file__).resolve().parents[4]
-ENTRY = ROOT / "scripts" / "run_agent_cycle.py"
+ENTRY = ROOT / "scripts" / "run_agent_cycle.py"        # 公开 API shim
+TRUTH = ROOT / "src" / "qops" / "composition_root.py"  # Q91 装配真相源
 
 
 def _anchor(**overrides) -> ExperimentAnchor:
@@ -53,7 +54,7 @@ def test_composition_root_builds_real_anchor():
 
 def test_composition_root_passes_anchor_to_round():
     """静态接线守卫：入口把锚点作为 experiment_anchor 关键字传给回合入口。"""
-    tree = __import__("ast").parse(ENTRY.read_text(encoding="utf-8"))
+    tree = __import__("ast").parse(TRUTH.read_text(encoding="utf-8"))
     calls = [n for n in __import__("ast").walk(tree)
              if isinstance(n, __import__("ast").Call)
              and getattr(n.func, "id", "") == "run_single_round"]

@@ -237,7 +237,8 @@ def test_research_entries_accept_only_panel():
     )
     assert "panel" in params
     # 生产入口同样只从组合根拿 panel（静态断言，防数据源参数回潮）
-    src = (ROOT / "scripts" / "run_agent_cycle.py").read_text(encoding="utf-8")
+    # Q91 组合根真相源已收编到 qops；脚本入口只是 shim，断言必须打真相源。
+    src = (ROOT / "src" / "qops" / "composition_root.py").read_text(encoding="utf-8")
     assert "_build_panel(args)" in src
 
 

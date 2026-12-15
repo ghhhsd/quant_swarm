@@ -4,10 +4,13 @@
 位于 qorchestrator 之后。strangler 过渡态下 qops 不得 import 上层 q* 包
 （qorchestrator/qkernel/qagents/qverdict），只可向下依赖 qledger/qpanel 与
 两处横切辅助（core.llm.cost_tracker / core.observability.tracer）。
+**唯一例外是 `composition_root.py`**：Q91 把生产组合根从脚本收编进 qops，
+入口层按定义必须装配所有层；该例外按文件名钉死，其余模块新增反向 import
+一律红（负向对照仍覆盖 detector 本身）。
 
 锁死不变量：
-1. qops 是真相源：7 个实现模块物理存在且非空壳；
-2. qops 零上层 q* import（负向对照：合成上层 import 必被抓到）；
+1. qops 是真相源：9 个模块（8 运维模块 + 1 组合根入口）物理存在且非空壳；
+2. 除入口层外 qops 零上层 q* import（负向对照：合成上层 import 必被抓到）；
 3. 旧路径 7 个 shim 与真相源对象同一（子进程隔离，避开包属性覆盖污染）；
 4. G5 行为判据仍成立：STUB 成本 Unavailable、REAL 声明缺 stub_backend 拒、
    运行身份跨锚点不可比场景由既有测试覆盖，这里锁模式门控与成本三态。
@@ -22,9 +25,11 @@ _QOPS = _SRC / "qops"
 
 _EXPECTED = {
     "__init__.py", "runmode.py", "run_identity.py", "research_mode.py",
+    "composition_root.py",
     "ops/__init__.py", "ops/run_context.py", "ops/run_lifecycle.py",
     "ops/cost_benefit_feedback.py",
 }
+_ENTRY_MODULE = "composition_root.py"
 _UPPER_Q = ("qorchestrator", "qkernel", "qagents", "qverdict")
 
 
@@ -50,12 +55,18 @@ def test_qops_is_real_source():
 
 def test_qops_never_imports_upper_q_packages():
     offenders: dict[str, list[str]] = {}
+    exempted = 0
     for p in _QOPS.rglob("*.py"):
+        rel = str(p.relative_to(_QOPS))
         bad = [m for m in _imports_of(p)
                if any(m == q or m.startswith(q + ".") for q in _UPPER_Q)]
-        if bad:
-            offenders[str(p.relative_to(_QOPS))] = bad
+        if bad and rel == _ENTRY_MODULE:
+            exempted += 1  # 组合根是唯一允许装配全层的入口
+        elif bad:
+            offenders[rel] = bad
     assert not offenders, f"qops 反向依赖上层 q* 包: {offenders}"
+    assert exempted == 1, (
+        f"入口层例外未生效或异常扩散（命中 {exempted} 个）")
 
 
 def test_detector_catches_synthetic_upper_import(tmp_path: Path):

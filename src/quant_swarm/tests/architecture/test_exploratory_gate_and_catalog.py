@@ -73,8 +73,8 @@ def test_research_entries_require_explicit_mode(tmp_path, tmp_event_log):
         enter_research_mode(panel=panel, event_log=tmp_event_log, entry="t")
     with pytest.raises(ResearchModeViolation):
         enter_research_mode("formal", panel, tmp_event_log, "t")
-    # 链 B 入口源码确实调用了门控（静态断言，防接线回退）
-    src = (ROOT / "scripts" / "run_agent_cycle.py").read_text(encoding="utf-8")
+    # 链 B 入口源码确实调用了门控（静态断言，防接线回退）；Q91 起真相源在 qops。
+    src = (ROOT / "src" / "qops" / "composition_root.py").read_text(encoding="utf-8")
     assert "assert_mode_consistent(mode, panel)" in src
     assert ResearchMode.FORMAL.value == "formal"
 

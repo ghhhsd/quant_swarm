@@ -11,7 +11,8 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-ENTRY = ROOT / "scripts" / "run_agent_cycle.py"
+# Q91：脚本入口已降为 shim，装配事实只在 qops.composition_root 里核验。
+ENTRY = ROOT / "src" / "qops" / "composition_root.py"
 
 
 def test_composition_root_wires_all_ops_facades():
