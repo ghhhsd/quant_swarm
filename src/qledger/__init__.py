@@ -1,9 +1,11 @@
 """qledger：事实源地基包（Q89 G0，设计稿 §3.2/§3.6）。
 
-职责：递归规范化哈希（content_hash）+ 实验锚点（评分可比性一等键）。
-G0b 将迁入 event_log（SQLite 四表 + Effect 唯一索引）与 effect 子系统。
+职责：SQLite 四表事实源 + Effect 唯一索引 + 递归规范化哈希（content_hash）+
+实验锚点（评分可比性一等键）+ N 计数门面。G0a 迁 hash/anchor，G0b 迁
+event_log/effect/trial_counter/trial_recorder/events。
 
-零 quant_swarm 依赖（地基包，依赖方向最底层）；纯函数 + 标准库。
+依赖闭环：全部在包内（含事件名真相源 qledger.events），对 quant_swarm 零依赖，
+可被独立 import（G0 地基包）。旧路径 quant_swarm.core.events 为兼容 shim。
 """
 from qledger.hash import (
     canonicalize, canonical_json, compute_hash, compute_hash_with_prefix,

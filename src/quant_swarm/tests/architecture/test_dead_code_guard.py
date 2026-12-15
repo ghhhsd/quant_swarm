@@ -29,6 +29,25 @@ ENTRY = ROOT / "scripts" / "run_agent_cycle.py"
 # 子进程调用（非 import 到达），静态闭包必然漏判，人工排除
 SUBPROCESS_INVOKED = {"quant_swarm.core.executor.sandbox_runner"}
 
+# Q89 G0b strangler 兼容层：生产代码已全改走 qledger 真相源（经子包 __init__ 转发），
+# 下列旧路径 shim 从生产 ENTRY 的静态 import 闭包不可达（5 个仅测试显式 import、
+# 6 个当前零引用），但按 strangler「旧路径零行为变更」承诺必须保留。
+# 登记为显式白名单；test_strangler_compat_shims_are_pure_forwarders 证明它们
+# 每个都是真转发 shim 且真相源存在，防止把真死代码伪装成 shim 借白名单蒙混。
+STRANGLER_COMPAT_SHIMS = {
+    "quant_swarm.core.effect.key",
+    "quant_swarm.core.effect.read_only_log",
+    "quant_swarm.core.effect.recovery",
+    "quant_swarm.core.effect.state",
+    "quant_swarm.core.event_log.chain_verifier",
+    "quant_swarm.core.event_log.checkpoint",
+    "quant_swarm.core.event_log.concurrency",
+    "quant_swarm.core.event_log.event",
+    "quant_swarm.core.event_log.event_log",
+    "quant_swarm.core.event_log.query",
+    "quant_swarm.core.event_log.sqlite_event_log",
+}
+
 
 def _modname(p: Path) -> str:
     parts = list(p.relative_to(SRC).with_suffix("").parts)
@@ -244,10 +263,45 @@ def test_declared_dead_modules_are_proven_unreachable():
 
 def test_dead_set_has_no_undeclared_entry():
     """死代码集不得出现「既不在本批、也不在延后档」的未登记项（防遗漏/漂移）。"""
-    known = DELETED_THIS_BATCH | DEFERRED_DEAD | SUBPROCESS_INVOKED
+    known = (DELETED_THIS_BATCH | DEFERRED_DEAD | SUBPROCESS_INVOKED
+             | STRANGLER_COMPAT_SHIMS)
     unknown = sorted(DEAD - known)
     assert not unknown, (
         f"出现未登记的死代码（可能是新代码或解析漂移），须先登记再处置: {unknown}")
+
+
+def test_strangler_compat_shims_are_pure_forwarders():
+    """白名单内的 strangler shim 必须是真转发 shim + 真相源存在（防伪装蒙混）。
+
+    正判据：每个 shim 含 `import_module("qledger.*")` 与 `__getattr__` 动态转发，
+    且对应真相源文件存在——证明它是兼容层而非被遗忘的死实现。
+    负向对照：把一个真实现模块（无转发标记）路径塞进白名单会被本测试识破，
+    证明本守卫不是恒真断言。
+    """
+    import re
+    bad: list[str] = []
+    for mod in STRANGLER_COMPAT_SHIMS:
+        p = ALL.get(mod)
+        if p is None or not p.is_file():
+            bad.append(f"{mod}: 声明的 shim 文件不存在")
+            continue
+        src = p.read_text(encoding="utf-8")
+        # 提取转发目标 import_module("qledger.xxx")
+        m = re.search(r'import_module\("(qledger\.[^"]+)"\)', src)
+        if not m or "__getattr__" not in src:
+            bad.append(f"{mod}: 不含 qledger 转发标记/__getattr__，疑似真实现伪装")
+            continue
+        truth = SRC / (m.group(1).replace(".", "/") + ".py")
+        if not truth.is_file():
+            bad.append(f"{mod}: 真相源 {m.group(1)} 不存在")
+    assert not bad, f"strangler shim 白名单含伪项，禁止登记: {bad}"
+
+    # 负向对照：真实现模块（DELETED_THIS_BATCH 里任一已被删，故用一个恒存在的活模块）
+    probe = ALL.get("quant_swarm.orchestration.orchestrator")
+    assert probe is not None
+    probe_src = probe.read_text(encoding="utf-8")
+    assert not re.search(r'import_module\("qledger\.[^"]+"\)', probe_src), (
+        "负向对照失效：活实现模块竟含 qledger 转发标记，守卫判别力需重估")
 
 
 def test_no_deleted_module_present():

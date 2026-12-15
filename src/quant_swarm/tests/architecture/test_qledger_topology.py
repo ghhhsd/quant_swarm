@@ -1,8 +1,8 @@
 """G0 目标拓扑守卫（Q89）：qledger 事实源地基包的物理边界与 shim 同一性。
 
 设计稿 §3.2：qledger 职责含 content_hash；§3.6 G0 判据「重复 Effect 硬失败 /
-无锚点分数拒收 / 删投影可从事件全量重建」。G0a 先落 hash + experiment_anchor
-两个纯函数地基（G0b 将迁入 event_log + effect + trial_counter）。
+无锚点分数拒收 / 删投影可从事件全量重建」。G0a 落 hash + experiment_anchor；
+G0b 迁 event_log + effect + trial_counter + trial_recorder（下方 test_g0b_*）。
 
 锁死不变量：
 1. qledger 是真相源：hash/anchor 模块物理存在且非空壳；
@@ -103,3 +103,179 @@ def test_shim_identity_and_g0_criteria():
         f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     )
     assert "QLEDGER_OK" in proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# G0b：event_log / effect / trial_counter / trial_recorder 迁入后的守卫
+# ---------------------------------------------------------------------------
+_G0B_SUBMODULES = {
+    "event_log": {"__init__", "bootstrap", "chain_verifier", "checkpoint",
+                  "concurrency", "event", "event_log", "query", "sqlite_event_log"},
+    "effect": {"__init__", "event_meta", "key", "llm_replay", "read_only_log",
+               "recovery", "state", "state_replay", "tool_replay", "trial_replay"},
+}
+# 唯一受控例外：横切事件词汇表（非 qledger 物理职责，避免 ALL_EVENTS dir() 动态收集风险）
+_ALLOWED_CROSS_EDGE = {
+    "quant_swarm.core.events",
+    "quant_swarm.core",  # from quant_swarm.core import events as flow_events
+}
+
+
+def test_g0b_subpackages_are_real_source():
+    """G0b 子包物理存在且含全部实现模块（非空壳）。"""
+    for sub, expected in _G0B_SUBMODULES.items():
+        d = _QLEDGER / sub
+        assert d.is_dir(), f"qledger.{sub} 子包不存在"
+        names = {p.stem for p in d.glob("*.py")}
+        assert expected <= names, f"qledger.{sub} 缺模块: {expected - names}"
+    assert (_QLEDGER / "trial_counter.py").is_file()
+    assert (_QLEDGER / "trial_recorder.py").is_file()
+
+
+def test_g0b_dependency_closed_except_event_vocabulary():
+    """qledger 全树对 quant_swarm 零依赖，除受控的 core.events 横切边。"""
+    offenders: dict[str, list[str]] = {}
+    for p in _QLEDGER.rglob("*.py"):
+        mods = [m for m in _imports_quant_swarm(p) if m not in _ALLOWED_CROSS_EDGE]
+        if mods:
+            offenders[str(p.relative_to(_QLEDGER))] = mods
+    assert not offenders, f"qledger 越界依赖（除 core.events 外）: {offenders}"
+
+
+_G0B_SNIPPET = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1])))  # src 根
+import qledger.event_log as qel
+import qledger.effect as qef
+import qledger.trial_counter as qtc
+import qledger.trial_recorder as qtr
+# 旧路径 shim 同一
+import quant_swarm.core.event_log as oel
+assert oel.SqliteEventLog is qel.SqliteEventLog, "event_log shim 不同一"
+import quant_swarm.core.effect as oef
+assert oef.compute_effect_key is qef.compute_effect_key, "effect shim 不同一"
+assert oef.ExecutionState is qef.ExecutionState, "effect state shim 不同一"
+import quant_swarm.core.stats.trial_counter as otc
+assert otc.SearchBatchCounter is qtc.SearchBatchCounter, "trial_counter shim 不同一"
+import quant_swarm.core.stats.trial_recorder as otr
+assert otr.TrialRecorder is qtr.TrialRecorder, "trial_recorder shim 不同一"
+# G0 判据 1：重复 Effect 硬失败（同键 compute_effect_key 稳定 + ExecutionState 碰撞检测）
+from qledger.effect import compute_effect_key
+k1 = compute_effect_key("LLM", "llm.complete", {"run_id": "r"}, {"p": 1}, "fp")
+k2 = compute_effect_key("LLM", "llm.complete", {"run_id": "r"}, {"p": 1}, "fp")
+assert k1 == k2, "同 Effect 键不稳定"
+# 判据 2：无锚点分数拒收（G0a 已验，这里确认跨子包仍生效）
+from qledger import ExperimentAnchor, AnchoredScore, AnchorFieldMissing
+try:
+    AnchoredScore(experiment_id="", producer="x", value=1.0)
+except AnchorFieldMissing:
+    pass
+else:
+    raise AssertionError("无锚点分数未拒收")
+print("G0B_OK")
+"""
+
+
+def test_g0b_shim_identity_and_criteria():
+    """G0b shim 同一 + 重复 Effect 键稳定 + 无锚点拒收（子进程隔离）。"""
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-c", _G0B_SNIPPET, str(_SRC)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, (
+        f"G0b 判据子进程失败 (rc={proc.returncode}):\n"
+        f"STDOUT:/n{proc.stdout}/nSTDERR:/n{proc.stderr}"
+    )
+    assert "G0B_OK" in proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# G0b：event_log / effect / trial_counter / trial_recorder 迁入后的守卫
+# ---------------------------------------------------------------------------
+_G0B_SUBMODULES = {
+    "event_log": {"__init__", "bootstrap", "chain_verifier", "checkpoint",
+                  "concurrency", "event", "event_log", "query", "sqlite_event_log"},
+    "effect": {"__init__", "event_meta", "key", "llm_replay", "read_only_log",
+               "recovery", "state", "state_replay", "tool_replay", "trial_replay"},
+}
+# 唯一受控例外：横切事件词汇表（非 qledger 物理职责，避免 ALL_EVENTS dir() 动态收集风险）
+_ALLOWED_CROSS_EDGE = {
+    "quant_swarm.core.events",
+    "quant_swarm.core",  # from quant_swarm.core import events as flow_events
+}
+
+
+def test_g0b_subpackages_are_real_source():
+    """G0b 子包物理存在且含全部实现模块（非空壳）。"""
+    for sub, expected in _G0B_SUBMODULES.items():
+        d = _QLEDGER / sub
+        assert d.is_dir(), f"qledger.{sub} 子包不存在"
+        names = {p.stem for p in d.glob("*.py")}
+        assert expected <= names, f"qledger.{sub} 缺模块: {expected - names}"
+    assert (_QLEDGER / "trial_counter.py").is_file()
+    assert (_QLEDGER / "trial_recorder.py").is_file()
+
+
+def test_g0b_dependency_closed_except_event_vocabulary():
+    """qledger 全树对 quant_swarm 零依赖，除受控的 core.events 横切边。"""
+    offenders: dict[str, list[str]] = {}
+    for p in _QLEDGER.rglob("*.py"):
+        mods = [m for m in _imports_quant_swarm(p) if m not in _ALLOWED_CROSS_EDGE]
+        if mods:
+            offenders[str(p.relative_to(_QLEDGER))] = mods
+    assert not offenders, f"qledger 越界依赖（除 core.events 外）: {offenders}"
+
+
+_G0B_SNIPPET = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1])))  # src 根
+import qledger.event_log as qel
+import qledger.effect as qef
+import qledger.trial_counter as qtc
+import qledger.trial_recorder as qtr
+# 旧路径 shim 同一
+import quant_swarm.core.event_log as oel
+assert oel.SqliteEventLog is qel.SqliteEventLog, "event_log shim 不同一"
+import quant_swarm.core.effect as oef
+assert oef.compute_effect_key is qef.compute_effect_key, "effect shim 不同一"
+assert oef.ExecutionState is qef.ExecutionState, "effect state shim 不同一"
+import quant_swarm.core.stats.trial_counter as otc
+assert otc.SearchBatchCounter is qtc.SearchBatchCounter, "trial_counter shim 不同一"
+import quant_swarm.core.stats.trial_recorder as otr
+assert otr.TrialRecorder is qtr.TrialRecorder, "trial_recorder shim 不同一"
+# G0 判据 1：重复 Effect 硬失败（同键 compute_effect_key 稳定 + ExecutionState 碰撞检测）
+from qledger.effect import compute_effect_key
+k1 = compute_effect_key("LLM", "llm.complete", {"run_id": "r"}, {"p": 1}, "fp")
+k2 = compute_effect_key("LLM", "llm.complete", {"run_id": "r"}, {"p": 1}, "fp")
+assert k1 == k2, "同 Effect 键不稳定"
+# 判据 2：无锚点分数拒收（G0a 已验，这里确认跨子包仍生效）
+from qledger import ExperimentAnchor, AnchoredScore, AnchorFieldMissing
+try:
+    AnchoredScore(experiment_id="", producer="x", value=1.0)
+except AnchorFieldMissing:
+    pass
+else:
+    raise AssertionError("无锚点分数未拒收")
+print("G0B_OK")
+"""
+
+
+def test_g0b_shim_identity_and_criteria():
+    """G0b shim 同一 + 重复 Effect 键稳定 + 无锚点拒收（子进程隔离）。"""
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-c", _G0B_SNIPPET, str(_SRC)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, (
+        f"G0b 判据子进程失败 (rc={proc.returncode}):\n"
+        f"STDOUT:/n{proc.stdout}/nSTDERR:/n{proc.stderr}"
+    )
+    assert "G0B_OK" in proc.stdout

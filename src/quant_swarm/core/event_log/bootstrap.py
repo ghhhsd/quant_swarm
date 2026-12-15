@@ -1,19 +1,9 @@
-"""组合根事件日志工厂（白纸化）。
-
-只有入口层（scripts / __main__ / 测试 fixture）调用这里创建事件日志；
-业务组件不得自行创建事实源，更不得读取全局单例。
-"""
-from __future__ import annotations
-
-from pathlib import Path
-from typing import Union
-
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
-
-
-def create_event_log(path: Union[str, Path] = "events.db") -> SqliteEventLog:
-    """创建一次运行唯一的 SQLite 事实源实例。"""
-    return SqliteEventLog(str(path))
-
-
-__all__ = ["create_event_log"]
+"""兼容 shim：转发到 qledger.event_log.bootstrap（Q89 G0b；旧路径保留零行为变更）。"""
+import importlib as _ql_imp
+import sys as _ql_sys
+_ql_src = _ql_imp.import_module("qledger.event_log.bootstrap")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+      if not k.startswith("__") and k not in {"__getattr__", "_ql_imp", "_ql_sys", "_ql_src"}})
