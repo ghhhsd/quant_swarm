@@ -1,10 +1,12 @@
-"""L0 治理与预算控制层。"""
-from quant_swarm.main_tier.l0_governance.governance import GovernanceLayer, BudgetExceeded
-from quant_swarm.main_tier.l0_governance.quota import RoundQuota
-from quant_swarm.main_tier.l0_governance.threshold_lifecycle import L0ThresholdLifecycle
-from quant_swarm.main_tier.l0_governance.difficulty_signal import SearchSideAdjustment
+"""兼容 shim：l0_governance 真相源已迁至 qagents.l0_governance（Q90）。
 
-__all__ = [
-    "GovernanceLayer", "BudgetExceeded", "RoundQuota",
-    "L0ThresholdLifecycle", "SearchSideAdjustment",
-]
+旧路径导入零改动，对象/值同一。
+"""
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qagents.l0_governance")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

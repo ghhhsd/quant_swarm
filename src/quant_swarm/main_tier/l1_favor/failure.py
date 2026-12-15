@@ -1,10 +1,10 @@
-"""兼容 shim：失败类型真相源已迁至 qkernel.failure（Q90）。
+"""兼容 shim：l1_favor.failure 真相源已迁至 qagents.l1_favor.failure（Q90）。
 
 旧路径导入零改动，对象/值同一。
 """
 import sys as _ql_sys
 import importlib as _ql_imp
-_ql_src = _ql_imp.import_module("qkernel.failure")
+_ql_src = _ql_imp.import_module("qagents.l1_favor.failure")
 def __getattr__(name):
     return getattr(_ql_src, name)
 _ql_sys.modules[__name__].__dict__.update(

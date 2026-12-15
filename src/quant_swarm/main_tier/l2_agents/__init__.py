@@ -1,20 +1,12 @@
-"""L2 多 Agent 协作网络。"""
-from quant_swarm.core.llm import AuditedLLMClient, create_llm_client
-from quant_swarm.main_tier.l2_agents.llm_client import (
-    LLMClient, StubLLMClient, OpenAIClient, LLMCallRecord,
-)
-from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent, AgentFailure
-from quant_swarm.main_tier.l2_agents.analyst import AnalystAgent, AnalystReport
-from quant_swarm.main_tier.l2_agents.debate import DebateAgent, DebateSession, DebateSummary
-from quant_swarm.main_tier.l2_agents.codegen import CodegenAgent, CodegenReport
-from quant_swarm.main_tier.l2_agents.network import MultiAgentNetwork, NetworkResult
+"""兼容 shim：l2_agents 真相源已迁至 qagents.l2_agents（Q90）。
 
-__all__ = [
-    "AuditedLLMClient", "create_llm_client",
-    "LLMClient", "StubLLMClient", "OpenAIClient", "LLMCallRecord",
-    "BaseAgent", "AgentFailure",
-    "AnalystAgent", "AnalystReport",
-    "DebateAgent", "DebateSession", "DebateSummary",
-    "CodegenAgent", "CodegenReport",
-    "MultiAgentNetwork", "NetworkResult",
-]
+旧路径导入零改动，对象/值同一。
+"""
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qagents.l2_agents")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

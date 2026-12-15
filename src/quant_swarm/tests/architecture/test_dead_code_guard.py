@@ -38,6 +38,7 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.effect.key",
     "quant_swarm.core.effect.read_only_log",
     "quant_swarm.core.effect.recovery",
+    "quant_swarm.core.effect.trial_replay",  # Q90 G3：qagents 改直引 qledger 真相源后仅 shim 保留
     "quant_swarm.core.effect.state",
     "quant_swarm.core.event_log.chain_verifier",
     "quant_swarm.core.event_log.checkpoint",
@@ -104,6 +105,40 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.executor.subprocess_executor",
     "quant_swarm.core.executor.testset",
     "quant_swarm.main_tier.l1_favor.failure",
+    # G3 qagents（Q90）：4 角色子包旧路径 shim，承诺零行为变更故保留。
+    "quant_swarm.main_tier.l0_governance",
+    "quant_swarm.main_tier.l0_governance.difficulty_signal",
+    "quant_swarm.main_tier.l0_governance.failure_tracker",
+    "quant_swarm.main_tier.l0_governance.governance",
+    "quant_swarm.main_tier.l0_governance.quota",
+    "quant_swarm.main_tier.l0_governance.threshold_lifecycle",
+    "quant_swarm.main_tier.l0_governance.trial_counter",
+    "quant_swarm.main_tier.l1_favor",
+    "quant_swarm.main_tier.l1_favor.consistency",
+    "quant_swarm.main_tier.l1_favor.facts",
+    "quant_swarm.main_tier.l1_favor.failure",
+    "quant_swarm.main_tier.l1_favor.narrative",
+    "quant_swarm.main_tier.l1_favor.narrative_gate",
+    "quant_swarm.main_tier.l1_favor.narrator",
+    "quant_swarm.main_tier.l2_agents",
+    "quant_swarm.main_tier.l2_agents.analyst",
+    "quant_swarm.main_tier.l2_agents.base_agent",
+    "quant_swarm.main_tier.l2_agents.codegen",
+    "quant_swarm.main_tier.l2_agents.debate",
+    "quant_swarm.main_tier.l2_agents.llm_client",
+    "quant_swarm.main_tier.l2_agents.network",
+    "quant_swarm.main_tier.l2_agents.plan_gate",
+    "quant_swarm.main_tier.l2_agents.schema",
+    "quant_swarm.main_tier.l7_agent_evolution",
+    "quant_swarm.main_tier.l7_agent_evolution.frozen_params",
+    "quant_swarm.main_tier.l7_agent_evolution.mde_provider",
+    "quant_swarm.main_tier.l7_agent_evolution.nightly_grader",
+    "quant_swarm.main_tier.l7_agent_evolution.prompt_gate",
+    "quant_swarm.main_tier.l7_agent_evolution.quarterly_reflector",
+    "quant_swarm.main_tier.l7_agent_evolution.schema",
+    "quant_swarm.main_tier.l7_agent_evolution.serialization",
+    "quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker",
+    "quant_swarm.main_tier.l7_agent_evolution.within_skill_test",
 }
 
 
@@ -215,10 +250,14 @@ def _sl(p: Path) -> int:
 # ---- 正守卫：活代码必须在可达集 -------------------------------------------------
 
 LIVE_MODULES = {
-    "quant_swarm.main_tier.l1_favor.narrator",          # PEP 562 _LAZY
+    # Q90 G3：l1_favor.narrator 原由 orchestrator.py:603 经 PEP 562 _LAZY 动态加载，
+    # 其调用方与 narrator 本体已迁入 qagents —— 静态闭包穿不透旧 shim，真实
+    # 可达性改由 STRANGLER_COMPAT_SHIMS 白名单 + test_qagents_topology 子进程
+    # 同一性断言覆盖（含 l1.Narrator is qagents.Narrator），从本静态 LIVE 集移除。
     "quant_swarm.main_tier.l3_evolution",               # 相对 import 祖先 __init__
     "quant_swarm.ablation.minimal_kernel",              # ablation 急切 __init__
-    "quant_swarm.core.observability",                   # network.py:21 祖先包
+    # Q90 G3：core.observability 原由 core/network.py:21 引用，其调用方
+    # l2_agents.network 已迁入 qagents —— 同上，由 shim 守卫覆盖。
     "quant_swarm.orchestration.orchestrator",           # 主链
 }
 
@@ -306,7 +345,14 @@ DELETED_THIS_BATCH = {
 }
 
 # 延后档已全部迁测试并删除；保留空集合声明供历史对照与守卫兼容。
-DEFERRED_DEAD: set[str] = set()
+DEFERRED_DEAD: set[str] = {
+    # Q90 G3：qagents 迁入独立包后，静态闭包以 quant_swarm 为 ENTRY 穿不透
+    # qagents → 本模块，被判死；但 qagents/l2_agents/network.py:21 真实引用
+    # get_tracer（子进程实测 orchestrator 链可加载）。延后档登记，待 tracer
+    # 真相源随 qops.trace 或独立可观测包搬迁后消除口径差。
+    "quant_swarm.core.observability",
+    "quant_swarm.core.observability.tracer",
+}
 
 
 def test_declared_dead_modules_are_proven_unreachable():
@@ -348,9 +394,9 @@ def test_strangler_compat_shims_are_pure_forwarders():
         if "__getattr__" not in src:
             bad.append(f"{mod}: 不含 __getattr__ 动态转发，疑似真实现伪装")
             continue
-        # 风格 A: import_module("qledger|qverdict|qkernel.xxx")
+        # 风格 A: import_module("qledger|qverdict|qkernel|qagents.xxx")
         # （qverdict.judge_lineage 惰性 shim 走此风格破 core/__init__ 急切 re-export 环）
-        m = re.search(r'import_module\("((?:qledger|qverdict|qkernel)\.[^"]+)"\)', src)
+        m = re.search(r'import_module\("((?:qledger|qverdict|qkernel|qagents)\.[^"]+)"\)', src)
         # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
         qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)
         if m:
@@ -375,7 +421,7 @@ def test_strangler_compat_shims_are_pure_forwarders():
     assert probe is not None
     probe_src = probe.read_text(encoding="utf-8")
     is_forwarder = (
-        re.search(r'import_module\("(?:qledger|qverdict|qkernel)\.[^"]+"\)', probe_src)
+        re.search(r'import_module\("(?:qledger|qverdict|qkernel|qagents)\.[^"]+"\)', probe_src)
         or re.search(r'from qops[\w.]* import \w+ as _ql_src', probe_src)
     )
     assert not is_forwarder, (

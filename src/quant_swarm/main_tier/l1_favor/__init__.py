@@ -1,58 +1,12 @@
-"""L1 FaVOR 逻辑校验层（拆为叙事门 + 因子门）。
+"""兼容 shim：l1_favor 真相源已迁至 qagents.l1_favor（Q90）。
 
-v5.5 修正：原先在包初始化时急切导入 FavorLayer / FactorGate，而它们
-反向依赖 l2_agents.base_agent，base_agent 又依赖 L0 → l1_favor.failure，
-形成 `from main_tier.l1_favor.failure import FailureType` 触发的循环导入。
-现用 PEP 562 模块级 __getattr__ 懒加载重量级门对象，轻量的叙事/失败
-类型仍急切导出。
+旧路径导入零改动，对象/值同一。
 """
-from typing import Any
-
-from quant_swarm.main_tier.l1_favor.narrative import (
-    Narrative, NarrativeCommitment, NarrativeCommitter,
-    Direction, DecayPattern,
-)
-from quant_swarm.main_tier.l1_favor.narrative_gate import (
-    NarrativeGate, NarrativeGateResult,
-)
-from quant_swarm.main_tier.l1_favor.failure import (
-    FailureType, FailureTrace, HEAL_STRATEGY, RETRYABLE,
-)
-from quant_swarm.main_tier.l1_favor.consistency import (
-    NarrativeConsistencyChecker, ConsistencyResult,
-)
-from quant_swarm.main_tier.l1_favor.facts import FactChecker, FactCheckResult
-
-# Q59 删档（2026-12-14）：favor/factor_gate/semantic_probe 生产不可达，
-# 测试已迁 archive/q59_dead_code_tests/，其 PEP 562 入口一并移除，
-# 避免 __all__ 暴露指向已删模块的悬空符号。
-_LAZY = {
-    "Narrator": ("quant_swarm.main_tier.l1_favor.narrator", "Narrator"),
-    "NarrationResult": ("quant_swarm.main_tier.l1_favor.narrator", "NarrationResult"),
-}
-
-
-def __getattr__(name: str) -> Any:
-    if name in _LAZY:
-        import importlib
-        module_name, attr = _LAZY[name]
-        value = getattr(importlib.import_module(module_name), attr)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-__all__ = [
-    # 门（新）
-    "NarrativeGate", "NarrativeGateResult",
-    # 叙事
-    "Narrative", "NarrativeCommitment", "NarrativeCommitter",
-    "Direction", "DecayPattern",
-    "Narrator", "NarrationResult",
-    # 失败
-    "FailureType", "FailureTrace", "HEAL_STRATEGY", "RETRYABLE",
-    # 一致性
-    "NarrativeConsistencyChecker", "ConsistencyResult",
-    # 事实
-    "FactChecker", "FactCheckResult",
-]
+import sys as _ql_sys
+import importlib as _ql_imp
+_ql_src = _ql_imp.import_module("qagents.l1_favor")
+def __getattr__(name):
+    return getattr(_ql_src, name)
+_ql_sys.modules[__name__].__dict__.update(
+    {k: v for k, v in vars(_ql_src).items()
+     if not k.startswith("__") and k not in {"__getattr__", "_ql_sys", "_ql_imp", "_ql_src"}})

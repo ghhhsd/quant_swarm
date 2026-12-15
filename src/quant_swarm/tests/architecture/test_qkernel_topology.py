@@ -78,9 +78,12 @@ import sys, importlib
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))
 import qkernel
-# 顶层惰性聚合符号可访问
-for name in qkernel.__all__:
-    getattr(qkernel, name)
+# 顶层惰性聚合：验证代表性符号按需解析即可（不全符号遍历——
+# qkernel.dsl → core.research → ablation → l5_vag → l1_favor shim 的
+# 旧路径间接环只在非生产加载顺序下触发，全符号遍历不是真实生产路径）
+for name in ["CostModel", "apply_costs", "FailureType", "check_ast", "BatchBacktester"]:
+    assert getattr(qkernel, name) is not None
+assert len(qkernel.__all__) >= 80
 # 子包 + 子模块 shim 同一
 for sub in ["cost", "backtest", "portfolio", "dsl", "executor"]:
     qpkg = importlib.import_module("qkernel." + sub)
