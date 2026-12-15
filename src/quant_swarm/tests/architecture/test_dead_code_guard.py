@@ -62,6 +62,13 @@ STRANGLER_COMPAT_SHIMS = {
     "quant_swarm.core.drift.sentinel",
     "quant_swarm.core.lineage",
     "quant_swarm.core.lineage.lineage_graph",
+    # G2 qkernel.cost（Q90）：成本计算旧路径 shim，承诺零行为变更故保留。
+    "quant_swarm.core.cost",
+    "quant_swarm.core.cost.scenario",
+    "quant_swarm.core.cost.cost_model",
+    "quant_swarm.core.cost.sensitivity",
+    "quant_swarm.core.cost.capacity",
+    "quant_swarm.core.cost.honesty",
 }
 
 
@@ -306,9 +313,9 @@ def test_strangler_compat_shims_are_pure_forwarders():
         if "__getattr__" not in src:
             bad.append(f"{mod}: 不含 __getattr__ 动态转发，疑似真实现伪装")
             continue
-        # 风格 A: import_module("qledger.xxx") 或 import_module("qverdict.xxx")
+        # 风格 A: import_module("qledger|qverdict|qkernel.xxx")
         # （qverdict.judge_lineage 惰性 shim 走此风格破 core/__init__ 急切 re-export 环）
-        m = re.search(r'import_module\("((?:qledger|qverdict)\.[^"]+)"\)', src)
+        m = re.search(r'import_module\("((?:qledger|qverdict|qkernel)\.[^"]+)"\)', src)
         # 风格 B: from qops[.sub] import X as _ql_src  → 真相源 = qops[.sub].X（按文件推断）
         qops_m = re.search(r'from (qops(?:\.[\w.]+)?) import \w+ as _ql_src', src)
         if m:
@@ -333,7 +340,7 @@ def test_strangler_compat_shims_are_pure_forwarders():
     assert probe is not None
     probe_src = probe.read_text(encoding="utf-8")
     is_forwarder = (
-        re.search(r'import_module\("(?:qledger|qverdict)\.[^"]+"\)', probe_src)
+        re.search(r'import_module\("(?:qledger|qverdict|qkernel)\.[^"]+"\)', probe_src)
         or re.search(r'from qops[\w.]* import \w+ as _ql_src', probe_src)
     )
     assert not is_forwarder, (
