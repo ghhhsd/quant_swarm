@@ -229,7 +229,7 @@ uv run pytest
 
 > v6.22 起：import 已统一为 `quant_swarm.core.xxx` 标准前缀（此前须 `cd src/quant_swarm` 才能解析无前缀的 `core.xxx`），现在**从项目根直接 `pytest` 即可**，无需 cd。
 
-当前基线：CURRENT_BASELINE: **1453 passed / 5 skipped / 0 failed**。5 项跳过 = 1 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行，另 1 项随 Q59 测试归档迁出）+ 4 项真机 LLM 冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` 且加载 `.env`）。Q68 删除链 A 四入口与 replay 底座后由 1420 降至 1387，Q79 Effect 记账骨架 +24 升至 1411，Q80 L2/L7 LLM 读回 +10 升至 1421，Q81 N 计数 Effect 拦截 +11 升至 1432，Q82 事件 Effect 唯一索引 +9 升至 1441，Q83 B 类工具 Effect 接线 +14 升至 1455，Q84 三处 replay_context 恢复入口自动注入 +13 升至 1468，Q85 C 类 FSM/skill/记忆 Effect 拦截 +23 升至 1491，Q87 两项边界闭合（SAGA_STEP run scope / READ_ONLY 全链写屏障 + FACTOR_WEIGHT_UPDATED 抑制）+15 升至 1506（含 2 条写口 scope 兼容性回归守卫），Q59 删 9 个零测试引用死代码文件 + 静态删除守卫 7 项 +7 升至 1513（删源码不改用例，含 narrator 负向对照）；Q59 第二批「先迁测试再删」归档 44 个测试文件（主套件保留 69 用例）、删 55 文件/6,344 行、守卫 7→8 项，净降 229 至 1284；分层依赖冻结守卫 2 项 +2 升至 1286；Q59 第三批恢复并接线实验锚点/裁判隔离/运维门面（6 模块）+ 12 项接线守卫、迁回 5 个归档测试文件共 54 用例，+66 升至 1352；Q89 G1a qstats 目标包落地 +5 拓扑守卫升至 1357；Q89 G1b qpanel 目标包落地 +4 拓扑守卫升至 1361；Q89 G1c qdata 目标包落地 +5 拓扑守卫升至 1366；Q89 G0a qledger 地基（hash+锚点）+4 守卫升至 1370；Q89 G0b qledger 全量地基（event_log/effect/events/记账门面）+3 守卫升至 1373（+1 死代码守卫防漂移守卫 = 1374）；Q89 G4 qharness 门禁 +10 升至 1384；Q90 G5 qops 运维门面落地 +4 拓扑守卫升至 1388；Q90 G3 qverdict 裁判包落地 +4 拓扑守卫升至 1392；Q90 G2 qkernel 成本子包落地 +4 拓扑守卫升至 1396；Q90 G2 qkernel 全量 + G3 qagents 落地 +8 拓扑守卫升至 1400；Q90 G2 收尾 l4_sandbox 迁入 qkernel +4 拓扑守卫升至 1404；Q90 G3 收尾 qorchestrator 控制流包落地 +4 拓扑守卫升至 1408；Q90 G3 invariant 机制归 qverdict +4 拓扑守卫升至 1412；Q91 生产组合根收编到 `qops.composition_root` +4 拓扑守卫升至 1416；Q93 48 脚本级验证基础设施 +5 守卫升至 1421（`archive/q59_dead_code_tests/` 余 39 文件，不进 pytest testpaths）；Q94 修复两个 smoke 脚本确定性 TypeError（补必填 event_log）+ verify_gvisor 环境前置断言 +3 静态守卫升至 1424；Q95 真实数据+真机 LLM 流程修复 5 个生产 bug（date 序列化×2/沙箱非数值字段/RateLimiter 与 httpx 跨事件循环/失败 traceback）+7 守卫升至 1431。Q96 约束单一真相源注入 system（DSL 符号全集 + schema 字段约束）+ AST 失败反馈重试 + 解析容错 + 评审 A1/C1/C2/D1/D3-1 落地 +19 守卫升至 1450。Q97 G6 物理清零（76 真实实现迁入 q*，生产路径零 quant_swarm import）+ 真机扩展特征 Bug 修复 +7 守卫升至 1453。Q98 零 re-export 收尾：三个 quant_* 独立包 + quant_swarm 244 个生产 shim 全部物理删除，测试 import 迁 q* 真相源、shim 守卫改旧路径不可导入判据、shim 白名单清零；删除前后均 1453 passed，数量不变（删 4 shim 同一性测试 +4 真相源自洽测试）。真相源见 `docs/test_baseline.json`，由 `src/quant_swarm/tests/core/test_doc_baseline.py` 断言防漂移。
+当前基线：CURRENT_BASELINE: **1453 passed / 5 skipped / 0 failed**。5 项跳过 = 1 项可选 LightGBM 未安装（安装 `--extra ml` 后即可运行，另 1 项随 Q59 测试归档迁出）+ 4 项真机 LLM 冒烟门控（默认不跑，需 `REAL_LLM_SMOKE=1` 且加载 `.env`）。Q68 删除链 A 四入口与 replay 底座后由 1420 降至 1387，Q79 Effect 记账骨架 +24 升至 1411，Q80 L2/L7 LLM 读回 +10 升至 1421，Q81 N 计数 Effect 拦截 +11 升至 1432，Q82 事件 Effect 唯一索引 +9 升至 1441，Q83 B 类工具 Effect 接线 +14 升至 1455，Q84 三处 replay_context 恢复入口自动注入 +13 升至 1468，Q85 C 类 FSM/skill/记忆 Effect 拦截 +23 升至 1491，Q87 两项边界闭合（SAGA_STEP run scope / READ_ONLY 全链写屏障 + FACTOR_WEIGHT_UPDATED 抑制）+15 升至 1506（含 2 条写口 scope 兼容性回归守卫），Q59 删 9 个零测试引用死代码文件 + 静态删除守卫 7 项 +7 升至 1513（删源码不改用例，含 narrator 负向对照）；Q59 第二批「先迁测试再删」归档 44 个测试文件（主套件保留 69 用例）、删 55 文件/6,344 行、守卫 7→8 项，净降 229 至 1284；分层依赖冻结守卫 2 项 +2 升至 1286；Q59 第三批恢复并接线实验锚点/裁判隔离/运维门面（6 模块）+ 12 项接线守卫、迁回 5 个归档测试文件共 54 用例，+66 升至 1352；Q89 G1a qstats 目标包落地 +5 拓扑守卫升至 1357；Q89 G1b qpanel 目标包落地 +4 拓扑守卫升至 1361；Q89 G1c qdata 目标包落地 +5 拓扑守卫升至 1366；Q89 G0a qledger 地基（hash+锚点）+4 守卫升至 1370；Q89 G0b qledger 全量地基（event_log/effect/events/记账门面）+3 守卫升至 1373（+1 死代码守卫防漂移守卫 = 1374）；Q89 G4 qharness 门禁 +10 升至 1384；Q90 G5 qops 运维门面落地 +4 拓扑守卫升至 1388；Q90 G3 qverdict 裁判包落地 +4 拓扑守卫升至 1392；Q90 G2 qkernel 成本子包落地 +4 拓扑守卫升至 1396；Q90 G2 qkernel 全量 + G3 qagents 落地 +8 拓扑守卫升至 1400；Q90 G2 收尾 l4_sandbox 迁入 qkernel +4 拓扑守卫升至 1404；Q90 G3 收尾 qorchestrator 控制流包落地 +4 拓扑守卫升至 1408；Q90 G3 invariant 机制归 qverdict +4 拓扑守卫升至 1412；Q91 生产组合根收编到 `qops.composition_root` +4 拓扑守卫升至 1416；Q93 48 脚本级验证基础设施 +5 守卫升至 1421（`archive/q59_dead_code_tests/` 余 39 文件，不进 pytest testpaths）；Q94 修复两个 smoke 脚本确定性 TypeError（补必填 event_log）+ verify_gvisor 环境前置断言 +3 静态守卫升至 1424；Q95 真实数据+真机 LLM 流程修复 5 个生产 bug（date 序列化×2/沙箱非数值字段/RateLimiter 与 httpx 跨事件循环/失败 traceback）+7 守卫升至 1431。Q96 约束单一真相源注入 system（DSL 符号全集 + schema 字段约束）+ AST 失败反馈重试 + 解析容错 + 评审 A1/C1/C2/D1/D3-1 落地 +19 守卫升至 1450。Q97 G6 物理清零（76 真实实现迁入 q*，生产路径零 quant_swarm import）+ 真机扩展特征 Bug 修复 +7 守卫升至 1453。Q98 零 re-export 收尾：三个 quant_* 独立包 + quant_swarm 244 个生产 shim 全部物理删除，测试 import 迁 q* 真相源、shim 守卫改旧路径不可导入判据、shim 白名单清零；删除前后均 1453 passed，数量不变（删 4 shim 同一性测试 +4 真相源自洽测试）。Q99 删除整个 quant_swarm 包：版本真相源迁 qcommon/version.py、skills 迁 src/skills、tests 迁 src/tests，真机 skills 从新路径加载 6 角色成功；全量与真机均零回归（1453 passed，真机 exit=0/N=9/backtested=6）。真相源见 `docs/test_baseline.json`，由 `src/quant_swarm/tests/core/test_doc_baseline.py` 断言防漂移。
 
 ## 目录结构
 
@@ -237,88 +237,29 @@ uv run pytest
 quant_swarm/
 ├── README.md                      本文件
 ├── pyproject.toml                 依赖 + 测试配置（无 console_scripts 入口，运维脚本见 scripts/）
-├── src/                           包根（生产事实源落为 events.db；events.jsonl 仅旧备份）
-│
-├── src/quant_swarm/
-│   ├── core/                      基础设施
-│   │   ├── config.py              不变核心 + 冻结阈值 + 全局配置 + 族体系
-│   │   ├── events.py              事件常量与 FLOW_EVENTS
-│   │   ├── run_identity.py        顶层 run 身份（run_id + 窗口/数据指纹/过滤口径，一次顶层 run 一条声明）
-│   │   ├── role_taxonomy.py       角色四分法（可进化 / 不可变裁判，v5.6）
-│   │   ├── event_log/             append-only SQLite 事实源（哈希链 + INSERT-only）
-│   │   │   ├── sqlite_event_log.py  唯一生产后端（events/decisions/scores/trials 四表 + prev_id 外键 + events_view 视图 + WAL）
-│   │   │   ├── bootstrap.py       组合根唯一建库入口 create_event_log()
-│   │   │   ├── event_log.py       旧 JSONL 备份格式读取器（非生产 DI 目标）
-│   │   │   ├── checkpoint.py      v5.8 检查点与增量投影
-│   │   │   └── chain_verifier.py  哈希链校验
-│   │   ├── context/               v5.5 ContextAssembler（可重算上下文 + 显式压缩）
-│   │   ├── session/               SessionManager（三层记忆 + 跨轮 attach + 检查点恢复）
-│   │   ├── memory/                FactorMemory + projection_check（位点校验）
-│   │   ├── skill/                 Skill 系统
-│   │   │   ├── schema.py          Skill / SkillMetadata 双哈希（contract_hash / learnings_version）
-│   │   │   ├── spec.py            v5.7 spec.yaml / golden_cases.yaml 解析与对账
-│   │   │   ├── contract_guard.py  v5.7 契约红线（禁止自动机制写契约层）
-│   │   │   ├── graph.py           v5.7 技能图无环 + 工具白名单检查
-│   │   │   ├── learnings_governance.py  v5.7 容量老化 / scope / 冲突检测
-│   │   │   ├── baseline.py        v5.7 黄金用例基线对比与回归判定
-│   │   │   └── registry.py / loader.py / validator.py / parser.py / executor.py
-│   │   ├── stats/                 trial_counter（N 口径 + SearchBatchCounter）、DSR、BH-FDR、Newey-West、PBO（CSCV）、矩阵去噪（MP RMT）
-│   │   ├── research/              确定性 ResearchPolicy（本项目自研概念）
-│   │   ├── tool/                  ToolContract（v6.1 含 version/purity/实现哈希）+ Registry + Executor
-│   │   │   ├── fingerprint.py      实现哈希 + 依赖 + 数据快照进工具指纹
-│   │   │   └── pit_guard.py        参数级 PIT / holdout invariant
-│   │   ├── data/                  数据契约 + 多源接入
-│   │   │   ├── contract.py / source.py / synthetic.py / parquet_source.py
-│   │   │   ├── layout.py / ingest.py / aligner.py / fundamental_source.py
-│   │   │   ├── wudao_source.py / tencent_source.py（v5.8/v5.9 行情）
-│   │   │   ├── baostock_source.py / eastmoney_flow_source.py（v5.10 历史序列）
-│   │   │   └── ftshare_source.py（v5.11 FTShare MCP：市值+资金流）
-│   │   ├── features/ / dsl/ / executor/ / cost/ / backtest/
-│   │   ├── intake/                v5.4 叙事入口（NarrativeIntake + BudgetSplit）
-│   │   ├── taxonomy/              v5.4 因子分类与配额（TaxonomyRegistry）
-│   │   ├── drift/                 v5.4 漂移哨兵（DriftSentinel）
-│   │   ├── invariant/             不变核心访问 + referee_panel.py（v5.9 三票串行短路）
-│   │   ├── observability/         tracer.py（span 只引用 event_log_ref + agent-hop span）
-│   │   ├── storage/ / llm/
-│   │   │   ├── routing.py              v6.0 冻结角色→provider 表（含表哈希与异构上限）
-│   │   │   └── model_lineage.py        v6.0 服务端版本 / 评分分段 / 降级隔离守卫
-│   │   └── portfolio/             组合层（主干，最终指标）
-│   │
-│   ├── main_tier/                 主干层
-│   │   ├── l0_governance/         治理层 + 轮次配额
-│   │   ├── l1_favor/              FaVOR（叙事门 + 因子门）
-│   │   ├── l2_agents/             多 Agent 协作（base_agent / network / analyst / debate / codegen）
-│   │   ├── l3_evolution/          进化发育树
-│   │   ├── l4_sandbox/            沙箱
-│   │   ├── l5_vag/                预提交门控（gate.py 四道门 + diversity_gate.py 入库侧防冗余门）
-│   │   ├── l6_skillstore/         因子制品生命周期（注意：不是 Agent Skill）
-│   │   └── l7_agent_evolution/    Agent 自进化
-│   │       ├── nightly_grader.py / quarterly_reflector.py
-│   │       ├── prompt_gate.py / prompt_store.py
-│   │       └── skill_state_tracker.py  Learnings 事件投影 + 五重治理
-│   │
-│   ├── candidate_tier/            候选层（C1.5 / C3+ / C5.5 / C6 / C7）
-│   ├── ablation/                  横切层：消融与可证伪基准
-│   └── orchestration/             主流程编排
-│       ├── orchestrator.py        受治理多智能体编排（12 步 Saga + FSM + 降级）
-│       ├── contract.py            v5.6 强类型入口契约
-│       └── run_single_round.py    链 B 单轮入口（12 步 Saga；生产装配见 scripts/run_agent_cycle.py）
-│
-├── src/quant_swarm/skills/         Agent Skill 目录（v5.7 每目录三件套）
-│   ├── analyst-technical/    SKILL.md + spec.yaml + golden_cases.yaml
-│   ├── analyst-fundamental/  SKILL.md + spec.yaml + golden_cases.yaml
-│   ├── debate-bull/          SKILL.md + spec.yaml + golden_cases.yaml
-│   ├── debate-bear/          SKILL.md + spec.yaml + golden_cases.yaml
-│   ├── codegen/              SKILL.md + spec.yaml + golden_cases.yaml
-│   └── validator/            SKILL.md + spec.yaml + golden_cases.yaml（不可进化裁判）
+├── src/                           包根（12 个 q* 生产包 + skills 数据 + tests；零 quant_swarm；事实源落 events.db）
+│   │                              Q99 起 quant_swarm 包已整体删除，生产真相源 100% 在 q* 包
+│   ├── qdata/         (29)        数据接入：fused 单表、合成数据、布局、对齐、复权
+│   ├── qpanel/        (10)        中立契约包：Panel / ResearchMode / 三态判定（零上层依赖）
+│   ├── qstats/         (8)        纯统计函数独立包：DSR / BH-FDR / PBO / 去噪 / Newey-West
+│   ├── qledger/       (46)        唯一事实源：append-only SQLite 事件流 + Effect 记账 + 会话/记忆/预算
+│   ├── qkernel/       (60)        DSL / AST / 沙箱 / 回测 / 成本 / 组合 / 特征解析 / 消融原语
+│   ├── qagents/       (92)        L0–L7 角色：治理/叙事/编码/进化/Skill/Tool/消融编排/门控
+│   ├── qverdict/      (13)        裁判 + 不变量 + 漂移 + 血统（不产分数）
+│   ├── qorchestrator/  (4)        控制流：12 步 Saga / 强类型契约 / 单轮入口
+│   ├── qops/           (9)        运维门面：组合根 / 运行身份 / 成本反馈 / 模式门控
+│   ├── qllm/          (17)        LLM 基础设施：审计客户端 / 冻结路由 / 防御解析 / 限速 / 成本
+│   ├── qcommon/        (3)        跨层中立类型：角色四分法 + version.py（版本号唯一真相源）
+│   ├── qharness/       (2)        测试横切门禁（不进生产依赖图）
+│   ├── skills/         (18)       Agent Skill 契约数据（6 角色 × SKILL.md/spec.yaml/golden_cases.yaml）
+│   └── tests/         (212)       测试宿主（含各批次断言与负向对照；pytest testpaths=src/tests）
 │
 ├── docs/                          设计与协议文档
-│   ├── factor_mining_implementation_plan.md   主设计文档（当前至 §68 / v6.24）
+│   ├── factor_mining_implementation_plan.md   主设计文档
 │   ├── architecture.md / data_contract.md / dsl_reference.md
 │   ├── glossary.md / storage_protocol.md / a_share_data_source_survey.md / real_llm_onboarding_plan.md
 │
-├── scripts/                       运维脚本（用 `python scripts/<name>.py` 直接运行，非 pip 入口）
-└── src/quant_swarm/tests/         测试（含 v5.5/v5.6/v5.7/v5.8/v5.9/v6.0/v6.1 断言测试，含负向对照）
+└── scripts/                       运维脚本（用 `python scripts/<name>.py` 直接运行，非 pip 入口）
 ```
 
 ## 存储层三层职责
@@ -413,7 +354,7 @@ quant_swarm/
 | effect 级执行日志与只读重建（Q62，Q61 统一模型批次 1） | 已实现（2026-12-13 09:36 用户拍板：effect 级 / 独立 ExecutionState 投影 / LLM 未落盘窗口重做 / 先做 run_min_kernel）：新增 `core/replay/`——`ExecutionState`（从事件流 fold 的投影，实现 Projection 三方法，可直接进现有 Checkpoint 复用 verify+replay_from）+ `ExecutionJournal`（step_key 内容寻址，命中读回校验 output_fp 并落 `EXEC_STEP_REPLAYED`，未命中执行+落 `EXEC_STEP_STARTED`/`EXEC_STEP_SNAPSHOT`，全带 run_id scope）+ `JournalRebuilder`（只读视图，类型层拒 append，结构性零副作用）。`run_min_kernel` 加可选 `journal` 参数：不传零回归（gov/gate 真实对象），传则内核运行段命中快照读回摘要、不重跑内核（读回路径 gov/gate 显式 None）。**两个能力同源**：只读重建=fold 出 state 纯读；断点续跑=从同 state 游标继续。checkpoint 早已存在（v5.8）只是未接线，本批证明 ExecutionState 可进 checkpoint 并对账。17 项断言含负向对照（篡改 fp 拒绝/跨 run 隔离/只读句柄拒绝/数据变更换键），全绿 |
 | AutoCheckpoint 自动接线与只读重建加速（Q63） | 已实现（2026-12-13 10:04 用户要求）：`ExecutionJournal` 自持 AutoCheckpoint 并在 `call()` 末尾（state 已 fold 到最新）触发自动落盘/回收——**刻意不走** `event_log.install_auto_checkpoint()`，后者在 append 内部触发会捕获"位点含 SNAPSHOT、state 却缺它"的滞后投影。修正隐藏顺序 bug（断言 `test_auto_checkpoint_captures_triggering_effect` 钉死）。`JournalRebuilder(..., checkpoint_store=...)` 只读地从最新匹配 run_id 的检查点做 verify+replay 增量重建，对账失败/跨 run 一律退化全量 fold，不调会 append 的 `restore_checkpoint()`（结构性零副作用），位点前声明单独 fold 补齐 identity。组合根装配 journal（`--auto-checkpoint-interval` 可调，默认 100_000）、`run_full` 透传 MINE 阶段，不传 journal 零回归。真实合成 full run 实测：自动落检查点、回放 163 vs 全量 172 条、结果完全相等、事件流零追加、链完整。9 项断言（含触发点不漏/漂移退化/跨 run 隔离/失败不阻断/透传），全绿。其余四入口铺开留后续批次 |
 | 阶段结果摘要与只读重建（Q52） | 已实现（2026-12-13 08:15 用户授权）：`run_full` 三阶段 `mark_completed` 挂 JSON 可序列化结果摘要（MINE：n_tested/n_admitted/portfolio_sharpe/portfolio_mdd；GRADE：n_total/n_flagged/flag_rate/mean_metric；PROMOTE：final_states/overall_sharpe_mean），随 `RUN_PHASE_COMPLETED` 带 run_id scope 落事件流；`RunRecovery.recover().progress[phase]["result"]` 只读重建即得，不需重跑阶段、也不再靠时间窗猜归属。摘要构造失败（不可序列化/结构错）显式 `RuntimeError` 拒收、不静默丢弃。真实端到端实测：完整 run 三阶段摘要全落盘、scope 精确查 3 条、哈希链 OK；崩在 GRADE 后续跑只推 GRADE/PROMOTE，前序摘要保留。3 项断言（含负向对照）。此前 Q52 的时间窗查法作废，仅留档 |
-| 测试基线 | 当前基线：CURRENT_BASELINE: 1453 passed / 5 skipped / 0 failed（5 skip = 1 lightgbm + 4 真机 LLM 门控；Q68 删链 A 与 replay 底座后由 1420 降为 1387，Q79 Effect 记账骨架 +24 升至 1411，Q80 L2/L7 LLM 读回 +10 升至 1421，Q81 N 计数 Effect 拦截 +11 升至 1432，Q82 事件 Effect 唯一索引 +9 升至 1441，Q83 B 类工具 Effect 接线 +14 升至 1455，Q84 三处 replay_context 恢复入口自动注入 +13 升至 1468，Q85 C 类 FSM/skill/记忆 Effect 拦截 +23 升至 1491，下方 Q49/Q52/Q62/Q63 条目为历史累积留档、其代码已删；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项 + 数据接入↔因子研究解耦阶段 1（产物即接口）15 项 + 阶段 2（生产侧迁出 `quant_ingest`，B1–B8 含负向对照）13 项 + 阶段 3（探索态双态门控 + N 计数守卫 + 产物 catalog/回收，C1–C12 含负向对照）15 项 + 阶段 4（多进程写入数据链文件锁，D1–D5 含确定性负向对照）5 项 + 事件名真相源分包 1 项 + 事实源结构收口（prev_id 外键/events_view 视图/派生投影字段补齐/trials 受限写口，含结构层+权限层负向对照）3 项 + 锚点与决策接入真实评分链（grade 落 scores/decisions + N 经 TrialRecorder 落 trials + 跨锚点比较守卫）6 项 + 口径切换一等事件与激活视图（CaliberView + data_version 锚点联动 + CALIBER_VIEW_ACTIVATED 事件）6 项 + 三态下沉中立包与数据/评测路径推广（Panel.get_tri 三态列读取 + 研究入口覆盖度守卫）5 项 + 四类假 LLM 桩 harness 上 Orchestrator 全链路（越权/未来函数/数据污染/分布回归桩端到端约束拦截）5 项 + DuckDB 派生/列式层（只读 ATTACH 投影 scores/events/trials 与 SQLite 直查一致 + 缺依赖显式抛 DuckDBUnavailable）5 项 + run 级生命周期与恢复点（RunPhase 阶段枚举 + RunCheckpoint 恢复点落事件流 + RunRecovery 断点续跑重建，含非法跳阶段/run_id 错配/空 run 负向对照）14 项 + 成本→收益反馈（decide 纯函数判定 + CostBenefitFeedback 归因账 + 反馈不越权负向对照）11 项 + 裁判物理隔离（RefereeVerdict 结构层不含分数 + IsolatedReferee 证据进/判定出 + 子进程屏蔽进化侧符号负向对照）8 项 + 重放可核验数据版本锚点（artifact_id 派生/显式注入优先/裸 Panel 不伪造 + 窗口进 caliber 与 write-once 核验，含 5 项负向对照）9 项 + 顶层 run 身份重构（稳定 run_id/幂等单声明/scope 可查/mode 混用拒绝，含 4 项负向对照）13 项 + A′ 切主链路（窗口内 fused 指纹/每日新增不误报/历史改写检出/版本、builder 与过滤口径不符抛错，含负向对照）14 项 + JSONL 事件源兼容层守卫 1 项（Q12，含负向对照）+ 断点续跑闭合 7 项（Q49：resume 从断点续跑/已完成阶段不重放/重放拒绝/全完成拒绝/stages 子集跳过 REFLECT/run_full 阶段落事件流/续跑跳过已完成阶段/run_id 错配拒绝，含负向对照）+ 阶段结果摘要与只读重建 3 项（Q52：MINE/GRADE/PROMOTE 摘要随 RUN_PHASE_COMPLETED 带 run_id scope 落流且 `RunRecovery.recover().progress` 只读重建/续跑保留前序摘要并落新摘要/摘要不可序列化显式拒绝，含负向对照）+ effect 级执行日志与只读重建 17 项（Q62：journal 首调落快照/命中读回不重做 action/内容寻址键不碰撞/跨 run 隔离/篡改 output_fp 拒绝/不可序列化拒绝/Projection 往返/版本不符拒绝/checkpoint 增量回放+位点漂移拒绝/游标进度 fold/只读零副作用/只读句柄拒绝/rebuild==事件流真相/真实内核续跑不重复 MINIMAL_KERNEL_ROUND/数据变更换键重跑，含负向对照）+ AutoCheckpoint 自动接线与只读加速 9 项（Q63：跨阈值自动落/触发点 effect 不漏/keep 回收/落盘失败不阻断/加速==全量真相/只读零 append/漂移退化全量/跨 run 不借检查点/加速路径 identity 完整/run_full 透传 journal，含负向对照）+ 链 B 生产入口 STUB 真跑 6 项（Q68：12 步 Saga/agent 网络/N 系统派生/显式模式，含 REAL 无密钥拒绝、STUB 夹带 provider 拒绝两负向；同时删链 A 相关约 40 项净减）+ Effect 记账骨架 24 项（Q79：内容寻址键不含步号/provider 与 impl 进键/噪音剔除但 seed 保留/per-run 隔离/严格拒无 scope Effect/重复硬失败/fp 冲突拒绝/补货币读回不重复/补偿栈与进度 fold/只读零 append/投影往返，含负向对照）+ L2/L7 LLM Effect 读回 10 项（Q80：首跑落 _effect 元数据且 fp=请求指纹/RESUME 命中不重调桩不重复计费且写 EFFECT_REPLAYED/READ_ONLY 命中零 append/READ_ONLY 未命中抛停零副作用/provider 变更换键重做留痕/篡改快照指纹拒绝/跨 run 隔离/trace_id 噪音不进键/多 narrative 独立读回，含负向对照）+ N 计数 Effect 拦截 11 项（Q81：首跑把 _effect 并入 TRIAL_RECORDED 同一次 append/RESUME 命中从事件 payload 读回 TrialRecord 不增 N 不重复 append/READ_ONLY 命中零 append/READ_ONLY 未命中抛停/impl_fp 变更换键/跨 run 隔离/mode 进键换键/同 hid 不同阶段仍是不同 Effect 保护 N 语义/无 context 负向对照仍重复计数/键碰撞负向/原子性读回，含负向对照）+ 事件 Effect 唯一索引 9 项（Q82：append 层 primary 同键硬失败+事务回滚/replay 审计事件复用同键允许/无 _effect 事件不受影响/REDO 顶层字段不误抓/命中读回路径不触发/直接 SQL INSERT 撞 DB 索引兜底/partial 索引存在性/不同键与不同 run 共存/骨架 fold 兜底防御，含负向对照）+ B 类工具 Effect 接线 14 项（Q83：首跑原子落 _effect 到 TOOL_COMPLETED/RESUME 命中 EXECUTED_RECORD 读回不重跑 handler/PURE 复用既有重算/UNREPLAYABLE 命中仍拒绝/READ_ONLY 命中零 append/READ_ONLY 未命中抛停零副作用/EFFECT_REPLAYED fold 累加 replay_count 不重复/impl 与依赖与数据快照变更换键/跨 run 不命中/trace_id 噪音不进键/TOOL_INFRA 失败不计 N/无 context 负向对照仍重复执行，含负向对照）；Q87 边界闭合 +15 项（test_boundary_closure 14 + replay_entry 全链零 append 1，含写口 scope 合并负向对照/两处签名静态守卫）；Q59 第二批迁测试再删：44 个测试文件归 `archive/q59_dead_code_tests/`（231 用例归档、69 用例留主套件），删 55 文件/6,344 行，静态守卫 7→8 项，全量 1284/5/0；分层依赖冻结守卫 2 项 +2 升至 1286；Q59 第三批接线 +66 升至 1352；Q89 G1a qstats 目标包落地 +5 拓扑守卫升至 1357；Q89 G1b qpanel 目标包落地 +4 拓扑守卫升至 1361；Q89 G1c qdata 目标包落地 +5 拓扑守卫升至 1366；Q89 G0a qledger 地基（hash+锚点）+4 守卫升至 1370；Q89 G0b qledger 全量地基（event_log/effect/events/记账门面）+3 守卫升至 1373（+1 死代码守卫防漂移守卫 = 1374）；Q89 G4 qharness 门禁 +10 升至 1384；Q90 G5 qops 运维门面落地 +4 拓扑守卫升至 1388；Q90 G3 qverdict 裁判包落地 +4 拓扑守卫升至 1392；Q90 G2 qkernel 成本子包落地 +4 拓扑守卫升至 1396；Q90 G2 qkernel 全量 + G3 qagents 落地 +8 拓扑守卫升至 1400；Q90 G2 收尾 l4_sandbox 迁入 qkernel +4 拓扑守卫升至 1404；Q90 G3 收尾 qorchestrator 控制流包落地 +4 拓扑守卫升至 1408；Q90 G3 invariant 机制归 qverdict +4 拓扑守卫升至 1412；Q91 生产组合根收编到 `qops.composition_root` +4 拓扑守卫升至 1416；Q93 48 脚本级基础设施 +5 升至 1421；Q94 smoke 脚本签名修复 + verify_gvisor 前置断言 +3 守卫升至 1424；Q95 真实数据+真机 LLM 流程 +7 守卫升至 1431；Q96 约束注入 + AST 纠错 + 解析容错 + 评审 A1/C1/C2/D1/D3-1 落地 +19 守卫升至 1450；Q97 G6 清零 + 真机扩展特征修复 +7 守卫升至 1453；Q98 物理删除全部 re-export shim（三 quant_* 包 + quant_swarm 244 shim）+ 测试迁真相源，零回归保持 1453；5 skip = 1 项可选 lightgbm 未安装（另 1 项随 Q59 归档）+ 4 项真机 LLM 冒烟门控默认跳过，原 REAL_DATA_SMOKE 1 项随链 A test_real_data_smoke.py 删除）） |
+| 测试基线 | 当前基线：CURRENT_BASELINE: 1453 passed / 5 skipped / 0 failed（5 skip = 1 lightgbm + 4 真机 LLM 门控；Q68 删链 A 与 replay 底座后由 1420 降为 1387，Q79 Effect 记账骨架 +24 升至 1411，Q80 L2/L7 LLM 读回 +10 升至 1421，Q81 N 计数 Effect 拦截 +11 升至 1432，Q82 事件 Effect 唯一索引 +9 升至 1441，Q83 B 类工具 Effect 接线 +14 升至 1455，Q84 三处 replay_context 恢复入口自动注入 +13 升至 1468，Q85 C 类 FSM/skill/记忆 Effect 拦截 +23 升至 1491，下方 Q49/Q52/Q62/Q63 条目为历史累积留档、其代码已删；v6.24 复权推导 14 项 + 分区日期过滤 5 项 + 巨潮 ST 状态机 29 项；v6.24 续 ST 接入 13 项；v6.25 FTShare ST 优先级 1 项 + 会话管理整改 11 项约 15 测试 + 补偿显式声明/并发顺序一致性/checkpoint 主链路 5 项 + 文档基线护栏 5 项 + 检查点级漂移事后检测 5 项 + 治理机制可达性静态扫描 7 项 + 护栏完整性 6 项 + 版本号单一事实源 8 项 + 事件索引 11 项 + 投影可证伪与原子性 6 项 + SQLite 事实源 8 项 + SQLite 等价证明 18 项 + SQLite 方法面/实例探针 2 项 + SQLite 备份/观测 7 项 + 三态语义 12 项 + 实验锚点 8 项 + 四类假 LLM 桩 9 项 + 口径进主键 7 项 + 越权桩约束 6 项 + 未来函数/数据污染桩约束 7 项 + 统计纯函数层独立发包 7 项 + 显式双态门控 15 项 + 运维门面 10 项 + DSL 执行层双态延伸 12 项 + 事件日志白纸化（全局单例与 DI 缝删除、显式注入负向对照）2 项 + 数据接入↔因子研究解耦阶段 1（产物即接口）15 项 + 阶段 2（生产侧迁出 `quant_ingest`，B1–B8 含负向对照）13 项 + 阶段 3（探索态双态门控 + N 计数守卫 + 产物 catalog/回收，C1–C12 含负向对照）15 项 + 阶段 4（多进程写入数据链文件锁，D1–D5 含确定性负向对照）5 项 + 事件名真相源分包 1 项 + 事实源结构收口（prev_id 外键/events_view 视图/派生投影字段补齐/trials 受限写口，含结构层+权限层负向对照）3 项 + 锚点与决策接入真实评分链（grade 落 scores/decisions + N 经 TrialRecorder 落 trials + 跨锚点比较守卫）6 项 + 口径切换一等事件与激活视图（CaliberView + data_version 锚点联动 + CALIBER_VIEW_ACTIVATED 事件）6 项 + 三态下沉中立包与数据/评测路径推广（Panel.get_tri 三态列读取 + 研究入口覆盖度守卫）5 项 + 四类假 LLM 桩 harness 上 Orchestrator 全链路（越权/未来函数/数据污染/分布回归桩端到端约束拦截）5 项 + DuckDB 派生/列式层（只读 ATTACH 投影 scores/events/trials 与 SQLite 直查一致 + 缺依赖显式抛 DuckDBUnavailable）5 项 + run 级生命周期与恢复点（RunPhase 阶段枚举 + RunCheckpoint 恢复点落事件流 + RunRecovery 断点续跑重建，含非法跳阶段/run_id 错配/空 run 负向对照）14 项 + 成本→收益反馈（decide 纯函数判定 + CostBenefitFeedback 归因账 + 反馈不越权负向对照）11 项 + 裁判物理隔离（RefereeVerdict 结构层不含分数 + IsolatedReferee 证据进/判定出 + 子进程屏蔽进化侧符号负向对照）8 项 + 重放可核验数据版本锚点（artifact_id 派生/显式注入优先/裸 Panel 不伪造 + 窗口进 caliber 与 write-once 核验，含 5 项负向对照）9 项 + 顶层 run 身份重构（稳定 run_id/幂等单声明/scope 可查/mode 混用拒绝，含 4 项负向对照）13 项 + A′ 切主链路（窗口内 fused 指纹/每日新增不误报/历史改写检出/版本、builder 与过滤口径不符抛错，含负向对照）14 项 + JSONL 事件源兼容层守卫 1 项（Q12，含负向对照）+ 断点续跑闭合 7 项（Q49：resume 从断点续跑/已完成阶段不重放/重放拒绝/全完成拒绝/stages 子集跳过 REFLECT/run_full 阶段落事件流/续跑跳过已完成阶段/run_id 错配拒绝，含负向对照）+ 阶段结果摘要与只读重建 3 项（Q52：MINE/GRADE/PROMOTE 摘要随 RUN_PHASE_COMPLETED 带 run_id scope 落流且 `RunRecovery.recover().progress` 只读重建/续跑保留前序摘要并落新摘要/摘要不可序列化显式拒绝，含负向对照）+ effect 级执行日志与只读重建 17 项（Q62：journal 首调落快照/命中读回不重做 action/内容寻址键不碰撞/跨 run 隔离/篡改 output_fp 拒绝/不可序列化拒绝/Projection 往返/版本不符拒绝/checkpoint 增量回放+位点漂移拒绝/游标进度 fold/只读零副作用/只读句柄拒绝/rebuild==事件流真相/真实内核续跑不重复 MINIMAL_KERNEL_ROUND/数据变更换键重跑，含负向对照）+ AutoCheckpoint 自动接线与只读加速 9 项（Q63：跨阈值自动落/触发点 effect 不漏/keep 回收/落盘失败不阻断/加速==全量真相/只读零 append/漂移退化全量/跨 run 不借检查点/加速路径 identity 完整/run_full 透传 journal，含负向对照）+ 链 B 生产入口 STUB 真跑 6 项（Q68：12 步 Saga/agent 网络/N 系统派生/显式模式，含 REAL 无密钥拒绝、STUB 夹带 provider 拒绝两负向；同时删链 A 相关约 40 项净减）+ Effect 记账骨架 24 项（Q79：内容寻址键不含步号/provider 与 impl 进键/噪音剔除但 seed 保留/per-run 隔离/严格拒无 scope Effect/重复硬失败/fp 冲突拒绝/补货币读回不重复/补偿栈与进度 fold/只读零 append/投影往返，含负向对照）+ L2/L7 LLM Effect 读回 10 项（Q80：首跑落 _effect 元数据且 fp=请求指纹/RESUME 命中不重调桩不重复计费且写 EFFECT_REPLAYED/READ_ONLY 命中零 append/READ_ONLY 未命中抛停零副作用/provider 变更换键重做留痕/篡改快照指纹拒绝/跨 run 隔离/trace_id 噪音不进键/多 narrative 独立读回，含负向对照）+ N 计数 Effect 拦截 11 项（Q81：首跑把 _effect 并入 TRIAL_RECORDED 同一次 append/RESUME 命中从事件 payload 读回 TrialRecord 不增 N 不重复 append/READ_ONLY 命中零 append/READ_ONLY 未命中抛停/impl_fp 变更换键/跨 run 隔离/mode 进键换键/同 hid 不同阶段仍是不同 Effect 保护 N 语义/无 context 负向对照仍重复计数/键碰撞负向/原子性读回，含负向对照）+ 事件 Effect 唯一索引 9 项（Q82：append 层 primary 同键硬失败+事务回滚/replay 审计事件复用同键允许/无 _effect 事件不受影响/REDO 顶层字段不误抓/命中读回路径不触发/直接 SQL INSERT 撞 DB 索引兜底/partial 索引存在性/不同键与不同 run 共存/骨架 fold 兜底防御，含负向对照）+ B 类工具 Effect 接线 14 项（Q83：首跑原子落 _effect 到 TOOL_COMPLETED/RESUME 命中 EXECUTED_RECORD 读回不重跑 handler/PURE 复用既有重算/UNREPLAYABLE 命中仍拒绝/READ_ONLY 命中零 append/READ_ONLY 未命中抛停零副作用/EFFECT_REPLAYED fold 累加 replay_count 不重复/impl 与依赖与数据快照变更换键/跨 run 不命中/trace_id 噪音不进键/TOOL_INFRA 失败不计 N/无 context 负向对照仍重复执行，含负向对照）；Q87 边界闭合 +15 项（test_boundary_closure 14 + replay_entry 全链零 append 1，含写口 scope 合并负向对照/两处签名静态守卫）；Q59 第二批迁测试再删：44 个测试文件归 `archive/q59_dead_code_tests/`（231 用例归档、69 用例留主套件），删 55 文件/6,344 行，静态守卫 7→8 项，全量 1284/5/0；分层依赖冻结守卫 2 项 +2 升至 1286；Q59 第三批接线 +66 升至 1352；Q89 G1a qstats 目标包落地 +5 拓扑守卫升至 1357；Q89 G1b qpanel 目标包落地 +4 拓扑守卫升至 1361；Q89 G1c qdata 目标包落地 +5 拓扑守卫升至 1366；Q89 G0a qledger 地基（hash+锚点）+4 守卫升至 1370；Q89 G0b qledger 全量地基（event_log/effect/events/记账门面）+3 守卫升至 1373（+1 死代码守卫防漂移守卫 = 1374）；Q89 G4 qharness 门禁 +10 升至 1384；Q90 G5 qops 运维门面落地 +4 拓扑守卫升至 1388；Q90 G3 qverdict 裁判包落地 +4 拓扑守卫升至 1392；Q90 G2 qkernel 成本子包落地 +4 拓扑守卫升至 1396；Q90 G2 qkernel 全量 + G3 qagents 落地 +8 拓扑守卫升至 1400；Q90 G2 收尾 l4_sandbox 迁入 qkernel +4 拓扑守卫升至 1404；Q90 G3 收尾 qorchestrator 控制流包落地 +4 拓扑守卫升至 1408；Q90 G3 invariant 机制归 qverdict +4 拓扑守卫升至 1412；Q91 生产组合根收编到 `qops.composition_root` +4 拓扑守卫升至 1416；Q93 48 脚本级基础设施 +5 升至 1421；Q94 smoke 脚本签名修复 + verify_gvisor 前置断言 +3 守卫升至 1424；Q95 真实数据+真机 LLM 流程 +7 守卫升至 1431；Q96 约束注入 + AST 纠错 + 解析容错 + 评审 A1/C1/C2/D1/D3-1 落地 +19 守卫升至 1450；Q97 G6 清零 + 真机扩展特征修复 +7 守卫升至 1453；Q98 物理删除全部 re-export shim（三 quant_* 包 + quant_swarm 244 shim）+ 测试迁真相源，零回归保持 1453；Q99 quant_swarm 包整体删除（版本→qcommon/skills→src/skills/tests→src/tests）+ 真机 6 角色加载成功，零回归；5 skip = 1 项可选 lightgbm 未安装（另 1 项随 Q59 归档）+ 4 项真机 LLM 冒烟门控默认跳过，原 REAL_DATA_SMOKE 1 项随链 A test_real_data_smoke.py 删除）） |
 
 ## 未实现项与明确不做的事
 

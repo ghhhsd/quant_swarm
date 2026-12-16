@@ -630,10 +630,14 @@ class Orchestrator:
         # 拒绝全部提案——这是 L7 写路径断裂的根因之一。
         if self.skill_registry is None:
             try:
+                from pathlib import Path
                 from qagents.skill.loader import SkillLoader
                 from qagents.skill.registry import SkillRegistry
                 registry = SkillRegistry(event_log=self.event_log)
-                skills = SkillLoader("skills/", registry=registry).load_all()
+                # Q99: skills 契约数据从 quant_swarm/skills 迁到 src/skills，
+                # 用基于本文件的绝对路径加载，避免依赖进程 CWD。
+                skills_root = Path(__file__).resolve().parents[1] / "skills"
+                skills = SkillLoader(str(skills_root), registry=registry).load_all()
                 if skills:
                     self.skill_registry = registry
                     self._append_flow(flow_events.L7_SKILL_REGISTRY_LOADED, {

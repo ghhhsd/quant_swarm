@@ -63,7 +63,7 @@ from qops.runmode import RunMode, RuntimeMode  # noqa: E402
 from qagents import StubLLMClient  # noqa: E402
 from qorchestrator import run_single_round  # noqa: E402
 from qorchestrator.orchestrator import Orchestrator  # noqa: E402
-import quant_swarm  # noqa: E402
+from qcommon.version import __version__  # noqa: E402
 from qledger.config import GLOBAL_THRESHOLDS  # noqa: E402
 from qllm import create_llm_client  # noqa: E402
 
@@ -157,7 +157,7 @@ def build_experiment_anchor(*, data_fingerprint: str, llm_kind: str,
         model = "stub"
     return ExperimentAnchor(
         data_version=data_fingerprint,
-        code_version=quant_swarm.__version__,
+        code_version=__version__,
         provider=provider,
         model=model,
         prompt_hash=compute_hash({"grading": asdict(GRADING_PARAMS)}),

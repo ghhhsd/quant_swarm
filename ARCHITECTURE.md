@@ -1,11 +1,11 @@
 # ARCHITECTURE.md — 当前实现代码地图
 
 > **定位**：这份文档回答“代码在哪、谁调谁、改哪里”。它是**代码地图**，不是设计白皮书。
-> **时点**：Q98 完成（生产真相源 100% 迁入 `q*` 包；三个 `quant_*` 独立包与 `quant_swarm` 全部生产 shim 已物理删除，零 re-export 转发），测试基线 `1453 passed / 5 skipped / 0 failed`。
+> **时点**：Q99 完成（`quant_swarm` 包已整体删除：版本真相源迁 `qcommon/version.py`、`skills/` 迁 `src/skills/`、测试迁 `src/tests/`；生产代码 100% 在 `q*` 包，零 re-export 转发），测试基线 `1453 passed / 5 skipped / 0 failed`，真机 exit=0 / N=9 / backtested=6 / 6 角色契约从新路径加载成功。
 >
 > **事实优先级**（冲突时从高到低）：
-> 1. `src/q*/` 中已迁移模块的**实现本身**（G0–G5 重装配后的真相源）；
-> 2. `src/quant_swarm/` 仅保留测试宿主（`tests/`）、版本入口与 `skills/` 数据目录，无任何生产代码或转发 shim；
+> 1. `src/q*/` 中的**实现本身**（G0–G5 重装配后的唯一真相源）；
+> 2. `src/tests/` 是测试宿主、`src/skills/` 是 6 角色契约数据、`src/qcommon/version.py` 是版本号真相源；`src/quant_swarm/` 已不存在（Q99 物理删除）；
 > 3. `docs/greenfield_refactor_design.md` + `docs/greenfield_architecture_layers_v2.md`（为什么这样拆）；
 > 4. `docs/architecture.md`（v3.1 历史设计映射）、`README.md`（版本/基线/运维口径）。
 >
@@ -152,7 +152,7 @@ qcommon / qstats / qpanel / qdata
 qharness 横切（只读注入 + 负向对照，不进生产依赖图）
 ```
 
-方向由 `src/quant_swarm/tests/architecture/test_q*_topology.py` 与 `test_layer_dependencies.py` 静态守卫；新增反向 import 会红，修复既有例外也要显式改清单。
+方向由 `src/tests/architecture/test_q*_topology.py` 与 `test_layer_dependencies.py` 静态守卫；新增反向 import 会红，修复既有例外也要显式改清单。
 
 **G6 已完成**：全部生产真相源迁入 `q*` 包——
 - G6-1：`core/llm` → `qllm`、`role_taxonomy` → `qcommon`；
@@ -164,15 +164,15 @@ Q98 起 `q*` 生产包对 `quant_swarm` 的生产 import 为零，三个 `quant_
 
 ---
 
-## 3. `quant_swarm` 的遗留：仅测试宿主
+## 3. `quant_swarm` 已整体删除（Q99）
 
-Q98 完成后，`src/quant_swarm/` 下**没有任何生产代码、没有任何 re-export 转发**，只剩三部分：
+Q98 后 `src/quant_swarm/` 仅剩测试宿主 + 版本入口 + skills 数据；Q99 按用户「删除 quant_swarm」把这三块全部迁出，**`src/quant_swarm/` 整个包已物理删除**：
 
-| 残留 | 性质 | 说明 |
+| Q98 残留 | Q99 迁入位置 | 说明 |
 |---|---|---|
-| `tests/` | 测试宿主 | 全量 pytest 的 `testpaths`，212 个测试文件；测试内部已全部 import `q*` 真相源 |
-| `__init__.py` | 包标记 | 仅 `__version__`，供入口读取；不再 re-export 任何生产符号 |
-| `skills/` | 数据 | 6 个角色的 `SKILL.md`/`spec.yaml`/`golden_cases.yaml` 契约文件（非 py，非代码真相源，由 `qagents.skill.SkillLoader` 按传入路径加载） |
+| `tests/`（212 测试） | `src/tests/` | 全量 pytest 的 `testpaths`；`parents[n]` 层级已减一，测试内部全部 import `q*` 真相源 |
+| `__init__.py`（`__version__`） | `src/qcommon/version.py` | 版本号唯一真相源，`qops.composition_root` 改为 `from qcommon.version import __version__` |
+| `skills/`（18 契约文件） | `src/skills/` | 6 角色 `SKILL.md`/`spec.yaml`/`golden_cases.yaml`；orchestrator 两处加载路径均指向此，真机已验证 6 角色全部加载成功 |
 
 已物理删除的旧路径与真相源对应关系（历史溯源，import 现已不可用）：
 
@@ -277,11 +277,11 @@ DSL 白名单（qkernel.dsl.functions）
 | 加/改 Saga 阶段 | `qorchestrator/orchestrator.py` 的 `saga.add_step()` 与对应 `_lX_*` |
 | 改裁判判定 | `qverdict/`；裁判不得产出分数，也不得被进化侧 import |
 | 改回测 / 成本 / 组合 | `qkernel/{backtest,cost,portfolio}/` |
-| 改统计门 | `qstats/`（纯函数）+ `quant_swarm/main_tier/l5_vag/`（接线） |
+| 改统计门 | `qstats/`（纯函数）+ `qagents/l5_vag/`（接线） |
 | 改事件 / 重放语义 | `qledger/events.py`、`qledger/effect/`、`qorchestrator/orchestrator.py` |
 | 改数据布局 / 数据源 | `qdata/`，研究侧只吃 `qpanel.Panel` |
 | 改运行时模式 / 成本 / trace | `qops/`；组合根入口在 `qops/composition_root.py` |
-| 改 Agent 作业指导书 | `src/quant_swarm/skills/<role>/SKILL.md`，必须手改 |
+| 改 Agent 作业指导书 | `src/skills/<role>/SKILL.md`（Q99 迁入），必须手改 |
 
 ---
 
@@ -296,7 +296,7 @@ TEMP='D:\qs_tmp' TMP='D:\qs_tmp' TMPDIR='D:\qs_tmp' \
   .venv/Scripts/python -m pytest -q --basetemp=/d/qs_tmp/pytest
 
 # 架构守卫单独跑
-.venv/Scripts/python -m pytest -q src/quant_swarm/tests/architecture
+.venv/Scripts/python -m pytest -q src/tests/architecture
 ```
 
 基线真相源是 `docs/test_baseline.json`，由 `test_doc_baseline.py` 断言防漂移。真机 LLM 冒烟默认不跑，需 `REAL_LLM_SMOKE=1` 且 `.env` 密钥就绪。
