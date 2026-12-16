@@ -1141,8 +1141,20 @@
 - **设计决策出处**：`README.md:346`（v6.5 扩池实测：100 只实验表 `fused_100_exp` 236,284 行，Sharpe 30 只 0.760 vs 100 只 0.686，新增 70 只市值/资金流 0% 覆盖 → **不盲目扩池**，主表恢复 30 只）；`docs/a_share_data_source_survey.md:47-48`（「当前瓶颈不是数据源不支持，而是标的池硬编码 30 只」，扩池成本低）；`docs/data_fill_strategy.md:522`（可切 `fused_all` 做扩池对照，默认仍 fused 30 只）。
 - **结论**：全量未被遗漏——存在于全市场表体系；每日增量链路只服务 30 只主线池，是有意设计。若需全市场每日更新，属另一条 ETL，应另建任务，不改本任务口径（改本任务即违反任务定义红线）。
 
+### Q113 评估新建面向 market_daily / fused_all 的增量任务（2026-12-16 用户「评估一下，建一条面向 market_daily 和 fused_all 的增量任务」）——`CONCLUDED`（纯评估，未建任务未改代码；结论：**market_daily 不该新建、fused_all 可建但须先明确深度字段路线，两条不应合并**）
+- **关键发现（推翻"两条都要建"的前提）**：
+  - **market_daily 已有 ACTIVE 自动化** `941a9c94-d589-49e9-8c81-c2f6a9785999`（工作日 18:30），prompt 明确「每天全量重建，不要改成 daily-k-10d 增量刷新来省带宽」，理由：bqfq 后复权因子=窗口起点到当日事件累乘，增量需持久化状态、漂移会静默错位。实跑确认最新 12-15 / 5,578 只，与既有任务 T+1 节奏一致（12-16 13:28 抓的 dump 最大日期仅 12-15）。再建一条属重复且违背该设计决策。
+  - **fused_all 无自动化**，最新 12-03，落后 market_daily（12-15）**8 个交易日**（12-04/07/08/09/10/11/14/15）。`scripts/build_fused_all.py` 无 `--incremental`，按年分块首年 write + 后续 append（`build_fused_all.py:178-187`），定位是"全量按年重建"，追加语义靠 `append_partitioned` 跳已存在分区。
+- **三个前置卡点（出处）**：
+  - ① 回填 8 天缺口（上式分区实测）。
+  - ② 深度源停滞：`ftshare_valuation_all` / `ftshare_capital_flow_all` 均停 12-03、`financials_full` 停 11-13；`fetch_ftshare_all.py:54` 硬编码 `END_DATE="20261203"`、仅 `--resume/--finalize` 无日期增量。当前 fused_all manifest `deep_from=fused` → market_cap/pe/main_net_inflow 覆盖仅 30/5,576（空值 5,543）；高覆盖版是 `fused_deep`（deep_source=ftshare_all，空值仅 357/5,576，停 12-03）。
+  - ③ T+1：同花顺 dump 官方收盘后更新，任何日更任务当日最多拿到 T-1，`run_ths_daily.py:20` 建议 17:30 后调度。
+- **评估结论与推荐**：market_daily 维持现状（已有全量重建任务），不新建、不改增量。fused_all 若建任务，须先拍板深度路线：**路线 A**（只更价量、深度列留空，符合"不编造"纪律，快但价值限于截面宽度）/ **路线 B**（先解 `fetch_ftshare_all.py` 写死 END_DATE + 深度源日更，价值完整但工程量大）；且必须先回填 8 天缺口。两条链路触发条件、幂等域、调度时刻均不同，不合并为一条任务。
+- **出处**：自动化 list/view（941a9c94 prompt）；`scripts/{run_ths_daily,fetch_ths_dump,build_market_daily,build_fused_all,fetch_ftshare_all}.py`；`src/qdata/parquet_source.py:180-234`（append_partitioned 跳已存在分区）；`docs/data_fill_strategy.md:513-528, 611`；逐表分区实数核对（2026-12-16）。
+- **待决**：是否建 fused_all 日更任务；若建选路线 A 还是 B；回填 8 天是否纳入首次建任务时一次性补。本条不擅自建任务或改代码。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112（111 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q112 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113（112 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q113 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
