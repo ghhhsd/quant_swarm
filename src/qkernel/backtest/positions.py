@@ -10,6 +10,8 @@
 from typing import Optional
 import numpy as np
 
+from qkernel.backtest.factor_eval import suppress_empty_slice_warnings
+
 
 class PositionBuilder:
     """持仓构造器。"""
@@ -53,12 +55,14 @@ class PositionBuilder:
 
 
 def _cross_zscore(x: np.ndarray) -> np.ndarray:
-    m = np.nanmean(x, axis=1, keepdims=True)
-    s = np.nanstd(x, axis=1, keepdims=True)
-    return (x - m) / (s + 1e-9)
+    with suppress_empty_slice_warnings():
+        m = np.nanmean(x, axis=1, keepdims=True)
+        s = np.nanstd(x, axis=1, keepdims=True)
+        return (x - m) / (s + 1e-9)
 
 
 def _cross_zscore_batch(x: np.ndarray) -> np.ndarray:
-    m = np.nanmean(x, axis=2, keepdims=True)
-    s = np.nanstd(x, axis=2, keepdims=True)
-    return (x - m) / (s + 1e-9)
+    with suppress_empty_slice_warnings():
+        m = np.nanmean(x, axis=2, keepdims=True)
+        s = np.nanstd(x, axis=2, keepdims=True)
+        return (x - m) / (s + 1e-9)

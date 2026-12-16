@@ -255,6 +255,8 @@ DSL 白名单（qkernel.dsl.functions）
 
 **真实 OOS 数据源旁路（Q111 P0）**：`qagents/l6_skillstore/oos_metrics.py` 是治理专用的只读旁路，从面板 `close` 构造前瞻收益（`fwd[t]=close[t+1]/close[t]-1`，与分层回测对齐），用 `FactorEvaluator` 求值 PROMOTED 事件的 expression，复用 `l5_vag.oos.walk_forward_split` 窗口，在每个 OOS 窗算截面 Spearman rank IC + 多空组合年化 Sharpe。它**不写 VAG_DECISION、不改 trial verdict、不碰 effect_key**——与 VAG 核心口径严格隔离。`build_observations_from_panel()`（`lifecycle_review.py`）从事件流重建在池因子 + expression，产出真实观察输入，闭合了 Q110 的 IC 硬前置。
 
+**空切片警告抑制（Q114）**：真实面板的停牌/无数据日产生全 NaN 截面行，`nanmean`/`nanstd` 会发 `Mean of empty slice` / `Degrees of freedom <= 0 for slice` 两条 `RuntimeWarning`（numpy `warnings.warn` 发出，`np.errstate` 管不到）。`qkernel/backtest/factor_eval.py::suppress_empty_slice_warnings()` 是 evaluator 层的单一抑制工具，只 filter 这两条精确消息、不改数值（全 NaN 行仍为 NaN），`positions.py` 的建仓口径复用同一工具——治理旁路的求值+建仓两处噪声同源于此一并收口；其它警告不受影响，作用域仅限 `with` 块。守卫见 `src/tests/core/test_evaluator_warning_suppression.py`。
+
 **可运行入口（Q111 P1/P2）**：`scripts/run_l6_lifecycle_review.py`（装配组合根 + 独立 run_id，调 `run_review()` 纯编排）与 `scripts/run_l7_reflect.py`（L7 条数门槛独立命令）均与挖掘 Saga 解耦，触发交给外部调度。L7 门控 `qagents/l7_agent_evolution/reflect_gate.py` 用 `L7_REFLECT_COMPLETED` 锚点事件实现"距上次新增 `skill_graded` ≥ N"条数语义（不引入 wall-clock / round_idx 触发），执行 reflect 后写锚点可从事件流 replay。守卫见 `src/tests/core/test_oos_metrics.py`、`test_l6_review_cli.py`、`test_l7_reflect_gate.py`。
 
 ---

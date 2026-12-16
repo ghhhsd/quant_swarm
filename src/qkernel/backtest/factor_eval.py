@@ -6,10 +6,37 @@
 2. 函数实现与 DSL 签名一致。
 3. 时间序列函数用 sliding_window_view 向量化。
 """
+from contextlib import contextmanager
 from typing import Dict, Any
+import warnings
+
 import numpy as np
 
 from qkernel.backtest.panel import PanelData
+
+
+# 全 NaN 截面行（停牌 / 无数据日）上 nanmean/nanstd 发出的两条已知无害
+# RuntimeWarning。这些行下游由 isfinite 过滤，数值语义不变；只静默这两条
+# 精确消息，不全局静默其它警告（负向对照见 test_evaluator_warning_suppression）。
+_EMPTY_SLICE_WARNINGS = (
+    "Mean of empty slice",
+    "Degrees of freedom <= 0 for slice",
+)
+
+
+@contextmanager
+def suppress_empty_slice_warnings():
+    """抑制全 NaN 截面行上 nanmean/nanstd 的已知无害 RuntimeWarning。
+
+    - 只 filter 上面两条精确消息（message 前缀匹配），不动其它警告；
+    - 不改数值：全 NaN 行仍返回 NaN，有效行 zscore 与抑制前逐元素一致；
+    - 作用域仅限 with 块，退出后 warnings 过滤器自动还原。
+    """
+    with warnings.catch_warnings():
+        for message in _EMPTY_SLICE_WARNINGS:
+            warnings.filterwarnings(
+                "ignore", message=message, category=RuntimeWarning)
+        yield
 
 
 class FactorEvaluator:
@@ -157,7 +184,8 @@ def _cross_rank(x: np.ndarray) -> np.ndarray:
 
 
 def _cross_zscore(x: np.ndarray) -> np.ndarray:
-    """截面 zscore。"""
-    m = np.nanmean(x, axis=1, keepdims=True)
-    s = np.nanstd(x, axis=1, keepdims=True)
-    return (x - m) / (s + 1e-9)
+    """截面 zscore。全 NaN 截面行（停牌）的 nan 聚合警告由 evaluator 层抑制。"""
+    with suppress_empty_slice_warnings():
+        m = np.nanmean(x, axis=1, keepdims=True)
+        s = np.nanstd(x, axis=1, keepdims=True)
+        return (x - m) / (s + 1e-9)

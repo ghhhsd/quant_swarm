@@ -1153,8 +1153,15 @@
 - **出处**：自动化 list/view（941a9c94 prompt）；`scripts/{run_ths_daily,fetch_ths_dump,build_market_daily,build_fused_all,fetch_ftshare_all}.py`；`src/qdata/parquet_source.py:180-234`（append_partitioned 跳已存在分区）；`docs/data_fill_strategy.md:513-528, 611`；逐表分区实数核对（2026-12-16）。
 - **待决**：是否建 fused_all 日更任务；若建选路线 A 还是 B；回填 8 天是否纳入首次建任务时一次性补。本条不擅自建任务或改代码。
 
+### Q114 evaluator 层空切片警告抑制（2026-12-16 用户「把噪声抑制加进 evaluator 层，出干净结果」）——`CONCLUDED`
+- **背景**：Q111 P0 治理旁路真机跑通后，真实 fused 面板的停牌/无数据日产生全 NaN 截面行，`nanmean`/`nanstd` 发两条 `RuntimeWarning`（`Mean of empty slice` / `Degrees of freedom <= 0 for slice`），stderr 被噪声刷屏。这是 numpy `warnings.warn` 发的 Python 警告，`np.errstate` 管不到，须走 `warnings.filterwarnings`。
+- **两处来源**：`qkernel/backtest/factor_eval.py::_cross_zscore`（治理旁路用 `zscore(turnover)` 表达式求值触发）+ `qkernel/backtest/positions.py::_cross_zscore[_batch]`（`PositionBuilder.build` 建仓口径触发）。治理命令两者都命中。
+- **落地**：在 evaluator 层定义**单一**工具 `suppress_empty_slice_warnings()`（`contextmanager`），只 `filterwarnings("ignore", message=...)` 上面两条精确消息；`positions.py` import 复用同一工具。设计红线：① 只静默两条精确 message，不全局静默（负向对照断言其它 RuntimeWarning 仍可见）；② 不改数值——全 NaN 行仍返回 NaN（下游 `isfinite` 过滤口径不变），有效行逐元素与裸 `nanmean/nanstd` 一致；③ `with` 退出后过滤器自动还原（作用域守卫）。
+- **验证**：新增守卫 `test_evaluator_warning_suppression.py` +5（两处路径无噪声 / 数值不变 / 非目标警告不误静默 / 作用域还原）；定向 24 passed（含 test_backtest / test_oos_metrics 回归）；**真实 fused 面板全新库首跑**（2020-01-02~2025-12-31，3 在池因子）stderr `RuntimeWarning` 计数 = 0，`observations=3 / advanced=3 / duplicates=0` 与抑制前一致（数值零回归）；全量 **1509 passed / 5 skipped / 0 failed**（1504+5，258s 零回归）；基线 truth source + 8 处 `CURRENT_BASELINE:` 标记 1504→1509，doc_baseline 5 passed。测试临时产物清理。
+- **边界**：抑制限 `nanmean/nanstd` 空切片两条消息；其它 numpy 警告（如 `adjust.py` 的 `Sortedness` UserWarning）保持原样，不在本批范围。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113（112 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q113 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114（113 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q114 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
