@@ -1004,8 +1004,17 @@
 - **验证**：定向 12 passed；全量 **1465 passed / 5 skipped / 0 failed**（1453+12，退出码 0，238s，D 盘 `--basetemp`），零回归；文档基线 5 passed，6 文档 8 处 `CURRENT_BASELINE:` 标记 1453→1465 同步，`docs/test_baseline.json` 升 1465。
 - **出处**：用户 2026-12-16 指令；`src/qorchestrator/orchestrator.py:1125-1139`；`src/qagents/l2_agents/codegen.py:99-133`；`src/qllm/defensive_parser.py`（parse_structured 严格校验）；会话记录 `995c58ca-…jsonl` 真机 error 样本；`.workbuddy/memory/2026-12-16.md` Q97/Q99 真机小结。
 
+### Q103 晋升后观察机制是否必须与挖掘同轮跑完（2026-12-16 用户问「晋升后的观察机制是不是不需要跟挖掘一起跑完？」）——`CONCLUDED`（纯讨论，未改代码；结论：代码事实层面不存在"晋升后观察"的生产执行路径，因此谈不上"一起跑完"）
+- **代码事实（先取证再讨论，区分已实现/规划/假设）**：
+  1. **已实现且在同轮**：`_l6_shadow`（Saga 第 10 步，`orchestrator.py:1487-1522`）写 `SHADOW_STARTED` + `lifecycle.start_shadow()`；紧接着 `_l6_promotion`（第 11 步，`:1524-1628`）在同一次 `network.run()` 结果上直接 `lifecycle.promote()` 到 ACTIVE + 写 `PROMOTED`/`SHADOW_ENDED(decision=promoted)`。二者共享同一 `ctx`，中间无跨轮/跨日间隔——即"晋升前影子观察"是**同轮同步完成**的。
+  2. **规划未接线**：`FactorLifecycleManager.update_state()`（`factor_lifecycle.py:320-380`）才是真正的"晋升后观察"——基于样本外 Sharpe/IC 驱动 ACTIVE→WATCH→DECAYING→DOWNWEIGHT→RETIRED。全库调用点取证：`factor_lifecycle.py:107`（自身 docstring 示例）、两个测试文件，**生产链路（`qorchestrator`/`qops`/`qagents`）零调用**。因此晋升后观察机制当前**根本没在挖掘流程里跑**，不是"跑得早/晚"的问题。
+  3. **L7 不是它的替代**：`_l7_learning_write_cycle`（`:1675+`）做的是 grade→reflect→prompt learning，写的是 Learnings 提示词进化，不写因子状态迁移；`_l7_evolution_tick`（`:1818+`）同理。无 ACTIVE 因子的样本外收益衰减评估。
+- **结论（回答问题）**：用户的直觉方向成立——晋升后观察本质上是**跨时间窗口**的机制（需要样本外数据积累后才能判定衰减），逻辑上不该和一次性挖掘绑定在同一轮 Saga 里跑完。但要区分两件事：① 代码现状是"这条机制根本没接线"（比"绑得太紧"更靠前一步）；② 若要落地，应作为独立的、由数据驱动触发的观察周期（下一轮真机/每日任务/显式命令），而非 Saga 第 12 步之后的第 13 步。本条不擅自实现——是否立项、触发方式（按交易日/按新样本/人工）待用户拍板。
+- **出处**：`src/qorchestrator/orchestrator.py:1487-1522`（shadow）、`:1524-1628`（promotion）、`:1675+`/`:1818+`（L7）；`src/qagents/l6_skillstore/factor_lifecycle.py:27-58`（状态与合法边）、`:320-380`（update_state 判据）；全库 `grep update_state(` 仅 docstring+2 测试；用户 2026-12-16 提问。
+- **待决**：是否把"晋升后观察"作为独立机制立项；触发口径（交易日驱动 / 累积样本驱动 / 显式命令）；是否复用 `qledger.effect.state_replay` 的 FSM 幂等键。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102（101 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103（102 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
