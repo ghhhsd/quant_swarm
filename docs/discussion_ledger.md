@@ -1034,8 +1034,24 @@
 - **出处**：`src/qorchestrator/orchestrator.py:1488-1527`（shadow）、`:1529-1596`（promotion 判据 gate_decision）、`:1675-1816`（L7 写周期）；`src/qagents/l7_agent_evolution/nightly_grader.py:91-120`、`:quarterly_reflector.py:51-55`；`src/qagents/l6_skillstore/factor_lifecycle.py:320-380`；用户 2026-12-16 提问。
 - **待决**：L6 跨轮观察（因子池治理入口）与 L7 跨轮触发（季度/夜间按真实时间）是否分别立项，触发口径待拍板；均未改代码。
 
+### Q106 L7 触发源换成什么（2026-12-16 用户「L7 的触发源具体换成什么，先出个方案」）——`CONCLUDED`（纯方案设计，未改代码；结论：不以日历/交易日为触发源——项目 v6.14 已明确否决"时间流逝"语义；改为事件流驱动的**条数门槛**触发 reflect，grade 保持本轮驱动，finalize 由条数窗口自判；附三阶段方案）
+- **代码事实（先取证再提方案，纠正 Q104/Q105 中"按真实日历触发"的建议——该建议与 v6.14 已定决策冲突，撤回）**：
+  1. **项目已有反日历决策**：`src/qorchestrator/run_single_round.py:1-13` v6.14 语义修正明确写——原 `scan_and_finalize_pending` 用 `timedelta(days=after_window)` 把"评分条数 N"误当成"天数"，长假期/非交易日失准；到期判断应基于"`applied_at` 之后已积累的评分条数"，该逻辑已由 `PromptGate.finalize` 内部完成。故触发源不得再用 wall-clock/交易日历。
+  2. **reflect 现状时钟**：`quarterly_reflector.py:51-56` 取 `grades[-90:]`（最近 90 条评分），`len(grades)<90 and round_idx%90!=0` 时才跳过——即"90 条评分"是真实门槛，但混了 `round_idx%90` 的轮次取模（轮次≠样本量）。
+  3. **grade 现状时钟**：`_l7_learning_write_cycle`（`orchestrator.py:1698-1701`）每轮有 `ctx["backtested"]` 带 metrics 就逐个评分，`date=f"round_{round_idx}"`（`:1719`）——本轮回测驱动，无独立时钟；`NightlyGrade.date` 是字符串伪日期（schema.py:39），不是日历日。
+  4. **finalize 现状时钟**：`PromptGate.finalize`（`prompt_gate.py:277-306`）用 `g.timestamp` 切 applied 前后各 `before_window=30/after_window=30` 条，样本 `min_sample=10`（`frozen_params.py:62-68`）——已是条数语义，仅切分用 timestamp 排序（多写者 timestamp 可倒序，见 `sqlite_event_log.py:6-7`），但本次不改判定口径。
+  5. **独立流程早有设计位**：`run_lifecycle.py:70-71` 明确 REFLECT「不属于一次 run_full，留给独立流程」；`PRODUCTION_STAGES` 刻意不含 REFLECT（`:72-78`）——触发源改造应落在这个"独立流程"位，而非塞回 Saga。
+- **方案（三源分工，不引入 wall-clock 触发）**：
+  - **grade 触发源**：保持本轮 Saga 驱动（有新 `backtested.metrics` 才评分），不新增时钟；仅把 `date=f"round_{round_idx}"` 语义正名（可选，非必须）。
+  - **reflect 触发源**：改为**自上次 reflect 以来新增 `skill_graded` 条数 ≥ N**（N 用现有 `GRADING_PARAMS` 的 reflect 样本门槛 90，或新设冻结常量）。实现：`reflect()` 不再接 `round_idx` 取模，改为查 `skill_graded` 总数与上次 reflect 事件锚点（新增 `L7_REFLECT_COMPLETED` 事件记 `n_grades_seen`），差值 ≥ N 才执行；锚点从事件流重建（同 `SkillStateTracker.rebuild` 模式），保持 append-only、replay 幂等。样本不足则不触发、不写空事件。
+  - **finalize 触发源**：保持条数窗口自判（`before/after_window=30`, `min_sample=10`），每轮 L7 tick 扫 pending 即可（`finalize_due`）；与 v6.14 一致，不引入日历。
+  - **入口**：新增独立命令 `scripts/run_l7_reflect.py`（复用组合根装配 `event_log`/`llm`/`tracker`/`gate`），与挖掘 Saga 解耦；可由外部调度器（用户侧 cron / WorkBuddy 自动任务）按数据更新频率调用，脚本本身只判"条数够不够"，不判"今天是不是交易日"。
+- **分期**：① 先加 `L7_REFLECT_COMPLETED` 事件锚点 + `reflect()` 改条数门槛（含负向对照：轮次够但条数不够须跳过、条数够但轮次不够须执行）；② 独立入口 `run_l7_reflect.py` + 组合根装配；③ 可选正名 `date` 字段。测试基线随实现同步；本批只出方案。
+- **出处**：`src/qorchestrator/run_single_round.py:1-13`、`src/qagents/l7_agent_evolution/quarterly_reflector.py:51-56`、`src/qorchestrator/orchestrator.py:1698-1729`、`src/qagents/l7_agent_evolution/schema.py:37-47`、`src/qagents/l7_agent_evolution/prompt_gate.py:277-306`、`src/qagents/l7_agent_evolution/frozen_params.py:62-68`、`src/qledger/event_log/sqlite_event_log.py:6-7`、`src/qops/ops/run_lifecycle.py:70-78`。
+- **待决**：条目门槛 N 取值（复用 90 或新设）；是否把 grade 的伪日期 `date` 正名；独立入口的调用频率由外部调度决定（脚本不内嵌 cron）。均未落地。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105（104 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106（105 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
