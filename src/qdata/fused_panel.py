@@ -31,9 +31,14 @@ from qpanel import (
 # 构建器版本（Q27）：纳入重放校验。数据没变但构建逻辑变了也报
 # DataChangedError（语义扩展为"输入或变换逻辑变了"）。版本变更需手动递增。
 FUSED_PANEL_BUILDER_VERSION = "fused-panel-1"
-# 主链路基准源固定为 fused 单表（v5.13 起，用户决策 2026-11-29）；
-# 从被删的 panel_artifact.py 迁入，保持"默认源不可缩"的既有断言。
+# 全市场口径（fused_all）独立构建器版本：源不同（5576 只 vs 30 只），
+# 指纹虽各自独立计算，重放时仍须区分"哪个源产出的面板"，避免跨源误判可复现。
+FUSED_ALL_PANEL_BUILDER_VERSION = "fused-all-panel-1"
+# 主链路基准源（v5.13 起用户决策 2026-11-29 为 fused 30 只；2026-12-16
+# 用户决策打通全量口径，生产装配默认切 fused_all）。函数级默认仍为 fused，
+# 保持既有测试/重放零行为变更；生产默认由 qops.composition_root 钉死。
 DEFAULT_BASE_SOURCE_ID = "fused"
+_PRODUCTION_SOURCE_ID = "fused_all"
 _PARTITION_PREFIX = "date="
 
 
@@ -136,6 +141,7 @@ def load_fused_panel(
     universe_label: str = "",
     expected_filter_fingerprint: Optional[str] = None,
     mode: ResearchMode = ResearchMode.FORMAL,
+    source_id: str = DEFAULT_BASE_SOURCE_ID,
     contract=None,
 ) -> Panel:
     """读 fused 单表 → Panel（A′ 主链路，无产物层）。
@@ -156,6 +162,10 @@ def load_fused_panel(
           DataChangedError。不传则保持旧行为（不校验过滤口径）。
     mode：统计身份（必填，keyword-only）；provenance 由 mode 派生（Q39②），
           填进 panel 供研究侧门控读取。
+    source_id：parquet 源标识（Q115）。默认 fused（30 只）保持既有测试/
+          重放零变更；生产装配显式钉 fused_all（全量）打通全量口径。指纹/
+          读取/校验全部按该源目录计算，跨源不可混用（各自独立指纹与
+          builder_version）。
 
     不写盘、不发事件（Q9）；数据身份写入 panel.artifact_id（Q36 统一为
     fused 指纹），研究侧 resolve_data_version_hash 读该字段自然派生
@@ -174,8 +184,12 @@ def load_fused_panel(
         raise ValueError("窗口必填（Q35）：start_date / end_date 不得为空")
 
     layout = DataLayout(str(root))
-    fused_dir = layout.source_parquet_dir("fused")
+    source_id = str(source_id or DEFAULT_BASE_SOURCE_ID).strip()
+    fused_dir = layout.source_parquet_dir(source_id)
     current = compute_fused_fingerprint(fused_dir, start_date, end_date)
+    expected_builder = (FUSED_ALL_PANEL_BUILDER_VERSION
+                        if source_id == "fused_all"
+                        else FUSED_PANEL_BUILDER_VERSION)
 
     # 重放校验（Q7/Q11/Q27）：指纹或 builder_version 不符即中止，不试图复现。
     if version_hash is not None and str(version_hash).strip() and \
@@ -186,15 +200,15 @@ def load_fused_panel(
             window=(str(start_date), str(end_date)),
         )
     if builder_version is not None and str(builder_version).strip() and \
-            str(builder_version).strip() != FUSED_PANEL_BUILDER_VERSION:
+            str(builder_version).strip() != expected_builder:
         raise DataChangedError(
             expected_fingerprint=current,
             actual_fingerprint=current,
             window=(str(start_date), str(end_date)),
             message=("构建器版本已变更：期望 "
                      f"{str(builder_version).strip()}，当前 "
-                     f"{FUSED_PANEL_BUILDER_VERSION}；数据未变但变换逻辑变了，"
-                     "无法保证重放结果一致"),
+                     f"{expected_builder}（source_id={source_id}）；"
+                     "数据未变但变换逻辑变了，无法保证重放结果一致"),
         )
 
     # 过滤口径校验（Q39）：fused 指纹不含过滤口径，同窗不同 drop_st/universe
@@ -267,7 +281,9 @@ def load_fused_panel(
 
 __all__ = [
     "FUSED_PANEL_BUILDER_VERSION",
+    "FUSED_ALL_PANEL_BUILDER_VERSION",
     "DEFAULT_BASE_SOURCE_ID",
+    "_PRODUCTION_SOURCE_ID",
     "compute_fused_fingerprint",
     "compute_filter_fingerprint",
     "load_fused_panel",

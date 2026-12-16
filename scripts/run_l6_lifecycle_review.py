@@ -22,6 +22,7 @@ from qledger.event_log import create_event_log  # noqa: E402
 from qpanel.research_mode import ResearchMode  # noqa: E402
 from qagents.l6_skillstore.factor_lifecycle import FactorLifecycleManager  # noqa: E402
 from qagents.l6_skillstore.lifecycle_review import run_review  # noqa: E402
+from qdata import _PRODUCTION_SOURCE_ID  # noqa: E402
 from qops.composition_root import _build_panel  # noqa: E402
 from qops.run_identity import RunIdentity  # noqa: E402
 
@@ -40,6 +41,8 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument("--universe", default="")
     ap.add_argument("--expected-filter-fingerprint", default=None)
     ap.add_argument("--data-root", default=None)
+    ap.add_argument("--source-id", default=_PRODUCTION_SOURCE_ID,
+                    help="真实 parquet 源标识：fused_all 全量（默认）/ fused 30 只")
     ap.add_argument("--exploratory", action="store_true")
     ap.add_argument("--event-log", default="l6_review_events.db")
     ap.add_argument("--run-id", default=None, help="显式钉 run_id；缺省自动生成")

@@ -22,8 +22,8 @@
 |---|---|---|
 | 入口 | `scripts/fetch_*.py` / `scripts/build_*.py` | `python scripts/run_agent_cycle.py ...` |
 | LLM | 不调用 | STUB 或 REAL 显式二选一 |
-| 产物 | `D:/quant_data/raw/`、`D:/quant_data/parquet/fused/` | SQLite 事件库 + 因子/会话/技能投影 |
-| 真相源 | 数据契约 + 窗口内 fused 指纹 | `qledger` 的 append-only SQLite 事实源 |
+| 产物 | `D:/quant_data/raw/`、`D:/quant_data/parquet/fused_all/`（生产默认全量；fused/ 30 只可回退） | SQLite 事件库 + 因子/会话/技能投影 |
+| 真相源 | 数据契约 + 窗口内源分区指纹（fused_all/fused 按 source_id 各自独立） | `qledger` 的 append-only SQLite 事实源 |
 
 **三个必须记住的点**：
 
@@ -38,10 +38,10 @@
 ```text
 [离线数据路]
 scripts/fetch_*.py ──▶ D:/quant_data/raw/
-scripts/build_*.py  ──▶ D:/quant_data/parquet/fused/
-                              │
+scripts/build_*.py  ──▶ D:/quant_data/parquet/fused_all/   ← 生产默认（全市场 ~5576 只）
+                              │                          （fused/ 30 只可由 --source-id fused 回退）
                               ▼
-                     qdata.load_fused_panel(root, window)
+                     qdata.load_fused_panel(root, window, source_id)
                      qpanel.Panel（三态 + provenance + artifact_id）
                               │
                               ▼
@@ -256,6 +256,8 @@ DSL 白名单（qkernel.dsl.functions）
 **真实 OOS 数据源旁路（Q111 P0）**：`qagents/l6_skillstore/oos_metrics.py` 是治理专用的只读旁路，从面板 `close` 构造前瞻收益（`fwd[t]=close[t+1]/close[t]-1`，与分层回测对齐），用 `FactorEvaluator` 求值 PROMOTED 事件的 expression，复用 `l5_vag.oos.walk_forward_split` 窗口，在每个 OOS 窗算截面 Spearman rank IC + 多空组合年化 Sharpe。它**不写 VAG_DECISION、不改 trial verdict、不碰 effect_key**——与 VAG 核心口径严格隔离。`build_observations_from_panel()`（`lifecycle_review.py`）从事件流重建在池因子 + expression，产出真实观察输入，闭合了 Q110 的 IC 硬前置。
 
 **空切片警告抑制（Q114）**：真实面板的停牌/无数据日产生全 NaN 截面行，`nanmean`/`nanstd` 会发 `Mean of empty slice` / `Degrees of freedom <= 0 for slice` 两条 `RuntimeWarning`（numpy `warnings.warn` 发出，`np.errstate` 管不到）。`qkernel/backtest/factor_eval.py::suppress_empty_slice_warnings()` 是 evaluator 层的单一抑制工具，只 filter 这两条精确消息、不改数值（全 NaN 行仍为 NaN），`positions.py` 的建仓口径复用同一工具——治理旁路的求值+建仓两处噪声同源于此一并收口；其它警告不受影响，作用域仅限 `with` 块。守卫见 `src/tests/core/test_evaluator_warning_suppression.py`。
+
+**全量口径数据入口（Q115）**：生产装配 `qops/composition_root.py::_build_panel` 默认读 `parquet/fused_all`（全市场 ~5576 只，扫描 2016-12 起 2428 分区），30 只主线表 `parquet/fused` 改为 `--source-id fused` 显式回退；`load_fused_panel(..., source_id="fused")` 函数级默认仍是 fused，保证既有测试/重放零行为变更。指纹与 builder_version 按源隔离——`compute_fused_fingerprint` 接收源目录参数，fused_all 用独立 `FUSED_ALL_PANEL_BUILDER_VERSION="fused-all-panel-1"`，跨源混用抛 `DataChangedError`。挖掘主链与治理旁路共用该装配，故默认都跑全量；观测指纹随源切换，观察事件可追溯产物身份。注意 fused_all 深度列覆盖低、最新分区落后 fused（见台账 Q113），价量列（close/returns/volume）覆盖正常。守卫见 `src/tests/core/test_fused_all_source.py`。
 
 **可运行入口（Q111 P1/P2）**：`scripts/run_l6_lifecycle_review.py`（装配组合根 + 独立 run_id，调 `run_review()` 纯编排）与 `scripts/run_l7_reflect.py`（L7 条数门槛独立命令）均与挖掘 Saga 解耦，触发交给外部调度。L7 门控 `qagents/l7_agent_evolution/reflect_gate.py` 用 `L7_REFLECT_COMPLETED` 锚点事件实现"距上次新增 `skill_graded` ≥ N"条数语义（不引入 wall-clock / round_idx 触发），执行 reflect 后写锚点可从事件流 replay。守卫见 `src/tests/core/test_oos_metrics.py`、`test_l6_review_cli.py`、`test_l7_reflect_gate.py`。
 

@@ -45,7 +45,9 @@ from qpanel import (  # noqa: E402
 )
 from qdata import (  # noqa: E402
     DataLayout, PanelBuilder, SyntheticDataConfig, SyntheticDataGenerator,
-    load_fused_panel, FUSED_PANEL_BUILDER_VERSION, compute_filter_fingerprint,
+    load_fused_panel, FUSED_PANEL_BUILDER_VERSION,
+    FUSED_ALL_PANEL_BUILDER_VERSION, _PRODUCTION_SOURCE_ID,
+    compute_filter_fingerprint,
 )
 from qledger import ExperimentAnchor, compute_hash  # noqa: E402
 from qledger.effect import (  # noqa: E402
@@ -82,6 +84,20 @@ def _load_env(path: str) -> None:
                 os.environ[k] = v
 
 
+def _source_id(args) -> str:
+    """本次真实数据源：生产默认 fused_all 全量，可用 --source-id 覆盖。"""
+    return str(getattr(args, "source_id", None) or _PRODUCTION_SOURCE_ID).strip()
+
+
+def _builder_version(args) -> str:
+    """构建器版本随源切换：fused_all 与 fused 各有独立版本号。"""
+    if getattr(args, "builder_version", None):
+        return str(args.builder_version).strip()
+    return (FUSED_ALL_PANEL_BUILDER_VERSION
+            if _source_id(args) == "fused_all"
+            else FUSED_PANEL_BUILDER_VERSION)
+
+
 def _build_panel(args) -> tuple:
     """返回 (panel, provenance, window, fingerprint)。"""
     if args.synthetic:
@@ -101,11 +117,12 @@ def _build_panel(args) -> tuple:
     panel = load_fused_panel(
         root, start_date=args.start_date, end_date=args.end_date,
         version_hash=args.version_hash,
-        builder_version=(args.builder_version or FUSED_PANEL_BUILDER_VERSION),
+        builder_version=_builder_version(args),
         drop_st=args.drop_st == "true",
         universe_label=args.universe,
         expected_filter_fingerprint=args.expected_filter_fingerprint,
         mode=mode,
+        source_id=_source_id(args),
     )
     return panel, panel.provenance, (args.start_date, args.end_date), panel.artifact_id
 
@@ -179,6 +196,8 @@ def main() -> int:
     ap.add_argument("--universe", default="")
     ap.add_argument("--expected-filter-fingerprint", default=None)
     ap.add_argument("--data-root", default=None)
+    ap.add_argument("--source-id", default=_PRODUCTION_SOURCE_ID,
+                    help="真实 parquet 源标识：fused_all 全量（默认）/ fused 30 只")
     ap.add_argument("--exploratory", action="store_true")
     ap.add_argument("--real", action="store_true", help="真机后端（需密钥；默认 STUB）")
     ap.add_argument("--rounds", type=int, default=1, help="跑几轮研究循环")
@@ -226,8 +245,8 @@ def main() -> int:
         note="agent-cycle",
         window_start=window[0], window_end=window[1],
         data_fingerprint=fingerprint,
-        builder_version=(args.builder_version or FUSED_PANEL_BUILDER_VERSION
-                         if not args.synthetic else "synthetic"),
+        builder_version=("synthetic" if args.synthetic
+                         else _builder_version(args)),
         drop_st=args.drop_st == "true",
         universe=args.universe,
         run_id=args.resume_run_id,   # 恢复复用原 id；None = 新建（首跑）
