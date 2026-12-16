@@ -236,6 +236,21 @@ DSL 白名单（qkernel.dsl.functions）
 
 分类规则见 `src/qkernel/failure.py::_CODEGEN_FAILURE_RULES`，守卫见 `src/tests/core/test_codegen_failure_taxonomy.py`。
 
+### 6.1 L6 跨轮观察锚点（observation_ref）
+
+`FactorLifecycleManager.update_state()` 驱动 `ACTIVE→WATCH→DECAYING→DOWNWEIGHT→RETIRED`（判据为样本外 Sharpe/IC），其事件 `FACTOR_STATE_TRANSITION` 的 payload 可携带 `observation_ref`——指向一条 `factor_oos_observation` 事件的 id，承担**跨 run 的业务观察窗去重**。
+
+两层幂等严格分离，不要混：
+
+| 层 | 键 | 职责 | 位置 |
+|---|---|---|---|
+| Effect replay | `run_id + fid + to_state`（`STATE_PARAM_NOISE` 剔除观测值） | 单 run 崩溃恢复命中即跳过写口 | `qledger/effect/state_replay.py` |
+| 业务去重 | payload `observation_ref` | 跨 run 观察窗去重：同 ref 不迁移、换 ref 正常迁移 | `qagents/l6_skillstore/oos_observation.py`（纯函数） |
+
+护栏：`observation_ref=None` 时零行为变更；一个 run_id 只允许绑定一个 observation_ref（否则撞 Effect 键）；`observation_ref` 不进 effect_key（避免"换理由换键"令恢复永不命中）。相关守卫见 `src/tests/core/test_oos_observation_ref.py`。
+
+> 现状边界：`update_state()` 与观察锚点已实现，但**生产链路尚未接线**（无独立治理入口调用它）；`oos_ic` 亦无生产来源。两者属后续独立立项，见 `docs/discussion_ledger.md` Q107–Q109。
+
 ---
 
 ## 7. “我想改 X，去哪”

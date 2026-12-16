@@ -1101,6 +1101,7 @@
 - **负向对照建议（实现时）**：① 同 run_id 同 observation_ref 重跑 → 不迁移；② 不同 run_id 不同 observation_ref → 正常迁移（证明跨 run 不撞）；③ 同 run_id 不同 observation_ref → 守卫拒绝（证明 run 边界断言生效）。
 - **出处**：`src/qledger/effect/state_replay.py:1-30, 46-57, 82-120`；`src/qledger/effect/key.py:1-30, 55-95`；`src/qagents/l6_skillstore/factor_lifecycle.py:133-145, 186-255`；Q108 台账（本条更正其 effect_key 误判说法）。
 - **待决**：观察批次 run_id 的生成口径（复用 `RunIdentity.create` 还是新前缀）；均无代码改动。
+- **2026-12-16 落地（用户「可以，把新观察事件 + observation_ref 一起落地」）**：机制层已实现并验证，effect_key 未改。① `qledger/events.py` 新增 `FACTOR_OOS_OBSERVATION` 常量并进 FLOW_EVENTS；② `qagents/l6_skillstore/oos_observation.py` 新纯函数模块（`build_observation_payload` / `observation_ref_from_transitions` / `assert_run_observation_boundary` / `transition_payload_with_ref`）；③ `FactorLifecycleManager.update_state()` 加可选 `observation_ref` 透传进 `FACTOR_STATE_TRANSITION` payload，off(None) 零行为变更；④ `ARCHITECTURE.md` 增 §6.1 两层幂等表。守卫 8 项（`src/tests/core/test_oos_observation_ref.py`）：字段构造、空值拒绝、同 ref 命中/换 ref 不命中、run 边界负向、off noop、payload 落地、向后兼容、effect_key 排除观测值（含换 fid 换键负向对照）。定向 8 passed；架构守卫 129 passed；全量 **1473 passed / 5 skipped / 0 failed**（1465+8，252s 零回归）；基线 6 文档 8 处标记 + test_baseline.json 同步 1465→1473。**剩余边界（未做，属后续立项）**：治理入口调用 `update_state()` 的生产接线、`oos_ic` 生产来源、观察批次 run_id 口径、L7 独立入口。
 
 ## 统计（截至 2026-12-16）
 

@@ -187,7 +187,8 @@ class FactorLifecycleManager:
                     reason: str, oos_sharpe: float = 0.0,
                     oos_ic: float = 0.0,
                     capacity_status: str = "healthy",
-                    weight_multiplier: Optional[float] = None
+                    weight_multiplier: Optional[float] = None,
+                    observation_ref: Optional[str] = None
                     ) -> FactorLifecycleRecord:
         """统一状态转移 + 写审计事件（P0：权重随事件落盘）。
 
@@ -237,7 +238,7 @@ class FactorLifecycleManager:
             record.current_state = new_state
             record.state_since = time.time()
             record.reason = reason
-            self._emit_transition(self.event_log, gate, {
+            transition_payload = {
                 "fid": fid,
                 "from_state": old_state.value,
                 "to_state": new_state.value,
@@ -246,7 +247,16 @@ class FactorLifecycleManager:
                 "capacity_status": capacity_status,
                 "weight_multiplier": record.weight_multiplier,
                 "reason": reason,
-            })
+            }
+            # Q109：observation_ref 只进 payload（业务去重），不进 effect_key。
+            # 延迟 import 避免 l6_skillstore 包初始化环；off(None) 时原样。
+            if observation_ref is not None:
+                from qagents.l6_skillstore.oos_observation import (
+                    transition_payload_with_ref,
+                )
+                transition_payload = transition_payload_with_ref(
+                    transition_payload, observation_ref)
+            self._emit_transition(self.event_log, gate, transition_payload)
         elif weight_multiplier is not None and weight_multiplier != old_weight:
             # 状态未变但权重变了（容量衰减）：独立事件，投影层必须消费。
             # Q87：该事件无稳定身份（次数不定、纯降权），不进 Effect 索引；
@@ -320,7 +330,8 @@ class FactorLifecycleManager:
     def update_state(self, fid: str,
                      oos_sharpe: float,
                      oos_ic: float,
-                     capacity_status: str = "healthy") -> FactorLifecycleRecord:
+                     capacity_status: str = "healthy",
+                     observation_ref: Optional[str] = None) -> FactorLifecycleRecord:
         """
         更新因子状态。
 
@@ -329,6 +340,12 @@ class FactorLifecycleManager:
         - watch → decaying：oos_sharpe < 0.1 或 oos_ic < 0.005
         - decaying → downweight：连续 3 次检查都是 decaying
         - downweight → retired：oos_sharpe < 0 或容量 REJECT
+
+        observation_ref（Q109）：可选，来自 factor_oos_observation 事件的 id，
+        只写进 FACTOR_STATE_TRANSITION payload 做跨 run 业务去重；**不进
+        effect_key**（该键仍只含 run_id+fid+to_state，管单 run 崩溃恢复）。
+        off（None）时零行为变更。业务去重守卫由治理入口调用 oos_observation
+        模块完成，本方法不擅自跳过迁移。
         """
         if fid not in self._states:
             self.register(fid)
@@ -383,6 +400,7 @@ class FactorLifecycleManager:
         self._transition(
             fid, new_state, reason, oos_sharpe, oos_ic, capacity_status,
             weight_multiplier=weight_multiplier,
+            observation_ref=observation_ref,
         )
 
         # 更新 record 的观测字段（权重已由 _transition 写入）
