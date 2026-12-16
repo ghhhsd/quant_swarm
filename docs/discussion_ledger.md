@@ -1185,8 +1185,35 @@
 - **验证**：新增守卫 `test_fused_all_source.py` +6（源切换各读各分区+独立指纹 / 默认 fused 零变更 / builder 跨源隔离 / 指纹随源目录 / 生产默认解析 / 缺源硬失败）；定向 24 passed（含 test_fused_panel 14 + 治理 CLI 4 回归）。**真机全量端到端**：默认源跑治理命令（2024-01-01~2025-12-31，485×5415 面板，3 因子）`observations=3/advanced=3`，42s、stderr 空；观察事件 `panel_fingerprint` == fused_all 指纹、≠ fused 30 只指纹（证明确实跑全量）；`--source-id fused` 回退 30 只亦通过。基线同步见文末。
 - **边界**：source_id 只切数据源表，不改 ST/过滤口径语义；fused_all 深度列稀疏与更新滞后是数据侧事，需另建 ETL 任务（Q113），本批不改数据。
 
+### Q118 修复"全市场深度数据已落盘但未接进主线宽表"（2026-12-16 用户「记下这个问题，然后解决它」）——`TODO`（共识待办，接 Q113/Q115/Q116；登记后即开始实施）
+- **共识问题**：广度与深度源数据均已全市场落盘，但 `fused_all`/`fused_full` 的 manifest `deep_from=fused`，深度字段只覆盖原 30 只；而 Q115 已把生产默认源切成 `fused_all`，因此这成为当前全量口径的核心数据缺口。用户要求登记并解决。
+- **根因（逐项有出处，2026-12-16 实跑核对）**：① `scripts/build_fused_all.py:150-151` 默认 `--deep-source fused`；实测 `fused_all` 最新分区 5,576 行中 `market_cap`/`pe_ratio`/`main_net_inflow` 空值 5,546、`roe` 空值 5,576。② `docs/data_fill_strategy.md:609-616` 自承"FTShare 全市场估值 9.7M 行从未被 join，属构建遗漏"。③ `valuation_full` 目录不存在（`build_valuation_full.py` 已写未产出），`build_fused_all.py:74-76` 的 `ftshare_all` 路径仍指向旧 `ftshare_valuation_all`，与 `:625-627` 的待确认一致。④ `fetch_ftshare_all.py:54` 写死 `END_DATE="20261203"`、深度不日更。⑤ 高覆盖版 `fused_deep`（空值 358）停 12-03、无任务。源表实数：FTShare 估值 5,583 只 / 9.7M 行、资金流 5,218 只 / 3.6M 行、财务 5,562 只、AKShare 估值分片 3,954、申万行业 5,583 只。
+- **修复范围（本条落地）**：生成 `valuation_full` → 让 `build_fused_all.py --deep-source ftshare_all` 优先读统一估值源 → 重建高覆盖 `fused_all`（不动 `fused` 主线与其历史指纹）→ 断言深度覆盖率提升且行数/标的数不退化；深度源日更（写死 END_DATE）与 NeoData 补拉 finalize 仍按 Q113/Q100 另案，不在本条范围内。
+- **出处**：`scripts/{build_valuation_full,build_fused_all,fetch_ftshare_all}.py`；`docs/data_fill_strategy.md:479,609-627`；`docs/discussion_ledger.md` Q100/Q113/Q115/Q116/Q117；`D:/quant_data/parquet/*/manifest.json` 与逐表分区实测（2026-12-16）。
+- **状态**：TODO，实施中；完成后回填结论与实测覆盖数字。
+
+### Q119 主链 L4 指标与 VaG 门控口径偏差取证结论（2026-12-16 用户提供三方代码取证分析「这三个问题都要从代码取证…」+ 问「你觉得怎么样」）——`CONCLUDED`（取证结论，代码共识；修改方案另见 Q120）
+- **取证结论**：用户分析的核心论断全部经代码复核成立，问题应重新定性为——**当前主链的门控在用一个恒等零的假指标做真决策**（非新发现，串 Q110）。逐条（均有出处）：
+  - L4 指标恒等零：`orchestrator.py:1275-1280` `centered=arr-arr.mean(axis=1)` 再 `nanmean` ⇒ 恒≈0，`sharpe=ic*3≈0`（`:1280`），且被当作 `net_sharpe` 记进 trial（`:1216-1223`），是 BH-FDR 批次 p 值输入（`statistical.py:72-84`）。本次内联实跑三种形状 ic=3.9e-18 / -7.0e-19 / 0，量级 1e-18~1e-17，与用户实测一致。
+  - 门控吃因子值非收益：`orchestrator.py:1325-1334` 传 `net_returns=factor_returns=metrics.values`、`fwd_returns=None`；`rolling_oos_sharpes`（`oos.py:49-63`）对二维因子值算 `mean/std*√252`。
+  - `n_obs` 常数：`gate.py:132` `n_obs = n_obs_per_window or self.oos_window`（调用方未传 → 252），DSR/p 不随真实样本长度变。
+  - 经济性硬门/分层门跳过：`gate.py:179-181` 需 gross_returns+positions+turnover 三者齐备，`:209` 需 fwd_returns——调用方均未传（`orchestrator.py:1325-1337`）。消融同样用假指标（`:1444-1449` baseline_sharpe=metrics.sharpe）。
+  - OOS 退化：`oos.py:31-45` 不足 train500+oos252=752 静默退化为单窗（train≈1 天，OOS≈全样本）。本次实跑 T=118→1 窗(train0-1,oos1-118)、T=2428→27 窗、T=2928→35 窗，与用户提供表格一致。
+  - LLM 每次重采样无缓存：`cache.py:23-25` 仅 `temperature==0 and not tools` 命中；narrator 0.7 / analyst 0.5 / debate 0.8 / codegen 0.3 全 >0；narrator prompt 仅 family/policy_hash/hid（`narrator.py:115-125`），不含窗口数据。
+  - 阈值硬切：`config.py:68-82`（fdr_alpha 0.10 / dsr 0.95 / marginal_gain 0.02 / min_oos_sharpe 0.3）；N 为进程内内存态、`batch_id` 默认常量 `batch_001`。
+- **与 Q110 的关系（非新发现）**：Q110 已记 `oos_ic` 伪值与真实 OOS 旁路 `oos_metrics.py`（严格隔离 VAG、不改 verdict/effect_key）。本条新意在两点：① 旁路已存在却始终未接回主门；② L4 的 `ic*3≈0` 比 `oos_ic` 更基础——BH-FDR 批次 p 值（`statistical.py:72-84`）建立在这个恒零 `net_sharpe` 之上。
+- **优先级判定**：L4/门控口径 → 窗口参数 → universe；前两项不修，接真实 universe/扩窗口都不改变"门控判假指标"这一事实。
+- **明确标为推断（非实测）**："价格类水平因子天然通过、中心化因子天然失败"是 mean/std 口径偏差的方向性推断，需接真实回测后实测验证，不得当结论传播。
+- **决定形态**：写纯取证文档 `docs/l4_metric_gate_forensics.md`（带行号、区分代码事实/本次实跑/设计推断、串 Q110），**不改主链口径、不重跑基线**；实施方案另立批次评审。
+- **出处**：`src/qorchestrator/orchestrator.py:1211-1223,1275-1280,1320-1337,1351-1388,1390-1449`；`src/qagents/l5_vag/{gate.py:126-213,oos.py:24-64,statistical.py:66-89}`；`src/qllm/cache.py:23-25`；`src/qledger/config.py:65-84`；Q110；本次内联实跑（L4 ic 1e-17~1e-18；窗口 T=118→1、2428→27、2928→35）。
+
+### Q120 主链门控/L4 口径修复方案（待拍板，单独立项；接 Q119）——`TODO`
+- **待拍板 4 项**：① L4 指标换真实回测（当前 `sharpe=ic*3≈0`、门控判的是因子值 mean/std 而非收益）；② 窗口策略：固定滚动 vs 扩展，是否把 train/oos 显式传进 VaGGate（现用默认 500/252/63，`orchestrator.py:1414-1416` 未传）；③ universe 是否接真实筛选（通路存在、生产未接，见长文本分析第 1 问）；④ 是否仍需要"日频增量重跑"这一动作（当前口径下边际信息量远低于把门控接到真实回测）。
+- **卡点**：改动会触及 trial verdict、replay 指纹与全量基线（Q110 已标注此后果），属必须先评审再动手的变更；本批不做。
+- **出处**：Q119；Q110；`src/qorchestrator/orchestrator.py:1414-1416`；`src/qledger/config.py:65-84`。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117（116 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q117 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q119（117 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q119 闭合，Q120 为 TODO）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
-- `TODO`：无
+- `TODO`：Q118（共识待办：全市场深度数据接入主线宽表，实施中）、Q120（主链门控/L4 口径修复方案，待拍板单独立项，接 Q119）
