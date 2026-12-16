@@ -1085,8 +1085,25 @@
 - **出处**：`src/qorchestrator/orchestrator.py:336, 427, 1308-1348, 1351-1388, 1239-1276`；`src/qledger/effect/state_replay.py:46-66, 94-120`；`src/qledger/event_log/sqlite_event_log.py:53-59`；`src/qops/ops/run_lifecycle.py:70-78`；Q106/Q107 台账。
 - **待决**：新建观察事件的正式事件名与 payload 字段（建议 `factor_oos_observation`）；是否采纳"不共用调度"；`oos_ic` 前置（Q107 P0）仍是硬依赖。均未落地。
 
+### Q109 FSM replay 的 effect_key 不能自动防重复窗口是不是问题、怎么解决（2026-12-16 用户「现有 FSM replay 的 effect_key 不能自动防重复窗口，是不是问题，是的话怎么解决？」）——`CONCLUDED`（纯机制分析，未改代码；结论：**不是 bug，是分层设计**——effect_key 的职责是单 run 内的崩溃恢复幂等，不是跨 run 的业务窗口去重；但新观察机制若把两类幂等混为一谈会出真问题，正解是业务层 observation_ref 查重 + 明确 run 边界，不改 effect_key）
+- **机制事实（先读透再判断，更正 Q108 的一处措辞）**：
+  - `compute_state_write_effect_key`（`state_replay.py:94-120`）的键 = `kind=STATE_WRITE` + `op=lifecycle.transition` + `scope{run_id}` + `params{fid,to_state}`（`_state_gate` 传入，`factor_lifecycle.py:133-145`），`oos_sharpe/oos_ic/reason/capacity_status/weight_multiplier` 等观测值全在 `STATE_PARAM_NOISE`（`:52-57`）被剔除。
+  - **effect_key 的设计意图就是"这次状态写发生过"**（`state_replay.py:50-51` 注释原话），服务于**单 run 崩溃恢复**：同一个 run_id 重算时，相同 `(fid,to_state)` 命中 → 跳过 append（C 类命中即跳过、无读回值，模块 docstring）。它不是、也从来不是跨 run 的业务去重键。
+  - Q108 说"换新窗口的合法迁移会被 effect_key 误判为重复而跳过"——**这句是错的，更正**：`scope` 强制注入 `ctx.run_id`（`state_replay.py:112`），`StateWriteReplayContext.__post_init__` 校验 `state.run_id == ctx.run_id`（`:82-87`），不同 run 的 effect 索引彼此隔离（`ExecutionState.from_events` 按 run 重建）。所以**跨 run 的新观察窗口不会撞旧 run 的键**。
+  - 真正会撞的场景只有一种：**同一个 run 内**、同一 fid 发生两次相同目标状态的迁移（如 ACTIVE→WATCH→降回 ACTIVE→再 WATCH，第二次 WATCH 与第一次键相同）。但 FSM 合法边（`is_legal_transition`）与 `_state_gate` 的结构决定了这种情况在单 run 内本就罕见；且它属于"同一 run 内重复状态写"，命中跳过恰是期望行为。
+- **是不是问题（回答用户）**：
+  - **对现有机制：不是问题**。effect_key 不承担"防重复观察窗口"职责，跨 run 天然隔离，崩溃恢复语义正确。
+  - **对新观察机制：是设计陷阱，但不是 effect_key 的 bug**——陷阱在于把"业务窗口去重"错误地指望到 replay 层。只要新入口按 run 边界正确构造 `StateWriteReplayContext`（每个观察批次一个 run_id），且用 payload `observation_ref` 做业务去重，两者职责分离，就没有问题。
+- **解决方案（三层分离，不改 effect_key）**：
+  1. **replay 层（不动）**：保持 `scope{run_id}` + `params{fid,to_state}`，继续只管单 run 崩溃恢复。禁止把 `oos_sharpe/oos_ic` 加回键——那会让"换个理由就换键"，恢复永远不命中（模块注释明写的理由）。
+  2. **业务层（新增）**：`FACTOR_STATE_TRANSITION` payload 带 `observation_ref`（指向新观察事件 id）；治理入口处理前查已有 transition 的 observation_ref，同一 ref 跳过——这是跨 run 的去重，属业务职责。
+  3. **run 边界（装配责任）**：每个观察批次用独立 run_id 构造 replay_context（组合根已有 `RunIdentity.create`，见 `qops/ops/identity`），确保不同观察窗口的 effect 索引隔离。若错误地复用同一个 run_id 跑多个观察窗口，才真的会撞键——这属于装配 bug，加守卫断言"一个 run_id 只处理一个 observation_ref"。
+- **负向对照建议（实现时）**：① 同 run_id 同 observation_ref 重跑 → 不迁移；② 不同 run_id 不同 observation_ref → 正常迁移（证明跨 run 不撞）；③ 同 run_id 不同 observation_ref → 守卫拒绝（证明 run 边界断言生效）。
+- **出处**：`src/qledger/effect/state_replay.py:1-30, 46-57, 82-120`；`src/qledger/effect/key.py:1-30, 55-95`；`src/qagents/l6_skillstore/factor_lifecycle.py:133-145, 186-255`；Q108 台账（本条更正其 effect_key 误判说法）。
+- **待决**：观察批次 run_id 的生成口径（复用 `RunIdentity.create` 还是新前缀）；均无代码改动。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108（107 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 + Q107 + Q108 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109（108 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 + Q107 + Q108 + Q109 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
