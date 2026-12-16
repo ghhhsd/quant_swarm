@@ -253,7 +253,9 @@ DSL 白名单（qkernel.dsl.functions）
 
 **治理入口（Q110，独立于挖掘 Saga）**：`qagents/l6_skillstore/lifecycle_review.py` 提供 `review_cycle()`——从事件流重建在池因子清单（`FactorLifecycleManager._states` 无 rebuild）、按确定性 `observation_key=fid|window_start|window_end|panel_fingerprint` 去重、写 `FACTOR_OOS_OBSERVATION` 事件后调 `update_state()`。触发由外部调度决定，不塞成 Saga 第 13 步。数据源（oos_sharpe）由调用方喂，入口不伪造。守卫见 `src/tests/core/test_lifecycle_review.py`。
 
-> 现状边界：`update_state()` + 观察锚点 + 治理入口已接线；`oos_ic` 真实生产仍缺（Q110 方案 A 单独立项，需从面板 close 构造前瞻收益 + walk-forward 算 OOS IC）。当前治理只用 oos_sharpe 单判据，IC 判据以 `oos_ic=None` 守卫禁用。见 `docs/discussion_ledger.md` Q107–Q110。
+**真实 OOS 数据源旁路（Q111 P0）**：`qagents/l6_skillstore/oos_metrics.py` 是治理专用的只读旁路，从面板 `close` 构造前瞻收益（`fwd[t]=close[t+1]/close[t]-1`，与分层回测对齐），用 `FactorEvaluator` 求值 PROMOTED 事件的 expression，复用 `l5_vag.oos.walk_forward_split` 窗口，在每个 OOS 窗算截面 Spearman rank IC + 多空组合年化 Sharpe。它**不写 VAG_DECISION、不改 trial verdict、不碰 effect_key**——与 VAG 核心口径严格隔离。`build_observations_from_panel()`（`lifecycle_review.py`）从事件流重建在池因子 + expression，产出真实观察输入，闭合了 Q110 的 IC 硬前置。
+
+**可运行入口（Q111 P1/P2）**：`scripts/run_l6_lifecycle_review.py`（装配组合根 + 独立 run_id，调 `run_review()` 纯编排）与 `scripts/run_l7_reflect.py`（L7 条数门槛独立命令）均与挖掘 Saga 解耦，触发交给外部调度。L7 门控 `qagents/l7_agent_evolution/reflect_gate.py` 用 `L7_REFLECT_COMPLETED` 锚点事件实现"距上次新增 `skill_graded` ≥ N"条数语义（不引入 wall-clock / round_idx 触发），执行 reflect 后写锚点可从事件流 replay。守卫见 `src/tests/core/test_oos_metrics.py`、`test_l6_review_cli.py`、`test_l7_reflect_gate.py`。
 
 ---
 

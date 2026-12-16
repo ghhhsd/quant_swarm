@@ -248,6 +248,8 @@ L7_FINALIZE_FAILED = "l7_finalize_failed"
 L7_GRADE_FAILED = "l7_grade_failed"
 L7_PROMPT_GATE_BUILD_FAILED = "l7_prompt_gate_build_failed"
 L7_REFLECT_FAILED = "l7_reflect_failed"
+# Q111 P2：独立 reflect 触发锚点（条数门槛，非日历、非 round_idx）
+L7_REFLECT_COMPLETED = "l7_reflect_completed"
 L7_SKILL_REGISTRY_LOADED = "l7_skill_registry_loaded"
 L7_SKILL_REGISTRY_LOAD_FAILED = "l7_skill_registry_load_failed"
 L7_TRACKER_REBUILD_FAILED = "l7_tracker_rebuild_failed"
