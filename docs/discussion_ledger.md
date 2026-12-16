@@ -1171,7 +1171,7 @@
 - **结论**：链路已梳理清楚，纯分析无代码变更。"是否把后两段更新到最新、走哪条深度路线、8 天缺口是否回填"沿用 Q113 待决（路线 A 只更价量留空深度 / 路线 B 先解 fetch_ftshare_all 写死 END_DATE + 深度源日更）。本条不建任务、不改代码。
 - **出处**：`scripts/{build_market_daily_full,build_fused_all,build_valuation_full,fetch_ftshare_all,run_ths_daily}.py`；`src/qdata/{parquet_source,atomic_replace,fused_panel}.py`；`src/qops/composition_root.py`（工作区未提交）；各表 `manifest.json` 与逐表分区实数（2026-12-16）；`docs/data_fill_strategy.md:530-541,609-627`；`docs/discussion_ledger.md:Q113`。
 
-### Q114 market_daily 与 fused_all 的区别（2026-12-16 用户「market_daily 和 fused_all的区别是什么？」）——`CONCLUDED`（纯概念澄清，未改代码；结论：**fused_all = market_daily 价量基底 + 11 个深度字段稀疏左连接**，是后者的下游 22 列宽表）
+### Q117 market_daily 与 fused_all 的区别（2026-12-16 用户「market_daily 和 fused_all的区别是什么？」）——`CONCLUDED`（纯概念澄清，未改代码；结论：**fused_all = market_daily 价量基底 + 11 个深度字段稀疏左连接**，是后者的下游 22 列宽表）
 - **结构（本次实测列清单）**：`market_daily` 11 列 = date/asset/open/high/low/close/raw_close/volume/amount/pre_close/returns；`fused_all` 22 列 = 上述 11 列 + turnover/pe_ratio/pb_ratio/ps_ratio/market_cap/announce_date/report_date/roe/gross_margin/yoy_revenue_growth/main_net_inflow。差值恰为 11 个深度字段（与 `build_fused_all.py:40-44` 的 DEEP_COLS 一致）。
 - **关系与口径**：fused_all 以 market_daily 为价量基底（`build_fused_all.py:157`，BASE 参数默认 market_daily），按 (date,asset) 左连接深度字段（`:180`），不 ffill、不编造（`:7-8`）；价量同源同口径（后复权 bqfq），不用 fused 的 close（因 fused 有 4 只标的 2026-11-30 基准断裂，`:11-12`）。
 - **定位**：market_daily 是全市场价量底座（同花顺 dump 全量重建）；fused_all 是"全市场版 fused"，供扩池对照（`docs/data_fill_strategy.md:513-528`、`README.md` 扩池对照条目），只解决样本量不解决因子覆盖（同出处 525-528）。
@@ -1181,6 +1181,6 @@
 
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q116（114 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q114 + Q116 闭合；Q115 为工作区未提交改动占用号，待其落定后登记）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q116、Q117（115 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q114 + Q116–Q117 闭合；Q115 为工作区未提交改动占用号，待其落定后登记）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
