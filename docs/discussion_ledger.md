@@ -1050,8 +1050,26 @@
 - **出处**：`src/qorchestrator/run_single_round.py:1-13`、`src/qagents/l7_agent_evolution/quarterly_reflector.py:51-56`、`src/qorchestrator/orchestrator.py:1698-1729`、`src/qagents/l7_agent_evolution/schema.py:37-47`、`src/qagents/l7_agent_evolution/prompt_gate.py:277-306`、`src/qagents/l7_agent_evolution/frozen_params.py:62-68`、`src/qledger/event_log/sqlite_event_log.py:6-7`、`src/qops/ops/run_lifecycle.py:70-78`。
 - **待决**：条目门槛 N 取值（复用 90 或新设）；是否把 grade 的伪日期 `date` 正名；独立入口的调用频率由外部调度决定（脚本不内嵌 cron）。均未落地。
 
+### Q107 L6 怎么触发（2026-12-16 用户「l6怎么触发？」）——`CONCLUDED`（纯方案设计，未改代码；结论：触发源=新样本外数据落库事件驱动，不是轮次/日历；前置缺口是 oos_ic 无生产来源，必须先补；幂等用 `(fid, oos_window_id)` 锚点 + 现有 FSM replay gate）
+- **代码事实（先取证再提方案）**：
+  1. **L6 现行无独立触发**：`_l6_shadow`/`_l6_promotion`（`orchestrator.py:1488/1529`）随 Saga 每轮跑，判据是本轮消融/经济门，晋升后无观察（Q103）。
+  2. **真正的跨轮机制已实现但零调用**：`FactorLifecycleManager.update_state(fid, oos_sharpe, oos_ic, capacity_status)`（`factor_lifecycle.py:320-390`）驱动 ACTIVE→WATCH→DECAYING→DOWNWEIGHT→RETIRED，生产链路零调用（Q103）。
+  3. **oos_sharpe 有现成生产来源**：VAG gate 用 `walk_forward_split` + `rolling_oos_sharpes`（`qagents/l5_vag/oos.py:49`、`:gate.py:131`）算 `mean_oos_sharpe`，通过 `_emit_decision` 写进 `VAG_DECISION` 事件（`gate.py:322-340`，payload 含 `mean_oos_sharpe`/`sharpe_sign_stable`/`dsr` 等）。
+  4. **oos_ic 生产链路缺失**：全库 `oos_ic` 只出现在 factor_lifecycle 字段/判据/事件 payload 与测试，**没有任何生产计算与落库**（`gate.py` 有 `_compute_ic_series` 但结果未写进 VAG_DECISION payload）。故 `update_state` 的 IC 判据（`oos_ic<0.02`/`<0.005`）当前无数据可喂——这是触发方案的硬前置。
+  5. **幂等底座已在**：`FACTOR_STATE_TRANSITION`/`FACTOR_WEIGHT_UPDATED` 事件（`events.py:79`、`state_replay.py:7-18`）是 FSM 真相源；`_state_gate`（`factor_lifecycle.py:133-145`）注入 replay_context 后命中即跳过写口，可直接复用防重复迁移。
+  6. **反 wall-clock 纪律沿用 Q106**：`run_single_round.py:1-13` v6.14 已否决"把条数语义当天数"，L6 触发同样不得依赖日历/交易日。
+- **方案（四步，不落地）**：
+  - **前置 P0**：补 oos_ic 生产——在 VAG gate 的 `_compute_ic_series` 后把样本外 IC 写进 `VAG_DECISION` payload（字段名 `oos_ic`），与 `mean_oos_sharpe` 同源同事件，保证两个判据都有权威数值；加守卫测试对齐。
+  - **触发源**：**数据到达事件驱动**——当新一批 `VAG_DECISION`（携带该 fid 的 `mean_oos_sharpe`/`oos_ic`，即新样本外观察窗结果）落库时，触发一次对应 fid 的 `update_state()`。事件名保持 `vag_decision` 不分裂；由独立治理入口订阅/扫描新事件，不在 Saga 内嵌第 13 步。
+  - **幂等锚点**：每个 `FACTOR_STATE_TRANSITION` 事件 payload 带 `oos_window_id`（取自本次 `VAG_DECISION` 的事件 id 或 batch_id）；处理前用 `state_replay` 的 `_state_gate` + `oos_window_id` 查重，同一窗口重复扫描不产生第二次迁移（FSM 合法边守卫仍在）。
+  - **入口**：独立命令 `scripts/run_factor_lifecycle_review.py`，复用组合根装配 `event_log`/`lifecycle`；只判"有无未处理的新 OOS 观察事件"，不判日历。外部调度按数据更新频率调用。
+  - **与 L7 解耦**：L6 读 `VAG_DECISION`+写 `FACTOR_STATE_TRANSITION`；L7 读 `skill_graded`+写 Learnings。两入口各自独立，仅共享事件日志。
+- **分期**：① P0 补 oos_ic 落库（含守卫）② 治理入口 + oos_window_id 幂等锚点（含负向对照：同窗口重复跑不迁移、无新 OOS 事件不迁移）③ 可选把 grade 里重复的 sharpe 判定收敛到 VAG 单一来源。测试基线随实现同步；本批只出方案。
+- **出处**：`src/qagents/l6_skillstore/factor_lifecycle.py:320-390, 133-145`；`src/qagents/l5_vag/gate.py:131, 322-340`；`src/qagents/l5_vag/oos.py:49`；`src/qledger/events.py:78-79`；`src/qledger/effect/state_replay.py:7-18`；`src/qorchestrator/orchestrator.py:1488/1529`；`src/qorchestrator/run_single_round.py:1-13`；用户 2026-12-16 提问。
+- **待决**：oos_window_id 用事件 id 还是 batch_id；治理入口是否复用 L7 独立命令的调度通道；均未落地。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106（105 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107（106 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 + Q107 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
