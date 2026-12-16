@@ -188,7 +188,8 @@ class FactorLifecycleManager:
                     oos_ic: float = 0.0,
                     capacity_status: str = "healthy",
                     weight_multiplier: Optional[float] = None,
-                    observation_ref: Optional[str] = None
+                    observation_ref: Optional[str] = None,
+                    oos_ic_available: Optional[bool] = None
                     ) -> FactorLifecycleRecord:
         """统一状态转移 + 写审计事件（P0：权重随事件落盘）。
 
@@ -248,6 +249,10 @@ class FactorLifecycleManager:
                 "weight_multiplier": record.weight_multiplier,
                 "reason": reason,
             }
+            # Q110：IC 数据源就绪标志。None（未显式传）→ 不写该字段，零行为
+            # 变更；显式 True/False → 写 payload 供审计判据统计是否含 IC 判据。
+            if oos_ic_available is not None:
+                transition_payload["oos_ic_available"] = bool(oos_ic_available)
             # Q109：observation_ref 只进 payload（业务去重），不进 effect_key。
             # 延迟 import 避免 l6_skillstore 包初始化环；off(None) 时原样。
             if observation_ref is not None:
@@ -329,7 +334,7 @@ class FactorLifecycleManager:
 
     def update_state(self, fid: str,
                      oos_sharpe: float,
-                     oos_ic: float,
+                     oos_ic: Optional[float] = None,
                      capacity_status: str = "healthy",
                      observation_ref: Optional[str] = None) -> FactorLifecycleRecord:
         """
@@ -340,6 +345,13 @@ class FactorLifecycleManager:
         - watch → decaying：oos_sharpe < 0.1 或 oos_ic < 0.005
         - decaying → downweight：连续 3 次检查都是 decaying
         - downweight → retired：oos_sharpe < 0 或容量 REJECT
+
+        oos_ic 数据源就绪守卫（Q110 方案 C）：``None`` 表示样本外 IC 数据
+        未就绪（真机链路无真实前瞻收益，见台账 Q110），此时 **IC 判据整条
+        禁用**、只用 oos_sharpe 判衰减——绝不把缺数据当 0 喂进去（那会让
+        所有 ACTIVE 因子因 ``0 < 0.02`` 被误判 WATCH）。显式传 float 时
+        判据与旧版完全一致，零行为变更。事件 payload 记
+        ``oos_ic_available`` 供审计判据统计。
 
         observation_ref（Q109）：可选，来自 factor_oos_observation 事件的 id，
         只写进 FACTOR_STATE_TRANSITION payload 做跨 run 业务去重；**不进
@@ -358,20 +370,30 @@ class FactorLifecycleManager:
 
         old_state = record.current_state
 
+        # Q110：IC 数据源是否就绪。None → 禁用 IC 判据，只用 sharpe。
+        ic_ready = oos_ic is not None
+        ic_value = float(oos_ic) if ic_ready else float("nan")
+        ic_low_02 = ic_ready and ic_value < 0.02
+        ic_low_005 = ic_ready and ic_value < 0.005
+
         # 判定新状态
         new_state = old_state
         weight_multiplier = record.weight_multiplier
         reason = ""
 
         if old_state == FactorState.ACTIVE:
-            if oos_sharpe < 0.3 or oos_ic < 0.02:
+            if oos_sharpe < 0.3 or ic_low_02:
                 new_state = FactorState.WATCH
-                reason = f"oos_sharpe={oos_sharpe:.2f}, oos_ic={oos_ic:.3f}"
+                reason = (f"oos_sharpe={oos_sharpe:.2f}, "
+                          + (f"oos_ic={ic_value:.3f}" if ic_ready
+                             else "oos_ic=unavailable"))
 
         elif old_state == FactorState.WATCH:
-            if oos_sharpe < 0.1 or oos_ic < 0.005:
+            if oos_sharpe < 0.1 or ic_low_005:
                 new_state = FactorState.DECAYING
-                reason = f"oos_sharpe={oos_sharpe:.2f}, oos_ic={oos_ic:.3f}"
+                reason = (f"oos_sharpe={oos_sharpe:.2f}, "
+                          + (f"oos_ic={ic_value:.3f}" if ic_ready
+                             else "oos_ic=unavailable"))
 
         elif old_state == FactorState.DECAYING:
             # 连续 3 次 decaying 才降权
@@ -397,15 +419,23 @@ class FactorLifecycleManager:
             weight_multiplier = 0.5
 
         # 统一转移入口写历史 + 事件（权重随事件落盘）
+        # Q110：oos_ic=None 时传 ic_value(nan) 入事件 payload，并置
+        # oos_ic_available=False 供审计；判据已在上面用 ic_ready 守卫，
+        # nan 只做记录、绝不参与比较（nan<0.02 恒 False，也不会误判）。
         self._transition(
-            fid, new_state, reason, oos_sharpe, oos_ic, capacity_status,
+            fid, new_state, reason, oos_sharpe,
+            ic_value if ic_ready else None, capacity_status,
             weight_multiplier=weight_multiplier,
             observation_ref=observation_ref,
+            oos_ic_available=ic_ready,
         )
 
         # 更新 record 的观测字段（权重已由 _transition 写入）
         record.oos_sharpe = oos_sharpe
-        record.oos_ic = oos_ic
+        # Q110：IC 缺数据时保留上次值，不用 None/nan 污染投影；available 标志
+        # 已在事件里留痕，投影层据此判断该次判据是否含 IC。
+        if ic_ready:
+            record.oos_ic = ic_value
         record.capacity_status = capacity_status
 
         return record

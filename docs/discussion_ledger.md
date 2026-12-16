@@ -1103,7 +1103,7 @@
 - **待决**：观察批次 run_id 的生成口径（复用 `RunIdentity.create` 还是新前缀）；均无代码改动。
 - **2026-12-16 落地（用户「可以，把新观察事件 + observation_ref 一起落地」）**：机制层已实现并验证，effect_key 未改。① `qledger/events.py` 新增 `FACTOR_OOS_OBSERVATION` 常量并进 FLOW_EVENTS；② `qagents/l6_skillstore/oos_observation.py` 新纯函数模块（`build_observation_payload` / `observation_ref_from_transitions` / `assert_run_observation_boundary` / `transition_payload_with_ref`）；③ `FactorLifecycleManager.update_state()` 加可选 `observation_ref` 透传进 `FACTOR_STATE_TRANSITION` payload，off(None) 零行为变更；④ `ARCHITECTURE.md` 增 §6.1 两层幂等表。守卫 8 项（`src/tests/core/test_oos_observation_ref.py`）：字段构造、空值拒绝、同 ref 命中/换 ref 不命中、run 边界负向、off noop、payload 落地、向后兼容、effect_key 排除观测值（含换 fid 换键负向对照）。定向 8 passed；架构守卫 129 passed；全量 **1473 passed / 5 skipped / 0 failed**（1465+8，252s 零回归）；基线 6 文档 8 处标记 + test_baseline.json 同步 1465→1473。**剩余边界（未做，属后续立项）**：治理入口调用 `update_state()` 的生产接线、`oos_ic` 生产来源、观察批次 run_id 口径、L7 独立入口。
 
-### Q110 oos_ic 生产前置取证：真机链路无真实前瞻收益，IC 是伪值（2026-12-16 用户「好的」=同意做 Q109 建议的 oos_ic 生产硬前置）——`PARTIAL`（取证完成，方案分叉待用户拍板；未改代码）
+### Q110 oos_ic 生产前置取证：真机链路无真实前瞻收益，IC 是伪值（2026-12-16 用户「好的」=同意做 Q109 建议的 oos_ic 生产硬前置）——`CONCLUDED`（用户拍板方案 C：先接线用 sharpe、IC 缺数据不判；已落地并验证）
 - **取证事实（先代码后假设）**：
   - `StatisticalResult`（`l5_vag/result.py:9-30`）只有 `mean_oos_sharpe`，无任何 IC 字段；`StatisticalChecker.check()`（`statistical.py:28-109`）只吃 `oos_sharpes`，产出不含 IC。
   - `mean_oos_sharpe` 链路：`gate.py:127-136` → `walk_forward_split(len(net_returns))` → `rolling_oos_sharpes`（`oos.py:49`）→ `statistical.check` → `VAG_DECISION` payload 的 `statistical.mean_oos_sharpe`（`gate.py:330-340`）。这条是真链。
@@ -1117,9 +1117,15 @@
   - C 暂不做 IC：治理入口先接线，只用 oos_sharpe 单判据跑起来，`update_state` 的 IC 判据以"数据源就绪"为前置守卫（缺数据不判、不喂 0）。oos_ic 留到 A 单独立项。
 - **出处**：`src/qagents/l5_vag/{result,statistical,gate,oos}.py`；`src/qorchestrator/orchestrator.py:1239-1271,1320-1335`；`src/qagents/l6_skillstore/factor_lifecycle.py:332-374`；`src/qpanel/contract.py:230`；Q107/Q109 台账。
 - **待决**：选 A/B/C 哪一个；本条不擅自改代码。
+- **2026-12-16 落地（用户 AskUserQuestion 拍板方案 C「先接线用 sharpe」）**：
+  - ① **就绪守卫**：`factor_lifecycle.update_state(oos_ic=None)` → IC 判据整条禁用、只用 oos_sharpe；绝不把缺数据当 0（锁死"`0<0.02` 全池误判 WATCH"回归）。显式传 float 零行为变更。`record.oos_ic` 缺数据时保留上次值（不污染投影）；迁移事件 payload 加 `oos_ic_available` 标志 + reason 标 `oos_ic=unavailable`。
+  - ② **观察事件扩参**：`oos_observation.build_observation_payload(oos_ic=None)` 允许 IC 缺省，写 `oos_ic=None` + `oos_ic_available=False`。
+  - ③ **治理入口**：新模块 `qagents/l6_skillstore/lifecycle_review.py`——`rebuild_in_pool_from_events()` 从 FACTOR_STATE_TRANSITION 事件重建在池因子（因 manager._states 无 rebuild）、`observation_key()` 确定性窗口 key 作 observation_ref（Event 对象无 id，改用可 replay 的 key）、`review_cycle()` 写 FACTOR_OOS_OBSERVATION + 去重 + 调 update_state。独立于 Saga，触发由外部调度决定；数据源由调用方喂、入口不伪造。
+  - **验证**：守卫 `src/tests/core/test_lifecycle_review.py` +11（含 4 类负向对照：IC 缺数据高 sharpe 不误判 WATCH、缺数据低 sharpe 仍触发、显式 IC 零行为变更、同窗口 key 重复只迁移一次）；定向 19 passed；架构守卫 129 passed；全量 **1484 passed / 5 skipped / 0 failed**（1473+11，272s 零回归）；基线 6 文档 8 处 + test_baseline.json 同步 1473→1484。
+  - **剩余边界（Q110 方案 A 单独立项）**：oos_ic 真实生产——从面板 close 构造前瞻收益 + walk-forward 算 OOS IC 落 `VAG_DECISION.statistical.oos_ic`；届时可去掉就绪守卫、恢复 IC 判据。另：治理入口的外部调度接线（显式命令/每日任务）仍待定。
 
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109（108 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q109 闭合）
-- `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）、Q110（oos_ic 生产前置取证完成，A/B/C 方案分叉待用户拍板）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110（109 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101–Q110 闭合）
+- `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无

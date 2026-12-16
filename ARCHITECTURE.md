@@ -249,7 +249,11 @@ DSL 白名单（qkernel.dsl.functions）
 
 护栏：`observation_ref=None` 时零行为变更；一个 run_id 只允许绑定一个 observation_ref（否则撞 Effect 键）；`observation_ref` 不进 effect_key（避免"换理由换键"令恢复永不命中）。相关守卫见 `src/tests/core/test_oos_observation_ref.py`。
 
-> 现状边界：`update_state()` 与观察锚点已实现，但**生产链路尚未接线**（无独立治理入口调用它）；`oos_ic` 亦无生产来源。两者属后续独立立项，见 `docs/discussion_ledger.md` Q107–Q109。
+**IC 数据源就绪守卫（Q110 方案 C）**：`update_state(oos_ic=None)` 表示样本外 IC 数据未就绪（真机链路无真实前瞻收益，`metrics.ic` 是 `nanmean(arr−rowmean)≈0` 的伪值，见台账 Q110），此时 IC 判据整条禁用、只用 oos_sharpe 判衰减——绝不把缺数据当 0（否则 `0<0.02` 会把全池判 WATCH）。迁移事件 payload 带 `oos_ic_available` 标志供审计。显式传 float 时判据与旧版一致。
+
+**治理入口（Q110，独立于挖掘 Saga）**：`qagents/l6_skillstore/lifecycle_review.py` 提供 `review_cycle()`——从事件流重建在池因子清单（`FactorLifecycleManager._states` 无 rebuild）、按确定性 `observation_key=fid|window_start|window_end|panel_fingerprint` 去重、写 `FACTOR_OOS_OBSERVATION` 事件后调 `update_state()`。触发由外部调度决定，不塞成 Saga 第 13 步。数据源（oos_sharpe）由调用方喂，入口不伪造。守卫见 `src/tests/core/test_lifecycle_review.py`。
+
+> 现状边界：`update_state()` + 观察锚点 + 治理入口已接线；`oos_ic` 真实生产仍缺（Q110 方案 A 单独立项，需从面板 close 构造前瞻收益 + walk-forward 算 OOS IC）。当前治理只用 oos_sharpe 单判据，IC 判据以 `oos_ic=None` 守卫禁用。见 `docs/discussion_ledger.md` Q107–Q110。
 
 ---
 

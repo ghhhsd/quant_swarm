@@ -37,7 +37,7 @@ def build_observation_payload(
     window_start: str,
     window_end: str,
     oos_sharpe: float,
-    oos_ic: float,
+    oos_ic: Optional[float] = None,
     panel_fingerprint: str,
     run_id: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -46,17 +46,26 @@ def build_observation_payload(
     必填字段齐全才产出；数值强制 float、字符串强制非空，避免"看着有值
     实际 None"喂进后续判据。run_id 可选，写入 payload 的 scope 保留键由
     调用方 append(scope=...) 决定，这里只放业务字段。
+
+    Q110 方案 C：``oos_ic=None`` 表示样本外 IC 数据源未就绪（真机链路无
+    真实前瞻收益），此时 payload 写 ``oos_ic=None`` +
+    ``oos_ic_available=False``，治理入口据此只用 oos_sharpe 判据，**绝不
+    把缺数据当 0**。显式传 float 时 oos_ic_available=True，零行为变更。
     """
     payload: Dict[str, Any] = {
         "fid": str(fid),
         "window_start": str(window_start),
         "window_end": str(window_end),
         "oos_sharpe": float(oos_sharpe),
-        "oos_ic": float(oos_ic),
+        "oos_ic": float(oos_ic) if oos_ic is not None else None,
         "panel_fingerprint": str(panel_fingerprint),
+        "oos_ic_available": oos_ic is not None,
     }
     for key in OBSERVATION_REQUIRED_FIELDS:
         value = payload[key]
+        # Q110：oos_ic 允许 None（数据源未就绪），其余必填字段不得为空。
+        if key == "oos_ic" and value is None:
+            continue
         if isinstance(value, str) and not value:
             raise ObservationBoundaryError(
                 f"观察事件字段 {key} 不能为空")
