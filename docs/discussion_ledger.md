@@ -996,8 +996,15 @@
 - **出处**：用户 2026-12-16 指令；`D:/quant_data/parquet/` 各表 date=* 分区实测（fused/market_daily 停 12-11、financials_full 停 11-13 且 5562 只、ftshare_valuation_all 9.7M 行）；`D:/quant_data/deep_pipeline_finalize.log`、`build_financials_full_20261212.log`；`.workbuddy/memory/automations/bf08075b-*/memory.md`、`787eba47-*/memory.md`（历史执行逻辑与踩坑）；`scripts/fetch_incremental.py`、`fuse_sources.py`、`run_ths_daily.py` 参数；automation 创建返回 id `f8dfbce6` / `941a9c94`。
 - **结论与续接**：每日数据两条链路已恢复自动调度；其它数据缺口经取证均已完成，无需建任务。本批未改任何 `.py`，测试基线不变（1453）。三个自动任务现状：NeoData 资金流 `9244f9bd`（PARTIAL，待 neodata 授权）、每日增量 `f8dfbce6`（ACTIVE）、同花顺日更 `941a9c94`（ACTIVE）。
 
+### Q102 ARCHITECTURE.md 去历史包袱重写 + codegen_failed 方案讨论（2026-12-16 用户「这个重新下一下，只要最新的描述，不需要历史包袱。另外看一下 codegen_failed 有无方案解决，我们讨论一下」）——`PARTIAL`（文档已重写落地；codegen_failed 方案待用户拍板）
+- **文档部分（已完成）**：取证发现旧 `ARCHITECTURE.md` 第 64/68/97–109 行仍引用已物理删除的 `quant_swarm.main_tier.*` / `quant_swarm.core.memory`，且含大段 Q98/Q99 迁移史与 G6 清零叙事。已整篇重写为纯现状代码地图：12 步 Saga 落点全改为 q* 真相源、删历史对照表/迁移叙事、新增 §6 `CODEGEN_FAILED` 语义与失败分类、§9 明确不做去掉批次编号。未改任何 `.py`，测试基线不变。
+- **codegen_failed 取证（代码事实，非假设）**：① `qorchestrator/orchestrator.py::_l2_agent_coding` 第 1125–1139 行把 `MultiAgentNetwork.run()` 的**任何**异常统一记 `CODEGEN_FAILED` + 0 分 trial（`consume_backtest=False`），payload 带 error + traceback —— 该事件是宽口径失败桶，不是单一根因。② 会话记录取证的真机 error 分三类：provider 传输（`LLM 调用失败: call failed after retries`，早期 qwen Event loop is closed，已修）、schema 校验（`view.'…' 不在枚举`、`evidence.期望 array 实际 str`，Q96 已注入 schema 文本+null 归一化）、DSL 白名单（`未声明字段: ml_strategy_congestion_index`，codegen.py 已有一次回灌符号集重试）。③ Q99 最新真机 `codegen_failed=2` 记载为“LLM JSON 输出格式问题”，事件库已清理，原文不可再核。
+- **待决**：是否对宽口径失败桶做细化（拆事件类型 / 分类 payload）+ 是否扩大 Agent 层有限重试（只对 schema/JSON/AST 三类确定性失败，不动 provider 拒 fallback 纪律）。方案见本次对话，待用户拍板后再落地；本条不擅自改代码。
+- **出处**：用户 2026-12-16 指令；`src/qorchestrator/orchestrator.py:1125-1139`；`src/qagents/l2_agents/codegen.py:99-133`；`src/qllm/defensive_parser.py`（parse_structured 严格校验）；会话记录 `995c58ca-…jsonl` 真机 error 样本；`.workbuddy/memory/2026-12-16.md` Q97/Q99 真机小结。
+
 ## 统计（截至 2026-12-16）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101（100 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
+- `PARTIAL` 追加：Q102（ARCHITECTURE.md 去历史包袱已重写落地；codegen_failed 细化/重试方案待用户拍板）
 - `TODO`：无
