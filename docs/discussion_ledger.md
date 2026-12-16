@@ -1068,8 +1068,25 @@
 - **出处**：`src/qagents/l6_skillstore/factor_lifecycle.py:320-390, 133-145`；`src/qagents/l5_vag/gate.py:131, 322-340`；`src/qagents/l5_vag/oos.py:49`；`src/qledger/events.py:78-79`；`src/qledger/effect/state_replay.py:7-18`；`src/qorchestrator/orchestrator.py:1488/1529`；`src/qorchestrator/run_single_round.py:1-13`；用户 2026-12-16 提问。
 - **待决**：oos_window_id 用事件 id 还是 batch_id；治理入口是否复用 L7 独立命令的调度通道；均未落地。
 
+### Q108 两个待拍板点详解 + Q107 触发源假设的重要更正（2026-12-16 用户「两个待拍板，详细讲一下」）——`CONCLUDED`（纯方案讨论，未改代码；结论：① oos_window_id 两个候选都不成立，须改为"观察窗口事件 id"，由新建观察事件承载；② L6/L7 独立入口不该共用调度通道，只共享事件日志；③ 更正 Q107——VAG_DECISION 不覆盖已晋升因子，触发源须新建观察事件）
+- **Q107 假设的更正（取证先行，不能带着错误方案拍板）**：
+  - Q107 写"新 `VAG_DECISION` 到达即触发该 fid 的 `update_state()`"。取证发现这是错的：`_l5_vag_gate`（`orchestrator.py:1308-1348`）只遍历 `ctx["backtested"]`（**本轮新候选**），已晋升 ACTIVE 因子**不产生** `VAG_DECISION`。
+  - 存量因子唯一被重算处是 `_collect_pool`（`:1351-1388`），用 `get_active_expressions()` + `_compute_metrics(expr, panel)` 算 `pool_sharpes`，但① 不走 walk-forward OOS（只是 `_compute_metrics` 的 `ic*3` 伪 sharpe，`:1275`），② 结果只作防冗余参照、不落事件，③ 按 expression 非 fid。故它不是可用的观察数据源。
+  - 结论：L6 观察的触发源**必须新建"样本外观察事件"**（承载 fid + 新窗口的 oos_sharpe/oos_ic），不能复用 `VAG_DECISION`。Q107 的"oos_window_id 用 VAG 事件 id 或 batch_id"随之失效，见下。
+- **拍板点 1：oos_window_id 用什么**（原候选"事件 id / batch_id"均不成立，给出第三个正确选项）：
+  - **batch_id 为什么不成立**：`orchestrator.py:336` `batch_id: str = "batch_001"` 默认值，组合根未显式传时**所有轮次共用同一个 batch_id**（`ctx.setdefault("batch_id", self.batch_id)`，`:427`）。用它做幂等键 → 第二轮观察会被误判为已处理 → 永久不再观察。且 batch_id 是轮次级、非观测窗口级，粒度不对。
+  - **VAG 事件 id 为什么不成立**：VAG_DECISION 不含已晋升因子（见更正），根本没有"该 fid 的新 VAG 事件 id"可作锚。
+  - **建议：新建 `factor_oos_observation` 事件**（或复用已有事件名 + payload 扩展，视是否需独立语义），每次观察窗计算产出一条，payload 带 `fid` / `window_start` / `window_end` / `oos_sharpe` / `oos_ic` / `panel_fingerprint`（数据口径锚）。幂等键 = 该观察事件的 id（全局单调 AUTOINCREMENT，`sqlite_event_log.py:53-59`）；`FACTOR_STATE_TRANSITION` payload 回写 `observation_ref` 指向它。同一观察事件被重复扫描 → `_state_gate`（`factor_lifecycle.py:133`）+ observation_ref 查重 → 不产生第二次迁移。理由：观察窗口是独立语义事件，锚点自洽、可审计、replay 可重建，不依赖轮次/batch。
+  - **注意现有 FSM replay 键不含 fid/window**：`state_replay.py:46-66` 的 `SCOPE_KEYS` 只放 run_id，`oos_sharpe/oos_ic/reason` 都在 `STATE_PARAM_NOISE` 被剔除（"这次状态写发生过"而非"描述一致"）。因此**幂等必须靠 payload 里的 observation_ref 显式查重**，不能指望 effect_key 自动区分不同窗口——否则换窗口的合法迁移会被误判为重复而跳过。这是必须写进实现的负向对照点。
+- **拍板点 2：L6/L7 是否共用调度通道**：
+  - **代码事实**：L7 独立入口候选 `scripts/run_l7_reflect.py`（Q106，未建）与 L6 `scripts/run_factor_lifecycle_review.py`（Q107，未建）都还没落地；现有 `run_lifecycle.py:70-71` 已明确 REFLECT「不属于一次 run_full，留给独立流程」，`PRODUCTION_STAGES` 刻意不含 REFLECT；两入口都计划复用组合根装配。
+  - **建议：不共用调度通道，各自独立入口，只共享事件日志**。三条理由：① 触发条件不同——L7 看 `skill_graded` 条数门槛（Q106），L6 看新 `factor_oos_observation` 事件（本次更正），共用一个触发器必然互相空转；② 失败隔离——L7 grade 是 best-effort（`orchestrator.py:1682`），L6 FSM 迁移须严格幂等，同一进程里一个失败不该拖另一个；③ 幂等域不同——L7 锚点 `n_grades_seen`，L6 锚点 observation_ref，共用调度会让"谁推进哪个游标"耦合。共享的只有 `event_log`（append-only 事实源），这也符合"功能独立"设计红线（Q105）。
+  - **若用户坚持单一调度**：可做一个 `scripts/run_governance_tasks.py` 分发器，内部**串行调两个独立函数**、各自独立游标与异常边界——但仍是两个逻辑入口，不是合并触发条件。
+- **出处**：`src/qorchestrator/orchestrator.py:336, 427, 1308-1348, 1351-1388, 1239-1276`；`src/qledger/effect/state_replay.py:46-66, 94-120`；`src/qledger/event_log/sqlite_event_log.py:53-59`；`src/qops/ops/run_lifecycle.py:70-78`；Q106/Q107 台账。
+- **待决**：新建观察事件的正式事件名与 payload 字段（建议 `factor_oos_observation`）；是否采纳"不共用调度"；`oos_ic` 前置（Q107 P0）仍是硬依赖。均未落地。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107（106 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 + Q107 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108（107 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 + Q105 + Q106 + Q107 + Q108 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
