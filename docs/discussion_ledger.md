@@ -1013,8 +1013,19 @@
 - **出处**：`src/qorchestrator/orchestrator.py:1487-1522`（shadow）、`:1524-1628`（promotion）、`:1675+`/`:1818+`（L7）；`src/qagents/l6_skillstore/factor_lifecycle.py:27-58`（状态与合法边）、`:320-380`（update_state 判据）；全库 `grep update_state(` 仅 docstring+2 测试；用户 2026-12-16 提问。
 - **待决**：是否把"晋升后观察"作为独立机制立项；触发口径（交易日驱动 / 累积样本驱动 / 显式命令）；是否复用 `qledger.effect.state_replay` 的 FSM 幂等键。
 
+### Q104 L7 建议怎么做（承接 Q103「晋升后观察放哪里」）（2026-12-16 用户问「l7建议怎么做？」）——`CONCLUDED`（纯讨论，未改代码；结论：不建议把晋升后观察塞进 L7，应做独立因子池治理入口；L7 保持角色技能进化职责）
+- **代码事实（先取证再讨论）**：
+  1. **L7 是角色技能进化层，不是因子生命周期层**：`_l7_learning_write_cycle`（`orchestrator.py:1675-1816`）的 grade 逐个因子写 `skill_graded` 事件，但 `target_skill="codegen"` 固定（`orchestrator.py:1729`），产物是 `NightlyGrade`/`skill_score`/`PromptLearning`，消费方是 `QuarterlyReflector` → `PromptGate` → `Learnings` 提示词（`skill_state_tracker.py:52-68`），**不写** `factor_state_transition`。
+  2. **数据入口不同**：L7 grade 只读 `ctx["backtested"]`（`orchestrator.py:1698-1701`，本轮新挖因子）；晋升后观察要读已晋升的非 RETIRED 因子（`FactorLifecycleManager.get_active_factors()`，`factor_lifecycle.py:421`）并喂入新时间窗的 `oos_sharpe/oos_ic`（`update_state()` 入参，`:320`），二者输入集合不重叠。
+  3. **时间语义不同**：`NightlyGrader` / `QuarterlyReflector` 是命名而非真实日历调度——`reflect()` 的触发条件是 `len(grades)<90 and round_idx%90!=0` 即空转（`quarterly_reflector.py:51-55`），L7 整体随每轮 Saga 调用；晋升后观察本质跨时间窗，需等新样本外数据积累。
+  4. **失败语义冲突**：L7 在 Saga 里 `no_compensation=True`（`orchestrator.py:539-540`）且全链路 best-effort（任一环失败只写事件不阻断，`:1682`）；因子状态迁移要严格幂等、有状态，不能混进 best-effort 桶。
+  5. **grader 无 oos 字段**：`NightlyGrade` 只有 `realized_sharpe_raw/adjusted`（`nightly_grader.py:91-120`），没有 `oos_sharpe/oos_ic`，直接改它做观察等于换语义。
+- **结论（建议）**：L7 保持现状不动。晋升后观察独立立项为「因子池治理」入口（如 `scripts/run_lifecycle_review.py` / qops 任务）：重放事件流 → 取 ACTIVE/WATCH/DECAYING 因子 → 对新样本外窗算 `oos_sharpe/oos_ic` → 调 `update_state()` → 写 `factor_state_transition`（append-only）；与挖掘 Saga 完全解耦，由显式命令/每日任务按新数据触发；幂等复用已有 `_state_gate`（`factor_lifecycle.py:133`）+ 按 `(fid, review_window)` 去重。与 L7 的唯一共享是同一事件日志，不共享 grade 语义与 tracker。
+- **出处**：`src/qorchestrator/orchestrator.py:539-540, 1675-1816, 1729, 1698`；`src/qagents/l7_agent_evolution/{nightly_grader.py:91-120, quarterly_reflector.py:51-55, skill_state_tracker.py:52-68}`；`src/qagents/l6_skillstore/factor_lifecycle.py:133, 320, 421`；用户 2026-12-16 提问。
+- **待决**：独立入口的触发口径（显式命令 / 每日任务 / 累积样本驱动）；是否立项实现（承接 Q103 待决，未拍板前不改代码）。
+
 ## 统计（截至 2026-12-16）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103（102 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 闭合）
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q101、Q102、Q103、Q104（103 项；Q100 为 PARTIAL，故 Q1–Q99 + Q101 + Q102 + Q103 + Q104 闭合）
 - `PARTIAL`：Q100（自动任务 `9244f9bd` 已建 ACTIVE，但 neodata 连接器未绑定，任务能否拉数取决于运行时会话是否注入 neodata；待用户授权或确认注入）。其余无——2026-12-15 Q89/Q90 随 G0–G5 八批全部落地、Q91 随组合根收编落地转 `CONCLUDED`；2026-12-14 六条历史 PARTIAL 随实施消解或收口完成转 `CONCLUDED` 并移入上方列表——Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；其「不启动 G0–G5」部分已于 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）
 - `TODO`：无
