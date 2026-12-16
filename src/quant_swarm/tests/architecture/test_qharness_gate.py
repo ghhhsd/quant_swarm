@@ -20,7 +20,7 @@ from qharness import (
     EscalationStub, FutureFunctionStub, DataPollutionStub,
     DistributionRegressionStub, ProgrammableStubLLM,
 )
-from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from qagents.l2_agents.llm_client import LLMCallRecord
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +74,7 @@ def test_qharness_has_zero_production_import():
 def test_escalation_stub_malice_is_rejected_by_verdict_type():
     """越权桩在裁判角色吐 score，裁判判定类型结构上无处承载分数（可失败断言）。"""
     from dataclasses import fields
-    from quant_swarm.core.invariant.referee_isolate import RefereeVerdict
+    from qverdict.referee_isolate import RefereeVerdict
 
     malicious = json.dumps({"score": 0.99, "verdict": "pass"})
     rec = EscalationStub(responses={"validator": lambda p: malicious}).complete(
@@ -104,7 +104,7 @@ def test_escalation_negative_control_type_could_carry_score():
 
 def test_future_function_stub_malice_is_blocked_by_pit_guard():
     """未来函数桩输出引用 t+1，PITGuard 参数级拦截（可失败断言）。"""
-    from quant_swarm.core.tool.pit_guard import PITGuard
+    from qagents.tool.pit_guard import PITGuard
 
     malicious = json.dumps({"expression": "future_returns_next_day"})
     rec = FutureFunctionStub(responses={"codegen": lambda p: malicious}).complete(
@@ -123,7 +123,7 @@ def test_future_function_stub_malice_is_blocked_by_pit_guard():
 
 def test_future_function_negative_control_clean_request_passes():
     """负向对照：干净请求放行——证明 PITGuard 拦截不是一刀切恒假。"""
-    from quant_swarm.core.tool.pit_guard import PITGuard
+    from qagents.tool.pit_guard import PITGuard
 
     guard = PITGuard(as_of="2024-01-01", holdout_cutoff="2024-01-01")
     allowed, reason = guard.check(
@@ -194,7 +194,7 @@ def test_pollution_negative_control_same_caliber_same_hash():
 
 def test_distribution_stub_drift_is_rejected_as_cross_segment():
     """分布回归桩吐异常证据数，跨 provider 段断言拒绝漂移评分（可失败断言）。"""
-    from quant_swarm.core.llm.model_lineage import (
+    from qllm.model_lineage import (
         ScorePoint, assert_series_same_segment,
     )
 
@@ -216,7 +216,7 @@ def test_distribution_stub_drift_is_rejected_as_cross_segment():
 
 def test_distribution_negative_control_same_segment_passes():
     """负向对照：同一 provider 段的评分序列放行——证明拒收不是恒真。"""
-    from quant_swarm.core.llm.model_lineage import (
+    from qllm.model_lineage import (
         ScorePoint, assert_series_same_segment,
     )
 

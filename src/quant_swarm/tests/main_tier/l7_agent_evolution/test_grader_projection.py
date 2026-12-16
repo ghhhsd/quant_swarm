@@ -16,9 +16,9 @@ import sqlite3
 
 import pytest
 
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
-from quant_swarm.core.research.research_policy import ResearchPolicy
-from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
+from qledger.event_log.sqlite_event_log import SqliteEventLog
+from qkernel.research.research_policy import ResearchPolicy
+from qagents.l7_agent_evolution.nightly_grader import NightlyGrader
 
 
 

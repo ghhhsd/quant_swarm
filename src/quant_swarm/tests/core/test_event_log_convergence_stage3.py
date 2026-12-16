@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog
+from qledger.event_log import EventLog
 
 
 def _append_segmented(log: EventLog, n: int) -> None:

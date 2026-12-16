@@ -11,8 +11,8 @@
 """
 import pytest
 
-from quant_swarm.core.stats import SearchBatchCounter, ScreeningLevel
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.trial_counter import SearchBatchCounter, ScreeningLevel
+from qledger.event_log import SqliteEventLog
 
 
 def _make_counter(tmp_path):

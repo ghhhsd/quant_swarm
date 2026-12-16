@@ -13,11 +13,10 @@ L3 演化测试。
 import pytest
 import numpy as np
 
-from quant_swarm.main_tier.l3_evolution import (
-    Factor, EvolutionEngine,
-)
-from quant_swarm.main_tier.l3_evolution.tree import EvolutionTree
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l3_evolution.factor import Factor
+from qagents.l3_evolution.engine import EvolutionEngine
+from qagents.l3_evolution.tree import EvolutionTree
+from qledger.event_log import SqliteEventLog
 
 
 def _make_engine(tmp_path, **kwargs):

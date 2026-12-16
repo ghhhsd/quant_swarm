@@ -5,18 +5,18 @@
 """
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.effect import (
+from qledger import events as flow_events
+from qledger.config import KernelConfig
+from qledger.effect import (
     RESUME, READ_ONLY, ExecutionState, TrialReplayContext, TrialReplayStop,
     compute_trial_effect_key, read_effect,
 )
-from quant_swarm.core.effect.trial_replay import (
+from qledger.effect.trial_replay import (
     DEFAULT_TRIAL_IMPL_FP, TRIAL_OP, TrialEffectMeta,
 )
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.stats import ScreeningLevel
-from quant_swarm.main_tier.l0_governance import GovernanceLayer
+from qledger.event_log import SqliteEventLog
+from qledger.trial_counter import ScreeningLevel
+from qagents.l0_governance import GovernanceLayer
 
 BATCH = "b_001"
 HID = "h_factor_1"
@@ -228,7 +228,7 @@ def test_effect_meta_is_attached_in_same_trial_event(tmp_path):
         k: v for k, v in event.payload.items()
         if k not in ("_effect", "_scope")
     }
-    from quant_swarm.core.stats.trial_counter import TrialRecord
+    from qledger.trial_counter import TrialRecord
     rec = TrialRecord(**payload)
     assert rec.hid == HID
     assert rec.counted_in_n is True

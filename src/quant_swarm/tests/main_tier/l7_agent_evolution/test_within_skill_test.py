@@ -1,6 +1,6 @@
 """within_skill_intercept_shift 测试。"""
 import pytest
-from quant_swarm.main_tier.l7_agent_evolution.within_skill_test import (
+from qagents.l7_agent_evolution.within_skill_test import (
     within_skill_intercept_shift,
 )
 

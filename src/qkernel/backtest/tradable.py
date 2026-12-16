@@ -20,7 +20,7 @@ v1 采用保守策略：仅屏蔽「无数据 + 一字板」两类最确定的�
 from typing import Optional
 import numpy as np
 
-from quant_panel import Panel
+from qpanel import Panel
 
 
 # A 股主板涨跌停幅度（ST 股 5% 留作后续扩展）

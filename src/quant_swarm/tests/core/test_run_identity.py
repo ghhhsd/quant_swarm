@@ -14,12 +14,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from quant_panel import Panel, Provenance, ResearchMode, ResearchModeViolation
+from qpanel import Panel, Provenance, ResearchMode, ResearchModeViolation
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.events import RESEARCH_MODE_ENTERED
-from quant_swarm.core.research_mode import enter_research_mode
-from quant_swarm.core.run_identity import RunIdentity
+from qledger.event_log import SqliteEventLog
+from qledger.events import RESEARCH_MODE_ENTERED
+from qops.research_mode import enter_research_mode
+from qops.run_identity import RunIdentity
 
 
 def _panel(artifact_id: str = "v-test123") -> Panel:

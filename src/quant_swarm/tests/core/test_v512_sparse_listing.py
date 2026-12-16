@@ -7,14 +7,14 @@
 """
 import numpy as np
 
-from quant_swarm.core.backtest import PanelData
-from quant_ingest import PanelBuilder
-from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
+from qkernel.backtest import PanelData
+from qdata import PanelBuilder
+from qkernel.portfolio import PortfolioConfig, PortfolioBuilder
 
 
 def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
     """构造"不同资产不同上市日"的面板：早期行部分资产 returns 为 NaN。"""
-    from quant_ingest import generate_synthetic_data
+    from qdata import generate_synthetic_data
     df = generate_synthetic_data(n_days, n_assets, seed=seed)
     panel = PanelBuilder().build(df)
 

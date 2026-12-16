@@ -21,7 +21,7 @@ import sys
 
 import pytest
 
-from quant_swarm.core.invariant.referee_isolate import (
+from qverdict.referee_isolate import (
     RefereeEvidence,
     RefereeVerdict,
     IsolatedReferee,
@@ -121,7 +121,7 @@ def test_isolated_referee_rejects_forbidden_expression():
 def test_referee_process_cannot_import_evolution_side():
     """进程层隔离负向对照：裁判子进程屏蔽进化侧符号。
 
-    复用项目已有 meta_path blocker 模式（同 quant_stats 独立发包判据）：
+    复用项目已有 meta_path blocker 模式（同 qstats 独立发包判据）：
     在裁判隔离环境下，进化侧符号（quant_swarm.orchestration）不可 import，
     否则「物理隔离」是假阳性。
     """

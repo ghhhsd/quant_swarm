@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.llm.config import Capabilities, ProviderConfig
-from quant_swarm.core.llm.model_lineage import ModelConfigRegistry
+from qledger.event_log import SqliteEventLog
+from qllm.config import Capabilities, ProviderConfig
+from qllm.model_lineage import ModelConfigRegistry
 
 
 MODEL_CONFIG_CHANGED = "model_config_changed"
@@ -175,7 +175,7 @@ def test_probe_serve_names_skips_fixed_id_provider(tmp_path):
     """固定 id provider（openai，非滚动别名）不拉 /models，返回空。"""
     import asyncio
 
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     client = create_llm_client(
         event_log=_log(tmp_path),
@@ -191,7 +191,7 @@ def test_probe_serve_names_reconciles_rolling_alias(tmp_path, monkeypatch):
     """滚动别名 provider 拉 /models 的 name 并对账（mock http）。"""
     import asyncio
 
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     log = _log(tmp_path)
@@ -230,7 +230,7 @@ def test_probe_serve_names_detects_drift_and_segments(tmp_path, monkeypatch):
     """probe_serve_names 两次探测到 name 变化 → 切段 + 写事件。"""
     import asyncio
 
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     log = _log(tmp_path)
@@ -282,7 +282,7 @@ def test_reconcile_rolling_aliases_cold_start(tmp_path, monkeypatch):
     显式动作。openai（rolling_alias=False）不应发 HTTP；deepseek/qwen
     （rolling_alias=True）应各自对账。
     """
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
@@ -326,7 +326,7 @@ def test_reconcile_rolling_aliases_cold_start(tmp_path, monkeypatch):
 
 def test_reconcile_rolling_aliases_skips_when_http_fails(tmp_path, monkeypatch):
     """对账 HTTP 失败不阻断冷启动，静默跳过（不伪造漂移）。"""
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")
@@ -357,14 +357,20 @@ def test_http_client_rebuilt_across_event_loops(tmp_path):
     """
     import asyncio
 
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     log = _log(tmp_path)
     client = create_llm_client(event_log=log, enforce_role_routing=False,
                                stub_backend=None)
 
+    # 保活旧 client：仅比较 id() 时旧对象可能已被 GC、新对象复用同一内存
+    # 地址，导致"未重建"的假阴性（全量套件里偶发，单跑不现）。
+    held = []
+
     async def get():
-        return id(client._get_http())
+        http = client._get_http()
+        held.append(http)
+        return id(http)
 
     a = asyncio.run(get())
     b = asyncio.run(get())
@@ -381,7 +387,7 @@ def test_injected_http_client_not_rebuilt(tmp_path):
     """负向/兼容对照：外部注入的 http client（_http_loop=None）不得被重建。"""
     import asyncio
 
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     log = _log(tmp_path)
     client = create_llm_client(event_log=log, enforce_role_routing=False,

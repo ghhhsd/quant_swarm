@@ -42,11 +42,11 @@ sys.path.insert(0, _SRC)
 
 import polars as pl
 
-from quant_ingest import DataLayout, IngestPipeline
-from quant_ingest.aligner import MultiSourceAligner
-from quant_ingest.parquet_source import ParquetDataSource
+from qdata import DataLayout, IngestPipeline
+from qdata.aligner import MultiSourceAligner
+from qdata.parquet_source import ParquetDataSource
 from qledger.event_log import SqliteEventLog
-from quant_ingest.zhitu_source import ZhituDataSource
+from qdata.zhitu_source import ZhituDataSource
 
 DEFAULT_CODES = [
     "300308", "300502", "688825", "688256", "300750", "300394",

@@ -11,12 +11,12 @@
 import pytest
 import numpy as np
 
-from quant_swarm.main_tier.l1_favor import NarrativeGate, Narrative, Direction, DecayPattern
-from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-from quant_swarm.main_tier.l0_governance import GovernanceLayer
-from quant_swarm.core.role_taxonomy import RoleClass, role_class, is_referee
-from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l1_favor import NarrativeGate, Narrative, Direction, DecayPattern
+from qagents.l2_agents.llm_client import StubLLMClient
+from qagents.l0_governance import GovernanceLayer
+from qcommon.role_taxonomy import RoleClass, role_class, is_referee
+from qledger.config import KernelConfig
+from qledger.event_log import SqliteEventLog
 
 
 def _make_gov(tmp_path):
@@ -64,7 +64,7 @@ class _FailProbeLLM(StubLLMClient):
     def complete(self, prompt, *, role, temperature=0.7,
                  max_tokens=1024, seed=None):
         import json
-        from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+        from qagents.l2_agents.llm_client import LLMCallRecord
         return LLMCallRecord(
             agent_role=role, model=self.model, temperature=temperature,
             prompt=prompt,

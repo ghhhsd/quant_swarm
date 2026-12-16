@@ -1,19 +1,11 @@
 """批次七：双入口汇流验收。"""
 from types import SimpleNamespace
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.intake import (
-    BudgetSplit,
-    NarrativeIntake,
-    NarrativeMode,
-    NarrativeRecord,
-    NarrativeSource,
-    Provenance,
-    UserNarrativeIntake,
-    UserNarrativeRequest,
-    token_jaccard,
-)
-from quant_swarm.main_tier.l1_favor.narrative import (
+from qledger.event_log import SqliteEventLog
+from qledger.intake.budget import BudgetSplit
+from qledger.intake.narrative_intake import NarrativeIntake, UserNarrativeIntake, UserNarrativeRequest, token_jaccard
+from qledger.intake.schema import NarrativeMode, NarrativeRecord, NarrativeSource, Provenance
+from qagents.l1_favor.narrative import (
     DecayPattern, Direction, Narrative,
 )
 

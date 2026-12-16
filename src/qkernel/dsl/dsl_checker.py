@@ -12,7 +12,7 @@ DSL 检查门面（三层组合）。
 """
 from typing import Optional
 
-from quant_panel import DEFAULT_DATA_CONTRACT
+from qpanel import DEFAULT_DATA_CONTRACT
 from qkernel.failure import FailureType
 
 from qkernel.dsl.ast_layer import check_ast

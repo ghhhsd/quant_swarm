@@ -16,7 +16,7 @@ from qkernel.executor.testset import (
     RESOURCE_ABUSE_CASES, LEGIT_CASES,
 )
 from qkernel.dsl.functions import ALLOWED_FUNCS
-from quant_panel import DATA_CONTRACT
+from qpanel import DATA_CONTRACT
 
 
 @dataclass

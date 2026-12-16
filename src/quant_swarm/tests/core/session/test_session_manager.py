@@ -9,10 +9,10 @@
 """
 import pytest
 
-from quant_swarm.core.session import (
-    SessionManager, SessionProjection, SessionState,
-)
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.session.manager import SessionManager
+from qledger.session.projection import SessionProjection
+from qledger.session.schema import SessionState
+from qledger.event_log import SqliteEventLog
 
 
 def _make_manager(tmp_path):

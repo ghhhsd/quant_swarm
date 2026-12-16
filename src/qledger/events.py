@@ -147,7 +147,7 @@ MCP_CALL_AUDITED = "mcp_call_audited"
 MCP_HIDDEN_STATE_REJECTED = "mcp_hidden_state_rejected"
 
 # v6.20：内部审计事件补登（此前散落为字符串字面量，现收敛为单一真相源）
-# 存储层（数据接入侧事件名已随阶段 2 迁至 quant_ingest/events.py，不在此重复登记）
+# 存储层（数据接入侧事件名已随阶段 2 迁至 qdata/events.py，不在此重复登记）
 DATA_RETIRED = "data_retired"
 FACTS_ARCHIVED = "facts_archived"  # L0 事实段归档（移动+留痕，永不删除）
 HOLDOUT_ACCESS = "holdout_access"
@@ -278,7 +278,7 @@ FALSIFIABLE_BASELINE_BUILT = "falsifiable_baseline_built"
 MINIMAL_KERNEL_ROUND = "minimal_kernel_round"
 POLICY_ABLATION_RUN = "policy_ablation_run"
 CROSS_CUTTING_REPORT = "cross_cutting_report"
-# Saga 补偿 / 运行时（两阶段提交事件名已随阶段 2 迁至 quant_ingest/events.py）
+# Saga 补偿 / 运行时（两阶段提交事件名已随阶段 2 迁至 qdata/events.py）
 SAGA_COMPENSATION_APPLIED = "saga_compensation_applied"
 SAGA_COMPENSATION_FAILED = "saga_compensation_failed"
 SAGA_DEGRADATION_APPLIED = "saga_degradation_applied"

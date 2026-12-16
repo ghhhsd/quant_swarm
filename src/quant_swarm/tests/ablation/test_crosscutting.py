@@ -4,17 +4,17 @@
 import pytest
 import numpy as np
 
-from quant_swarm.ablation import (
-    MinimalKernel, BaselineBuilder,
-    EfficacyBudgetRegistry, EfficacyBudget,
-    LayerStateRegistry, LayerStatus,
-    PortfolioConfig, LayerSwitch, identity_filter,
-    AblationOrchestrator,
-)
-from quant_swarm.ablation.regime_split import classify_market_regimes
-from quant_ingest import generate_synthetic_data
-from quant_ingest import PanelBuilder
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.ablation.minimal_kernel import MinimalKernel
+from qagents.ablation.falsifiable_baseline import BaselineBuilder
+from qkernel.ablation.efficacy_budget import EfficacyBudgetRegistry, EfficacyBudget
+from qagents.ablation.layer_state import LayerStateRegistry, LayerStatus
+from qkernel.portfolio import PortfolioConfig
+from qkernel.ablation.layer_switch import LayerSwitch, identity_filter
+from qagents.ablation.orchestrator import AblationOrchestrator
+from qkernel.ablation.regime_split import classify_market_regimes
+from qdata import generate_synthetic_data
+from qdata import PanelBuilder
+from qledger.event_log import SqliteEventLog
 
 
 def _make_env(tmp_path):
@@ -26,11 +26,11 @@ def _make_env(tmp_path):
 
 def test_minimal_kernel_runs(tmp_path):
     log, panel = _make_env(tmp_path)
-    from quant_swarm.core.config import GLOBAL_KERNEL
-    from quant_swarm.core.stats import SearchBatchCounter
-    from quant_swarm.main_tier.l5_vag import VaGGate
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
-    from quant_swarm.core.config import KernelConfig
+    from qledger.config import GLOBAL_KERNEL
+    from qledger.trial_counter import SearchBatchCounter
+    from qagents.l5_vag.gate import VaGGate
+    from qagents.l0_governance import GovernanceLayer
+    from qledger.config import KernelConfig
 
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     gov.start_round(budget_n=10, triggered_by="test")

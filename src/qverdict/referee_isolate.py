@@ -16,7 +16,7 @@ import 空间（``InvariantRefereePanel.voters`` 是进程内 Python 函数）�
   「无法产分数」，比代码里一道 if 检查更硬（对齐白纸「`referee` 不该出现在
   scores 表」红线，以及 decisions 表 referee/verdict 归位）。
 - **进程层**：``IsolatedReferee`` 的裁判投票可跑在子进程（``subprocess`` +
-  ``meta_path`` blocker，复用 quant_stats 独立发包同款判据），进化侧通过
+  ``meta_path`` blocker，复用 qstats 独立发包同款判据），进化侧通过
   「证据进 / 判定出」的序列化边界拿判定，碰不到裁判进程的实现与内存。
 
 红线（对齐「不可进化从 if 检查变成进程边界外的物理隔离」）：

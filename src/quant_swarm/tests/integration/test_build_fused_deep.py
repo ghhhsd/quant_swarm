@@ -16,7 +16,7 @@ _SCRIPTS = _ROOT / "scripts" / "build_fused_all.py"
 if str(_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT / "src"))
 
-from quant_ingest import DataLayout  # noqa: E402
+from qdata import DataLayout  # noqa: E402
 
 
 @pytest.fixture(scope="module")

@@ -2,11 +2,11 @@
 import polars as pl
 import pytest
 
-from quant_ingest import (
+from qdata import (
     DataSource, DataSourceRegistry, CSVDataSource, APIDataSource,
     DataValidationError, generate_synthetic_data, ParquetDataSource,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 class MockDataSource(DataSource):

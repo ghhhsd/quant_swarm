@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog, EventQuery, SqliteEventLog
+from qledger.event_log import EventLog, EventQuery, SqliteEventLog
 
 
 def _append_bulk(log, n: int, types=("type_a", "type_b", "type_c")):

@@ -11,7 +11,7 @@
 from typing import Dict, Set, Any, Optional
 import numpy as np
 
-from quant_panel import DEFAULT_DATA_CONTRACT
+from qpanel import DEFAULT_DATA_CONTRACT
 from qkernel.dsl.functions import FUNCTION_SIGNATURES
 
 

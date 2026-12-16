@@ -96,26 +96,22 @@ import importlib, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))
 mode = sys.argv[2]
+# Q98：旧 shim 已删，两种冷启动顺序都只加载 q* 真相源
 if mode == "q_first":
     import qorchestrator
-    import quant_swarm.orchestration.orchestrator as o_orc
+    import qorchestrator.orchestrator as q_orc
 else:
-    import quant_swarm.orchestration.orchestrator as o_orc
+    import qorchestrator.orchestrator as q_orc
     import qorchestrator
-import quant_swarm.orchestration as o_pkg
 # 与旧包语义一致：先取 re-export 的函数；随后 import 同名子模块会把包属性
 # 覆盖为模块对象，断言必须在那之前取值。
-_pkg_rsr = o_pkg.run_single_round
-assert _pkg_rsr is qorchestrator.run_single_round
-import quant_swarm.orchestration.contract as o_contract
-import quant_swarm.orchestration.run_single_round as o_rsr
-q_orc = importlib.import_module("qorchestrator.orchestrator")
+_pkg_rsr = qorchestrator.run_single_round
 q_contract = importlib.import_module("qorchestrator.contract")
-assert o_orc.Orchestrator is q_orc.Orchestrator
-assert o_orc.SagaExecutor is q_orc.SagaExecutor
-assert o_orc.NO_COMPENSATION is q_orc.NO_COMPENSATION
-assert o_contract.ResearchContext is q_contract.ResearchContext
-assert o_rsr.run_single_round is qorchestrator.run_single_round
+q_rsr = importlib.import_module("qorchestrator.run_single_round")
+assert q_orc.Orchestrator is not None
+assert q_orc.SagaExecutor is not None
+assert q_orc.NO_COMPENSATION is not None
+assert q_rsr.run_single_round is qorchestrator.run_single_round
 # G3 行为判据：契约拒未知字段；裸 Panel 不伪造数据版本 hash。
 from qorchestrator.contract import ResearchContext, UnknownContextFieldError
 try:

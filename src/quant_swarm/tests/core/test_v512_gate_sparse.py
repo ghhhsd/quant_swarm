@@ -10,13 +10,13 @@
 """
 import numpy as np
 
-from quant_swarm.core.backtest import PanelData
-from quant_ingest import PanelBuilder
-from quant_swarm.core.event_log import SqliteEventLog
+from qkernel.backtest import PanelData
+from qdata import PanelBuilder
+from qledger.event_log import SqliteEventLog
 
 
 def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
-    from quant_ingest import generate_synthetic_data
+    from qdata import generate_synthetic_data
     df = generate_synthetic_data(n_days, n_assets, seed=seed)
     panel = PanelBuilder().build(df)
 
@@ -35,16 +35,16 @@ def _make_sparse_listing_panel(n_days=200, n_assets=10, seed=7):
 
 def test_minimal_kernel_candidates_sharpe_finite():
     """稀疏上市下 MinimalKernel 候选因子的 net_sharpe 全为有限值。"""
-    from quant_swarm.ablation.minimal_kernel import MinimalKernel
-    from quant_swarm.core.config import GLOBAL_KERNEL
+    from qagents.ablation.minimal_kernel import MinimalKernel
+    from qledger.config import GLOBAL_KERNEL
 
     panel = _make_sparse_listing_panel()
     log = SqliteEventLog(":memory:")
 
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
-    from quant_swarm.core.config import GLOBAL_THRESHOLDS
-    from quant_swarm.main_tier.l5_vag import VaGGate
-    from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
+    from qagents.l0_governance import GovernanceLayer
+    from qledger.config import GLOBAL_THRESHOLDS
+    from qagents.l5_vag.gate import VaGGate
+    from qkernel.portfolio import PortfolioConfig, PortfolioBuilder
 
     gov = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS, event_log=log)
     gov.start_round(budget_n=10, triggered_by="test")

@@ -1,6 +1,7 @@
 import pytest
-from quant_swarm.core.skill import SkillRegistry, Skill, SkillMetadata
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.skill.registry import SkillRegistry
+from qagents.skill.schema import Skill, SkillMetadata
+from qledger.event_log import SqliteEventLog
 
 
 def _make_skill(name="test"):

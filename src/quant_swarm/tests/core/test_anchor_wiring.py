@@ -11,10 +11,10 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.experiment_anchor import ExperimentAnchor
-from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
-from quant_swarm.orchestration.contract import ResearchContext
+from qledger.event_log import SqliteEventLog
+from qledger.experiment_anchor import ExperimentAnchor
+from qagents.l7_agent_evolution.nightly_grader import NightlyGrader
+from qorchestrator.contract import ResearchContext
 
 ROOT = Path(__file__).resolve().parents[4]
 ENTRY = ROOT / "scripts" / "run_agent_cycle.py"        # 公开 API shim

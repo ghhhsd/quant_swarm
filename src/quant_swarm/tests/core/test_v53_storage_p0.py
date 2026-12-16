@@ -11,8 +11,8 @@ import time
 import polars as pl
 import pytest
 
-from quant_ingest import ManifestBuilder, compute_version_hash
-from quant_swarm.core.event_log import SqliteEventLog
+from qdata import ManifestBuilder, compute_version_hash
+from qledger.event_log import SqliteEventLog
 
 
 # =============================================================================

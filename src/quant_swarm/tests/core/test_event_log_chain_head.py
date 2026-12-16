@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog, ChainVerifier
+from qledger.event_log import EventLog, ChainVerifier
 
 
 def _chain_head_path(event_log_path) -> "Path":

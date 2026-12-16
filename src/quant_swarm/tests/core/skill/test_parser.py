@@ -1,5 +1,5 @@
 import pytest
-from quant_swarm.core.skill import SkillParser, SkillParseError
+from qagents.skill.parser import SkillParser, SkillParseError
 
 VALID = """---
 name: codegen

@@ -2,12 +2,7 @@
 import numpy as np
 import pytest
 
-from quant_swarm.core.stats import (
-    denoise_correlation,
-    denoise_covariance,
-    mp_threshold,
-    orthogonalize,
-)
+from qstats.denoise import denoise_correlation, denoise_covariance, mp_threshold, orthogonalize
 
 
 def test_mp_threshold_known_value():

@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from quant_swarm.core.backtest import (
+from qkernel.backtest import (
     industry_neutralize, industry_neutralize_batch,
 )
 

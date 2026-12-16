@@ -2,11 +2,11 @@
 import numpy as np
 import pytest
 
-from quant_swarm.core.stats import (
-    SearchBatchCounter, deflated_sharpe, expected_max_sharpe,
-    bh_fdr, bh_fdr_from_records, sharpe_to_pvalue, validate_pvalues,
-    TrialRecord,
-)
+from qledger.trial_counter import SearchBatchCounter
+from qstats.deflated_sharpe import deflated_sharpe, expected_max_sharpe
+from qstats.bh_fdr import bh_fdr, bh_fdr_from_records
+from qstats.pvalue import sharpe_to_pvalue, validate_pvalues
+from qstats.result import TrialRecord
 
 
 def test_trial_counter_batch(tmp_event_log, ):

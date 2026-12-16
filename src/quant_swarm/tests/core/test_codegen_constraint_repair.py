@@ -23,7 +23,7 @@ from qagents.l1_favor.narrative import (
 from qagents.l2_agents.codegen import CodegenAgent
 from qagents.l2_agents.debate import DebateSummary
 from qagents.l2_agents.llm_client import LLMCallRecord
-from quant_swarm.core.config import AGENT_CAPABILITIES
+from qledger.config import AGENT_CAPABILITIES
 
 
 def _fixtures():
@@ -192,7 +192,7 @@ def _llm_raw(obj: dict) -> dict:
 def test_optional_null_field_is_normalized_before_validation():
     """Q96 真机 7/9 失败：可选字符串输出 null，应等价于字段缺省。"""
     from qagents.l2_agents.schema import DEBATE_TURN_SCHEMA, kernel_schema
-    from quant_swarm.core.llm.defensive_parser import DefensiveParser
+    from qllm.defensive_parser import DefensiveParser
 
     schema = kernel_schema(DEBATE_TURN_SCHEMA, "round_idx", "side")
     raw = {"argument": "vol clustering", "strength": 0.7,
@@ -204,8 +204,8 @@ def test_optional_null_field_is_normalized_before_validation():
 
 def test_required_null_field_still_rejected():
     """负向对照：必填字段的 null 必须继续拒绝（归一化非恒真放行）。"""
-    from quant_swarm.core.llm.defensive_parser import DefensiveParser
-    from quant_swarm.core.llm.errors import SchemaViolation
+    from qllm.defensive_parser import DefensiveParser
+    from qllm.errors import SchemaViolation
 
     schema = {"type": "object", "required": ["argument"],
               "properties": {"argument": {"type": "string"}}}

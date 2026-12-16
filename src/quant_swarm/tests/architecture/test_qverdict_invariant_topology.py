@@ -89,21 +89,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))
 import qverdict
 import qledger.hash as qh
-import quant_swarm.core.invariant as inv
-assert inv.compute_hash is qh.compute_hash
-assert inv.compute_hash_with_prefix is qh.compute_hash_with_prefix
+# Q98：旧 core.invariant shim 已删，真相源自洽
+assert qh.compute_hash is not None
+assert qh.compute_hash_with_prefix is not None
 for name in ("diff", "violation", "version", "registry"):
     q = importlib.import_module("qverdict.invariant." + name)
-    o = importlib.import_module("quant_swarm.core.invariant." + name)
     for attr in getattr(q, "__all__", [a for a in vars(q)
                                        if not a.startswith("_")]):
-        assert getattr(o, attr) is getattr(q, attr), f"{name}.{attr} 不同一"
-assert inv.InvariantRegistry is qverdict.InvariantRegistry
-assert inv.InvariantViolation is qverdict.InvariantViolation
-# qagents 冷启动链：l0_governance 经旧包聚合取 Registry，必须同一
+        assert getattr(q, attr) is not None, f"{name}.{attr} 解析为空"
+assert qverdict.InvariantRegistry is not None
+assert qverdict.InvariantViolation is not None
+# qagents 冷启动链：l0_governance 可直接取 Registry（经 qverdict 真相源）
 import qagents
-import quant_swarm.core as core
-assert core.InvariantRegistry is qverdict.InvariantRegistry
+assert qverdict.InvariantRegistry is not None
 # 行为判据：深拷贝读回 + 篡改拒绝 + 落事件
 from qledger.event_log import SqliteEventLog
 log = SqliteEventLog(":memory:")

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+from qledger.event_log.sqlite_event_log import SqliteEventLog
 
 
 def _make_db(tmp_path, n=5) -> str:
@@ -70,7 +70,7 @@ def test_sqlite_verify_detects_content_tamper(tmp_path):
 # 6. 白纸化：无全局事件日志，显式注入才可用
 # ---------------------------------------------------------------------------
 def test_global_event_log_symbols_removed():
-    import quant_swarm.core.event_log as el
+    import qledger.event_log as el
 
     assert not hasattr(el, "GLOBAL_EVENT_LOG")
     assert not hasattr(el, "GLOBAL_SQLITE_EVENT_LOG")
@@ -78,14 +78,14 @@ def test_global_event_log_symbols_removed():
 
 
 def test_event_log_requires_explicit_injection(tmp_path):
-    import quant_swarm.core.event_log as el
+    import qledger.event_log as el
 
     # 协议层与缺参哨兵已删除：没有可被隐式兜底的路径
     assert not hasattr(el, "EventLogLike")
     assert not hasattr(el, "REQUIRED_EVENT_LOG")
     assert not hasattr(el, "require_event_log")
 
-    from quant_swarm.core.invariant.registry import InvariantRegistry
+    from qverdict.invariant.registry import InvariantRegistry
 
     with pytest.raises(TypeError):
         InvariantRegistry()

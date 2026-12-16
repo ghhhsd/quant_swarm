@@ -11,7 +11,7 @@
 - append_partitioned：「判分区是否已提交」与「stage 写入 + 提交」之间并发。
 
 原 artifact write-once 竞态（D2/D3/D5）随产物层删除而作废，改为验证 fused
-分区提交的同类不变量。统一底座：`quant_ingest.file_lock.dir_lock`（可重入）。
+分区提交的同类不变量。统一底座：`qdata.file_lock.dir_lock`（可重入）。
 
 本文件用 multiprocessing 真并发（spawn）验证加锁后分区无重复覆盖、提交串行。
 """
@@ -41,7 +41,7 @@ class _StubSink:
 
 
 def _long_df(n_days: int = 120, n_assets: int = 10, seed: int = 7):
-    from quant_ingest import SyntheticDataGenerator, SyntheticDataConfig
+    from qdata import SyntheticDataGenerator, SyntheticDataConfig
     cfg = SyntheticDataConfig(n_days=n_days, n_assets=n_assets, seed=seed)
     return SyntheticDataGenerator(cfg).generate()
 
@@ -51,7 +51,7 @@ def _long_df(n_days: int = 120, n_assets: int = 10, seed: int = 7):
 # --------------------------------------------------------------------------
 def _append_partitioned_worker(args):
     """子进程：对同一 source 目录并发 append_partitioned 同一批日期分区。"""
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     src_dir, seed = args
     df = _long_df(n_days=120, n_assets=10, seed=seed)
     source = ParquetDataSource(src_dir, event_log=_StubSink())
@@ -67,7 +67,7 @@ def _write_partitioned_worker(args):
     落在 staging 目录内部（并发写同一 parquet / 互相 rmtree），掩盖真正
     要验证的目标分区 rename 竞态。数据 seed 相同确保日期分区完全重叠。
     """
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     src_dir, seed, batch_id = args
     df = _long_df(n_days=120, n_assets=10, seed=seed)
     source = ParquetDataSource(src_dir, event_log=_StubSink())
@@ -80,7 +80,7 @@ def _write_partitioned_worker(args):
 
 def _write_distinct_partitioned_worker(args):
     """子进程：写**不同** source 目录，验证锁粒度互不阻塞、各自成功。"""
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     src_dir, seed = args
     df = _long_df(n_days=120, n_assets=10, seed=seed)
     source = ParquetDataSource(src_dir, event_log=_StubSink())
@@ -90,7 +90,7 @@ def _write_distinct_partitioned_worker(args):
 
 def _hold_lock_worker(args):
     """子进程：对同一目录取 dir_lock，锁内写标记 + 睡眠，验证跨进程阻塞互斥。"""
-    from quant_ingest.file_lock import dir_lock
+    from qdata.file_lock import dir_lock
     import os
     import time
     target_dir, hold_s = args
@@ -118,8 +118,8 @@ def test_concurrent_append_partitioned_same_partitions(tmp_path):
     assert results == ["ok"] * n_procs
 
     # 关键断言：每个日期分区只被提交一次，且数据完整可读（无部分提交中间态）。
-    from quant_ingest.parquet_source import ParquetDataSource
-    from quant_ingest.event_sink import EventSink
+    from qdata.parquet_source import ParquetDataSource
+    from qdata.event_sink import EventSink
     reader = ParquetDataSource(src_dir, event_log=_StubSink())
     df = reader.load()
     assert df.height > 0
@@ -154,7 +154,7 @@ def test_concurrent_write_same_partitions_serialized(tmp_path):
     assert len(errors) == n_procs - 1
 
     # 数据完整：分区只提交一次、行数正确（无部分提交中间态）。
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     df = ParquetDataSource(root, event_log=_StubSink()).load()
     assert df.height == 120 * 10
     parts = [p for p in Path(root).iterdir()
@@ -174,7 +174,7 @@ def test_concurrent_write_distinct_sources_all_succeed(tmp_path):
         results = pool.map(_write_distinct_partitioned_worker, args)
 
     assert sorted(results) == sorted(dirs)
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     for d in dirs:
         df = ParquetDataSource(d, event_log=_StubSink()).load()
         assert df.height == 120 * 10
@@ -189,13 +189,13 @@ def test_partition_commit_race_without_lock(tmp_path, monkeypatch):
     多数线程以底层异常失败。这是 D2「加锁后恰好一个提交」的反面——证明锁
     把竞态撞车变成确定性的串行判定。"""
     import threading
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     from contextlib import contextmanager
 
     @contextmanager
     def _no_lock(*_args, **_kwargs):
         yield
-    monkeypatch.setattr("quant_ingest.atomic_replace.dir_lock", _no_lock)
+    monkeypatch.setattr("qdata.atomic_replace.dir_lock", _no_lock)
 
     n_threads = 8
     barrier = threading.Barrier(n_threads)

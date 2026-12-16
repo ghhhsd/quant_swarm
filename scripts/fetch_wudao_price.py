@@ -29,7 +29,7 @@ if _SRC in sys.path:
     sys.path.remove(_SRC)
 sys.path.insert(0, _SRC)
 
-from quant_ingest import (
+from qdata import (
     WudaoDataSource, DataLayout, IngestPipeline,
 )
 from qledger.event_log import SqliteEventLog

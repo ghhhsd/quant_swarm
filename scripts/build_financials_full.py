@@ -26,8 +26,8 @@ _SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from quant_ingest import DataLayout  # noqa: E402
-from quant_ingest.parquet_source import ParquetDataSource  # noqa: E402
+from qdata import DataLayout  # noqa: E402
+from qdata.parquet_source import ParquetDataSource  # noqa: E402
 from qledger.event_log import SqliteEventLog  # noqa: E402
 
 THS = Path("D:/quant_data/raw/ths_financials/data.parquet")

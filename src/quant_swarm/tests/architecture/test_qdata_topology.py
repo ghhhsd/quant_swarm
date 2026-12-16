@@ -1,12 +1,12 @@
-"""G1c 目标拓扑守卫（Q89）：qdata 为数据接入侧真相源，quant_ingest 为兼容 shim。
+"""G1c 目标拓扑守卫（Q89/Q98）：qdata 为数据接入侧唯一真相源。
 
-设计稿 greenfield_refactor_design.md §3.2：`qdata ← quant_ingest + ETL 脚本`。
-Q89 起 qdata 为真相源，旧 quant_ingest 保留 shim。锁死五条不变量：
+设计稿 greenfield_refactor_design.md §3.2：`qdata ← qdata + ETL 脚本`。
+Q89 起 qdata 为真相源；Q98 物理删除纯转发的 quant_ingest shim，
+不再保留任何兼容层。锁死三条不变量：
 1. qdata 是真相源：26 实现模块物理存在且非空壳；
 2. qdata 物理零 quant_swarm import（中立包独立性，依赖方向不倒挂）；
 3. qdata 依赖 qpanel（目标拓扑 qdata → qpanel，且不再引用旧 quant_panel）；
-4. shim / 生产链对象同一（子进程隔离，避开 Python 包顶层属性覆盖）；
-5. 负向对照：合成 quant_swarm 反向 import 必被抓到（防恒真）。
+负向对照：合成 quant_swarm 反向 import 必被抓到（防恒真）。
 """
 from __future__ import annotations
 
@@ -66,43 +66,5 @@ def test_detector_catches_synthetic_reverse_import(tmp_path: Path):
     )
 
 
-_IDENTITY_SNIPPET = r"""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(sys.argv[1])))  # src 根
-import qdata
-import quant_ingest
-assert qdata.__all__, "qdata 顶层 __all__ 为空"
-for name in qdata.__all__:
-    assert getattr(quant_ingest, name) is getattr(qdata, name), (
-        f"shim.{name} 与 qdata.{name} 不是同一对象")
-# 事件名真相源：shim 暴露的 events 模块与 qdata.events 同一
-import quant_ingest.events as se
-import qdata.events as qe
-assert se.DATA_LOADED is qe.DATA_LOADED, "事件名真相源未解析到 qdata"
-# 生产链：shim 子模块转发的符号与 qdata 真相源同一（模块对象本就不同，符号才需同一）
-import quant_ingest.fused_panel as fp
-import qdata.fused_panel as qfp
-assert fp.load_fused_panel is qfp.load_fused_panel, "fused_panel 符号未解析到 qdata"
-print("IDENTITY_OK")
-"""
-
-
-def _run_identity_snippet() -> str:
-    import subprocess
-    import sys
-
-    proc = subprocess.run(
-        [sys.executable, "-c", _IDENTITY_SNIPPET, str(_SRC)],
-        capture_output=True, text=True, timeout=60,
-    )
-    assert proc.returncode == 0, (
-        f"shim 同一性子进程失败 (rc={proc.returncode}):\n"
-        f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-    )
-    return proc.stdout
-
-
-def test_shim_and_event_source_identical():
-    """quant_ingest shim + 事件真相源与 qdata 同一（零行为变更）。"""
-    assert "IDENTITY_OK" in _run_identity_snippet()
+# Q98：quant_ingest shim 已物理删除，原 "shim 与真相源对象同一" 测试失去
+# 被测对象（替换后退化为 `x is x` 恒真式），随 shim 一并移除。

@@ -20,12 +20,12 @@ from pathlib import Path
 
 import pytest
 
-from quant_ingest import (
+from qdata import (
     DataLayout, IngestPipeline, SyntheticDataConfig, SyntheticDataGenerator,
     compute_fused_fingerprint, compute_filter_fingerprint, load_fused_panel,
     FUSED_PANEL_BUILDER_VERSION,
 )
-from quant_panel import DataChangedError, Provenance, ResearchMode
+from qpanel import DataChangedError, Provenance, ResearchMode
 
 
 WIN = ("2018-01-01", "2018-06-30")
@@ -153,7 +153,7 @@ def test_filter_baseline_replay_rejects_different_filters(
     指纹同值；但重放声明过滤口径基线后，drop_st / universe 不符必须抛
     DataChangedError，不能当作同一次重放。声明层同时保留区分能力。
     """
-    from quant_swarm.core.run_identity import RunIdentity
+    from qops.run_identity import RunIdentity
 
     _, fused = _fused_layout(tmp_path, tmp_event_log)
     kwargs = dict(start_date=WIN[0], end_date=WIN[1],

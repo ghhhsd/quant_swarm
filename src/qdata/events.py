@@ -2,10 +2,10 @@
 
 纪律：本模块是生产侧事件名的**唯一**权威来源；`quant_swarm.core.events`
 只登记研究/流程侧事件名，两者不得重复登记同一事件名
-（`tests/architecture/test_quant_ingest_extraction.py` 断言无交集）。
+（`tests/architecture/test_qdata_extraction.py` 断言无交集）。
 
 新增事件名：先在此加常量，再用常量 `append(...)`——守护测试会静态扫描
-`src/quant_ingest` 下所有 `append("字面量")` 并要求已登记。
+`src/qdata` 下所有 `append("字面量")` 并要求已登记。
 """
 
 # L1 物化层读写留痕

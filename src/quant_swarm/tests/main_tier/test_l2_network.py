@@ -11,15 +11,15 @@ L2 多 Agent 网络测试（拆门后）。
 """
 import pytest
 
-from quant_swarm.main_tier.l2_agents import (
+from qagents.l2_agents import (
     MultiAgentNetwork, StubLLMClient, AgentFailure,
 )
-from quant_swarm.main_tier.l1_favor import (
+from qagents.l1_favor import (
     NarrativeGate, Narrative, Direction, DecayPattern,
 )
-from quant_swarm.main_tier.l0_governance import GovernanceLayer
-from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l0_governance import GovernanceLayer
+from qledger.config import KernelConfig
+from qledger.event_log import SqliteEventLog
 
 
 def _make_network(tmp_path):

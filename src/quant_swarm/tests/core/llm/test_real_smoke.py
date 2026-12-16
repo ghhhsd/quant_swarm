@@ -32,8 +32,8 @@ SCHEMA = {
 
 
 def _client(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
-    from quant_swarm.core.llm import create_llm_client
+    from qledger.event_log import SqliteEventLog
+    from qllm import create_llm_client
 
     return create_llm_client(
         provider=os.environ.get("LLM_PROVIDER", "deepseek"),
@@ -47,7 +47,7 @@ def _events(path):
 
 def test_d1_d2_d6_http_version_and_events(tmp_path):
     """D1 HTTP 通 / D2 served_model 回填且与 raw.model 一致 / D6 事件流完整。"""
-    from quant_swarm.core.llm import resolve_provider
+    from qllm import resolve_provider
 
     client = _client(tmp_path)
     # 用一个 reasoning 角色，让冻结路由自行选 provider（不显式传，避免被 D5 拦截）
@@ -81,7 +81,7 @@ def test_d1_d2_d6_http_version_and_events(tmp_path):
 
 def test_d3_schema_parse_real_output(tmp_path):
     """D3：真实输出过 DefensiveParser；若失败须正确抛 ParseError（走 SYNTAX 自愈）。"""
-    from quant_swarm.core.llm.defensive_parser import DefensiveParser, ParseError
+    from qllm.defensive_parser import DefensiveParser, ParseError
 
     client = _client(tmp_path)
     resp = client.complete_sync(
@@ -103,7 +103,7 @@ def test_d3_schema_parse_real_output(tmp_path):
 
 def test_d4_frozen_routing_table(tmp_path):
     """D4：冻结路由逐位一致（按当前 .env 覆盖后的实际表），裁判无 provider。"""
-    from quant_swarm.core.llm import NonLLMRoleError, resolve_provider
+    from qllm import NonLLMRoleError, resolve_provider
 
     d = resolve_provider("narrator")
     assert d.provider == "qwen"        # reasoning 画像被 .env 覆盖为 qwen

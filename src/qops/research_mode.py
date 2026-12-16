@@ -1,6 +1,6 @@
 """研究模式派生（研究侧）：模式声明 → trial mode / 入口能力 / 模式事件。
 
-模式声明的真相源在中立包 `quant_panel.ResearchMode`；本模块只做研究侧派生，
+模式声明的真相源在中立包 `qpanel.ResearchMode`；本模块只做研究侧派生，
 让调用方不必手写 trial mode 字符串——手写正是「拼错就静默不计入 N」的根源。
 
 顶层运行身份（Q40）由 `quant_swarm.core.run_identity.RunIdentity` 承载：

@@ -22,9 +22,9 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
-from quant_swarm.core.ops.run_lifecycle import (
+from qledger import events as flow_events
+from qledger.event_log.sqlite_event_log import SqliteEventLog
+from qops.ops import (
     RunCheckpoint,
     RunPhase,
     RunRecovery,
@@ -238,7 +238,7 @@ def test_resume_rejects_replaying_completed_phase(event_log):
 
 def test_resume_all_complete_refuses_more(event_log):
     """负向对照：全部阶段完成后恢复，_current=None，任何推进被拒。"""
-    from quant_swarm.core.ops.run_lifecycle import STAGES_ORDERED
+    from qops.ops import STAGES_ORDERED
     cp = RunCheckpoint(event_log, run_id="run-r")
     cp.start()
     for phase in STAGES_ORDERED:
@@ -252,7 +252,7 @@ def test_resume_all_complete_refuses_more(event_log):
 
 def test_recovery_with_stages_subset(event_log):
     """生产子集 stages：只认本次序列内的阶段，REFLECT 不混入。"""
-    from quant_swarm.core.ops.run_lifecycle import PRODUCTION_STAGES
+    from qops.ops import PRODUCTION_STAGES
     cp = RunCheckpoint(event_log, run_id="run-p", stages=PRODUCTION_STAGES)
     cp.start()  # 从 COLD_START 起
     cp.mark_completed(RunPhase.COLD_START)

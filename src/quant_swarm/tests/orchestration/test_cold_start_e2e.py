@@ -9,13 +9,13 @@
 import numpy as np
 import pytest
 
-from quant_swarm.core.backtest import PanelData
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.llm import create_llm_client
-from quant_swarm.core.memory.factor_memory import FactorMemory
-from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-from quant_swarm.main_tier.l5_vag.result import GateDecision
-from quant_swarm.orchestration.orchestrator import Orchestrator
+from qkernel.backtest import PanelData
+from qledger.event_log import SqliteEventLog
+from qllm import create_llm_client
+from qledger.memory.factor_memory import FactorMemory
+from qagents.l2_agents.llm_client import StubLLMClient
+from qagents.l5_vag.result import GateDecision
+from qorchestrator.orchestrator import Orchestrator
 
 
 FLOW_STAGES = (

@@ -24,7 +24,7 @@ _SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from quant_ingest import DataLayout  # noqa: E402
+from qdata import DataLayout  # noqa: E402
 
 
 def score(df: pl.DataFrame, prefix: str) -> pl.DataFrame:

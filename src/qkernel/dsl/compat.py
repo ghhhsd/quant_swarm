@@ -6,7 +6,7 @@
 from qkernel.dsl.functions import ALLOWED_NODES, ALLOWED_FUNCS
 from qkernel.dsl.ast_layer import check_ast as _check_ast_new
 from qkernel.dsl.semantic_layer import SemanticChecker, SemanticConfig
-from quant_panel import DATA_CONTRACT
+from qpanel import DATA_CONTRACT
 
 ALLOWED_FIELDS = set(DATA_CONTRACT.keys())
 

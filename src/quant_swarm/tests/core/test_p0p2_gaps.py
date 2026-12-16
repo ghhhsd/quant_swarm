@@ -11,13 +11,13 @@ import warnings
 
 import pytest
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.memory.factor_memory import FactorMemory, FactorState
-from quant_swarm.core.lineage.lineage_graph import LineageGraph
-from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
-from quant_swarm.main_tier.l6_skillstore.state_machine import SkillState
-from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import FactorLifecycleManager
-from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from qledger.event_log import SqliteEventLog
+from qledger.memory.factor_memory import FactorMemory, FactorState
+from qverdict.lineage.lineage_graph import LineageGraph
+from qagents.l6_skillstore.skill_store import SkillStore
+from qagents.l6_skillstore.state_machine import SkillState
+from qagents.l6_skillstore.factor_lifecycle import FactorLifecycleManager
+from qagents.l2_agents.llm_client import LLMCallRecord
 
 
 class _FakeLLM:

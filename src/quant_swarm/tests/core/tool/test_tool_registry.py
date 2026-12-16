@@ -10,11 +10,10 @@
 """
 import pytest
 
-from quant_swarm.core.tool import (
-    ToolRegistry, ToolExecutor, ToolContract, ToolPermission,
-    ToolResult,
-)
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.tool.registry import ToolRegistry
+from qagents.tool.executor import ToolExecutor
+from qagents.tool.contract import ToolContract, ToolPermission, ToolResult
+from qledger.event_log import SqliteEventLog
 
 
 def _make_registry(tmp_path):

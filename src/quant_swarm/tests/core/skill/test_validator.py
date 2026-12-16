@@ -1,4 +1,5 @@
-from quant_swarm.core.skill import SkillValidator, Skill, SkillMetadata
+from qagents.skill.validator import SkillValidator
+from qagents.skill.schema import Skill, SkillMetadata
 
 
 def test_invariant_no_learnings():

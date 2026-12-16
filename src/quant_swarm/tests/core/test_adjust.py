@@ -16,7 +16,7 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_ingest.adjust import (
+from qdata.adjust import (
     apply_adjust,
     build_factors,
     event_ratios,

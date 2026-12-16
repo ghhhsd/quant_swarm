@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.runmode import (
+from qledger import events as flow_events
+from qledger.event_log import SqliteEventLog
+from qops.runmode import (
     RunMode, RuntimeMode, ModeViolationError,
     assert_mode_consistent, enter_mode,
 )
@@ -122,7 +122,7 @@ def test_enter_mode_fingerprint_in_hash_chain(tmp_path):
 
 def test_factory_no_mode_backward_compatible(tmp_path):
     """不传 mode 保持旧行为（向后兼容，1200+ 既有调用不破）。"""
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     client = create_llm_client(event_log=log, enforce_role_routing=False)

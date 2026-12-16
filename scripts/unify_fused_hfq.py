@@ -38,8 +38,8 @@ sys.path.insert(0, _SRC)
 
 import polars as pl
 
-from quant_ingest import DataLayout
-from quant_ingest.parquet_source import ParquetDataSource
+from qdata import DataLayout
+from qdata.parquet_source import ParquetDataSource
 from qledger.event_log import SqliteEventLog
 
 # 契约 21 字段（与 fused 一致，date/asset 为索引）

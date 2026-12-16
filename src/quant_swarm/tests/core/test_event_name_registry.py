@@ -9,20 +9,24 @@ llm_call_completed 等）仍以字符串字面量散落在各处 `append("...")`
 `append("字面量")` 的事件名都已在 `events.py` 的 `ALL_EVENTS` 登记。
 任何未来新增事件名若忘登记，本测试即失败（负向对照验证了这一点）。
 
-阶段 2 起真相源一分为二：`src/quant_swarm`（排除 tests）受
-`quant_swarm.core.events.ALL_EVENTS` 约束，`src/quant_ingest` 受
-`quant_ingest.events.ALL_EVENTS` 约束，两个注册表不得重复登记同一事件名。
+阶段 2 起真相源一分为二：研究侧 `src/qledger`（排除 tests）受
+`qledger.events.ALL_EVENTS` 约束，生产侧 `src/qdata` 受
+`qdata.events.ALL_EVENTS` 约束，两个注册表不得重复登记同一事件名。
+
+Q98：旧 quant_swarm shim 已物理删除，研究侧事件真相源改用 qledger.events。
 """
 import ast
 import re
 from pathlib import Path
 
-from quant_swarm.core import events
+from qledger import events
 
-# 项目源码根（core 包所在目录的上一级即 src/quant_swarm）
-_SRC = Path(events.__file__).resolve().parent.parent
+# 项目 src 根：`tests/core` 向上三级
+_SRC_ROOT = Path(__file__).resolve().parents[3]
+# 研究侧真相源包（事件流事实源所在），生产侧独立包
+_SRC = _SRC_ROOT / "qledger"
 # 阶段 2：生产侧独立包，各自有独立的事件名真相源
-_INGEST_SRC = _SRC.parent / "quant_ingest"
+_INGEST_SRC = _SRC_ROOT / "qdata"
 
 
 def _collect_append_literals(base: Path, exclude_tests: bool = True) -> dict:
@@ -71,17 +75,17 @@ def test_all_append_literals_are_registered():
     )
 
 
-def test_quant_ingest_append_literals_are_registered():
-    """生产侧独立包同理：字面量必须登记在 quant_ingest.events.ALL_EVENTS。"""
-    from quant_ingest import events as ingest_events
+def test_qdata_append_literals_are_registered():
+    """生产侧独立包同理：字面量必须登记在 qdata.events.ALL_EVENTS。"""
+    from qdata import events as ingest_events
 
-    assert _INGEST_SRC.is_dir(), "生产侧包 src/quant_ingest 不存在（阶段 2 未实施）"
+    assert _INGEST_SRC.is_dir(), "生产侧包 src/qdata 不存在（阶段 2 未实施）"
     literals = _collect_append_literals(_INGEST_SRC, exclude_tests=False)
     registered = set(ingest_events.ALL_EVENTS)
 
     unregistered = {n: fs for n, fs in literals.items() if n not in registered}
     assert not unregistered, (
-        f"以下 {len(unregistered)} 个事件名未在 quant_ingest/events.py 登记：\n"
+        f"以下 {len(unregistered)} 个事件名未在 qdata/events.py 登记：\n"
         + "\n".join(
             f"  {n}  <- {fs[:2]}" for n, fs in sorted(unregistered.items())
         )
@@ -112,7 +116,7 @@ def test_negative_control_scanner_actually_detects():
     assert "definitely_not_registered" not in prod
 
     # tests 目录里确实存在 append 字面量，扫描器必须能抓到
-    test_literals = _collect_append_literals(_SRC, exclude_tests=False)
-    # 从全部（含 tests）里剔除生产部分，剩下的就是 tests 独有的字面量
-    test_only = {k: v for k, v in test_literals.items() if k not in prod}
-    assert test_only, "扫描器未从 tests 目录收集到任何字面量，守护逻辑形同虚设"
+    # Q98：_SRC 已改为 qledger（无 tests 子目录），负向对照直接扫描 tests 根
+    _TESTS_ROOT = Path(__file__).resolve().parents[1]
+    test_literals = _collect_append_literals(_TESTS_ROOT, exclude_tests=False)
+    assert test_literals, "扫描器未从 tests 目录收集到任何字面量，守护逻辑形同虚设"

@@ -43,7 +43,7 @@ def test_ops_facades_are_built_after_read_only_barrier():
 
 def test_run_stages_are_production_subset():
     """阶段序列用 PRODUCTION/FULL_RUN 子集，不把 REFLECT 混进一次 full run。"""
-    from quant_swarm.core.ops.run_lifecycle import FULL_RUN_STAGES, RunPhase
+    from qops.ops import FULL_RUN_STAGES, RunPhase
 
     assert [p.value for p in FULL_RUN_STAGES] == ["mine", "grade", "promote"]
     assert RunPhase.REFLECT not in FULL_RUN_STAGES

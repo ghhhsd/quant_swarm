@@ -13,12 +13,12 @@ from unittest.mock import patch
 
 import pytest
 
-from quant_swarm.core.llm import (
+from qllm import (
     ProviderConfig, Capabilities, get_provider_config, RequestFingerprint,
     AuditedLLMClient,
 )
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.llm.snapshot_store import SnapshotStore
+from qledger.event_log import SqliteEventLog
+from qllm.snapshot_store import SnapshotStore
 
 
 def _mk_cfg(**kw) -> ProviderConfig:
@@ -78,7 +78,7 @@ def test_override_switches_lineage_segment():
     # 覆盖后 requested_model 变化 → eval_anchor 天然含新模型名 → 自动切新评分段。
     # 注意：换模型名是显式换脑，不是"服务端静默升级"，故不写 model_config_changed；
     # 但 eval_anchor 里的 @requested_model@ 已不同，评分序列自动按新段切分。
-    from quant_swarm.core.llm.model_lineage import ModelConfigRegistry
+    from qllm.model_lineage import ModelConfigRegistry
     registry = ModelConfigRegistry()
     registry.observe("deepseek", "deepseek-chat", "deepseek-chat")
     anchor_old = registry.eval_anchor("deepseek", "deepseek-chat")
@@ -92,7 +92,7 @@ def test_override_reaches_stub_served_model(tmp_path):
     # 端到端：桩后端路径下，覆盖后的模型名应作为 served_model 落到响应。
     class _Stub:
         def complete(self, prompt, role="stub", temperature=0.7, **kw):
-            from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+            from qagents.l2_agents.llm_client import LLMCallRecord
             return LLMCallRecord(
                 agent_role=role, model="stub", temperature=temperature,
                 prompt=prompt, output="ok", tokens_in=1, tokens_out=1, seed=1)

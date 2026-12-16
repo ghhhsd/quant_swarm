@@ -1,10 +1,11 @@
 """特征缓存测试。"""
 import pytest
 import numpy as np
-from quant_ingest import generate_synthetic_data
-from quant_ingest import PanelBuilder
-from quant_swarm.core.features import FeatureBuilder, FeatureCache
-from quant_swarm.core.event_log import SqliteEventLog
+from qdata import generate_synthetic_data
+from qdata import PanelBuilder
+from qkernel.features.builder import FeatureBuilder
+from qkernel.features.cache import FeatureCache
+from qledger.event_log import SqliteEventLog
 
 
 def _make_panel():

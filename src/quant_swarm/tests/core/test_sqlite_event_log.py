@@ -19,7 +19,7 @@ import sqlite3
 
 import pytest
 
-from quant_swarm.core.event_log.sqlite_event_log import (
+from qledger.event_log.sqlite_event_log import (
     SqliteEventLog,
     SENTINEL_GENESIS,
 )
@@ -171,8 +171,8 @@ def test_verify_does_not_flag_timestamp_reorder(tmp_path):
     # 直接写一条 timestamp 更早、但 prev_hash 正确的记录（等价提交序在后）
     import time as _time
     old_ts = log.events[0].timestamp - 10.0
-    from quant_swarm.core.event_log.chain_verifier import ChainVerifier
-    from quant_swarm.core.event_log.event import Event
+    from qledger.event_log.chain_verifier import ChainVerifier
+    from qledger.event_log.event import Event
     prev = log.get_last_hash()
     ev = Event(event_type="t", payload={"i": 2}, timestamp=old_ts,
                prev_hash=prev, content_hash="")
@@ -268,8 +268,8 @@ def test_projection_tables_have_full_v2_columns(tmp_path):
 # 11. 白纸 v2 §2.2：trials 只有受限写口，进化侧只读连接物理拒写
 # ---------------------------------------------------------------------------
 def test_trial_recorder_write_only_and_read_only_connection(tmp_path):
-    from quant_swarm.core.stats import TrialRecorder, read_only_connection
-    from quant_swarm.core.stats.trial_counter import (
+    from qledger.trial_recorder import TrialRecorder, read_only_connection
+    from qledger.trial_counter import (
         TrialRecord, ScreeningLevel,
     )
 

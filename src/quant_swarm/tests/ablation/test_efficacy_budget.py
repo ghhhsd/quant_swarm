@@ -8,11 +8,8 @@
 """
 import pytest
 
-from quant_swarm.ablation import (
-    EfficacyBudget, EfficacyBudgetRegistry, BudgetViolation,
-    EffectSize, classify_effect_size,
-)
-from quant_swarm.core.event_log import SqliteEventLog
+from qkernel.ablation.efficacy_budget import EfficacyBudget, EfficacyBudgetRegistry, BudgetViolation, EffectSize, classify_effect_size
+from qledger.event_log import SqliteEventLog
 
 
 def test_effect_size_classification():

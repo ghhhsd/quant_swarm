@@ -13,7 +13,7 @@ v2 §3 原话：物理上每个「口径组合」独立存，逻辑上通过「�
   的构成来源：切视图 → data_version 变 → experiment_id 变 → 评分切段，
   「切 hfq 后分数变好」不再被误读为进化信号。
 - 切换 = 构造新 `CaliberView`（冻结不可变，不存在「原地改」），调用方据此写
-  `CALIBER_VIEW_ACTIVATED` 显式事件（事件常量在 `quant_ingest.events`，
+  `CALIBER_VIEW_ACTIVATED` 显式事件（事件常量在 `qdata.events`，
   因为事件写入方是生产侧）。
 
 本模块属中立包 `qpanel`：零 `quant_swarm` 依赖，只依赖 `contract.CaliberField`

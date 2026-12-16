@@ -9,7 +9,7 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_ingest import (
+from qdata import (
     FundamentalDataSource, MultiSourceAligner,
     generate_synthetic_data,
 )

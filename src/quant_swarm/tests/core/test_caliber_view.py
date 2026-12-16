@@ -10,7 +10,7 @@
 """
 import pytest
 
-from quant_panel import (
+from qpanel import (
     CaliberField, CaliberView, activate_caliber,
     CALIBER_ADJUST_MODE, CALIBER_SOURCE_ID, CALIBER_COVERAGE,
 )

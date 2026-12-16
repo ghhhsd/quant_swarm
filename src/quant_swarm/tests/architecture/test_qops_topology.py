@@ -83,20 +83,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))  # src 根
 import qops
 # 7 个旧路径 shim 对象同一
-import quant_swarm.core.runmode as orm
+import qops.runmode as orm
 assert orm.RunMode is qops.RunMode and orm.RuntimeMode is qops.RuntimeMode
-import quant_swarm.core.run_identity as ori
+import qops.run_identity as ori
 assert ori.RunIdentity is qops.RunIdentity
-import quant_swarm.core.research_mode as orsm
+import qops.research_mode as orsm
 assert orsm.trial_mode_for is qops.trial_mode_for
 assert orsm.enter_research_mode is qops.enter_research_mode
-import quant_swarm.core.ops.run_context as orc
+import qops.ops as orc
 assert orc.RunContext is qops.RunContext and orc.RunSummary is qops.RunSummary
-import quant_swarm.core.ops.run_lifecycle as orl
+import qops.ops as orl
 assert orl.RunCheckpoint is qops.RunCheckpoint and orl.RunPhase is qops.RunPhase
-import quant_swarm.core.ops.cost_benefit_feedback as ocf
+import qops.ops as ocf
 assert ocf.decide is qops.decide and ocf.CostBenefitFeedback is qops.CostBenefitFeedback
-import quant_swarm.core.ops as oo
+import qops.ops as oo
 assert oo.RunContext is qops.RunContext
 # qllm 真相源的 runmode 必须解析到 qops
 import qllm as llm

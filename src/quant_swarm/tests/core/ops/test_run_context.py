@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.llm.cost_tracker import CostTracker
-from quant_swarm.core.ops import RunContext, close_context
-from quant_swarm.core.runmode import RuntimeMode, RunMode
-from quant_panel import Some, Missing, Unavailable
+from qledger import events as flow_events
+from qledger.event_log import SqliteEventLog
+from qllm.cost_tracker import CostTracker
+from qops.ops import RunContext, close_context
+from qops.runmode import RuntimeMode, RunMode
+from qpanel import Some, Missing, Unavailable
 
 
 def _real_mode() -> RuntimeMode:

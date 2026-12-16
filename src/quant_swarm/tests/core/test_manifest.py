@@ -2,11 +2,11 @@
 import datetime as dt
 import pytest
 import polars as pl
-from quant_ingest import (
+from qdata import (
     ManifestBuilder, DataManifest, BatchCommitLog,
     compute_version_hash,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 def _make_df():

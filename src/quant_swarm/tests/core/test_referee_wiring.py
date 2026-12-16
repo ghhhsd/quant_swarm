@@ -10,12 +10,12 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.experiment_anchor import ExperimentAnchor
-from quant_swarm.core.invariant.referee_isolate import (
+from qledger.event_log import SqliteEventLog
+from qledger.experiment_anchor import ExperimentAnchor
+from qverdict.referee_isolate import (
     RefereeEvidence, IsolatedReferee,
 )
-from quant_swarm.main_tier.l7_agent_evolution.nightly_grader import NightlyGrader
+from qagents.l7_agent_evolution.nightly_grader import NightlyGrader
 
 ROOT = Path(__file__).resolve().parents[4]
 # Q90 G3：编排器真相源已迁 qorchestrator；旧路径是 shim，静态扫描须指向真相源。

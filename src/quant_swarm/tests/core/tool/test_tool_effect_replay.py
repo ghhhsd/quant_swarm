@@ -17,21 +17,21 @@
 """
 import pytest
 
-from quant_swarm.core import events as ev
-from quant_swarm.core.effect import (
+from qledger import events as ev
+from qledger.effect import (
     ExecutionState, ToolReplayContext, READ_ONLY, RESUME,
     compute_tool_effect_key,
 )
-from quant_swarm.core.effect.tool_replay import (
+from qledger.effect.tool_replay import (
     ToolReplayStop, resolve_tool_replay,
 )
-from quant_swarm.core.effect.event_meta import read_effect
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.stats.trial_counter import SearchBatchCounter
-from quant_swarm.core.tool import (
-    ToolContract, ToolExecutor, ToolPermission, ToolPurity,
-    ToolRegistry, ToolReplayPolicy, compute_tool_fingerprint,
-)
+from qledger.effect.event_meta import read_effect
+from qledger.event_log import SqliteEventLog
+from qledger.trial_counter import SearchBatchCounter
+from qagents.tool.contract import ToolContract, ToolPermission, ToolPurity, ToolReplayPolicy
+from qagents.tool.executor import ToolExecutor
+from qagents.tool.registry import ToolRegistry
+from qagents.tool.fingerprint import compute_tool_fingerprint
 
 
 def _setup(tmp_path):

@@ -34,16 +34,22 @@ def test_qllm_has_no_quant_swarm_imports():
         assert not bad, f"{path.name} 仍依赖旧包: {bad}"
 
 
-def test_legacy_llm_path_resolves_to_qllm():
-    legacy = importlib.import_module("quant_swarm.core.llm")
+def test_legacy_llm_path_is_gone_and_qllm_is_truth():
+    """Q98：旧 shim 已物理删除，qllm 是唯一真相源。"""
     truth = importlib.import_module("qllm")
-    assert legacy.create_llm_client is truth.create_llm_client
-    assert legacy.AuditedLLMClient is truth.AuditedLLMClient
+    assert truth.create_llm_client is not None
+    assert truth.AuditedLLMClient is not None
 
-    legacy_parser = importlib.import_module(
-        "quant_swarm.core.llm.defensive_parser")
     truth_parser = importlib.import_module("qllm.defensive_parser")
-    assert legacy_parser.DefensiveParser is truth_parser.DefensiveParser
+    assert truth_parser.DefensiveParser is not None
+
+    # 旧路径不再可导入（零 re-export 的证明）
+    try:
+        importlib.import_module("quant_swarm.core.llm")
+    except ModuleNotFoundError:
+        pass
+    else:
+        raise AssertionError("旧 quant_swarm.core.llm shim 仍可导入")
 
 
 def test_detector_catches_synthetic_legacy_import(tmp_path: Path):

@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import Dict, Any, List, Optional
 
-from quant_panel import DATA_CONTRACT
+from qpanel import DATA_CONTRACT
 from qagents.l2_agents.llm_client import LLMCallRecord
 
 

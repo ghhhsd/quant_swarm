@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from quant_swarm.core.backtest import (
+from qkernel.backtest import (
     PanelData, build_tradable_mask, apply_mask_to_positions,
     PositionBuilder,
 )

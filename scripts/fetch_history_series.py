@@ -32,9 +32,9 @@ from typing import Callable, Dict, List, Tuple
 
 import polars as pl
 
-from quant_ingest import DataLayout, IngestPipeline
-from quant_ingest.baostock_source import BaostockDataSource
-from quant_ingest.eastmoney_flow_source import EastmoneyFlowDataSource
+from qdata import DataLayout, IngestPipeline
+from qdata.baostock_source import BaostockDataSource
+from qdata.eastmoney_flow_source import EastmoneyFlowDataSource
 from qledger.event_log import SqliteEventLog
 
 

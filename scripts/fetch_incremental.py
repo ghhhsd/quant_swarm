@@ -23,13 +23,13 @@ from datetime import datetime, timedelta
 
 import polars as pl
 
-from quant_ingest import DataLayout, IngestPipeline
-from quant_ingest.aligner import MultiSourceAligner
-from quant_ingest.tencent_source import TencentDataSource
-from quant_ingest.baostock_source import BaostockDataSource
-from quant_ingest.ftshare_source import FTShareDataSource
-from quant_ingest.eastmoney_flow_source import EastmoneyFlowDataSource
-from quant_ingest.parquet_source import ParquetDataSource
+from qdata import DataLayout, IngestPipeline
+from qdata.aligner import MultiSourceAligner
+from qdata.tencent_source import TencentDataSource
+from qdata.baostock_source import BaostockDataSource
+from qdata.ftshare_source import FTShareDataSource
+from qdata.eastmoney_flow_source import EastmoneyFlowDataSource
+from qdata.parquet_source import ParquetDataSource
 from qledger.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"

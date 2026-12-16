@@ -13,18 +13,19 @@
 """
 import pytest
 
-from quant_swarm.core.config import (
+from qledger.config import (
     INVARIANT_CORE, FrozenThresholds, KernelConfig,
     GLOBAL_THRESHOLDS, GLOBAL_KERNEL, ConfigVersionManager,
 )
-from quant_swarm.core.invariant import compute_hash, InvariantRegistry
-from quant_swarm.core.threshold_commit import (
+from qledger import compute_hash
+from qverdict import InvariantRegistry
+from qledger.threshold_commit import (
     ThresholdCommitter, ThresholdDerivation, ThresholdViolation,
 )
 
 
 def test_config_no_duplicate_hash():
-    import quant_swarm.core.config as config_mod
+    import qledger.config as config_mod
     assert not hasattr(config_mod, "compute_invariant_hash")
     assert not hasattr(config_mod, "INVARIANT_CORE_HASH")
 
@@ -53,7 +54,7 @@ def test_frozen_thresholds_validation():
 
 
 def test_threshold_commit_with_derivation(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     th = FrozenThresholds()
@@ -70,7 +71,7 @@ def test_threshold_commit_with_derivation(tmp_path):
 
 
 def test_threshold_commit_once(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     committer = ThresholdCommitter(log)
     th = FrozenThresholds()
@@ -100,7 +101,7 @@ def test_kernel_validation():
 
 
 def test_config_version_manager(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     mgr = ConfigVersionManager(log)
     mgr.register_initial(INVARIANT_CORE, FrozenThresholds(), KernelConfig())
@@ -117,7 +118,7 @@ def test_config_version_manager(tmp_path):
 
 
 def test_config_version_invariant_unchanged(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     mgr = ConfigVersionManager(log)
     mgr.register_initial(INVARIANT_CORE, FrozenThresholds(), KernelConfig())

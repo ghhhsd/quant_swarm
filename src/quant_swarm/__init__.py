@@ -1,15 +1,9 @@
 """
-quant_swarm 包入口。
+quant_swarm 包入口（测试宿主）。
 
-版本信息 + 常用接口 re-export。
+G6/Q98 后所有生产真相源已迁入 q* 包，本包仅保留版本号与测试宿主；
+旧生产模块已物理删除，请勿在此恢复 re-export 转发。
 """
 __version__ = "6.24.0"
 
-from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-from quant_swarm.core.event_log import SqliteEventLog
-
-__all__ = [
-    "__version__",
-    "GLOBAL_KERNEL", "GLOBAL_THRESHOLDS",
-    "SqliteEventLog",
-]
+__all__ = ["__version__"]

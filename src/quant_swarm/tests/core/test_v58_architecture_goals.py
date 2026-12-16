@@ -9,14 +9,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from quant_swarm.core.context.assembler import ContextAssembler, ContextBlock
-from quant_swarm.core.event_log import CheckpointError, SqliteEventLog
-from quant_swarm.core.llm import create_llm_client
-from quant_swarm.core.session.manager import SessionManager
-from quant_swarm.main_tier.l0_governance import GovernanceLayer  # noqa: F401 - 兼容既有夹具
-from quant_swarm.main_tier.l2_agents.base_agent import BaseAgent
-from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-from quant_swarm.orchestration.orchestrator import Orchestrator
+from qledger.context.assembler import ContextAssembler, ContextBlock
+from qledger.event_log import CheckpointError, SqliteEventLog
+from qllm import create_llm_client
+from qledger.session.manager import SessionManager
+from qagents.l0_governance import GovernanceLayer  # noqa: F401 - 兼容既有夹具
+from qagents.l2_agents.base_agent import BaseAgent
+from qagents.l2_agents.llm_client import StubLLMClient
+from qorchestrator.orchestrator import Orchestrator
 
 
 def _log(tmp_path, name="events.jsonl"):
@@ -30,7 +30,7 @@ def _panel(seed=7, T=60, A=4):
         for k in ("returns", "close", "volume", "turnover",
                   "pe_ratio", "market_cap")
     }
-    from quant_swarm.core.backtest import PanelData
+    from qkernel.backtest import PanelData
     return PanelData(
         fields=fields, dates=[str(i) for i in range(T)],
         assets=[f"a{i}" for i in range(A)], contract_hash="v58-test",

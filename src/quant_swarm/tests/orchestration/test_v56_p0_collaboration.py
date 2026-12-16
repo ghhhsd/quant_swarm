@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.memory.factor_memory import FactorMemory, FactorState
-from quant_swarm.core.stats import ScreeningLevel, SearchBatchCounter
-from quant_swarm.core.llm.retry_policy import RetryPolicy
-from quant_swarm.core.llm.errors import ProviderError
-from quant_swarm.core.llm.fingerprint import RequestFingerprint
+from qledger.event_log import SqliteEventLog
+from qledger.memory.factor_memory import FactorMemory, FactorState
+from qledger.trial_counter import ScreeningLevel, SearchBatchCounter
+from qllm.retry_policy import RetryPolicy
+from qllm.errors import ProviderError
+from qllm.fingerprint import RequestFingerprint
 
 
 # ---------------------------------------------------------------------------
@@ -91,8 +91,9 @@ _IMPLICIT_SEND_NAMES = {"send", "send_message", "tell", "post", "post_message",
 
 
 def _l2_dir() -> Path:
-    # 本文件在 <root>/tests/orchestration/ 下；包根是 parents[2]。
-    return Path(__file__).resolve().parents[2] / "main_tier" / "l2_agents"
+    # 本文件在 src/quant_swarm/tests/orchestration/ 下；parents[2]=src/quant_swarm，
+    # 真相源在 src/qagents/l2_agents（Q98：旧 shim 已删）。
+    return Path(__file__).resolve().parents[2].parent / "qagents" / "l2_agents"
 
 
 def test_no_implicit_inter_agent_messaging_static_scan():
@@ -117,9 +118,9 @@ def test_no_implicit_inter_agent_messaging_static_scan():
 
 def test_inter_agent_data_uses_typed_contracts():
     """跨角色数据载体是 frozen dataclass（结构化契约），不是裸 dict 传话。"""
-    from quant_swarm.main_tier.l2_agents.analyst import AnalystReport
-    from quant_swarm.main_tier.l2_agents.debate import DebateSummary
-    from quant_swarm.main_tier.l2_agents.codegen import CodegenReport
+    from qagents.l2_agents.analyst import AnalystReport
+    from qagents.l2_agents.debate import DebateSummary
+    from qagents.l2_agents.codegen import CodegenReport
     from dataclasses import is_dataclass
 
     for cls in (AnalystReport, DebateSummary, CodegenReport):
@@ -131,7 +132,7 @@ def test_inter_agent_data_uses_typed_contracts():
 # 跳跃/倒退/复活迁移被拒并写事件；合法链路放行。
 # ---------------------------------------------------------------------------
 def _lifecycle(tmp_path):
-    from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
+    from qagents.l6_skillstore.factor_lifecycle import (
         FactorLifecycleManager, IllegalTransitionError,
     )
     return FactorLifecycleManager(SqliteEventLog(str(tmp_path / "fsm.jsonl"))), \
@@ -236,7 +237,7 @@ def test_duplicate_event_replay_is_idempotent(tmp_path):
 # Learnings/提案试图修改 invariant 判据 → 代码级拒绝并留痕。
 # ---------------------------------------------------------------------------
 def test_invariant_prompt_hash_guard_rejects_tamper():
-    from quant_swarm.core.config import (
+    from qledger.config import (
         INVARIANT_AGENT_PROMPTS_HARDCODED,
         assert_invariant_agent_prompts_unchanged,
     )
@@ -249,8 +250,8 @@ def test_invariant_prompt_hash_guard_rejects_tamper():
 
 def test_invariant_layer_skill_rejects_learning_placeholder():
     """invariant 层 Skill 注入 Learnings 占位符 → 校验器拒绝。"""
-    from quant_swarm.core.skill.schema import Skill, SkillMetadata
-    from quant_swarm.core.skill.validator import SkillValidator
+    from qagents.skill.schema import Skill, SkillMetadata
+    from qagents.skill.validator import SkillValidator
 
     skill = Skill(
         metadata=SkillMetadata(
@@ -265,14 +266,14 @@ def test_invariant_layer_skill_rejects_learning_placeholder():
 
 
 def test_prompt_gate_rejects_invariant_target_and_logs(tmp_path):
-    from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
-    from quant_swarm.core.skill.schema import Skill, SkillMetadata
-    from quant_swarm.core.skill.registry import SkillRegistry
-    from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
-    from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
-    from quant_swarm.main_tier.l7_agent_evolution.schema import PromptLearning, LearningAction
-    from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
-    from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+    from qkernel.ablation.efficacy_budget import EfficacyBudgetRegistry
+    from qagents.skill.schema import Skill, SkillMetadata
+    from qagents.skill.registry import SkillRegistry
+    from qagents.l7_agent_evolution.mde_provider import MdeProvider
+    from qagents.l7_agent_evolution.prompt_gate import PromptGate
+    from qagents.l7_agent_evolution.schema import PromptLearning, LearningAction
+    from qagents.l7_agent_evolution.serialization import SerializationManager
+    from qagents.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
     log = SqliteEventLog(str(tmp_path / "referee.jsonl"))
     registry = SkillRegistry(log)
@@ -309,7 +310,7 @@ def test_prompt_gate_rejects_invariant_target_and_logs(tmp_path):
 # 注入持续失败步骤 → 走显式降级/补偿路径，不卡死、不静默吞掉。
 # ---------------------------------------------------------------------------
 def test_saga_skip_step_is_explicit_degradation(tmp_path):
-    from quant_swarm.orchestration.orchestrator import SagaExecutor, _SkipStep
+    from qorchestrator.orchestrator import SagaExecutor, _SkipStep
 
     log = SqliteEventLog(str(tmp_path / "saga.jsonl"))
     calls = []
@@ -336,7 +337,7 @@ def test_saga_skip_step_is_explicit_degradation(tmp_path):
 
 
 def test_saga_failure_triggers_registered_compensation(tmp_path):
-    from quant_swarm.orchestration.orchestrator import SagaExecutor
+    from qorchestrator.orchestrator import SagaExecutor
 
     log = SqliteEventLog(str(tmp_path / "saga_comp.jsonl"))
     compensated = []

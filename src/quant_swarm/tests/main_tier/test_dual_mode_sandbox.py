@@ -13,16 +13,16 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from quant_swarm.core.executor import ExecutorResult
-from quant_swarm.core.runmode import (
+from qkernel.executor import ExecutorResult
+from qops.runmode import (
     RunMode, RuntimeMode, ModeViolationError,
     assert_execution_countable, execution_trial_mode,
     assert_same_execution_world,
 )
-from quant_swarm.core.stats.trial_counter import (
+from qledger.trial_counter import (
     SearchBatchCounter, ScreeningLevel,
 )
-from quant_swarm.main_tier.l4_sandbox import SandboxLayer
+from qkernel.l4_sandbox import SandboxLayer
 
 
 def _stub_mode() -> RuntimeMode:
@@ -98,7 +98,7 @@ def test_illegal_mode_rejected():
 # 3. 端到端：喂 trial_counter 自动不计 N
 # ---------------------------------------------------------------------------
 def test_stub_trial_mode_not_counted_in_n(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
 
     stub_result = ExecutorResult(ok=True, mode="subprocess", run_mode="stub")
     real_result = ExecutorResult(ok=True, mode="subprocess", run_mode="real")
@@ -121,7 +121,7 @@ def test_stub_trial_mode_not_counted_in_n(tmp_path):
 
 
 def test_real_trial_mode_counted(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
 
     real_result = ExecutorResult(ok=True, mode="subprocess", run_mode="real")
     counter = SearchBatchCounter(event_log=SqliteEventLog(str(tmp_path / "e.jsonl")))

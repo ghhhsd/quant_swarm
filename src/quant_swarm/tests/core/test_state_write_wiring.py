@@ -11,18 +11,18 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.effect import (
+from qledger import events as flow_events
+from qledger.effect import (
     READ_ONLY, RESUME, ExecutionState, StateWriteReplayContext,
     StateWriteReplayStop, read_effect,
 )
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.session.manager import SessionManager
-from quant_swarm.core.memory.factor_memory import FactorState
-from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
+from qledger.event_log import SqliteEventLog
+from qledger.session.manager import SessionManager
+from qledger.memory.factor_memory import FactorState
+from qagents.l6_skillstore.factor_lifecycle import (
     FactorLifecycleManager,
 )
-from quant_swarm.main_tier.l6_skillstore.skill_store import SkillStore
+from qagents.l6_skillstore.skill_store import SkillStore
 
 
 def _ctx(log, mode=RESUME, run_id="r1"):
@@ -133,7 +133,7 @@ def test_skill_resume_append_carries_effect(tmp_path):
 # SessionManager 三层记忆（有 rebuild，命中抑制 append+apply）
 # ------------------------------------------------------------------
 def _session(log):
-    from quant_swarm.core.session.manager import SessionManager
+    from qledger.session.manager import SessionManager
     sm = SessionManager(log)
     sm.create_session("s1", "u1", "test")
     return sm
@@ -209,7 +209,7 @@ def test_memory_read_only_miss_zero_append(tmp_path):
 # 聚合下传
 # ------------------------------------------------------------------
 def test_replay_contexts_state_write_shares_state():
-    from quant_swarm.core.effect import ReplayContexts
+    from qledger.effect import ReplayContexts
     rc = ReplayContexts.from_events([], "r1", None, mode=RESUME)
     sw = rc.state_write_context
     assert sw.state is rc.state

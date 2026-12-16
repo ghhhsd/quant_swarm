@@ -1,11 +1,11 @@
 # ARCHITECTURE.md — 当前实现代码地图
 
 > **定位**：这份文档回答“代码在哪、谁调谁、改哪里”。它是**代码地图**，不是设计白皮书。
-> **时点**：G6 全部完成（生产真相源 100% 迁入 `q*` 包，旧 `quant_swarm` 仅保留兼容 shim），测试基线 `1457 passed / 5 skipped / 0 failed`。
+> **时点**：Q98 完成（生产真相源 100% 迁入 `q*` 包；三个 `quant_*` 独立包与 `quant_swarm` 全部生产 shim 已物理删除，零 re-export 转发），测试基线 `1453 passed / 5 skipped / 0 failed`。
 >
 > **事实优先级**（冲突时从高到低）：
 > 1. `src/q*/` 中已迁移模块的**实现本身**（G0–G5 重装配后的真相源）；
-> 2. `src/quant_swarm/` 中未迁移模块与薄 shim；
+> 2. `src/quant_swarm/` 仅保留测试宿主（`tests/`）、版本入口与 `skills/` 数据目录，无任何生产代码或转发 shim；
 > 3. `docs/greenfield_refactor_design.md` + `docs/greenfield_architecture_layers_v2.md`（为什么这样拆）；
 > 4. `docs/architecture.md`（v3.1 历史设计映射）、`README.md`（版本/基线/运维口径）。
 >
@@ -29,7 +29,7 @@
 **三个必须记住的点**：
 
 1. **当前生产事实源是 SQLite，不是根目录 JSONL。** `--event-log` 只是历史参数名；`create_event_log()` 建的是 `qledger` 的 WAL + INSERT-only + 哈希链库（四表 `events` / `decisions` / `scores` / `trials`）。根目录 `.jsonl` 文件是旧备份/审计留档。
-2. **`q*` 包是重装配后的真相源，旧路径多是薄 shim。** 新代码要直接 import `qledger` / `qkernel` / `qagents` / `qorchestrator` / `qops`，不要依赖兼容转发。
+2. **`q*` 包是唯一真相源，旧路径已物理删除。** 所有代码直接 import `qledger` / `qkernel` / `qagents` / `qorchestrator` / `qops`；不存在 re-export 转发层。
 3. **“落库”= 写事件/决策/评分/试验 + 更新投影**。没有 MySQL/PostgreSQL 业务库；因子状态、会话记忆、技能状态都能从事件流重算。
 
 ---
@@ -47,7 +47,7 @@ scripts/build_*.py  ──▶ D:/quant_data/parquet/fused/
                               │
                               ▼
 [在线研究路]
-scripts/run_agent_cycle.py  ← 薄 shim
+scripts/run_agent_cycle.py  ← 入口
         │
         ▼
 qops.composition_root.main()
@@ -112,9 +112,9 @@ python scripts/run_agent_cycle.py --replay-mode READ_ONLY --resume-run-id <id> .
 
 ## 2. 包地图：q* 真相源
 
-G0–G5 已按 strangler 方式落地。下面的“旧路径”仍可 import，但只是兼容转发；改动要落在“真相源”。
+G0–G5 按 strangler 方式迁移，Q98 收尾删除全部旧路径。下表"已删旧路径"仅作历史溯源，这些 import 现已不可用；所有代码必须直接 import `q*` 真相源。
 
-| 包 | 职责 | 关键文件 | 旧路径（shim） |
+| 包 | 职责 | 关键文件 | 已删旧路径（历史） |
 |---|---|---|---|
 | **`qstats`** | 纯统计函数，零 `quant_swarm` 依赖 | `bh_fdr.py`、`deflated_sharpe.py`、`pbo.py`、`newey_west.py`、`denoise.py`、`pvalue.py` | `quant_swarm.core.stats` |
 | **`qpanel`** | 强类型 Panel、三态、口径视图、研究模式 | `panel.py`、`tristate.py`、`caliber_view.py`、`research_mode.py`、`reader.py`、`artifact.py` | `quant_panel` |
@@ -160,25 +160,36 @@ qharness 横切（只读注入 + 负向对照，不进生产依赖图）
 - G6-2b：`features/research_policy/ablation 纯计算原语（regime_split/efficacy_budget/...）` → `qkernel`；
 - G6-3：`skill/tool/l3_evolution/l5_vag/l6_skillstore + ablation 编排` → `qagents`。
 
-迁移后 `q*` 生产包对 `quant_swarm` 的生产 import 为零（唯一残留是 `qops/composition_root.py` 读 `quant_swarm.__version__`，入口层已登记例外）。旧 `quant_swarm` 路径全部退化为兼容 shim/包容器，靠 `test_dead_code_guard.py` 的 `G6_COMPAT_LAYER` 白名单 + 真转发验证守住（不是第二份实现）。跨层业务耦合（如 `qkernel.l4_sandbox → qops.runmode`、`qagents.l0 → qops.research_mode`）按既有"受控例外登记"机制显式登记在对应拓扑守卫。
+Q98 起 `q*` 生产包对 `quant_swarm` 的生产 import 为零，三个 `quant_*` 独立包与 `quant_swarm` 下全部 244 个生产 shim 已物理删除（含 `__version__` 读取也改由包自身提供）。跨层业务耦合（如 `qkernel.l4_sandbox → qops.runmode`、`qagents.l0 → qops.research_mode`）按既有"受控例外登记"机制显式登记在对应拓扑守卫。
 
 ---
 
-## 3. `quant_swarm` 的遗留：仅兼容层
+## 3. `quant_swarm` 的遗留：仅测试宿主
 
-G6 完成后，`quant_swarm` 下**没有任何生产实现**：36 个非 shim 文件全部是 `__init__.py` 包容器（re-export 转发），其余全部是 `__getattr__` / 星号转发 shim。它们存在的唯一目的是让既有测试与子进程冷启动路径零改动通过，真相源均在 `q*` 包。
+Q98 完成后，`src/quant_swarm/` 下**没有任何生产代码、没有任何 re-export 转发**，只剩三部分：
 
-| 旧路径形态 | 真相源 |
+| 残留 | 性质 | 说明 |
+|---|---|---|
+| `tests/` | 测试宿主 | 全量 pytest 的 `testpaths`，212 个测试文件；测试内部已全部 import `q*` 真相源 |
+| `__init__.py` | 包标记 | 仅 `__version__`，供入口读取；不再 re-export 任何生产符号 |
+| `skills/` | 数据 | 6 个角色的 `SKILL.md`/`spec.yaml`/`golden_cases.yaml` 契约文件（非 py，非代码真相源，由 `qagents.skill.SkillLoader` 按传入路径加载） |
+
+已物理删除的旧路径与真相源对应关系（历史溯源，import 现已不可用）：
+
+| 已删旧路径形态 | 唯一真相源 |
 |---|---|
+| `quant_ingest.*` | `qdata` |
+| `quant_panel.*` | `qpanel` |
+| `quant_stats.*` | `qstats` |
 | `quant_swarm.core.{config,intake,session,memory,context,taxonomy,stats,observability}.*` | `qledger` |
-| `quant_swarm.core.{features,research,effect,dsl,executor,backtest,portfolio,cost}.*`、`quant_swarm.ablation.{regime_split,efficacy_budget,...}` | `qkernel` |
-| `quant_swarm.core.{skill,tool}.*`、`quant_swarm.main_tier.{l0,l1,l2,l3,l5,l6,l7}*`、`quant_swarm.ablation.{comparator,orchestrator,...}` | `qagents` |
+| `quant_swarm.core.{features,research,effect,dsl,executor,backtest,portfolio,cost}.*`、`quant_swarm.ablation.*` | `qkernel` / `qagents` |
+| `quant_swarm.core.{skill,tool}.*`、`quant_swarm.main_tier.*` | `qagents` |
 | `quant_swarm.core.{invariant,drift,lineage}.*`、`judge_lineage` | `qverdict` |
 | `quant_swarm.orchestration.*` | `qorchestrator` |
 | `quant_swarm.core.{runmode,run_identity,research_mode,ops}.*` | `qops` |
 | `quant_swarm.core.llm.*` | `qllm` |
 
-这些兼容层由 `test_dead_code_guard.py::G6_COMPAT_LAYER` 白名单逐项证明"真转发 + 真相源存在"，防把死实现伪装成 shim。`skills/` 只有 md/yaml 定义文件（无 py），不属代码真相源。
+零 re-export 由 `test_qllm_topology.py::test_legacy_llm_path_is_gone_and_qllm_is_truth` 等守卫验证（断言旧路径不可导入），`test_dead_code_guard.py` 的 shim 白名单已清零。
 
 ---
 
@@ -245,9 +256,9 @@ DSL 白名单（qkernel.dsl.functions）
 
 ---
 
-## 6. 依赖与 shim 纪律
+## 6. 依赖纪律
 
-- **改真相源，不改 shim**：旧路径文件只做转发，任何行为新增都应落在 q* 包。
+- **唯一真相源，零 shim**：所有生产代码只在 q* 包；旧路径已物理删除，禁止以"兼容"名义恢复 re-export 转发层。
 - **新代码禁止反向 import 上层**：静态守卫锁定当前例外清单；新增反向边会红。
 - **stub 不产真账**：`RunMode.STUB` 下成本标 `Unavailable`、不计 N、不 promotion；`--real` 无密钥直接拒。
 - **事件名不改字面量**：新增事件类型登记到 `qledger.events`，避免“字符串分裂”。
@@ -307,10 +318,10 @@ TEMP='D:\qs_tmp' TMP='D:\qs_tmp' TMPDIR='D:\qs_tmp' \
 1. **G6-1 完成**：`core/llm` → `qllm`、`role_taxonomy` → `qcommon`，`qagents`/`qops`/`qorchestrator` 改直引。
 2. **G6-2 完成**：`core/{config,threshold_commit,intake,session,memory,context,taxonomy,stats.post_hoc,observability.tracer}` → `qledger`；`core/{features,research_policy}` + 消融纯计算原语 → `qkernel`。
 3. **G6-3 完成**：`core/{skill,tool}`、`main_tier/{l3_evolution,l5_vag,l6_skillstore}`、消融编排 → `qagents`；`skills/` 是 md/yaml 资源，非代码真相源。
-4. **`q*` 生产包对 `quant_swarm` 生产 import = 0**（唯一残留 `qops/composition_root.py` 读版本号，入口层登记例外）。旧路径全部退化为兼容 shim/包容器，由 `G6_COMPAT_LAYER` 白名单 + 真转发验证守住，**无第二实现**。
-5. 拓扑守卫已适配新依赖方向：`qkernel`→`{qagents,qverdict}` 的下游依赖合法化（qagents 守卫移除 qverdict 上层标记），`qops.runmode`/`research_mode` 横切依赖显式登记；`test_dead_code_guard` 新增 `test_g6_compat_layer_is_real_forwarder`。测试基线 `1457 passed / 5 skipped / 0 failed`。
+4. **Q98 物理清零**：`q*` 生产包对 `quant_swarm` 生产 import = 0；三个 `quant_*` 独立包（`quant_ingest`/`quant_panel`/`quant_stats`）与 `quant_swarm` 下 244 个生产 shim 全部物理删除。**零 re-export 转发，零第二实现**。
+5. 拓扑守卫已适配：`qkernel`→`{qagents,qverdict}` 下游依赖合法化，`qops.runmode`/`research_mode` 横切依赖显式登记；shim 同一性守卫改为"旧路径不可导入 + 真相源自洽"判据，`test_dead_code_guard` 白名单清零。测试基线 `1453 passed / 5 skipped / 0 failed`。
 
-> **为什么不物理删除 shim 文件**：212 个测试文件与子进程冷启动路径以旧路径 import；删除会要求同步改写全部测试，属零收益的高风险变更。strangler 的兼容层是永久契约，不是"中间态"——真相源唯一且守卫证明 shim 只是转发。
+> **为什么最终物理删除 shim 文件**：用户明确要求"当作新项目、零中间态"。Q98 先迁移全部测试 import 到 q* 真相源、把 shim 同一性守卫改为"旧路径不可导入 + 真相源自洽"判据，再物理删除全部 shim。删除前后全量测试同为 `1453 passed / 5 skipped`，证明 shim 曾承载的只是转发、无任何生产或测试行为依赖它们——这正是"兼容层不是第二实现，也不是终点"的最终落地。
 
 ---
 

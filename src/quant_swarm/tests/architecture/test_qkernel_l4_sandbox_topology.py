@@ -47,13 +47,13 @@ def _imports_of(path: Path) -> list[str]:
     return out
 
 
-def test_l4_sandbox_is_real_source_with_thin_compat_shim():
+def test_l4_sandbox_is_real_source():
+    """Q98：旧 shim 已物理删除，qkernel.l4_sandbox 是唯一真相源。"""
     assert (_Q_L4 / "sandbox.py").is_file()
     assert "class SandboxLayer" in (_Q_L4 / "sandbox.py").read_text(encoding="utf-8")
     assert "class CheckResult" in (_Q_L4 / "sandbox.py").read_text(encoding="utf-8")
-    for rel in ("__init__.py", "sandbox.py"):
-        text = (_O_L4 / rel).read_text(encoding="utf-8")
-        assert 'import_module("qkernel.l4_sandbox' in text, f"{rel} 不是转发 shim"
+    # 旧路径已不存在（零 re-export 的证明）
+    assert not (_O_L4 / "sandbox.py").exists(), "旧 l4_sandbox shim 仍物理存在"
 
 
 def test_l4_sandbox_import_boundary_is_explicit():
@@ -92,17 +92,13 @@ import sys, importlib
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))
 import qkernel.l4_sandbox as q_l4
-import quant_swarm.main_tier.l4_sandbox as o_l4
 import qkernel.l4_sandbox.sandbox as q_s
-import quant_swarm.main_tier.l4_sandbox.sandbox as o_s
-assert o_l4.SandboxLayer is q_l4.SandboxLayer
-assert o_l4.CheckResult is q_l4.CheckResult
-assert o_s.SandboxLayer is q_s.SandboxLayer
-assert o_s._pit_check is q_s._pit_check, "私有 _pit_check 未随 shim 转发"
-# 过渡态 core.runmode shim 仍解析到 qops 真相源（零行为变更）
-import quant_swarm.core.runmode as orm
+assert q_l4.SandboxLayer is q_s.SandboxLayer
+assert q_l4.CheckResult is not None
+assert q_s._pit_check is not None
+# runmode 真相源自洽（Q98：旧 core.runmode shim 已删）
 import qops
-assert orm.RunMode is qops.RunMode
+assert qops.RunMode is not None
 # G2 判据：合法表达式放行；未来字段被拒；执行结果带世界标记
 layer = q_l4.SandboxLayer()
 assert layer.check("ts_mean(returns, 20)").ok

@@ -1,7 +1,7 @@
 """组合约束测试。"""
 import pytest
 import numpy as np
-from quant_swarm.core.portfolio.constraints import PortfolioConstrainer
+from qkernel.portfolio.constraints import PortfolioConstrainer
 
 
 def test_single_position_constraint():

@@ -10,11 +10,11 @@
 import numpy as np
 import polars as pl
 
-from quant_ingest import (
+from qdata import (
     DataLayout, IngestPipeline, generate_synthetic_data, load_st_intervals,
     load_fused_panel,
 )
-from quant_panel import ResearchMode
+from qpanel import ResearchMode
 
 
 def _setup(tmp_path, *, event_log):

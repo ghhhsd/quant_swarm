@@ -8,8 +8,8 @@ import sqlite3
 import numpy as np
 import pytest
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.events import (
+from qledger.event_log import SqliteEventLog
+from qledger.events import (
     AGENT_HOP_COMPLETED, AGENT_HOP_STARTED,
     REFEREE_SHORT_CIRCUIT, REFEREE_VOTE_CAST,
     SAGA_EDGE_SKIPPED, SAGA_EDGE_TRAVERSED,
@@ -17,12 +17,12 @@ from quant_swarm.core.events import (
     SAGA_STEP_SKIPPED, SAGA_STEP_STARTED,
     SAGA_COMPENSATION_N_PRESERVED,
 )
-from quant_swarm.core.invariant.referee_panel import (
+from qverdict.referee_panel import (
     InvariantRefereePanel, REFEREE_ORDER,
 )
-from quant_swarm.core.llm import create_llm_client
-from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-from quant_swarm.orchestration.orchestrator import (
+from qllm import create_llm_client
+from qagents.l2_agents.llm_client import StubLLMClient
+from qorchestrator.orchestrator import (
     DegradationPolicy, Orchestrator, SagaExecutor, _SkipStep,
 )
 
@@ -32,7 +32,7 @@ def _log(tmp_path, name="events.jsonl"):
 
 
 def _panel(seed=11, T=60, A=4):
-    from quant_swarm.core.backtest import PanelData
+    from qkernel.backtest import PanelData
     rng = np.random.default_rng(seed)
     fields = {k: rng.normal(0, 0.01, (T, A)) for k in (
         "returns", "close", "volume", "turnover", "pe_ratio", "market_cap")}
@@ -102,7 +102,7 @@ def test_saga_writes_completed_and_compensated(tmp_path):
 def test_pipeline_records_edges_and_skip_reasons(tmp_path):
     class _AllowAllGate:
         def evaluate(self, **kwargs):
-            from quant_swarm.main_tier.l5_vag.result import GateDecision
+            from qagents.l5_vag.result import GateDecision
             return GateDecision(admitted=True, fid=kwargs["fid"])
 
     orch, log = _pipeline(tmp_path)
@@ -231,7 +231,7 @@ def test_referee_node_is_in_pipeline(tmp_path):
 # G5：agent-hop trace
 # ----------------------------------------------------------------------
 def test_agent_hop_spans_only_reference_events(tmp_path):
-    from quant_swarm.core.observability.tracer import get_tracer
+    from qledger.observability.tracer import get_tracer
 
     orch, log = _pipeline(tmp_path)
     orch.run(1, total_budget=2, batch_id="trace-batch")

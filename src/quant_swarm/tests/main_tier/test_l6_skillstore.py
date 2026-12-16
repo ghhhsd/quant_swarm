@@ -14,13 +14,14 @@ L6 技能库测试。
 import numpy as np
 import pytest
 
-from quant_swarm.main_tier.l6_skillstore import (
-    SkillStore, SkillState, SkillStateMachine,
-    compute_skill_hash, llm_calls_hash,
-    FastLoop, SlowLoop, BlindAuditor, SlowLoopResult,
-)
-from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l6_skillstore.skill_store import SkillStore
+from qagents.l6_skillstore.state_machine import SkillState, SkillStateMachine
+from qagents.l6_skillstore.content_hash import compute_skill_hash, llm_calls_hash
+from qagents.l6_skillstore.fast_loop import FastLoop
+from qagents.l6_skillstore.slow_loop import SlowLoop
+from qagents.l6_skillstore.blind_audit import BlindAuditor, SlowLoopResult
+from qagents.l2_agents.llm_client import LLMCallRecord
+from qledger.event_log import SqliteEventLog
 
 
 def _make_llm_calls(n=2):
@@ -81,7 +82,7 @@ def test_event_sourcing_rebuild(tmp_path):
     store.draft("f1", "ts_mean(returns, 20)", {"dsr": 0.95}, calls)
     store.accept("f1", "ok")
 
-    from quant_swarm.main_tier.l6_skillstore import SkillProjector
+    from qagents.l6_skillstore.event_sourcing import SkillProjector
     projector = SkillProjector(log)
     projector.rebuild()
     p = projector.get("f1")
@@ -105,8 +106,8 @@ def test_fast_loop_produces_draft_only(tmp_path):
     store = SkillStore(event_log=log)
     fast = FastLoop(store)
 
-    from quant_swarm.main_tier.l5_vag import GateDecision
-    from quant_swarm.main_tier.l3_evolution import Factor
+    from qagents.l5_vag.result import GateDecision
+    from qagents.l3_evolution.factor import Factor
 
     factors = [
         Factor("f1", "momentum", "ts_mean(returns, 20)", 2,

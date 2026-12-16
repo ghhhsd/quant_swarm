@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from quant_ingest import (
+from qdata import (
     SyntheticDataGenerator, SyntheticDataConfig,
     SignalConfig, RegimeConfig, generate_synthetic_data,
 )

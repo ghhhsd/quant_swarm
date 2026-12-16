@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core.effect import (
+from qledger.effect import (
     READ_ONLY, RESUME, ExecutionState, ReplayContextError, ReplayContexts,
 )
-from quant_swarm.core.effect.event_meta import attach_effect, build_effect_payload
-from quant_swarm.core import events as flow_events
+from qledger.effect.event_meta import attach_effect, build_effect_payload
+from qledger import events as flow_events
 
 
 def _event(etype, payload, run_id="r1", *, effect=None):
-    from quant_swarm.core.event_log.event import Event
+    from qledger.event_log.event import Event
     payload = dict(payload)
     if run_id:
         payload["_scope"] = {"run_id": run_id}

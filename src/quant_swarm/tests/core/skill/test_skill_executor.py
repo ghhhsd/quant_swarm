@@ -8,9 +8,12 @@
 """
 import pytest
 
-from quant_swarm.core.skill import SkillExecutor, SkillRegistry, Skill, SkillMetadata
-from quant_swarm.core.tool import ToolRegistry, ToolContract, ToolPermission
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.skill.executor import SkillExecutor
+from qagents.skill.registry import SkillRegistry
+from qagents.skill.schema import Skill, SkillMetadata
+from qagents.tool.registry import ToolRegistry
+from qagents.tool.contract import ToolContract, ToolPermission
+from qledger.event_log import SqliteEventLog
 
 
 def _make_env(tmp_path):

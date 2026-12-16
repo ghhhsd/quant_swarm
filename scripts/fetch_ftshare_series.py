@@ -27,7 +27,7 @@ from typing import List
 
 import polars as pl
 
-from quant_ingest import DataLayout, IngestPipeline, FTShareDataSource
+from qdata import DataLayout, IngestPipeline, FTShareDataSource
 from qledger.event_log import SqliteEventLog
 
 

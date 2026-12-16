@@ -8,12 +8,12 @@ Q16: A′ 用窗口指纹替代产物 caliber/version——同窗指纹相同则
 import numpy as np
 import pytest
 
-from quant_ingest import (
+from qdata import (
     DataLayout, IngestPipeline, SyntheticDataConfig, SyntheticDataGenerator,
     compute_fused_fingerprint, load_fused_panel,
 )
-from quant_panel import DataChangedError, ResearchMode
-from quant_swarm.orchestration.orchestrator import resolve_data_version_hash
+from qpanel import DataChangedError, ResearchMode
+from qorchestrator.orchestrator import resolve_data_version_hash
 
 WIN = ("2018-01-01", "2018-06-30")
 
@@ -23,7 +23,7 @@ WIN = ("2018-01-01", "2018-06-30")
 # ----------------------------------------------------------------------
 def test_q15_derives_hash_from_artifact_id():
     """正向：有身份 → 返回 artifact_id（A′ 下是 fused 指纹，同源）。"""
-    from quant_panel import Panel
+    from qpanel import Panel
     panel = Panel(
         fields={"returns": np.ones((2, 2))}, dates=["a", "b"], assets=["x", "y"],
         contract_hash="c", artifact_id="a" * 64,
@@ -33,7 +33,7 @@ def test_q15_derives_hash_from_artifact_id():
 
 def test_q15_explicit_injection_wins():
     """外部显式注入非空值优先（兼容契约白名单覆盖语义）。"""
-    from quant_panel import Panel
+    from qpanel import Panel
     panel = Panel(
         fields={}, dates=[], assets=[], contract_hash="c",
         artifact_id="v-derived",
@@ -45,7 +45,7 @@ def test_q15_explicit_injection_wins():
 
 def test_q15_bare_panel_never_fakes_hash():
     """负向对照：裸 Panel（无 artifact_id）→ 空串，绝不伪造有效 hash。"""
-    from quant_panel import Panel
+    from qpanel import Panel
     panel = Panel(fields={}, dates=[], assets=[], contract_hash="c")
     assert panel.artifact_id == ""
     assert resolve_data_version_hash({"panel": panel}) == ""
@@ -53,7 +53,7 @@ def test_q15_bare_panel_never_fakes_hash():
 
 def test_q15_blank_explicit_does_not_mask_artifact():
     """负向对照：显式注入空串/空白不得掩盖真实身份。"""
-    from quant_panel import Panel
+    from qpanel import Panel
     panel = Panel(
         fields={}, dates=[], assets=[], contract_hash="c",
         artifact_id="v-real",

@@ -11,21 +11,21 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.effect import (
+from qledger import events as flow_events
+from qledger.effect import (
     READ_ONLY, RESUME, ExecutionState, StateWriteReplayContext,
     StateWriteReplayStop, compute_state_write_effect_key,
     resolve_state_write_replay, begin_state_write, replay_marker_payload,
     FSM_OP, SKILL_OP, MEMORY_OP,
 )
-from quant_swarm.core.effect.event_meta import (
+from qledger.effect.event_meta import (
     attach_effect, build_effect_payload, read_effect,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 def _event(etype, payload, run_id="r1", *, effect=None):
-    from quant_swarm.core.event_log.event import Event
+    from qledger.event_log.event import Event
     payload = dict(payload)
     if run_id:
         payload["_scope"] = {"run_id": run_id}

@@ -18,10 +18,10 @@ import inspect
 
 import pytest
 
-from quant_swarm.core.invariant.referee_panel import (
+from qverdict.referee_panel import (
     InvariantRefereePanel, RefereeVote, REFEREE_ORDER,
 )
-from quant_swarm.core.stats.trial_counter import (
+from qledger.trial_counter import (
     SearchBatchCounter, ScreeningLevel,
 )
 

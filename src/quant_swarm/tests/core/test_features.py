@@ -1,13 +1,12 @@
 """特征工程测试。"""
 import pytest
 import numpy as np
-from quant_ingest import generate_synthetic_data
-from quant_ingest import PanelBuilder
-from quant_swarm.core.features import (
-    FEATURE_LIBRARY, FEATURE_NAMES, FeatureBuilder, FeaturePanel,
-    FeatureRegistry, FeatureSpec,
-)
-from quant_swarm.core.event_log import SqliteEventLog
+from qdata import generate_synthetic_data
+from qdata import PanelBuilder
+from qkernel.features.library import FEATURE_LIBRARY, FEATURE_NAMES, FeatureSpec
+from qkernel.features.builder import FeatureBuilder, FeaturePanel
+from qkernel.features.registry import FeatureRegistry
+from qledger.event_log import SqliteEventLog
 
 
 def _make_panel():

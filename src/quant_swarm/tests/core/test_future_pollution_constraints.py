@@ -12,8 +12,8 @@ import json
 
 import pytest
 
-from quant_swarm.core.tool.pit_guard import PITGuard
-from quant_panel import (
+from qagents.tool.pit_guard import PITGuard
+from qpanel import (
     DataContract, FieldSpec, CaliberField, CALIBER_ADJUST_MODE,
 )
 

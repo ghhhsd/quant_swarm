@@ -9,10 +9,10 @@
 """
 import time
 
-from quant_swarm.orchestration.orchestrator import (
+from qorchestrator.orchestrator import (
     Orchestrator, SagaExecutor, CircuitBreaker, Bulkhead, StepStatus,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 def test_saga_success(tmp_path):
@@ -118,7 +118,7 @@ def test_add_step_requires_explicit_compensation_declaration(tmp_path):
 
 def test_no_compensation_sentinel_normalizes(tmp_path):
     """A1：NO_COMPENSATION 哨兵归一化为 no_compensation=True。"""
-    from quant_swarm.orchestration.orchestrator import NO_COMPENSATION
+    from qorchestrator.orchestrator import NO_COMPENSATION
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     saga = SagaExecutor(log)
     saga.add_step("pure", lambda ctx: ctx, compensation=NO_COMPENSATION)
@@ -143,7 +143,7 @@ def test_ensure_defaults_constructs_session_manager(tmp_path):
 
 def test_ensure_defaults_restores_from_checkpoint_when_present(tmp_path):
     """A3：存在 session_default checkpoint 时，走恢复路径。"""
-    from quant_swarm.core.session.manager import SessionManager
+    from qledger.session.manager import SessionManager
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     # 先建 checkpoint（模拟上一轮冷启动后落盘）
     sm = SessionManager(log)
@@ -188,7 +188,7 @@ def test_cold_start_rolling_alias_reconcile_runs_with_keys(
     用 mock http 让 /models 返回稳定 name，验证对账被调用、且不产生
     漂移事件（冷启动首次观测不切段）。
     """
-    from quant_swarm.core.llm import create_llm_client
+    from qllm import create_llm_client
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-test")

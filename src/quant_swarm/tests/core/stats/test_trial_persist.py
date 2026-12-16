@@ -11,8 +11,8 @@ import sqlite3
 
 import pytest
 
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
-from quant_swarm.core.stats.trial_counter import (
+from qledger.event_log.sqlite_event_log import SqliteEventLog
+from qledger.trial_counter import (
     SearchBatchCounter, ScreeningLevel,
 )
 
@@ -42,7 +42,7 @@ def test_counter_record_persists_trial_row(tmp_path):
 
 def test_read_only_connection_cannot_write_trials(tmp_path):
     """负向对照：只读连接物理拒写 trials 表（N 写口权限层收口）。"""
-    from quant_swarm.core.stats.trial_recorder import read_only_connection
+    from qledger.trial_recorder import read_only_connection
 
     log = SqliteEventLog(str(tmp_path / "ro.db"))
     counter = SearchBatchCounter(event_log=log)

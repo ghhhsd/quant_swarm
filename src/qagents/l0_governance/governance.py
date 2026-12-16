@@ -11,7 +11,7 @@ L0 门面（组合所有子模块）。
 """
 from typing import Optional, Dict, Any
 
-from quant_panel import ResearchMode, ResearchModeViolation
+from qpanel import ResearchMode, ResearchModeViolation
 
 from qagents.l0_governance.quota import QuotaManager, RoundQuota, BudgetExceeded
 from qagents.l0_governance.failure_tracker import FailureTracker, FailurePolicy

@@ -5,7 +5,7 @@
 （只依赖 dataclass + typing）。主项目 `quant_swarm.core.tristate` 是它的
 薄 shim 转发（向后兼容既有 `from quant_swarm.core.tristate import ...`）。
 下沉动机：三态是「数据/值」的通用语义，数据面（Panel 列读取）与评测路径
-都要用，放中立包才能被生产侧 `quant_ingest` 与研究侧共同依赖。
+都要用，放中立包才能被生产侧 `qdata` 与研究侧共同依赖。
 
 把「静默失效」从「事后断言一个个补」变成「类型层不可错误表达」。项目数据面
 是 polars / numpy，缺失是 null / NaN；真正的失效链是「空结果或 NaN 被当作合法

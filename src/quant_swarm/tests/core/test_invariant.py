@@ -15,12 +15,9 @@ import copy
 
 import pytest
 
-from quant_swarm.core.invariant import (
-    canonicalize, canonical_json, compute_hash,
-    diff, DiffResult, InvariantViolation,
-    InvariantVersion, create_version, InvariantRegistry,
-)
-from quant_swarm.core.config import INVARIANT_CORE
+from qledger import canonicalize, canonical_json, compute_hash
+from qverdict import diff, DiffResult, InvariantViolation, InvariantVersion, create_version, InvariantRegistry
+from qledger.config import INVARIANT_CORE
 
 
 def test_deep_copy(tmp_event_log, ):
@@ -109,7 +106,7 @@ def test_diff_missing_extra():
 
 
 def test_access_logged(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = InvariantRegistry(event_log=log)
     registry.get(governance_context={"requester": "L0", "round": 3})
@@ -119,7 +116,7 @@ def test_access_logged(tmp_path):
 
 
 def test_violation_logged(tmp_path):
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     registry = InvariantRegistry(event_log=log)
     candidate = registry.get(log_access=False)
@@ -155,6 +152,6 @@ def test_is_unchanged(tmp_event_log, ):
 
 
 def test_no_absolute_claim():
-    import quant_swarm.core.invariant.registry as reg
+    import qverdict.invariant.registry as reg
     doc = reg.__doc__ or ""
     assert "100%" not in doc

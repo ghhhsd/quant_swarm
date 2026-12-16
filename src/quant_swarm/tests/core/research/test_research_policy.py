@@ -13,10 +13,8 @@
 """
 import pytest
 
-from quant_swarm.core.research import (
-    ResearchPolicy, PolicyWeights, FamilyScore,
-)
-from quant_swarm.ablation.regime_split import MarketRegime
+from qkernel.research.research_policy import ResearchPolicy, PolicyWeights, FamilyScore
+from qkernel.ablation.regime_split import MarketRegime
 
 
 def test_weights_sum_validation():

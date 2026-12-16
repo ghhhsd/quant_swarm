@@ -1,13 +1,10 @@
 """批次八：生产 N / acceptance N / effective N / post_hoc 记账验收。"""
 from types import SimpleNamespace
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.intake import NarrativeMode, NarrativeSource, Provenance
-from quant_swarm.core.stats import (
-    PostHocDetector,
-    ScreeningLevel,
-    SearchBatchCounter,
-)
+from qledger.event_log import SqliteEventLog
+from qledger.intake.schema import NarrativeMode, NarrativeSource, Provenance
+from qledger.stats.post_hoc import PostHocDetector
+from qledger.trial_counter import ScreeningLevel, SearchBatchCounter
 
 
 def test_effective_n_collapses_high_correlation_cluster():

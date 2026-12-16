@@ -12,7 +12,7 @@
 """
 import pytest
 
-from quant_swarm.core.skill import Skill, SkillMetadata
+from qagents.skill.schema import Skill, SkillMetadata
 
 
 # ---------------------------------------------------------------------------

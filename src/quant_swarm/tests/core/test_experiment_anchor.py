@@ -11,7 +11,7 @@
 """
 import pytest
 
-from quant_swarm.core.experiment_anchor import (
+from qledger.experiment_anchor import (
     ExperimentAnchor, AnchoredScore,
     assert_same_anchor, compare_scores,
     AnchorFieldMissing, CrossAnchorComparisonError,

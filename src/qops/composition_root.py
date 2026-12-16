@@ -39,11 +39,11 @@ from pathlib import Path
 _ROOT = str(Path(__file__).resolve().parents[2])
 sys.path.insert(0, os.path.join(_ROOT, "src"))
 
-from quant_panel import (  # noqa: E402
+from qpanel import (  # noqa: E402
     DataChangedError, Provenance, ResearchMode, assert_mode_consistent,
     is_some, unwrap,
 )
-from quant_ingest import (  # noqa: E402
+from qdata import (  # noqa: E402
     DataLayout, PanelBuilder, SyntheticDataConfig, SyntheticDataGenerator,
     load_fused_panel, FUSED_PANEL_BUILDER_VERSION, compute_filter_fingerprint,
 )

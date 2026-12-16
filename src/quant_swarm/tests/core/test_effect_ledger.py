@@ -10,14 +10,14 @@ Q73 落地顺序第 1 步骨架 + Q81 第 3 步接线后的 append 唯一索引�
 """
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.effect import (
+from qledger import events as flow_events
+from qledger.effect import (
     EFFECT_KINDS, EffectKeyError, EffectMetaError, compute_effect_key,
     build_effect_payload, attach_effect, read_effect,
     DuplicateEffectError, EffectFingerprintMismatch, EffectProjectionError,
     ExecutionState,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 BASE = dict(
@@ -127,7 +127,7 @@ def test_effect_meta_goes_into_hash_chain(tmp_path):
 
     tampered = dict(ev.payload)
     tampered["_effect"] = dict(meta, fp="tampered")
-    from quant_swarm.core.invariant.hash import compute_hash
+    from qledger.hash import compute_hash
     assert compute_hash({
         "event_type": ev.event_type, "payload": tampered,
         "timestamp": ev.timestamp, "prev_hash": ev.prev_hash,
@@ -207,7 +207,7 @@ def test_projection_duplicate_effect_hard_fails(tmp_path):
     投影层的 DuplicateEffectError 是第二道防线，用直接构造的 Event 列表验证
     （避开 append 索引，纯测 fold 逻辑，Q77 不软拒）。
     """
-    from quant_swarm.core.event_log.event import Event
+    from qledger.event_log.event import Event
     key = _key()
     meta = build_effect_payload(key, "LLM", "llm.complete", "fp-1")
     payload = attach_effect({"_scope": {"run_id": "r1"}}, meta)

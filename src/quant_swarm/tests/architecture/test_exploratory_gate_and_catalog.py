@@ -21,7 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 SRC = ROOT / "src"
-PRODUCTION_DIR = SRC / "quant_ingest"
+PRODUCTION_DIR = SRC / "qdata"
 
 
 # --------------------------------------------------------------------------
@@ -29,7 +29,7 @@ PRODUCTION_DIR = SRC / "quant_ingest"
 # --------------------------------------------------------------------------
 def _fused_panel(tmp_path, event_log, mode):
     """合成数据 ingest 到 fused → 薄适配 Panel（provenance 由 mode 派生）。"""
-    from quant_ingest import (
+    from qdata import (
         DataLayout, IngestPipeline, SyntheticDataConfig,
         SyntheticDataGenerator, load_fused_panel,
     )
@@ -64,8 +64,8 @@ def _imported_modules(source: str) -> set:
 # --------------------------------------------------------------------------
 def test_research_entries_require_explicit_mode(tmp_path, tmp_event_log):
     """C1：mode 必须显式枚举（裸字符串/缺省硬拒）——链 B 入口承接。"""
-    from quant_panel import ResearchMode, ResearchModeViolation
-    from quant_swarm.core.research_mode import enter_research_mode
+    from qpanel import ResearchMode, ResearchModeViolation
+    from qops.research_mode import enter_research_mode
 
     panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.FORMAL)
     # enter_research_mode 的 mode 是位置必填且必须枚举（无默认、拒裸串）
@@ -85,7 +85,7 @@ def test_research_entries_require_explicit_mode(tmp_path, tmp_event_log):
 def test_formal_rejects_exploratory_panel_but_exploratory_runs(
         tmp_path, tmp_event_log):
     """C2：FORMAL 拒探索态产物，EXPLORATORY 放行（门控组件级）。"""
-    from quant_panel import ExploratoryArtifactError, ResearchMode, assert_mode_consistent
+    from qpanel import ExploratoryArtifactError, ResearchMode, assert_mode_consistent
 
     panel = _fused_panel(tmp_path, tmp_event_log, ResearchMode.EXPLORATORY)
     with pytest.raises(ExploratoryArtifactError):
@@ -100,7 +100,7 @@ def test_formal_rejects_exploratory_panel_but_exploratory_runs(
 # --------------------------------------------------------------------------
 def test_anonymous_panel_rejected_in_both_modes(tmp_event_log):
     """C3：匿名面板两种模式都硬拒（门控组件级）。"""
-    from quant_panel import AnonymousPanelError, Panel, ResearchMode, assert_mode_consistent
+    from qpanel import AnonymousPanelError, Panel, ResearchMode, assert_mode_consistent
 
     panel = Panel(fields={}, dates=[], assets=[], contract_hash="c",
                   artifact_id="")
@@ -114,8 +114,8 @@ def test_anonymous_panel_rejected_in_both_modes(tmp_event_log):
 # --------------------------------------------------------------------------
 def test_exploratory_run_trials_never_count_in_n(tmp_event_log):
     """C4：探索态绑定的治理层，trial 不计入 N（组件级）。"""
-    from quant_panel import ResearchMode
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from qpanel import ResearchMode
+    from qagents.l0_governance import GovernanceLayer
 
     gov = GovernanceLayer(event_log=tmp_event_log,
                           research_mode=ResearchMode.EXPLORATORY)
@@ -128,8 +128,8 @@ def test_exploratory_run_trials_never_count_in_n(tmp_event_log):
 
 def test_formal_run_trials_count_in_n(tmp_event_log):
     """C5：正式态绑定的治理层，trial 计入 N（组件级）。"""
-    from quant_panel import ResearchMode
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from qpanel import ResearchMode
+    from qagents.l0_governance import GovernanceLayer
 
     gov = GovernanceLayer(event_log=tmp_event_log,
                           research_mode=ResearchMode.FORMAL)
@@ -142,8 +142,8 @@ def test_formal_run_trials_count_in_n(tmp_event_log):
 
 def test_bound_exploratory_governance_rejects_production_mode(tmp_event_log):
     """C5b：探索态绑定的治理层拒绝调用方覆盖成 production（组件级）。"""
-    from quant_panel import ResearchMode, ResearchModeViolation
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from qpanel import ResearchMode, ResearchModeViolation
+    from qagents.l0_governance import GovernanceLayer
 
     gov = GovernanceLayer(event_log=tmp_event_log,
                           research_mode=ResearchMode.EXPLORATORY)
@@ -155,8 +155,8 @@ def test_bound_exploratory_governance_rejects_production_mode(tmp_event_log):
 # C6：未知 trial mode 硬拒
 # --------------------------------------------------------------------------
 def test_unknown_trial_mode_is_hard_failure(tmp_event_log):
-    from quant_swarm.core.stats import ScreeningLevel, SearchBatchCounter
-    from quant_swarm.core.stats.trial_counter import UnknownTrialModeError
+    from qledger.trial_counter import ScreeningLevel, SearchBatchCounter
+    from qledger.trial_counter import UnknownTrialModeError
 
     counter = SearchBatchCounter(event_log=tmp_event_log)
     with pytest.raises(UnknownTrialModeError):
@@ -168,8 +168,8 @@ def test_unknown_trial_mode_is_hard_failure(tmp_event_log):
 # --------------------------------------------------------------------------
 def test_exploratory_cannot_build_baseline_or_promote():
     """C7：可证伪基线/晋升只在正式态——assert_formal 组件级（链 A 已删）。"""
-    from quant_panel import ResearchMode, ResearchModeViolation
-    from quant_swarm.core.research_mode import assert_formal
+    from qpanel import ResearchMode, ResearchModeViolation
+    from qops.research_mode import assert_formal
 
     for what in ("消融", "完整流程"):
         with pytest.raises(ResearchModeViolation):
@@ -181,7 +181,7 @@ def test_exploratory_cannot_build_baseline_or_promote():
 # C8（A′）：provenance 由 mode 派生、不进 fused 指纹
 # --------------------------------------------------------------------------
 def test_provenance_derived_from_mode_not_fingerprint(tmp_path, tmp_event_log):
-    from quant_panel import Provenance, ResearchMode
+    from qpanel import Provenance, ResearchMode
 
     formal = _fused_panel(tmp_path / "f", tmp_event_log, ResearchMode.FORMAL)
     explor = _fused_panel(tmp_path / "e", tmp_event_log, ResearchMode.EXPLORATORY)

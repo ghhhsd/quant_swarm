@@ -55,7 +55,7 @@ def resolve_data_version_hash(ctx: Dict[str, Any]) -> str:
     """解析数据版本身份（Q15，2026-12-12；A′ 后口径更新 2026-12-13）。
 
     唯一权威来源是 panel.artifact_id——A′ 切主链路后它承载窗口内 fused
-    分区 checksum 的单值指纹（`quant_ingest.fused_panel.compute_fused_fingerprint`），
+    分区 checksum 的单值指纹（`qdata.fused_panel.compute_fused_fingerprint`），
     与 RESEARCH_MODE_ENTERED 事件的 artifact_id 完全同源，可交叉核验。
     旧产物层五字段派生公式（name/caliber/content_hash/builder/provenance）
     随 `artifact_store.py` 删除已作废，不再是本函数的语义依据。

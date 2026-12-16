@@ -10,14 +10,13 @@ import numpy as np
 import polars as pl
 import pytest
 
-from quant_ingest import DEFAULT_DATA_CONTRACT, DATA_CONTRACT
-from quant_swarm.core.backtest import PanelData
-from quant_ingest import PanelBuilder
-from quant_swarm.core.features import (
-    FEATURE_LIBRARY, FeatureBuilder,
-)
-from quant_swarm.main_tier.l1_favor.facts import FactChecker
-from quant_swarm.main_tier.l1_favor.narrative import Narrative, Direction, DecayPattern
+from qdata import DEFAULT_DATA_CONTRACT, DATA_CONTRACT
+from qkernel.backtest import PanelData
+from qdata import PanelBuilder
+from qkernel.features.library import FEATURE_LIBRARY
+from qkernel.features.builder import FeatureBuilder
+from qagents.l1_favor.facts import FactChecker
+from qagents.l1_favor.narrative import Narrative, Direction, DecayPattern
 
 
 def _narrative(hid, family, direction=Direction.LONG):

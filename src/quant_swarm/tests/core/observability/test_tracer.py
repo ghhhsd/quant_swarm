@@ -10,7 +10,7 @@
 """
 import time
 
-from quant_swarm.core.observability import Tracer, Span
+from qledger.observability.tracer import Tracer, Span
 
 
 def test_start_span():

@@ -1,8 +1,8 @@
 """经济性硬门测试。"""
 import pytest
 import numpy as np
-from quant_swarm.main_tier.l5_vag.economic_gate import EconomicGate
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l5_vag.economic_gate import EconomicGate
+from qledger.event_log import SqliteEventLog
 
 
 def _make_data(positive=True):

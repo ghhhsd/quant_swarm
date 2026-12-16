@@ -2,7 +2,7 @@
 
 本模块是主项目 `quant_swarm.core.event_log.concurrency.FileLock` 的**独立复刻**，
 不 import 主项目——因为 `qdata` 是零 `quant_swarm` 依赖的中立包
-（见 `quant_ingest/__init__.py` 与 `pyproject.toml` 的依赖边界）。两条锁语义对齐，
+（见 `qdata/__init__.py` 与 `pyproject.toml` 的依赖边界）。两条锁语义对齐，
 但物理上各自独立、各自自包含。
 
 为什么要文件锁：数据链的多进程写入（parquet 分区提交、artifact write-once、

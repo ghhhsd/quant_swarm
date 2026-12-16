@@ -222,7 +222,7 @@ def test_verify_gvisor_scripts_guard_runtime_env():
 
 def test_connectivity_smoke_models_match_pinned_models():
     """C1：探测旁路模型名必须与生产 pinned_model 对齐，否则探测绿色无意义。"""
-    from quant_swarm.core.llm.config import PROVIDERS
+    from qllm.config import PROVIDERS
 
     tree = _parse(SCRIPTS / "smoke_connectivity.py")
     targets = None

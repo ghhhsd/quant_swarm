@@ -1,7 +1,7 @@
 """因子生命周期 CANDIDATE → SHADOW → ACTIVE → RETIRED 测试。"""
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.memory.factor_memory import FactorState
-from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import FactorLifecycleManager
+from qledger.event_log import SqliteEventLog
+from qledger.memory.factor_memory import FactorState
+from qagents.l6_skillstore.factor_lifecycle import FactorLifecycleManager
 
 
 def _manager(tmp_path):

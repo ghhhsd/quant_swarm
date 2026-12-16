@@ -20,13 +20,12 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.stats.trial_counter import SearchBatchCounter
-from quant_swarm.core.tool import (
-    ToolContract, ToolExecutor, ToolPermission, ToolPurity, ToolReplayPolicy,
-    ToolRegistry,
-)
-from quant_swarm.main_tier.l1_favor.failure import FailureType
+from qledger.event_log import SqliteEventLog
+from qledger.trial_counter import SearchBatchCounter
+from qagents.tool.contract import ToolContract, ToolPermission, ToolPurity, ToolReplayPolicy
+from qagents.tool.executor import ToolExecutor
+from qagents.tool.registry import ToolRegistry
+from qagents.l1_favor.failure import FailureType
 
 
 def _setup(tmp_path):

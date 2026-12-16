@@ -4,14 +4,13 @@
 import pytest
 import numpy as np
 
-from quant_swarm.ablation import (
-    EfficacyBudget, MarketRegime, PortfolioConfig,
-    LayerSwitch, identity_filter,
-    AblationComparator,
-)
-from quant_swarm.ablation.regime_split import classify_market_regimes
-from quant_ingest import generate_synthetic_data
-from quant_ingest import PanelBuilder
+from qkernel.ablation.efficacy_budget import EfficacyBudget, MarketRegime
+from qkernel.portfolio import PortfolioConfig
+from qkernel.ablation.layer_switch import LayerSwitch, identity_filter
+from qagents.ablation.comparator import AblationComparator
+from qkernel.ablation.regime_split import classify_market_regimes
+from qdata import generate_synthetic_data
+from qdata import PanelBuilder
 
 
 def _make_comparator(tmp_path, weighting="equal"):

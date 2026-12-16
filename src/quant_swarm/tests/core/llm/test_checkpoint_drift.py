@@ -16,8 +16,8 @@ detect_checkpoint_drift 负责把这个痕迹落成告警事件（checkpoint_dri
 """
 from __future__ import annotations
 
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.llm.model_lineage import (
+from qledger.event_log import SqliteEventLog
+from qllm.model_lineage import (
     ModelConfigRegistry, detect_checkpoint_drift,
 )
 

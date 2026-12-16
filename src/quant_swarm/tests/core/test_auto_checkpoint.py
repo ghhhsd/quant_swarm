@@ -9,10 +9,10 @@
 """
 import pytest
 
-from quant_swarm.core.event_log import (
+from qledger.event_log import (
     CheckpointError, AutoCheckpoint, SqliteEventLog,
 )
-from quant_swarm.core.session.manager import SessionManager
+from qledger.session.manager import SessionManager
 
 
 def _log(tmp_path, name="events.db"):

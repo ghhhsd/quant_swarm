@@ -1,6 +1,6 @@
 """三态下沉中立包 + Panel 三态读取测试（v6.25 续·任务 4）。
 
-1. 三态真实实现下沉到 quant_panel.tristate，主项目 quant_swarm.core.tristate
+1. 三态真实实现下沉到 qpanel.tristate，主项目 quant_swarm.core.tristate
    是薄 shim 转发——两处 import 得到同一个类（单一真相源，非两套实现）。
 2. Panel.get_tri 三态读取：字段缺失 / 全空壳 / 有值三态可区分。
 3. 负向对照：空壳字段不得静默参与计算（研究入口 unwrap 显式拒绝）。
@@ -8,11 +8,11 @@
 import numpy as np
 import pytest
 
-from quant_panel import (
+from qpanel import (
     Panel, Some, Missing, TriStateError,
     some, missing, unavailable, unwrap, value_or, is_some, is_missing,
 )
-from quant_panel.tristate import Some as _P_Some
+from qpanel.tristate import Some as _P_Some
 
 
 

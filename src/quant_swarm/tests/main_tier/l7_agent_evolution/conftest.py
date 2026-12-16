@@ -1,14 +1,14 @@
 """L7 测试公共 fixture（真实 EventLog，不再用 FakeLog 掩盖接口差异）。"""
 import pytest
 
-from quant_swarm.ablation.efficacy_budget import EfficacyBudgetRegistry
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.skill.schema import Skill, SkillMetadata
-from quant_swarm.core.skill.registry import SkillRegistry
-from quant_swarm.main_tier.l7_agent_evolution.mde_provider import MdeProvider
-from quant_swarm.main_tier.l7_agent_evolution.prompt_gate import PromptGate
-from quant_swarm.main_tier.l7_agent_evolution.serialization import SerializationManager
-from quant_swarm.main_tier.l7_agent_evolution.skill_state_tracker import SkillStateTracker
+from qkernel.ablation.efficacy_budget import EfficacyBudgetRegistry
+from qledger.event_log import SqliteEventLog
+from qagents.skill.schema import Skill, SkillMetadata
+from qagents.skill.registry import SkillRegistry
+from qagents.l7_agent_evolution.mde_provider import MdeProvider
+from qagents.l7_agent_evolution.prompt_gate import PromptGate
+from qagents.l7_agent_evolution.serialization import SerializationManager
+from qagents.l7_agent_evolution.skill_state_tracker import SkillStateTracker
 
 
 @pytest.fixture

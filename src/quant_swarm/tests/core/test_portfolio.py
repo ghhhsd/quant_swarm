@@ -2,9 +2,9 @@
 import numpy as np
 import pytest
 
-from quant_ingest import generate_synthetic_data
-from quant_ingest import PanelBuilder
-from quant_swarm.core.portfolio import (
+from qdata import generate_synthetic_data
+from qdata import PanelBuilder
+from qkernel.portfolio import (
     PortfolioConfig, PortfolioBuilder, BatchPortfolioBuilder,
     compute_turnover,
 )

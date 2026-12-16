@@ -11,20 +11,20 @@ import inspect
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.effect import (
+from qledger import events as flow_events
+from qledger.effect import (
     DETACHED_PREFIX, READ_ONLY, RESUME, ReadOnlyEventLog,
 )
-from quant_swarm.core.effect.recovery import ReplayContexts
-from quant_swarm.core.effect.state import ExecutionState
-from quant_swarm.core.effect.state_replay import StateWriteReplayContext
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.main_tier.l6_skillstore.factor_lifecycle import (
+from qledger.effect.recovery import ReplayContexts
+from qledger.effect.state import ExecutionState
+from qledger.effect.state_replay import StateWriteReplayContext
+from qledger.event_log import SqliteEventLog
+from qagents.l6_skillstore.factor_lifecycle import (
     FactorLifecycleManager, FactorLifecycleRecord, FactorState,
 )
 # Q90 G3：模块级 monkeypatch 必须打在真相源上；旧路径现为只读转发 shim。
 from qorchestrator import orchestrator as orch_mod
-from quant_swarm.orchestration.orchestrator import Orchestrator, SagaExecutor
+from qorchestrator.orchestrator import Orchestrator, SagaExecutor
 
 
 def test_saga_step_events_carry_run_scope(tmp_path):

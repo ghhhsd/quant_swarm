@@ -13,12 +13,12 @@ L1 FaVOR 测试（拆门后）。
 import pytest
 import numpy as np
 
-from quant_swarm.main_tier.l1_favor import NarrativeGate, Narrative, Direction, DecayPattern, NarrativeCommitter, FailureType, NarrativeConsistencyChecker
-from quant_swarm.main_tier.l1_favor.facts import FactChecker
-from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-from quant_swarm.main_tier.l0_governance import GovernanceLayer
-from quant_swarm.core.config import KernelConfig
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l1_favor import NarrativeGate, Narrative, Direction, DecayPattern, NarrativeCommitter, FailureType, NarrativeConsistencyChecker
+from qagents.l1_favor.facts import FactChecker
+from qagents.l2_agents.llm_client import StubLLMClient
+from qagents.l0_governance import GovernanceLayer
+from qledger.config import KernelConfig
+from qledger.event_log import SqliteEventLog
 
 
 def _make_gov(tmp_path):

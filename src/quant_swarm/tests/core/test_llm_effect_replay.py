@@ -16,16 +16,16 @@ import json
 
 import pytest
 
-from quant_swarm.core.effect import (
+from qledger.effect import (
     ExecutionState, LLMReplayContext, LLMReplayStop, RESUME, READ_ONLY,
     compute_llm_effect_key, resolve_llm_replay, read_effect,
 )
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.llm import AuditedLLMClient, SnapshotStore
-from quant_swarm.core.events import (
+from qledger.event_log import SqliteEventLog
+from qllm import AuditedLLMClient, SnapshotStore
+from qledger.events import (
     EFFECT_REPLAYED, LLM_CALL_COMPLETED, LLM_CALL_REDO,
 )
-from quant_swarm.main_tier.l2_agents.llm_client import LLMCallRecord
+from qagents.l2_agents.llm_client import LLMCallRecord
 
 
 class _CountingStub:

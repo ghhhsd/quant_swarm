@@ -5,7 +5,7 @@
 
 本文件位于 tests/（组合根），允许同时接触生产侧与研究侧；
 被断言的「研究侧」= src/quant_swarm 下除 tests 之外的全部模块，
-「生产侧」= 独立包 src/quant_ingest（阶段 2 起）。
+「生产侧」= 独立包 src/qdata（阶段 2 起）。
 """
 import ast
 import dataclasses
@@ -17,13 +17,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 SRC = ROOT / "src"
 PKG = SRC / "quant_swarm"
-PRODUCTION_DIR = SRC / "quant_ingest"
+PRODUCTION_DIR = SRC / "qdata"
 TESTS_DIR = PKG / "tests"
-NEUTRAL_DIR = SRC / "quant_panel"
+NEUTRAL_DIR = SRC / "qpanel"
 
-# 阶段 2 起生产侧是独立包 quant_ingest；quant_swarm.core.data 已彻底删除，
+# 阶段 2 起生产侧是独立包 qdata；quant_swarm.core.data 已彻底删除，
 # 这里仍保留为禁用前缀，防止任何形式的死灰复燃。
-PRODUCTION_PKGS = ("quant_ingest", "quant_swarm.core.data")
+PRODUCTION_PKGS = ("qdata", "quant_swarm.core.data")
 RESEARCH_PKGS = (
     "quant_swarm.orchestration",
     "quant_swarm.candidate_tier",
@@ -107,21 +107,21 @@ def test_research_modules_never_import_production():
 
 
 def test_negative_control_research_import_is_detected():
-    source = "from quant_ingest import DataLayout\n"
-    assert research_violations(source) == ["quant_ingest"]
+    source = "from qdata import DataLayout\n"
+    assert research_violations(source) == ["qdata"]
     # 负向对照用 A′ 主链路现存模块，避免引用已删的 artifact_store
-    source2 = "import quant_ingest.fused_panel as s\n"
-    assert research_violations(source2) == ["quant_ingest.fused_panel"]
+    source2 = "import qdata.fused_panel as s\n"
+    assert research_violations(source2) == ["qdata.fused_panel"]
     source3 = "from quant_swarm.core.data import DataLayout\n"
     assert research_violations(source3) == ["quant_swarm.core.data"]
-    assert research_violations("from quant_panel import Panel\n") == []
+    assert research_violations("from qpanel import Panel\n") == []
 
 
 # --------------------------------------------------------------------------
 # A2：中立包对 quant_swarm 零依赖
 # --------------------------------------------------------------------------
 def test_neutral_package_has_no_quant_swarm_dependency():
-    assert NEUTRAL_DIR.is_dir(), "中立包 quant_panel 不存在"
+    assert NEUTRAL_DIR.is_dir(), "中立包 qpanel 不存在"
     offenders = []
     for path in _iter_py(NEUTRAL_DIR):
         bad = neutral_violations(path.read_text(encoding="utf-8"))
@@ -154,14 +154,14 @@ def test_production_modules_never_import_research():
 def test_negative_control_production_import_is_detected():
     assert production_violations("from quant_swarm.core.backtest import PanelData\n")
     assert production_violations("import quant_swarm.orchestration.orchestrator\n")
-    assert production_violations("from quant_panel import Panel\n") == []
+    assert production_violations("from qpanel import Panel\n") == []
 
 
 # --------------------------------------------------------------------------
 # 组合根工具：产出一个可打开的产物
 # --------------------------------------------------------------------------
 def _long_df(n_days: int = 120, n_assets: int = 10):
-    from quant_ingest import (
+    from qdata import (
         SyntheticDataGenerator, SyntheticDataConfig,
     )
     cfg = SyntheticDataConfig(n_days=n_days, n_assets=n_assets, seed=7)
@@ -170,10 +170,10 @@ def _long_df(n_days: int = 120, n_assets: int = 10):
 
 def _fused_panel(tmp_path, tmp_event_log, *, mode=None):
     """A′ 组合根工具：合成数据 ingest 到 fused → 薄适配读 Panel。"""
-    from quant_ingest import (
+    from qdata import (
         DataLayout, IngestPipeline, load_fused_panel,
     )
-    from quant_panel import ResearchMode as RM
+    from qpanel import ResearchMode as RM
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
         _long_df(), source_id="fused")
@@ -187,7 +187,7 @@ def _fused_panel(tmp_path, tmp_event_log, *, mode=None):
 # A4（A′）：fused 指纹稳定、不可手写（替代产物 write-once）
 # --------------------------------------------------------------------------
 def test_fused_fingerprint_is_stable_and_not_handwritten(tmp_path, tmp_event_log):
-    from quant_ingest import (
+    from qdata import (
         DataLayout, compute_fused_fingerprint, load_fused_panel,
     )
 
@@ -204,15 +204,15 @@ def test_fused_fingerprint_is_stable_and_not_handwritten(tmp_path, tmp_event_log
 # A5（A′）：窗口必填（替代"必须钉版本"）——无窗口会随每日新增误报
 # --------------------------------------------------------------------------
 def test_load_fused_panel_requires_window(tmp_path, tmp_event_log):
-    from quant_ingest import load_fused_panel
-    from quant_panel import ResearchMode
+    from qdata import load_fused_panel
+    from qpanel import ResearchMode
 
     _fused_panel(tmp_path, tmp_event_log)
     with pytest.raises(ValueError, match="窗口必填"):
         load_fused_panel(str(tmp_path), start_date="", end_date="2018-06-30",
                          mode=ResearchMode.FORMAL)
     # 缺 fused 数据目录是硬失败（不静默回退合成）
-    from quant_ingest import DataLayout
+    from qdata import DataLayout
     empty = DataLayout(str(tmp_path / "empty")).ensure_dirs()
     with pytest.raises(Exception):
         load_fused_panel(str(empty.root), start_date="2018-01-01",
@@ -229,7 +229,7 @@ FORBIDDEN_ENTRY_PARAMS = {
 
 def test_research_entries_accept_only_panel():
     """链 B（Orchestrator）只吃 Panel 值对象，不带数据源参数（Q68 迁移）。"""
-    from quant_swarm.orchestration.orchestrator import Orchestrator
+    from qorchestrator.orchestrator import Orchestrator
 
     params = set(inspect.signature(Orchestrator.__init__).parameters)
     assert not (params & FORBIDDEN_ENTRY_PARAMS), (
@@ -246,7 +246,7 @@ def test_research_entries_accept_only_panel():
 # A7：研究侧对象不暴露路径 / 源身份 / join 能力
 # --------------------------------------------------------------------------
 def test_panel_and_reader_expose_no_production_details():
-    from quant_panel import Panel, PanelReader
+    from qpanel import Panel, PanelReader
 
     field_names = {f.name for f in dataclasses.fields(Panel)}
     assert not (field_names & {"path", "source_id", "layout", "root"}), (
@@ -262,7 +262,7 @@ def test_panel_and_reader_expose_no_production_details():
 # A8：探索态 / 无产物身份的面板不得计入 N
 # --------------------------------------------------------------------------
 def test_exploratory_or_anonymous_panel_is_not_countable():
-    from quant_panel import (
+    from qpanel import (
         ExploratoryArtifactError, Panel, Provenance, assert_countable,
     )
 
@@ -284,7 +284,7 @@ def test_exploratory_or_anonymous_panel_is_not_countable():
 
 def test_research_entry_rejects_exploratory_panel(tmp_path, tmp_event_log):
     """FORMAL 入口拒探索态产物——门控组件级（Q68 链 A 删除后迁移）。"""
-    from quant_panel import ExploratoryArtifactError, ResearchMode, assert_mode_consistent
+    from qpanel import ExploratoryArtifactError, ResearchMode, assert_mode_consistent
 
     # A′：provenance 由运行参数 mode 派生（Q39②），探索态面板打探索标记
     panel = _fused_panel(tmp_path, tmp_event_log, mode=ResearchMode.EXPLORATORY)
@@ -298,7 +298,7 @@ def test_research_entry_rejects_exploratory_panel(tmp_path, tmp_event_log):
 def test_history_rewrite_changes_fingerprint(tmp_path, tmp_event_log):
     import hashlib
     import json
-    from quant_ingest import DataLayout, compute_fused_fingerprint
+    from qdata import DataLayout, compute_fused_fingerprint
 
     DataLayout(str(tmp_path)).ensure_dirs()
     _fused_panel(tmp_path, tmp_event_log)
@@ -324,9 +324,9 @@ def test_research_entry_runs_on_fused_panel(tmp_path, tmp_event_log):
     Q68：链 A 内核删除后，"研究侧只吃 fused Panel"由 Panel 契约 +
     Orchestrator 注入验证；真跑 12 步见 test_agent_cycle_entry.py。
     """
-    from quant_panel import ResearchMode, assert_mode_consistent
-    from quant_swarm.core.backtest import PanelData
-    from quant_swarm.orchestration.orchestrator import Orchestrator
+    from qpanel import ResearchMode, assert_mode_consistent
+    from qkernel.backtest.panel import Panel as PanelData
+    from qorchestrator.orchestrator import Orchestrator
 
     panel = _fused_panel(tmp_path, tmp_event_log)
     assert_mode_consistent(ResearchMode.FORMAL, panel)
@@ -379,6 +379,6 @@ def test_jsonl_event_log_is_compatibility_only(tmp_path):
     ]
 
     # 运行时：组合根工厂只生产 SQLite 事实源
-    from quant_swarm.core.event_log import SqliteEventLog, create_event_log
+    from qledger.event_log import SqliteEventLog, create_event_log
     assert isinstance(create_event_log(str(tmp_path / "events.db")),
                       SqliteEventLog)

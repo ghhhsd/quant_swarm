@@ -1,10 +1,8 @@
 """轨迹记录器测试。"""
 import pytest
 import time
-from quant_swarm.main_tier.l3_evolution import (
-    TrajectoryRecorder, TrajectoryStep,
-)
-from quant_swarm.core.event_log import SqliteEventLog
+from qagents.l3_evolution.trajectory import TrajectoryRecorder, TrajectoryStep
+from qledger.event_log import SqliteEventLog
 
 
 def test_trajectory_basic(tmp_path):

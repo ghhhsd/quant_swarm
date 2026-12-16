@@ -14,8 +14,8 @@
 """
 import pytest
 
-from quant_swarm.core.event_log import EventLog
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
+from qledger.event_log import EventLog
+from qledger.event_log.sqlite_event_log import SqliteEventLog
 
 
 def _append_sequence(log, n=50):
@@ -149,7 +149,7 @@ def test_checkpoint_roundtrip_parity(log):
 def test_backends_expose_same_method_surface(tmp_path):
     """白纸化：生产组件直接依赖 SqliteEventLog；旧 EventLog 降级为备份格式
     读取器，但仍须保持同一套方法面，供备份/观测/检查点模块复用。"""
-    import quant_swarm.core.event_log as el
+    import qledger.event_log as el
 
     assert not hasattr(el, "GLOBAL_EVENT_LOG")
     assert not hasattr(el, "GLOBAL_SQLITE_EVENT_LOG")
@@ -169,7 +169,7 @@ def test_backends_expose_same_method_surface(tmp_path):
 
 def test_sqlite_instance_append_query(tmp_path):
     """白纸化后无全局单例：独立实例即可 append / query / 验链。"""
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     log = SqliteEventLog(str(tmp_path / "instance.db"))
     log.append("instance_probe", {"x": 1})
     assert log.size() >= 1

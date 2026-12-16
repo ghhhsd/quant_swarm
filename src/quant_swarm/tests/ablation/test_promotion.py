@@ -3,14 +3,14 @@
 """
 import pytest
 
-from quant_swarm.ablation import (
-    EfficacyBudget, MarketRegime, PowerResult,
-    AblationResult, BatchPnL,
-    LayerStatus, TransitionAction, LayerStateRegistry, PromotionProtocol,
-    PortfolioConfig,
-)
-from quant_swarm.ablation.promotion import compute_zombie_threshold
-from quant_swarm.core.event_log import SqliteEventLog
+from qkernel.ablation.efficacy_budget import EfficacyBudget, MarketRegime
+from qkernel.ablation.power_analysis import PowerResult
+from qagents.ablation.comparator import AblationResult, BatchPnL
+from qagents.ablation.layer_state import LayerStatus, TransitionAction, LayerStateRegistry
+from qagents.ablation.promotion import PromotionProtocol
+from qkernel.portfolio import PortfolioConfig
+from qagents.ablation.promotion import compute_zombie_threshold
+from qledger.event_log import SqliteEventLog
 
 
 def _make_registry(tmp_path):

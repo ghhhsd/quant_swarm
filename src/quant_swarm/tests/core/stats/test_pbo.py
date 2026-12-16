@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from quant_swarm.core.stats import compute_pbo
+from qstats.pbo import compute_pbo
 
 
 def _random_matrix(T, S, seed):

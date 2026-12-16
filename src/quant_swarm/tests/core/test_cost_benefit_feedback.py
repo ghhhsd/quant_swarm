@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.event_log.sqlite_event_log import SqliteEventLog
-from quant_swarm.core.ops.cost_benefit_feedback import (
+from qledger import events as flow_events
+from qledger.event_log.sqlite_event_log import SqliteEventLog
+from qops.ops import (
     CostBenefitFeedback,
     FeedbackAction,
     FeedbackThresholds,

@@ -9,14 +9,9 @@ from dataclasses import replace
 
 import pytest
 
-from quant_swarm.core import (
-    JudgeLineage, JudgeScorePoint, judge_segment_scores,
-    assert_same_judge_segment, assert_judge_series_same_segment,
-    audit_judge_change,
-    CrossJudgeSegmentError, UnapprovedJudgeChangeError,
-    FrozenThresholds,
-)
-from quant_swarm.core.event_log import SqliteEventLog
+from qverdict.judge_lineage import JudgeLineage, JudgeScorePoint, judge_segment_scores, assert_same_judge_segment, assert_judge_series_same_segment, audit_judge_change, CrossJudgeSegmentError, UnapprovedJudgeChangeError
+from qledger.config import FrozenThresholds
+from qledger.event_log import SqliteEventLog
 
 
 def _alt_thresholds(**kw) -> FrozenThresholds:

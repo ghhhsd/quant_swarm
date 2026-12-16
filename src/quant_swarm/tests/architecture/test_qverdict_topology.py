@@ -110,27 +110,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))  # src 根
 order = sys.argv[2] if len(sys.argv) > 2 else "verdict"
 if order == "core":
-    import quant_swarm.core
+    # Q98：旧 core 路径已删，冷启动顺序判据改为先载入下游依赖
+    import qledger
 import qverdict
 for name in qverdict.__all__:
     getattr(qverdict, name)
-# 7 个旧路径 shim 对象同一
-import quant_swarm.core.judge_lineage as ojl
-assert ojl.JudgeLineage is qverdict.JudgeLineage
-import quant_swarm.core.invariant.referee_isolate as ori
-assert ori.RefereeVerdict is qverdict.RefereeVerdict and ori.IsolatedReferee is qverdict.IsolatedReferee
-import quant_swarm.core.invariant.referee_panel as orp
-assert orp.InvariantRefereePanel is qverdict.InvariantRefereePanel
-import quant_swarm.core.drift as od
-assert od.DriftSentinel is qverdict.DriftSentinel
-import quant_swarm.core.drift.sentinel as ods
-assert ods.DriftSentinel is qverdict.DriftSentinel
-import quant_swarm.core.lineage as ol
-assert ol.LineageGraph is qverdict.LineageGraph
-import quant_swarm.core.lineage.lineage_graph as olg
-assert olg.LineageGraph is qverdict.LineageGraph
-import quant_swarm.core as core
-assert core.JudgeLineage is qverdict.JudgeLineage
+# Q98：旧 shim 已删，直接遍历真相源符号（每个 __all__ 符号可解析）
+for mod in ("judge_lineage", "referee_isolate",
+            "referee_panel", "drift", "drift.sentinel",
+            "lineage", "lineage.lineage_graph"):
+    qm = __import__("qverdict." + mod, fromlist=["*"])
+    for name in getattr(qm, "__all__", []):
+        assert getattr(qm, name) is not None, f"{mod}.{name} 解析为空"
 # G3 判据 1：判定类型结构层无分数字段
 fields = set(qverdict.RefereeVerdict.__dataclass_fields__)
 assert not ({"score", "value", "sharpe"} & fields), f"裁判判定含分数字段: {fields}"

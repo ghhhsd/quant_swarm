@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from quant_swarm.core.event_log import EventLog, Event
+from qledger.event_log import EventLog, Event
 
 
 def _append_n(log: EventLog, n: int, prefix: str = "t") -> None:
@@ -91,7 +91,7 @@ def test_delete_cold_segment_still_replayable(tmp_path):
 def test_legacy_single_file_still_readable(tmp_path):
     """向后兼容：既有单文件 events.jsonl（阶段1遗留）仍可读。"""
     # 手工构造一个阶段 1 的单文件事件流
-    from quant_swarm.core.event_log import EventLog as _EL
+    from qledger.event_log import EventLog as _EL
     legacy = _EL(str(tmp_path / "events.jsonl"))
     legacy.append("old", {"a": 1})
     legacy.append("old", {"b": 2})

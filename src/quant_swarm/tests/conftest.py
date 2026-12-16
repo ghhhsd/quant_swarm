@@ -25,14 +25,14 @@ if _SRC.exists() and str(_SRC) not in sys.path:
 @pytest.fixture
 def tmp_event_log(tmp_path):
     """临时事件日志。"""
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qledger.event_log import SqliteEventLog
     return SqliteEventLog(str(tmp_path / "events.db"))
 
 
 @pytest.fixture
 def synthetic_data():
     """合成数据 DataFrame。"""
-    from quant_ingest import (
+    from qdata import (
         SyntheticDataGenerator, SyntheticDataConfig,
     )
     config = SyntheticDataConfig(n_days=300, n_assets=20, seed=42)
@@ -42,7 +42,7 @@ def synthetic_data():
 @pytest.fixture
 def synthetic_panel(synthetic_data):
     """面板数据。"""
-    from quant_ingest import PanelBuilder
+    from qdata import PanelBuilder
     return PanelBuilder().build(synthetic_data)
 
 
@@ -53,11 +53,11 @@ def fused_panel(tmp_path, tmp_event_log):
     替代旧 artifact_panel（产物层已删）。窗口覆盖合成数据全程，research
     入口只吃这个 Panel；数据身份 = 窗口内 fused 指纹（Q32/Q36）。
     """
-    from quant_ingest import (
+    from qdata import (
         DataLayout, IngestPipeline, SyntheticDataConfig,
         SyntheticDataGenerator, load_fused_panel,
     )
-    from quant_panel import ResearchMode
+    from qpanel import ResearchMode
 
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     cfg = SyntheticDataConfig(n_days=400, n_assets=20, seed=42)
@@ -81,8 +81,8 @@ def artifact_panel(fused_panel):
 @pytest.fixture
 def gov(tmp_event_log):
     """L0 治理层（已启动一轮）。"""
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
-    from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+    from qagents.l0_governance import GovernanceLayer
+    from qledger.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
     g = GovernanceLayer(GLOBAL_KERNEL, GLOBAL_THRESHOLDS,
                         event_log=tmp_event_log)
     g.start_round(budget_n=20, triggered_by="test")
@@ -92,6 +92,6 @@ def gov(tmp_event_log):
 @pytest.fixture
 def committed_gate(gov):
     """已 commit 的 VaG 门控（组合 Sharpe 用桩函数）。"""
-    from quant_swarm.main_tier.l5_vag import VaGGate
+    from qagents.l5_vag.gate import VaGGate
     return VaGGate(gov, portfolio_sharpe_fn=lambda codes: 0.5,
                    event_log=gov.event_log)

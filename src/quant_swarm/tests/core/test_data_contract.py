@@ -1,7 +1,7 @@
 """数据契约测试。"""
 import pytest
 
-from quant_ingest import (
+from qdata import (
     DataContract, FieldSpec, DEFAULT_DATA_CONTRACT, DATA_CONTRACT,
     get_field_types, MISSING_POLICY_NAN,
 )

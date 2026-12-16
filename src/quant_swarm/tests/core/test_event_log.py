@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from quant_swarm.core.event_log import (
+from qledger.event_log import (
     Event, EventLog, ChainVerifier, EventQuery,
 )
 

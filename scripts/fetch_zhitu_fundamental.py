@@ -22,8 +22,8 @@ if _SRC in sys.path:
     sys.path.remove(_SRC)
 sys.path.insert(0, _SRC)
 
-from quant_ingest import DataLayout
-from quant_ingest.zhitu_source import ZhituDataSource
+from qdata import DataLayout
+from qdata.zhitu_source import ZhituDataSource
 from qledger.event_log import SqliteEventLog
 
 DEFAULT_CODES = [

@@ -27,13 +27,13 @@ from typing import Dict
 
 import polars as pl
 
-from quant_ingest import DataLayout, IngestPipeline
-from quant_ingest.aligner import MultiSourceAligner
+from qdata import DataLayout, IngestPipeline
+from qdata.aligner import MultiSourceAligner
 from qledger.event_log import SqliteEventLog
 
 FUSED_SOURCE_ID = "fused"
 
-# 六源清单（融合后主链路只认 fused 单表，研究侧入口见 quant_ingest/fused_panel.py）
+# 六源清单（融合后主链路只认 fused 单表，研究侧入口见 qdata/fused_panel.py）
 BASE_SOURCE_ID = "tencent_price"
 AUX_SOURCE_IDS = [
     "baostock_valuation",
@@ -90,7 +90,7 @@ def main() -> int:
         print("--dry-run：不落盘")
         return 0
 
-    from quant_ingest.parquet_source import ParquetDataSource
+    from qdata.parquet_source import ParquetDataSource
     parquet_dir = layout.source_parquet_dir(FUSED_SOURCE_ID)
     source = ParquetDataSource(str(parquet_dir), event_log=event_log)
 

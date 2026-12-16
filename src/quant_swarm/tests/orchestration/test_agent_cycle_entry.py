@@ -10,10 +10,10 @@ import sqlite3
 
 import pytest
 
-from quant_swarm.core.runmode import RunMode, RuntimeMode, ModeViolationError
-from quant_swarm.main_tier.l2_agents.llm_client import StubLLMClient
-from quant_swarm.orchestration.orchestrator import Orchestrator
-from quant_swarm.orchestration.run_single_round import run_single_round
+from qops.runmode import RunMode, RuntimeMode, ModeViolationError
+from qagents.l2_agents.llm_client import StubLLMClient
+from qorchestrator.orchestrator import Orchestrator
+from qorchestrator.run_single_round import run_single_round
 
 
 def _event_types(path: str):
@@ -27,7 +27,7 @@ def _event_types(path: str):
 
 def _panel():
     import numpy as np
-    from quant_panel import Panel
+    from qpanel import Panel
     rng = np.random.default_rng(7)
     T, A = 120, 10
     fields = {
@@ -41,9 +41,9 @@ def _panel():
 
 
 def _run_stub(tmp_path):
-    from quant_swarm.core.llm import create_llm_client
-    from quant_swarm.core.event_log import SqliteEventLog
-    from quant_panel import Provenance
+    from qllm import create_llm_client
+    from qledger.event_log import SqliteEventLog
+    from qpanel import Provenance
 
     panel = _panel()
     panel.provenance = Provenance.PUBLISHED
@@ -93,8 +93,8 @@ def test_stub_mode_explicitly_recorded(tmp_path):
 
 def test_real_mode_without_keys_is_rejected(tmp_path, monkeypatch):
     """负向：REAL 无密钥必须显式拒绝，不静默降级为桩。"""
-    from quant_swarm.core.llm import create_llm_client
-    from quant_swarm.core.event_log import SqliteEventLog
+    from qllm import create_llm_client
+    from qledger.event_log import SqliteEventLog
 
     log = SqliteEventLog(str(tmp_path / "real.db"))
     monkeypatch.setenv("LLM_PROVIDER", "openai")

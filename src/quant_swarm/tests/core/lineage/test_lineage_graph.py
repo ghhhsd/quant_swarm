@@ -8,8 +8,8 @@
 """
 import pytest
 
-from quant_swarm.core.lineage import LineageGraph, NodeType
-from quant_swarm.core.event_log import SqliteEventLog
+from qverdict.lineage import LineageGraph, NodeType
+from qledger.event_log import SqliteEventLog
 
 
 def _make_graph(tmp_path):

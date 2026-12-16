@@ -3,10 +3,10 @@ import asyncio
 
 import pytest
 
-from quant_swarm.core.llm import AuditedLLMClient, LLMResponse
-from quant_swarm.core.llm.errors import ProviderError
-from quant_swarm.core.llm.retry_policy import RetryPolicy
-from quant_swarm.core.event_log import SqliteEventLog
+from qllm import AuditedLLMClient, LLMResponse
+from qllm.errors import ProviderError
+from qllm.retry_policy import RetryPolicy
+from qledger.event_log import SqliteEventLog
 
 
 class _FlakyAdapter:
@@ -85,7 +85,7 @@ def test_zero_retries_default_no_retry(tmp_path):
 
 def test_cost_recorded_on_success(tmp_path):
     """真实调用成功后，成本被累计（接入验证）。"""
-    from quant_swarm.core.llm.cost_tracker import CostTracker
+    from qllm.cost_tracker import CostTracker
     log = SqliteEventLog(str(tmp_path / "events.jsonl"))
     tracker = CostTracker(daily_budget_cny=1000.0, event_log=log)
     adapter = _FlakyAdapter(fail_times=0)

@@ -1,6 +1,6 @@
 """代理打分级联测试。"""
 import pytest
-from quant_swarm.main_tier.l5_vag.proxy_screener import (
+from qagents.l5_vag.proxy_screener import (
     ProxyScreener, CascadeStage,
 )
 

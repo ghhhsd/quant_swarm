@@ -76,7 +76,7 @@ COMPARE_TYPE_RULES = {
 # 原始字段（来自数据契约）
 # =============================================================================
 
-from quant_panel import DATA_CONTRACT
+from qpanel import DATA_CONTRACT
 
 ALLOWED_FIELDS = set(DATA_CONTRACT.keys())
 

@@ -61,14 +61,13 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(sys.argv[1])))  # src 根
 import qledger
-import quant_swarm.core.invariant.hash as hs
-import quant_swarm.core.experiment_anchor as an
-# 对象同一
+import qledger.hash as hs
+# Q98：旧 shim 已删，验证真相源符号可解析（非空壳）
 for name in ("canonicalize", "canonical_json", "compute_hash", "compute_hash_with_prefix"):
-    assert getattr(hs, name) is getattr(qledger, name), f"hash shim.{name} 不同一"
+    assert getattr(hs, name) is not None, f"hash.{name} 解析为空"
 for name in ("ExperimentAnchor", "AnchorFieldMissing", "CrossAnchorComparisonError",
              "REQUIRED_ANCHOR_FIELDS", "AnchoredScore", "assert_same_anchor", "compare_scores"):
-    assert getattr(an, name) is getattr(qledger, name), f"anchor shim.{name} 不同一"
+    assert getattr(qledger, name) is not None, f"qledger.{name} 解析为空"
 # G0 行为判据：锚点缺字段拒收
 try:
     qledger.ExperimentAnchor()
@@ -150,16 +149,10 @@ import qledger.event_log as qel
 import qledger.effect as qef
 import qledger.trial_counter as qtc
 import qledger.trial_recorder as qtr
-# 旧路径 shim 同一
-import quant_swarm.core.event_log as oel
-assert oel.SqliteEventLog is qel.SqliteEventLog, "event_log shim 不同一"
-import quant_swarm.core.effect as oef
-assert oef.compute_effect_key is qef.compute_effect_key, "effect shim 不同一"
-assert oef.ExecutionState is qef.ExecutionState, "effect state shim 不同一"
-import quant_swarm.core.stats.trial_counter as otc
-assert otc.SearchBatchCounter is qtc.SearchBatchCounter, "trial_counter shim 不同一"
-import quant_swarm.core.stats.trial_recorder as otr
-assert otr.TrialRecorder is qtr.TrialRecorder, "trial_recorder shim 不同一"
+# Q98：旧 shim 已删，验证 q* 真相源符号可解析（非空壳）
+assert qel.SqliteEventLog is not None
+assert qef.compute_effect_key is not None and qef.ExecutionState is not None
+assert qtc.SearchBatchCounter is not None and qtr.TrialRecorder is not None
 # G0 判据 1：重复 Effect 硬失败（同键 compute_effect_key 稳定 + ExecutionState 碰撞检测）
 from qledger.effect import compute_effect_key
 k1 = compute_effect_key("LLM", "llm.complete", {"run_id": "r"}, {"p": 1}, "fp")
@@ -238,16 +231,10 @@ import qledger.event_log as qel
 import qledger.effect as qef
 import qledger.trial_counter as qtc
 import qledger.trial_recorder as qtr
-# 旧路径 shim 同一
-import quant_swarm.core.event_log as oel
-assert oel.SqliteEventLog is qel.SqliteEventLog, "event_log shim 不同一"
-import quant_swarm.core.effect as oef
-assert oef.compute_effect_key is qef.compute_effect_key, "effect shim 不同一"
-assert oef.ExecutionState is qef.ExecutionState, "effect state shim 不同一"
-import quant_swarm.core.stats.trial_counter as otc
-assert otc.SearchBatchCounter is qtc.SearchBatchCounter, "trial_counter shim 不同一"
-import quant_swarm.core.stats.trial_recorder as otr
-assert otr.TrialRecorder is qtr.TrialRecorder, "trial_recorder shim 不同一"
+# Q98：旧 shim 已删，验证 q* 真相源符号可解析（非空壳）
+assert qel.SqliteEventLog is not None
+assert qef.compute_effect_key is not None and qef.ExecutionState is not None
+assert qtc.SearchBatchCounter is not None and qtr.TrialRecorder is not None
 # G0 判据 1：重复 Effect 硬失败（同键 compute_effect_key 稳定 + ExecutionState 碰撞检测）
 from qledger.effect import compute_effect_key
 k1 = compute_effect_key("LLM", "llm.complete", {"run_id": "r"}, {"p": 1}, "fp")

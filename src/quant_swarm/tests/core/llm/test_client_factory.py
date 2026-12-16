@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
-from quant_swarm.core.llm import (
+from qllm import (
     AuditedLLMClient, create_llm_client, PROVIDERS, get_provider_config,
 )
 

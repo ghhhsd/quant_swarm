@@ -5,13 +5,13 @@
 """
 import pytest
 
-from quant_ingest import SyntheticDataGenerator, SyntheticDataConfig
-from quant_ingest import PanelBuilder
-from quant_swarm.core.portfolio import PortfolioConfig, PortfolioBuilder
-from quant_swarm.core.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.main_tier.l0_governance import GovernanceLayer
-from quant_swarm.main_tier.l5_vag import VaGGate
+from qdata import SyntheticDataGenerator, SyntheticDataConfig
+from qdata import PanelBuilder
+from qkernel.portfolio import PortfolioConfig, PortfolioBuilder
+from qledger.config import GLOBAL_KERNEL, GLOBAL_THRESHOLDS
+from qledger.event_log import SqliteEventLog
+from qagents.l0_governance import GovernanceLayer
+from qagents.l5_vag.gate import VaGGate
 
 
 def test_min_kernel_pipeline(tmp_path):
@@ -38,7 +38,7 @@ def test_min_kernel_pipeline(tmp_path):
     gate = VaGGate(gov, portfolio_sharpe_fn, event_log=log)
 
     # 5) 最小内核
-    from quant_swarm.ablation.minimal_kernel import MinimalKernel
+    from qagents.ablation.minimal_kernel import MinimalKernel
     kernel = MinimalKernel(panel, GLOBAL_KERNEL, event_log=log)
     kernel.attach_gate(gate)
     result = kernel.run(round_idx=1)

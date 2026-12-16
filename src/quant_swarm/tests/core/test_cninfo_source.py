@@ -16,7 +16,7 @@ import datetime as dt
 import polars as pl
 import pytest
 
-from quant_ingest.cninfo_source import (
+from qdata.cninfo_source import (
     CninfoSource,
     FetchStats,
     build_st_intervals,

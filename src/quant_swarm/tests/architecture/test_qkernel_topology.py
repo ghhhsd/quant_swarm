@@ -99,35 +99,28 @@ import qkernel
 for name in ["CostModel", "apply_costs", "FailureType", "check_ast", "BatchBacktester"]:
     assert getattr(qkernel, name) is not None
 assert len(qkernel.__all__) >= 80
-# 子包 + 子模块 shim 同一
+# 子包 + 子模块真相源全符号可解析（Q98：旧 shim 已删，直接遍历 q* 真相源）
 for sub in ["cost", "backtest", "portfolio", "dsl", "executor"]:
     qpkg = importlib.import_module("qkernel." + sub)
-    opkg = importlib.import_module("quant_swarm.core." + sub)
     for name in getattr(qpkg, "__all__", []):
-        assert getattr(opkg, name) is getattr(qpkg, name), f"{sub}.{name} 包级不同一"
+        assert getattr(qpkg, name) is not None, f"{sub}.{name} 解析为空"
     for p in Path(sys.argv[1], "qkernel", sub).glob("*.py"):
         if p.stem == "__init__":
             continue
         q = importlib.import_module(f"qkernel.{sub}.{p.stem}")
-        o = importlib.import_module(f"quant_swarm.core.{sub}.{p.stem}")
         for name in getattr(q, "__all__", []):
-            assert getattr(o, name) is getattr(q, name), f"{sub}.{p.stem}.{name} 不同一"
-# failure shim + l1_favor 急切 re-export 链
+            assert getattr(q, name) is not None, f"{sub}.{p.stem}.{name} 解析为空"
+# failure 真相源符号自洽
 import qkernel.failure as qf
-import quant_swarm.main_tier.l1_favor.failure as of
-assert of.FailureType is qf.FailureType and of.FailureTrace is qf.FailureTrace
-assert of.HEAL_STRATEGY is qf.HEAL_STRATEGY and of.RETRYABLE is qf.RETRYABLE
-import quant_swarm.main_tier.l1_favor as l1
-assert l1.FailureType is qf.FailureType
-# 收尾批：l4_sandbox 包级 + 子模块 shim 同一（含私有 _pit_check）
+assert qf.FailureType is not None and qf.FailureTrace is not None
+assert qf.HEAL_STRATEGY is not None and qf.RETRYABLE is not None
+# 收尾批：l4_sandbox 包级 + 子模块真相源符号自洽（含私有 _pit_check）
 import qkernel.l4_sandbox as ql4
-import quant_swarm.main_tier.l4_sandbox as ol4
 import qkernel.l4_sandbox.sandbox as ql4s
-import quant_swarm.main_tier.l4_sandbox.sandbox as ol4s
-assert ol4.SandboxLayer is ql4.SandboxLayer and ol4.CheckResult is ql4.CheckResult
-assert ol4s.SandboxLayer is ql4s.SandboxLayer and ol4s._pit_check is ql4s._pit_check
+assert ql4.SandboxLayer is ql4s.SandboxLayer
+assert ql4.CheckResult is not None and ql4s._pit_check is not None
 # 生产链 orchestrator 可加载
-import quant_swarm.orchestration.orchestrator
+import qorchestrator.orchestrator
 # G2 判据：成本情景表非空 + 失败类型枚举完整 + 沙箱 PIT 拒绝未来字段
 assert len(qkernel.all_scenarios()) > 0
 assert ql4.SandboxLayer().check("ts_mean(returns, 20)").ok

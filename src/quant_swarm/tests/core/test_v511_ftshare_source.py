@@ -5,9 +5,9 @@ import pytest
 
 import polars as pl
 
-from quant_ingest import FTShareDataSource, FTShareFetchStats
-from quant_ingest.ftshare_source import _to_asset, load_api_key, _FIELD_MAP
-from quant_swarm.core.event_log import SqliteEventLog
+from qdata import FTShareDataSource, FTShareFetchStats
+from qdata.ftshare_source import _to_asset, load_api_key, _FIELD_MAP
+from qledger.event_log import SqliteEventLog
 
 
 def _fake_pages(kind, norm_count=2):
@@ -116,7 +116,7 @@ def test_rpc_tolerates_empty_notification_body(monkeypatch, tmp_path):
     elog = SqliteEventLog(str(tmp_path / "events.jsonl"))
     src = FTShareDataSource(api_key="dummy", event_log=elog)
     monkeypatch.setattr(
-        "quant_ingest.ftshare_source.urllib.request.urlopen",
+        "qdata.ftshare_source.urllib.request.urlopen",
         lambda req, timeout: _FakeResp(),
     )
     session, payload = src._rpc(

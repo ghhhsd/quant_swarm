@@ -15,16 +15,16 @@ import sqlite3
 
 import pytest
 
-from quant_swarm.core import events as flow_events
-from quant_swarm.core.effect import (
+from qledger import events as flow_events
+from qledger.effect import (
     RESUME, ExecutionState, TrialReplayContext,
     DuplicateEffectError, build_effect_payload, attach_effect,
     compute_effect_key, compute_trial_effect_key,
 )
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.event_log.event import Event
-from quant_swarm.core.invariant.hash import canonical_json
-from quant_swarm.core.stats import ScreeningLevel
+from qledger.event_log import SqliteEventLog
+from qledger.event_log.event import Event
+from qledger.hash import canonical_json
+from qledger.trial_counter import ScreeningLevel
 
 
 def _primary(log, key, fp="fp-1", *, run_id="r1", event_type=None):
@@ -100,8 +100,8 @@ def test_redo_top_level_effect_key_not_indexed(tmp_path):
 
 def test_trial_hit_path_does_not_trip_index(tmp_path):
     """第 3 步 N 读回：命中后写 EFFECT_REPLAYED 复用键，不得被索引拦。"""
-    from quant_swarm.core.config import KernelConfig
-    from quant_swarm.main_tier.l0_governance import GovernanceLayer
+    from qledger.config import KernelConfig
+    from qagents.l0_governance import GovernanceLayer
     log = SqliteEventLog(str(tmp_path / "events.db"))
     gov = GovernanceLayer(KernelConfig(), event_log=log)
     ctx = TrialReplayContext(

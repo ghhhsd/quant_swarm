@@ -1,12 +1,8 @@
 """批次九：Taxonomy 冻结与家族提案验收。"""
-from quant_swarm.core.event_log import SqliteEventLog
-from quant_swarm.core.intake import (
-    NarrativeIntake,
-    NarrativeMode,
-    UserNarrativeIntake,
-    UserNarrativeRequest,
-)
-from quant_swarm.core.taxonomy import TaxonomyRegistry
+from qledger.event_log import SqliteEventLog
+from qledger.intake.narrative_intake import NarrativeIntake, UserNarrativeIntake, UserNarrativeRequest
+from qledger.intake.schema import NarrativeMode
+from qledger.taxonomy.registry import TaxonomyRegistry
 
 
 def test_unknown_family_is_proposal_not_silently_admitted():

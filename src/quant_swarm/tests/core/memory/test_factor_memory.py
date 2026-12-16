@@ -8,8 +8,8 @@
 """
 import pytest
 
-from quant_swarm.core.memory import FactorMemory, FactorState
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.memory.factor_memory import FactorMemory, FactorState
+from qledger.event_log import SqliteEventLog
 
 
 def _make_memory(tmp_path):

@@ -48,7 +48,7 @@ def test_composition_root_is_truth_and_script_is_thin_shim():
 def test_composition_root_wires_all_q_layers():
     mods = _imports(_TRUTH)
     for pkg in ("qledger", "qops", "qagents", "qorchestrator",
-                "quant_panel", "quant_ingest"):
+                "qpanel", "qdata"):
         assert any(m == pkg or m.startswith(pkg + ".") for m in mods), (
             f"组合根未装配 {pkg}: {sorted(mods)}")
     # LLM 基础设施真相源已迁 qllm（G6-1）。

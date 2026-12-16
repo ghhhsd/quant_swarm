@@ -1,9 +1,9 @@
 """N 口径测试。"""
 import pytest
-from quant_swarm.core.stats.trial_counter import (
+from qledger.trial_counter import (
     SearchBatchCounter, ScreeningLevel, TrialRecord,
 )
-from quant_swarm.core.event_log import SqliteEventLog
+from qledger.event_log import SqliteEventLog
 
 
 def test_proposed_not_counted(tmp_path):

@@ -70,25 +70,23 @@ sys.path.insert(0, str(Path(sys.argv[1])))
 import qagents
 for name in qagents.__all__:
     getattr(qagents, name)
-# 4 子包全 shim 同一
+# 4 子包真相源全模块可解析（Q98：旧 shim 已删，直接遍历 q* 真相源）
 for sub in ["l0_governance", "l1_favor", "l2_agents", "l7_agent_evolution"]:
     q = importlib.import_module("qagents." + sub)
-    o = importlib.import_module("quant_swarm.main_tier." + sub)
     for name in getattr(q, "__all__", []):
-        assert getattr(o, name) is getattr(q, name), f"{sub}.{name} 包级不同一"
+        assert getattr(q, name) is not None, f"{sub}.{name} 解析为空"
     for f in Path(sys.argv[1], "qagents", sub).glob("*.py"):
         if f.stem == "__init__":
             continue
         qm = importlib.import_module(f"qagents.{sub}.{f.stem}")
-        om = importlib.import_module(f"quant_swarm.main_tier.{sub}.{f.stem}")
         for name in getattr(qm, "__all__", []):
-            assert getattr(om, name) is getattr(qm, name), f"{sub}.{f.stem}.{name} 不同一"
-# l1_favor PEP 562 _LAZY 经 shim 解析到 qagents 真相源
-import quant_swarm.main_tier.l1_favor as l1
+            assert getattr(qm, name) is not None, f"{sub}.{f.stem}.{name} 解析为空"
+# l1_favor PEP 562 _LAZY 惰性解析自洽
+import qagents.l1_favor as l1
 from qagents.l1_favor import Narrator
 assert l1.Narrator is Narrator
 # 生产链 orchestrator 可加载
-import quant_swarm.orchestration.orchestrator
+import qorchestrator.orchestrator
 print("QAGENTS_OK")
 """
 

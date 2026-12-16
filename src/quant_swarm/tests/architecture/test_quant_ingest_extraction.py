@@ -1,10 +1,10 @@
-"""阶段 2 可失败断言：生产侧物理迁出为 `quant_ingest`（设计稿 §10.7）。
+"""阶段 2 可失败断言：生产侧物理迁出为 `qdata`（设计稿 §10.7）。
 
 纪律：先写断言、必须先红，再写实现。编号与设计稿 §10.7 的 B1–B8 一一对应
 （B5 的字面量扫描落在事件名守护测试 `tests/core/test_event_name_registry.py`，
 本文件只断言真相源归属与不重复登记）。
 
-本文件位于 tests/（组合根）：唯一允许同时接触 `quant_ingest` 与 `quant_swarm`
+本文件位于 tests/（组合根）：唯一允许同时接触 `qdata` 与 `quant_swarm`
 的位置。
 """
 from __future__ import annotations
@@ -22,8 +22,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[4]
 SRC = ROOT / "src"
 PKG = SRC / "quant_swarm"
-INGEST_DIR = SRC / "quant_ingest"
-INGEST_PKG = "quant_ingest"
+INGEST_DIR = SRC / "qdata"
+INGEST_PKG = "qdata"
 
 # 从 core/data 迁出的模块（A′ 删除 artifact_store / panel_artifact 产物层）
 # 不含已删除的 contract.py shim 与 compat.py 死代码。
@@ -43,14 +43,14 @@ EXTRA_MODULES = {
 # 生产侧对外构造中必须显式注入事件日志的入口（缺注入即 TypeError）
 # A′：ParquetArtifactStore 随产物层删除，移出本清单。
 SINK_REQUIRED_FACTORIES = (
-    ("quant_ingest", "IngestPipeline"),
-    ("quant_ingest", "MultiSourceAligner"),
-    ("quant_ingest", "MultiIndexManager"),
-    ("quant_ingest", "ParquetDataSource"),
-    ("quant_ingest", "DataSourceRegistry"),
-    ("quant_ingest.manifest", "ManifestBuilder"),
-    ("quant_ingest.manifest", "BatchCommitLog"),
-    ("quant_ingest.atomic_replace", "AtomicFileCommitter"),
+    ("qdata", "IngestPipeline"),
+    ("qdata", "MultiSourceAligner"),
+    ("qdata", "MultiIndexManager"),
+    ("qdata", "ParquetDataSource"),
+    ("qdata", "DataSourceRegistry"),
+    ("qdata.manifest", "ManifestBuilder"),
+    ("qdata.manifest", "BatchCommitLog"),
+    ("qdata.atomic_replace", "AtomicFileCommitter"),
 )
 
 
@@ -89,11 +89,24 @@ def ingest_imports(source: str) -> list:
 
 
 def _research_files():
-    for path in _iter_py(PKG):
-        rel = path.relative_to(PKG)
-        if rel.parts[0] == "tests":
+    """Q98：研究侧生产代码真相源在 q* 包（旧 quant_swarm shim 已删）。
+
+    扫描除 qdata 外的全部 q* 包，断言研究侧不依赖生产侧 ingest。
+    """
+    # qops 是组合根（合法装配点，必须 import qdata 完成 ingest→研究侧接线），
+    # 不属于"研究侧不得依赖数据侧"的约束对象，故排除。
+    truth_packages = (
+        "qledger", "qpanel", "qstats", "qkernel", "qagents",
+        "qverdict", "qorchestrator", "qllm", "qcommon", "qharness",
+    )
+    for pkg in truth_packages:
+        base = SRC / pkg
+        if not base.is_dir():
             continue
-        yield path
+        for path in _iter_py(base):
+            if "tests" in path.parts:
+                continue
+            yield path
 
 
 def _module_level_sink_names(source: str) -> list:
@@ -119,10 +132,10 @@ def _event_log_has_default(fn) -> bool:
 
 
 # --------------------------------------------------------------------------
-# B1：quant_ingest 对 quant_swarm 零依赖
+# B1：qdata 对 quant_swarm 零依赖
 # --------------------------------------------------------------------------
 def test_ingest_has_no_quant_swarm_import():
-    assert INGEST_DIR.is_dir(), "生产侧包 src/quant_ingest 不存在（阶段 2 未实施）"
+    assert INGEST_DIR.is_dir(), "生产侧包 src/qdata 不存在（阶段 2 未实施）"
     offenders = []
     for path in _iter_py(INGEST_DIR):
         bad = quant_swarm_imports(path.read_text(encoding="utf-8"))
@@ -140,12 +153,12 @@ def test_negative_control_ingest_quant_swarm_import_is_detected():
     assert quant_swarm_imports("import quant_swarm.core.events\n") == [
         "quant_swarm.core.events"
     ]
-    assert quant_swarm_imports("from quant_panel import Panel\n") == []
-    assert quant_swarm_imports("from quant_ingest.layout import DataLayout\n") == []
+    assert quant_swarm_imports("from qpanel import Panel\n") == []
+    assert quant_swarm_imports("from qdata.layout import DataLayout\n") == []
 
 
 # --------------------------------------------------------------------------
-# B2：屏蔽 quant_swarm 后 quant_ingest 仍可跑关键路径
+# B2：屏蔽 quant_swarm 后 qdata 仍可跑关键路径
 # --------------------------------------------------------------------------
 _BLOCKER_SNIPPET = r"""
 import sys
@@ -170,11 +183,11 @@ except ImportError as e:
 else:
     raise AssertionError("blocker 失效：quant_swarm 仍可导入")
 
-from quant_ingest import (
+from qdata import (
     DataLayout, IngestPipeline, SyntheticDataConfig, SyntheticDataGenerator,
     load_fused_panel,
 )
-from quant_panel import ResearchMode
+from qpanel import ResearchMode
 
 
 class _StubSink:
@@ -239,7 +252,7 @@ def test_quant_swarm_core_data_is_deleted():
 
 
 # --------------------------------------------------------------------------
-# B4：研究侧不得 import quant_ingest
+# B4：研究侧不得 import qdata
 # --------------------------------------------------------------------------
 def test_research_modules_never_import_ingest():
     scanned = 0
@@ -254,27 +267,27 @@ def test_research_modules_never_import_ingest():
 
 
 def test_negative_control_research_ingest_import_is_detected():
-    assert ingest_imports("from quant_ingest import DataLayout\n") == ["quant_ingest"]
+    assert ingest_imports("from qdata import DataLayout\n") == ["qdata"]
     # 负向对照用 A′ 主链路现存模块，避免引用已删的 artifact_store
-    assert ingest_imports("import quant_ingest.fused_panel as s\n") == [
-        "quant_ingest.fused_panel"
+    assert ingest_imports("import qdata.fused_panel as s\n") == [
+        "qdata.fused_panel"
     ]
-    assert ingest_imports("from quant_panel import Panel\n") == []
+    assert ingest_imports("from qpanel import Panel\n") == []
 
 
 # --------------------------------------------------------------------------
 # B5：事件名真相源归属（字面量扫描见 test_event_name_registry.py）
 # --------------------------------------------------------------------------
 def test_data_event_names_live_in_ingest_only():
-    from quant_ingest import events as ingest_events
-    from quant_swarm.core import events as swarm_events
+    from qdata import events as ingest_events
+    from qledger import events as swarm_events
 
     for name in ("DATA_BATCH_COMMITTED", "INGEST_COMPLETED", "ARTIFACT_WRITTEN",
                  "ARTIFACT_OPENED", "MULTI_SOURCE_ALIGNED",
                  "TWO_PHASE_COMMIT_COMPLETED"):
-        assert hasattr(ingest_events, name), f"quant_ingest.events 缺 {name}"
+        assert hasattr(ingest_events, name), f"qdata.events 缺 {name}"
         assert not hasattr(swarm_events, name), (
-            f"{name} 仍在 quant_swarm.core.events：真相源必须唯一，不得双登记"
+            f"{name} 仍在研究侧 qledger.events：真相源必须唯一，不得双登记"
         )
 
     overlap = set(ingest_events.ALL_EVENTS) & set(swarm_events.ALL_EVENTS)
@@ -287,20 +300,20 @@ def test_data_event_names_live_in_ingest_only():
 def test_ingest_standalone_packaging_manifest():
     pyproject = INGEST_DIR / "pyproject.toml"
     readme = INGEST_DIR / "README.md"
-    assert pyproject.exists(), "quant_ingest 缺独立 pyproject.toml，无法单独发包"
-    assert readme.exists(), "quant_ingest 缺 README.md"
+    assert pyproject.exists(), "qdata 缺独立 pyproject.toml，无法单独发包"
+    assert readme.exists(), "qdata 缺 README.md"
 
     text = pyproject.read_text(encoding="utf-8")
-    assert 'name = "quant-ingest"' in text
+    assert 'name = "qdata"' in text
     assert "quant-swarm" not in text.lower(), "独立包不得依赖 quant-swarm"
-    for dep in ("quant-panel", "polars", "numpy"):
+    for dep in ("qpanel", "polars", "numpy"):
         assert dep in text, f"独立包依赖清单缺 {dep}"
     # Q46：manifest_v2 已删除，scipy 只服务其 RuntimeFingerprint，依赖须清除
     assert "scipy" not in text, "独立包仍声明已删模块的专属依赖 scipy"
 
     names = {p.stem for p in INGEST_DIR.glob("*.py")}
     missing = (MOVED_MODULES | EXTRA_MODULES | {"__init__"}) - names
-    assert not missing, f"quant_ingest 缺模块: {sorted(missing)}"
+    assert not missing, f"qdata 缺模块: {sorted(missing)}"
 
 
 # --------------------------------------------------------------------------
@@ -315,7 +328,7 @@ def test_event_sink_injection_has_no_default():
 
 
 def test_missing_sink_injection_is_type_error(tmp_path):
-    from quant_ingest import DataLayout, IngestPipeline
+    from qdata import DataLayout, IngestPipeline
 
     layout = DataLayout(str(tmp_path))
     with pytest.raises(TypeError):
@@ -329,7 +342,7 @@ def test_ingest_has_no_module_level_sink():
         if bad:
             offenders.append(f"{path.relative_to(ROOT)}: {bad}")
     assert offenders == [], (
-        "quant_ingest 出现模块级事件日志/sink 全局量（等于允许静默兜底）：\n"
+        "qdata 出现模块级事件日志/sink 全局量（等于允许静默兜底）：\n"
         + "\n".join(offenders)
     )
 
@@ -356,11 +369,11 @@ def test_composition_root_end_to_end(tmp_path, tmp_event_log):
     真跑 12 步见 test_agent_cycle_entry.py；此处只验证数据侧边界：
     fused Panel 带指纹身份喂给链 B 的 Orchestrator 注入点。
     """
-    from quant_panel import ResearchMode
-    from quant_ingest import (
+    from qpanel import ResearchMode
+    from qdata import (
         DataLayout, IngestPipeline, generate_synthetic_data, load_fused_panel,
     )
-    from quant_swarm.orchestration.orchestrator import Orchestrator
+    from qorchestrator.orchestrator import Orchestrator
 
     layout = DataLayout(str(tmp_path)).ensure_dirs()
     IngestPipeline(layout, event_log=tmp_event_log).ingest_dataframe(
