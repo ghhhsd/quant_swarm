@@ -1097,7 +1097,7 @@
 - **解决方案（三层分离，不改 effect_key）**：
   1. **replay 层（不动）**：保持 `scope{run_id}` + `params{fid,to_state}`，继续只管单 run 崩溃恢复。禁止把 `oos_sharpe/oos_ic` 加回键——那会让"换个理由就换键"，恢复永远不命中（模块注释明写的理由）。
   2. **业务层（新增）**：`FACTOR_STATE_TRANSITION` payload 带 `observation_ref`（指向新观察事件 id）；治理入口处理前查已有 transition 的 observation_ref，同一 ref 跳过——这是跨 run 的去重，属业务职责。
-  3. **run 边界（装配责任）**：每个观察批次用独立 run_id 构造 replay_context（组合根已有 `RunIdentity.create`，见 `qops/ops/identity`），确保不同观察窗口的 effect 索引隔离。若错误地复用同一个 run_id 跑多个观察窗口，才真的会撞键——这属于装配 bug，加守卫断言"一个 run_id 只处理一个 observation_ref"。
+  3. **run 边界（装配责任）**：每个观察批次用独立 run_id 构造 replay_context（组合根已有 `RunIdentity.create`，见 `src/qops/run_identity.py:224`），确保不同观察窗口的 effect 索引隔离。若错误地复用同一个 run_id 跑多个观察窗口，才真的会撞键——这属于装配 bug，加守卫断言"一个 run_id 只处理一个 observation_ref"。
 - **负向对照建议（实现时）**：① 同 run_id 同 observation_ref 重跑 → 不迁移；② 不同 run_id 不同 observation_ref → 正常迁移（证明跨 run 不撞）；③ 同 run_id 不同 observation_ref → 守卫拒绝（证明 run 边界断言生效）。
 - **出处**：`src/qledger/effect/state_replay.py:1-30, 46-57, 82-120`；`src/qledger/effect/key.py:1-30, 55-95`；`src/qagents/l6_skillstore/factor_lifecycle.py:133-145, 186-255`；Q108 台账（本条更正其 effect_key 误判说法）。
 - **待决**：观察批次 run_id 的生成口径（复用 `RunIdentity.create` 还是新前缀）；均无代码改动。
