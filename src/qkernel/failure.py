@@ -61,3 +61,54 @@ class FailureTrace:
             "heal_strategy": self.heal_strategy,
             "retryable": self.retryable,
         }
+
+
+# ---------------------------------------------------------------------------
+# CODEGEN_FAILED 失败桶的可观测细分（纯函数，不改控制流/不改计数/不触达 provider）
+#
+# 背景：orchestrator._l2_agent_coding 把 MultiAgentNetwork.run() 的任何异常
+# 统一记成 CODEGEN_FAILED。该事件名是单一事实源，不拆事件名（避免字符串分裂）；
+# 这里只从 error 文本派生一个分类标签写进 payload，让真机复盘能看清失败结构。
+# 分类依据全部来自真机取证与代码里实际的 error 模板，未命中一律 "unknown"。
+# ---------------------------------------------------------------------------
+CODEGEN_FAILURE_CATEGORIES = (
+    "provider_transport",  # LLM 调用/传输：call failed after retries / loop closed / timeout
+    "schema_validation",   # schema 校验：枚举/类型/必填字段不符
+    "dsl_whitelist",       # DSL AST 白名单：未声明字段/函数
+    "budget_exceeded",     # token / 成本闸门
+    "unknown",             # 兜底：不把未识别文本硬塞进某一类
+)
+
+# 顺序敏感：先判更具体的语义，避免 "LLM 调用失败: schema 校验失败: …"
+# 这类嵌套文本被外层的 "LLM 调用失败" 前缀误归为 provider_transport。
+_CODEGEN_FAILURE_RULES = (
+    ("dsl_whitelist", (
+        "AST 白名单", "未声明字段", "未声明函数", "未授权函数", "重试后仍失败",
+    )),
+    ("schema_validation", (
+        "schema 校验失败", "不在枚举", "期望 array", "期望 object",
+        "缺少必填字段", "实际 str", "实际 dict",
+    )),
+    ("budget_exceeded", (
+        "Token 配额不足", "COST_BUDGET_EXCEEDED", "成本预算", "预算超限",
+    )),
+    ("provider_transport", (
+        "call failed after retries", "LLM 调用失败", "Event loop is closed",
+        "circuit open", "provider 已暂停", "已达最大重试次数", "timeout",
+        "timed out", "连接失败", "connection error",
+    )),
+)
+
+
+def classify_codegen_failure(error: str) -> str:
+    """把 CODEGEN_FAILED 的 error 文本归类（纯函数）。
+
+    - 只做字符串判定，无副作用、不访问事件流、不改控制流；
+    - 分类标签来自 :data:`CODEGEN_FAILURE_CATEGORIES` 常量集；
+    - 未命中任何规则返回 ``"unknown"``，不臆测根因。
+    """
+    text = str(error or "")
+    for category, needles in _CODEGEN_FAILURE_RULES:
+        if any(n in text for n in needles):
+            return category
+    return "unknown"

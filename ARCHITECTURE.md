@@ -224,13 +224,17 @@ DSL 白名单（qkernel.dsl.functions）
 
 `qorchestrator/orchestrator.py::_l2_agent_coding` 把 `qagents.MultiAgentNetwork.run()` 抛出的**任何异常**统一记为 `CODEGEN_FAILED`，并写一条 0 分 trial（`consume_backtest=False`），事件 payload 带 `error` 与 `traceback`（末 2000 字符）。因此该事件名是**宽口径失败桶**，不是单一根因。
 
-真机取证（见 `docs/discussion_ledger.md`）将其分为三类：
+事件名保持单一（避免字符串分裂）；`qkernel.failure.classify_codegen_failure()` 是纯函数，从 error 文本派生 `failure_category` 标签写进同一 payload，不改控制流、不触达 provider。真机取证（见 `docs/discussion_ledger.md`）分为四类 + unknown 兜底：
 
-| 类别 | 典型 error 文本 | 来源层级 | 现有机制 |
+| `failure_category` | 典型 error 文本 | 来源层级 | 现有机制 |
 |---|---|---|---|
-| provider/传输 | `LLM 调用失败: call failed after retries` | `qllm` 重试耗尽，拒 fallback | 无 Agent 层重试；候选挂起 |
-| schema 校验 | `schema 校验失败: view.'…' 不在枚举 […]`、`evidence.期望 array，实际 str` | `qllm.DefensiveParser` + `qagents.schema` 双层校验 | 已注入 schema 文本 + null 归一化；校验失败不重试 |
-| DSL 白名单 | `LLM 生成的表达式未通过 AST 白名单（重试后仍失败）: 未声明字段: …` | `qkernel.dsl.ast_layer` | `CodegenAgent` 已回灌错误 + 符号全集重试一次 |
+| `provider_transport` | `LLM 调用失败: call failed after retries` | `qllm` 重试耗尽，拒 fallback | 无 Agent 层重试；候选挂起 |
+| `schema_validation` | `schema 校验失败: view.'…' 不在枚举 […]`、`evidence.期望 array，实际 str` | `qllm.DefensiveParser` + `qagents.schema` 双层校验 | 已注入 schema 文本 + null 归一化；校验失败不重试 |
+| `dsl_whitelist` | `LLM 生成的表达式未通过 AST 白名单（重试后仍失败）: 未声明字段: …` | `qkernel.dsl.ast_layer` | `CodegenAgent` 已回灌错误 + 符号全集重试一次 |
+| `budget_exceeded` | `Token 配额不足`、`COST_BUDGET_EXCEEDED` | `qagents.l0_governance` / `qllm` 成本闸门 | 拒发，不降级 |
+| `unknown` | 未命中上述规则的文本 | — | 不臆测根因，留 `traceback` 供复盘 |
+
+分类规则见 `src/qkernel/failure.py::_CODEGEN_FAILURE_RULES`，守卫见 `src/tests/core/test_codegen_failure_taxonomy.py`。
 
 ---
 
