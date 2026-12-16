@@ -51,12 +51,21 @@ FTS_FLOW_COLS = ["main_net_inflow"]
 FIN_COLS = ["roe", "gross_margin", "yoy_revenue_growth"]
 
 
+def resolve_valuation_dir(layout: DataLayout) -> Path:
+    """统一估值源优先；未生成时回退旧 FTShare 表（v6.25 行为）。"""
+    unified = layout.source_parquet_dir("valuation_full")
+    if unified.exists():
+        return unified
+    return layout.source_parquet_dir("ftshare_valuation_all")
+
+
 def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
     """加载深度字段。
 
     deep_source="fused"：仅原 30 只，保持旧行为。
-    deep_source="ftshare_all"：以 FTShare 全市场估值为主表（5,583 只 ×
-        2,164 天 / 9.7M 行），左连接资金流与 fused 独有列。
+    deep_source="ftshare_all"：以统一估值源 valuation_full 为主表
+        （5,583 只 / 11.3M 行，FTShare 2018+ + AKShare 补 1991-2017），
+        未生成时回退旧 FTShare 表；左连接资金流与 fused 独有列。
 
     【关键修复 v6.25】初版以 fused（30 只 / 68K 行）作 join 主表，
     把 FTShare 全市场当"新列"左连，结果只保留 30 只的行——9.7M 行
@@ -70,9 +79,9 @@ def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
         cols = [c for c in DEEP_COLS if c in schema]
         return fused_lf.select([*KEYS, *cols]).collect()
 
-    # 1) 主表：FTShare 全市场估值（2018 起，覆盖最广）
-    val_lf = pl.scan_parquet(
-        str(layout.source_parquet_dir("ftshare_valuation_all") / BASE_GLOB))
+    # 1) 主表：统一估值源优先（FTShare 2018+ + AKShare 补 1991-2017），
+    #    未生成时回退旧 FTShare 表，保持 v6.25 行为。
+    val_lf = pl.scan_parquet(str(resolve_valuation_dir(layout) / BASE_GLOB))
     val_cols = [c for c in FTS_VAL_COLS if c in val_lf.collect_schema()]
     deep = val_lf.select([*KEYS, *val_cols]).collect()
 
@@ -190,6 +199,10 @@ def main() -> int:
         "source_id": args.out,
         "base": args.base,
         "deep_from": args.deep_source,
+        "valuation_source": (
+            resolve_valuation_dir(layout).name
+            if args.deep_source == "ftshare_all" else None
+        ),
         "deep_columns": [c for c in DEEP_COLS if c in deep.columns],
         "rows": total_rows,
         "assets": len(total_assets),

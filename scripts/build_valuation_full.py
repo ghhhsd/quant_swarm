@@ -37,6 +37,31 @@ AK = "D:/quant_data/raw/akshare_valuation"
 OUT_ID = "valuation_full"
 
 
+def load_ak_valuation(ak_dir: Path) -> pl.DataFrame:
+    """读取 AKShare 分片；资产代码来自文件名 asset=<code>.parquet。
+
+    分片内部只有 date/pe_ttm/market_cap 三列，date 是字符串；FTShare 主表
+    的 date 是 Date 类型，join 前必须统一，否则键无法匹配（实测 2026-12-16
+    dry-run 曾因假设分片含 asset 列而 ColumnNotFoundError）。
+    """
+    parts = []
+    for f in sorted(Path(ak_dir).glob("asset=*.parquet")):
+        asset = f.stem.split("=", 1)[1]
+        df = pl.read_parquet(f)
+        if "asset" in df.columns:
+            raise ValueError(f"{f.name}: 分片不应含 asset 列（文件名即资产）")
+        parts.append(df.with_columns(pl.lit(asset).alias("asset")))
+    if not parts:
+        raise ValueError(f"{ak_dir}: 无 asset=*.parquet 分片")
+    ak = pl.concat(parts, how="vertical_relaxed")
+    return ak.select([
+        pl.col("date").str.to_date(strict=False).alias("date"),
+        pl.col("asset"),
+        pl.col("pe_ttm").alias("pe_ratio_ak"),
+        pl.col("market_cap").alias("market_cap_ak"),
+    ])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -48,9 +73,7 @@ def main() -> int:
           f"{ft['date'].min()}..{ft['date'].max()}")
 
     # 2) AKShare 全历史估值（pe_ttm + market_cap）
-    ak = pl.concat([pl.read_parquet(f) for f in Path(AK).glob("asset=*.parquet")])
-    ak = ak.select(["date", "asset", "pe_ttm", "market_cap"]).rename(
-        {"pe_ttm": "pe_ratio_ak", "market_cap": "market_cap_ak"})
+    ak = load_ak_valuation(Path(AK))
     print(f"[ak ] {ak.height} rows / {ak['asset'].n_unique()} assets / "
           f"{ak['date'].min()}..{ak['date'].max()}")
 
