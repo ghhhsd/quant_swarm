@@ -724,6 +724,27 @@ large_net_inflow`，口径与 FTShare `main_net_inflow` 一致（主力净流入
 - **待办（难）**：用 sw_industry_history 替换 baostock 依赖，把行业标签真正接进
   factor 生成链路做中性化。
 
+#### 9.19.4 NeoData 资金流补拉收尾与 date 口径统一（2026-12-17）
+
+- **补拉完成**：自动任务 `9244f9bd` 经多轮断点续拉（含 2026-12-17 最后一轮 14 批），
+  `state.json` 达 **6,276/6,276、pending=0**，`--next` 返回 `ALL_DONE`。口径以 state 为准：
+  9.19.1 记录的「5,220 批」是 STEP_DAYS=180 旧口径；STEP_DAYS=140 重建后实际
+  **6,276 批**（12 窗口 × 每窗 ≤100 交易日），勿混用。
+- **finalize 输出**：`D:/quant_data/parquet/flow_full/data.parquet` =
+  **8,171,948 行 / 5,225 只 / 2019-07-31~2026-12-03**，
+  分年覆盖率全 1.0；source 分布 neodata 4,557,392 + ftshare 3,614,556。
+  起点 2019-07-31 是 NeoData 数据源自身限制（7 月上半月补不到，预期内）。
+- **残留缺口（数据实测，另案）**：FTShare 段（2024+）的
+  `retail_net_inflow` / `super_large_net_inflow` / `large_net_inflow` 三字段 100% 空
+  （全表各 3,614,556 空 = 44.23%），需另找 2024+ 细分资金流源；
+  358 只北交所 .BJ 不在 universe（NeoData/FTShare 均不支持），属设计排除。
+- **date 口径修复**：finalize 原把 NeoData 的 `YYYYMMDD` 与 FTShare 的 `YYYY-MM-DD`
+  混存。现 `fetch_neodata_flow.py` 抽 `normalize_flow_date()` + `merge_flow_frames()`，
+  合并前统一归一化为 `YYYY-MM-DD`，再 unique(asset,date, keep=last)，
+  重叠日 FTShare 优先语义不变。重跑后全表 date 长度均为 10、(asset,date) 重复 0、
+  行数/标的/时间范围不变。守卫 `src/tests/integration/test_flow_date_normalization.py`
+  7 例（含负向对照），全量 pytest 1,528 passed / 5 skipped。详见台账 Q121/Q122。
+
 ---
 
 ### 9.18 efinance 评估：资金流补不了，但业绩报表可补财务披露日（2026-12-07）

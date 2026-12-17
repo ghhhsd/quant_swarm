@@ -194,6 +194,52 @@ def mark_done(codes: list[str], start: str, end: str) -> None:
     print(f"已标记完成：{start}~{end} {len(codes)} 只，累计完成 {len(done)}")
 
 
+MERGE_COLS = ["asset", "date", "main_net_inflow", "retail_net_inflow",
+              "super_large_net_inflow", "large_net_inflow", "source"]
+
+
+def normalize_flow_date(df: pl.DataFrame) -> pl.DataFrame:
+    """把 date 列归一化为单一 `YYYY-MM-DD` 字符串格式。
+
+    兼容 NeoData 分片的 `YYYYMMDD`、FTShare 的 `YYYY-MM-DD` 及 pl.Date，
+    避免两段混存导致 (asset,date) 去重键失配（重叠日 FTShare 优先失效）。
+    """
+    if "date" not in df.columns:
+        return df
+    raw = pl.col("date").cast(pl.Utf8).str.replace_all("-", "")
+    canonical = (raw.str.slice(0, 4) + "-" + raw.str.slice(4, 2) + "-" + raw.str.slice(6, 2))
+    expr = pl.when(raw.str.len_chars() == 8).then(canonical).otherwise(raw)
+    return df.with_columns(expr.alias("date"))
+
+
+def merge_flow_frames(nd: pl.DataFrame | None, ft: pl.DataFrame | None) -> pl.DataFrame:
+    """合并 NeoData 分片与 FTShare 资金流；重叠日以 FTShare 优先。
+
+    两路 date 先归一化为 YYYY-MM-DD，再去重（subset asset+date, keep last），
+    确保跨格式同日被识别为同一键。
+    """
+    if nd is not None and "source" not in nd.columns:
+        nd = nd.with_columns(pl.lit("neodata").alias("source"))
+    if nd is not None:
+        nd = normalize_flow_date(nd.select(MERGE_COLS))
+    if ft is not None:
+        ft = ft.with_columns(pl.lit("ftshare").alias("source"))
+        ft = ft.select(["asset", "date", "main_net_inflow", "source"]).with_columns([
+            pl.lit(None, dtype=pl.Float64).alias("retail_net_inflow"),
+            pl.lit(None, dtype=pl.Float64).alias("super_large_net_inflow"),
+            pl.lit(None, dtype=pl.Float64).alias("large_net_inflow"),
+        ]).select(MERGE_COLS)
+        ft = normalize_flow_date(ft)
+
+    if nd is not None and ft is not None:
+        return pl.concat([nd, ft]).unique(subset=["asset", "date"], keep="last")
+    if nd is not None:
+        return nd
+    if ft is not None:
+        return ft
+    raise ValueError("merge_flow_frames: nd 与 ft 均为空")
+
+
 def finalize() -> None:
     """合并分片 + FTShare 资金流 → flow_full。"""
     import glob
@@ -205,26 +251,8 @@ def finalize() -> None:
     # 2) FTShare 资金流
     ft_files = glob.glob("D:/quant_data/raw/ftshare_all_flow/*.parquet")
     ft = pl.concat([pl.read_parquet(f) for f in ft_files]) if ft_files else None
-    if ft is not None:
-        ft = ft.with_columns(pl.lit("ftshare").alias("source"))
 
-    # 合并（NeoData 补 2019-2023，FTShare 2024+；重叠以 FTShare 优先）
-    COLS = ["asset", "date", "main_net_inflow", "retail_net_inflow",
-            "super_large_net_inflow", "large_net_inflow", "source"]
-    if nd is not None and ft is not None:
-        # 对齐列宽 + 日期类型：FTShare 只有 4 列，补 3 个 null 列；date 统一转字符串
-        ft = ft.select(["asset", "date", "main_net_inflow", "source"]).with_columns([
-            pl.col("date").cast(pl.Utf8),
-            pl.lit(None, dtype=pl.Float64).alias("retail_net_inflow"),
-            pl.lit(None, dtype=pl.Float64).alias("super_large_net_inflow"),
-            pl.lit(None, dtype=pl.Float64).alias("large_net_inflow"),
-        ]).select(COLS)
-        nd = nd.select(COLS)
-        merged = pl.concat([nd, ft]).unique(subset=["asset", "date"], keep="last")
-    elif nd is not None:
-        merged = nd
-    else:
-        merged = ft
+    merged = merge_flow_frames(nd, ft)
 
     OUT.mkdir(parents=True, exist_ok=True)
     merged.sort(["asset", "date"]).write_parquet(OUT / "data.parquet")
