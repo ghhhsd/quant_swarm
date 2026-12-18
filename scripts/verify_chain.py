@@ -3,7 +3,9 @@
 校验事件链完整性。
 
 用法：
-    python scripts/verify_chain.py [--path events.jsonl]
+    python scripts/verify_chain.py [--path events.db]
+
+支持 SQLite（生产事实源，按魔数识别，无视后缀）与 JSONL（旧备份格式）。
 
 退出码：
     0 = 链完整
@@ -21,8 +23,8 @@ if _SRC.exists() and str(_SRC) not in sys.path:
 
 def main():
     parser = argparse.ArgumentParser(description="校验事件链完整性")
-    parser.add_argument("--path", default="events.jsonl",
-                        help="事件流文件路径（默认 events.jsonl）")
+    parser.add_argument("--path", default="events.db",
+                        help="事件流文件路径（默认 events.db；SQLite 或 JSONL，按魔数识别）")
     parser.add_argument("--verbose", action="store_true",
                         help="输出详细信息")
     args = parser.parse_args()
@@ -35,15 +37,13 @@ def main():
     from qledger.event_log import ChainVerifier
 
     if args.verbose:
-        print(f"校验事件流: {path}")
+        kind = "SQLite" if ChainVerifier.is_sqlite(str(path)) else "JSONL"
+        print(f"校验事件流（{kind}）: {path}")
 
-    errors = ChainVerifier.verify_from_file(str(path))
+    errors, n_events = ChainVerifier.verify_from_path(str(path))
 
     if not errors:
         print(f"[OK] 事件链完整: {path}")
-        # 统计事件数
-        with open(path, "r", encoding="utf-8") as f:
-            n_events = sum(1 for line in f if line.strip())
         print(f"[INFO] 事件数: {n_events}")
         return 0
 

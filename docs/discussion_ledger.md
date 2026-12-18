@@ -1257,8 +1257,21 @@
 - **状态说明**：`PARTIAL` —— 审计已完成并出报告，但 P1/P2/P3 尚未修复、未测 `--real` 全主链闭环，留待用户决定是否立项。
 - **出处**：`docs/real_machine_audit_2026-12-18.md`；本次实跑命令与输出（工作日志 `2026-12-18.md`）；`src/qops/composition_root.py`；`src/qorchestrator/orchestrator.py`；`scripts/verify_chain.py`；`src/qllm/defensive_parser.py`。
 
+### Q126 Q125 审计问题整改（2026-12-18 用户「全部都做」）——`CONCLUDED`
+- **问题**：对 Q125 审计发现的 7 项问题逐项核查，能修的真修，不能修的如实澄清，禁止无根据编造修复。
+- **处理结果**：
+  - **P1 主链性能 —— 已修复**。初版归因「rank IC 逐窗计算」被 cProfile **证伪**（rank_ic 单次仅 0.46s）。真根因：`subprocess_executor._jsonable` 对 485×5415 数值 ndarray **逐元素递归**，9 因子共 **4.25 亿次** Python 调用，占真实主链 653s 中的 433s。修复为数值 ndarray 走 `.tolist()` C 层转换（datetime/object 仍递归），runner 端 `np.asarray(dtype=float)` 还原数值逐位一致。**真机 653s→217s（3x），从 12min 超时变为完整跑完 exit=0（N=9/backtested=9）**。剩余 217s 为子进程冷启动架构成本；`evaluate_batch` 因 features 注入缺失暂不启用（另立专项）。
+  - **P2 verify_chain —— 已修复**。`ChainVerifier.verify_from_path()` 按文件魔数分派 SQLite/JSONL；SQLite 走 `SqliteEventLog.verify_chain()`（不验 timestamp，避免 prev_id 位置引用误报倒序）。真机 SQLite `[OK] exit=0`；4 项测试含双向篡改负向对照。
+  - **P3 样例库链断裂 —— 已修复**。末行 `data_batch_committed` 的 prev_hash 从 GENESIS 重接到前行 content_hash 并同步重算，保留 282 行历史零丢失。守卫测试锁定。
+  - **P4 L7 JSON 解析 —— 已修复**。`_iter_json_candidates()` 括号平衡扫描 + 字符串内裸控制字符转义 + 统一 ParseError；探针 3 种失败形态全过，真机 L7 连跑 3 次无 JSON 解析失败（RUN3 触发「数字无出处」被防编造护栏正确拦截，非 bug）。8 项测试含 3 项负向对照。
+  - **P6/P7 —— 审计口径错误，非 bug，不改代码**。P6：探测的 provider 级 pinned_model 与 `config.py:80,94` 完全一致，`qwen3.7-plus` 是画像级覆盖（另一层次），初版混淆两层。P7：`AuditedLLMClient.complete()` 逐调用按冻结路由表校验 provider，与实例身份无关，共享单实例是单 provider 场景设计选择。
+  - **P5 —— 保留**（STUB 不晋升是纪律，需 `--real` 多轮闭合，本次未测全链）。
+- **测试基线**：新增 17 项（P2 4 + P3 1 + P4 8 + P1 4）；最终全量 1553 passed / 5 skipped / 0 failed（基线 1536 + 17，零回归）。
+- **性质判定**：P1–P4 真修（代码 + 测试 + 真机证据）；P6/P7 澄清为非 bug；无编造修复。测试临时产物按纪律清理。
+- **出处**：`docs/real_machine_audit_2026-12-18.md` §5；cProfile 真机 profile；`src/qkernel/executor/subprocess_executor.py::_jsonable`；`src/qledger/event_log/chain_verifier.py`；`src/qllm/defensive_parser.py`；4 个新增测试文件；工作日志 `2026-12-18.md`。
+
 ## 统计（截至 2026-12-18）
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122、Q123、Q124（124 项；Q120 为 PARTIAL）
-- `PARTIAL`：Q120（主链门控/L4 口径修复方案：①已由 Q123 修复，②③④窗口策略/universe/日频增量待拍板）、Q125（全入口真机审计：报告已出，P1 主链真实数据性能/P2 verify_chain 未适配 SQLite/P3 样例库链断裂未修，未测 --real 全主链）。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122、Q123、Q124、Q126（125 项；Q120 为 PARTIAL）
+- `PARTIAL`：Q120（主链门控/L4 口径修复方案：①已由 Q123 修复，②③④窗口策略/universe/日频增量待拍板）、Q125（全入口真机审计：报告已出；P1–P4 已由 Q126 修复、P6/P7 澄清为非 bug，仅剩 --real 全主链未测）。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
 - `TODO`：无。

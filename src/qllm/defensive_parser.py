@@ -8,7 +8,7 @@
 """
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from qllm.errors import SchemaViolation
 
@@ -37,12 +37,23 @@ class DefensiveParser:
         if schema is None:
             return {"text": text, "data": None}
 
-        # 1) 提取 JSON 块（容错：Markdown 代码块 / 首个平衡大括号）
-        block = DefensiveParser._extract_json_block(text)
-        if block is None:
+        # 1) 提取 JSON 候选块（容错：Markdown 代码块 / 平衡大括号 / 中括号）。
+        #    Q125/P4：真实 LLM 可能在 JSON 前后夹带裸文本（含 ``` / 数字段落），
+        #    逐个候选尝试解析，而不是 greedy 正则一把抓——后者会把前置文本里
+        #    的 `{` 或尾随说明一起吞进 JSON，导致 "Expecting value"。
+        blocks = DefensiveParser._iter_json_candidates(text)
+        if not blocks:
             raise SchemaViolation("未找到 JSON 块")
-        # 2) 容错解析（只容错尾逗号）
-        data = DefensiveParser._lenient_json_loads(block)
+        # 2) 容错解析（尾逗号 + 字符串内裸控制字符），逐候选尝试
+        last_err = None
+        for block in blocks:
+            try:
+                data = DefensiveParser._lenient_json_loads(block)
+                break
+            except ParseError as exc:
+                last_err = exc
+        else:
+            raise ParseError(f"JSON 解析失败: {last_err}")
         # Q96 真机取证：模型把可选字符串字段输出为 null（如 debate 的
         # rebuttal_target），下游 `.get(key, "")` 本就按缺省处理，但严格
         # jsonschema 将 null 判类型违规。这里在校验前把"可选字段的 null"
@@ -125,35 +136,115 @@ class DefensiveParser:
 
     @staticmethod
     def _extract_json_block(text: str) -> Optional[str]:
-        """提取 JSON 块（容错）。"""
-        # 1) 直接尝试
-        stripped = text.strip()
-        if stripped.startswith("{") or stripped.startswith("["):
-            return stripped
-        # 2) Markdown 代码块
-        match = re.search(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```",
-                          text, re.DOTALL)
-        if match:
-            return match.group(1)
-        # 3) 首个平衡大括号
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if match:
-            return match.group()
-        return None
+        """提取首个 JSON 候选块（保留旧 API；内部改用括号平衡扫描）。"""
+        candidates = DefensiveParser._iter_json_candidates(text)
+        return candidates[0] if candidates else None
+
+    @staticmethod
+    def _iter_json_candidates(text: str) -> List[str]:
+        """按优先级产出所有可能的 JSON 块（Q125/P4）。
+
+        顺序：① Markdown ```json 代码块；② 正文中所有"括号平衡"的字串
+        （从每个 `{`/`[` 起，跳过字符串内转义，找到匹配的闭合符）。
+
+        为什么不用 greedy `\\{.*\\}`：前置裸文本里的 `{`（如「基于 {因子}」）
+        会成为错误起点，尾随说明又会被吞进尾部，两者都让 json.loads 失败。
+        """
+        out: List[str] = []
+
+        # ① Markdown 代码块（最可信，优先）
+        for m in re.finditer(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```",
+                             text, re.DOTALL | re.IGNORECASE):
+            out.append(m.group(1))
+
+        # ② 括号平衡扫描：对每个可能的起始大括号/中括号，找配对闭合位置。
+        #    一个简单的状态机：跟踪是否处于 JSON 字符串内（`in_str`）与转义。
+        for start, ch in enumerate(text):
+            if ch not in "{[":
+                continue
+            close = "}" if ch == "{" else "]"
+            depth = 0
+            in_str = False
+            esc = False
+            end = -1
+            for i in range(start, len(text)):
+                c = text[i]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif c == "\\":
+                        esc = True
+                    elif c == '"':
+                        in_str = False
+                    continue
+                if c == '"':
+                    in_str = True
+                elif c == ch:
+                    depth += 1
+                elif c == close:
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            if end > start:
+                candidate = text[start:end]
+                if candidate not in out:
+                    out.append(candidate)
+
+        return out
 
     @staticmethod
     def _lenient_json_loads(text: str) -> Any:
-        """
-        容错 JSON 解析（只容错尾逗号，不容错单引号和注释）。
+        """容错 JSON 解析（尾逗号 + 字符串内裸控制字符；不容错单引号/注释）。
 
-        为什么只容错尾逗号：
-        - 尾逗号是最常见且安全的容错（语义明确）。
-        - 单引号和注释会引入"看起来合法但语义错误"的风险，
-          应该让 LLM 重写，而不是靠解析器兜底。
+        为什么只做这两类容错：
+        - 尾逗号：语义明确、最常见；
+        - 字符串内裸换行/tab：真实 LLM 常把长文本直接换行输出而未转义，
+          语义仍明确（就是换行），转义后不改变数值/结构；
+        - 单引号和注释会引入"看起来合法但语义错误"的风险，仍应让 LLM 重写。
         """
-        # 去掉尾逗号（对象和数组的最后一个逗号）
         fixed = re.sub(r",\s*([}\]])", r"\1", text)
         try:
             return json.loads(fixed)
-        except json.JSONDecodeError as e:
-            raise ParseError(f"JSON 解析失败: {e}")
+        except json.JSONDecodeError as first_err:
+            # 兜底：把 JSON 字符串内部的裸控制字符（换行/回车/tab）转义。
+            # 必须区分字符串内外——只改字符串内的，不动结构空白。
+            escaped = DefensiveParser._escape_string_controls(fixed)
+            try:
+                return json.loads(escaped)
+            except json.JSONDecodeError:
+                # 两种容错都失败：统一抛 ParseError，让上层逐候选循环能继续
+                # 尝试下一个候选块（如前置文本里的 `{因子}` 假块之后真 JSON）。
+                raise ParseError(f"JSON 解析失败: {first_err}")
+
+    @staticmethod
+    def _escape_string_controls(text: str) -> str:
+        """只转义 JSON 字符串内部的裸控制字符（\\n/\\r/\\t → 转义序列）。
+
+        字符串外的换行/缩进是合法 JSON 空白，保持不动。已转义的 `\\n`
+        不会二次转义（因为反斜杠状态机跳过下一个字符）。
+        """
+        out: List[str] = []
+        in_str = False
+        esc = False
+        mapping = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+        for c in text:
+            if in_str:
+                if esc:
+                    out.append(c)
+                    esc = False
+                elif c == "\\":
+                    out.append(c)
+                    esc = True
+                elif c == '"':
+                    out.append(c)
+                    in_str = False
+                elif c in mapping:
+                    out.append(mapping[c])
+                else:
+                    out.append(c)
+            else:
+                if c == '"':
+                    in_str = True
+                out.append(c)
+        return "".join(out)

@@ -4,6 +4,12 @@
 > 本文只陈述代码事实与实跑证据，每条带出处；推断单独标注。不提出新设计、不改代码。
 > 证据分级：`[实跑]` 本次真机输出；`[代码]` 源码核对；`[推断]` 基于前两者的判断。
 
+> **2026-12-18 晚间整改（Q126）**：本报告初版的 7 项问题已于当晚逐项核查——
+> **P1/P2/P3/P4 已真实修复**（附 cProfile 定位与真机前后对比），**P6/P7 经核查为审计口径错误**
+> （混淆了 provider 级模型名与画像级覆盖、实例身份与逐调用路由），已澄清为非 bug。
+> 初版对 P1 的根因判断（"rank IC 逐窗计算"）经 cProfile 证伪，真实根因是 ndarray 逐元素递归序列化。
+> 整改详情见 §5；以下 §0–§4 保留初版发现原貌供追溯，结论以 §5 为准。
+
 ## 0. 结论摘要
 
 真机跑通的部分：真实 provider 连通、LLM 主链路、L7 进化闭环（真实后端）、合成数据主链 12 步 Saga、L6 治理旁路（命令可用）、全历史多窗 OOS（见 Q124）。
@@ -92,3 +98,79 @@
 - 校验脚本：`scripts/verify_chain.py:22-45`；`src/qledger/event_log/chain_verifier.py:63`。
 - L7 写路径与门槛：`src/qorchestrator/orchestrator.py:1715-1890`；`src/qagents/l7_agent_evolution/reflect_gate.py`。
 - 解析器：`src/qllm/defensive_parser.py:126-159`。
+
+---
+
+## 5. 整改结果（2026-12-18 晚间，Q126）
+
+用户对初版 7 项问题授权"全部都做"。逐项核查后分三类处理：**真 bug 真修（P1–P4）**、
+**审计口径错误已澄清（P6/P7）**、**已知边界保留（P5）**。每项均带定向测试与真机证据。
+
+### 5.1 P2 · verify_chain 适配 SQLite —— 已修复 `[实跑]`+`[代码]`
+- **根因**：`verify_chain.py` 固定走 `ChainVerifier.verify_from_file()` 按 JSONL 文本逐行读，
+  但项目已切 SQLite 唯一事实源，且 `create_event_log` 无视后缀——默认 `events.jsonl`
+  实际是 SQLite 二进制 → `UnicodeDecodeError`。
+- **修复**：`ChainVerifier.verify_from_path()` 按**文件魔数** `SQLite format 3\x00` 分派：
+  SQLite 走 `SqliteEventLog.verify_chain()`（只验 prev_hash/content_hash，不验 timestamp
+  ——timestamp 不进哈希链，SQLite 用 prev_id 作位置引用，套 ChainVerifier 的 timestamp
+  单调检查会误报倒序）；JSONL 走旧路径。`verify_chain.py` 改用统一入口。
+- **证据**：SQLite 库验链 `[OK] exit=0`；测试 4 项（含 SQLite/JSONL 双向篡改负向对照、
+  `.jsonl` 后缀实为 SQLite 的魔数分派）全过。
+
+### 5.2 P3 · 样例库链断裂 —— 已修复 `[实跑]`（并澄清：该文件未入库）
+- **根因**：`scripts/events.jsonl` 最后一行 `data_batch_committed` 的 prev_hash 被重置为
+  `GENESIS`（JSONL 时代"新段起点"），追加到旧段末尾形成跨段断裂。取证：该行 content_hash
+  按 `prev=GENESIS` 自洽，确认是拼接而非篡改。
+- **重要澄清**：`git ls-files scripts/events.jsonl` 为空且 `git check-ignore` 命中
+  `.gitignore:32 events.jsonl`——它是**本地历史残留、未入库**，初版"随仓库分发"的说法不准。
+- **修复**：按当前单一 append-only 链设计，重算末行 prev_hash 接上前一行 content_hash
+  并同步重算 content_hash（`8c851962…`→新值），**保留全部 282 行历史，信息零丢失**。
+- **证据**：`verify_chain.py --path scripts/events.jsonl` → `[OK] 282 事件 exit=0`；
+  守卫测试 `test_sample_event_log.py` 在文件存在时断言链完整、缺省时 skip（不强制干净
+  clone 拥有未跟踪文件）。
+
+### 5.3 P4 · L7 真实 LLM JSON 解析偶发失败 —— 已修复 `[实跑]`+`[代码]`
+- **根因**：`DefensiveParser` 用 greedy `\{.*\}` 提取——前置裸文本里的 `{`（如「基于 {因子}」）
+  成错误起点、尾随说明被吞进尾部；字符串内裸换行未转义（真实失败 `line 20 column 23`
+  即此类）。探针复现 3 种失败形态（前置文本 / 裸换行 / 尾部说明）。
+- **修复**：`_iter_json_candidates()` 用括号平衡扫描产出所有候选块（跳过字符串内转义），
+  逐候选尝试解析；`_lenient_json_loads()` 增加"字符串内裸控制字符转义"（仅字符串内，不动
+  结构空白）；所有失败统一抛 `ParseError` 让逐候选循环能继续。
+- **证据**：探针 5 种形态全过；定向 8 项（含 3 项负向对照：无 JSON 块 / 类型错误 /
+  语法错误仍拒绝）全过。**真机 L7 连跑 3 次：3 次均无 JSON 解析失败**（RUN1/2 各 3 提案
+  通过全部校验；RUN3 触发"数字 0.16 无出处"被防编造护栏正确拦截——安全机制生效，非 bug）。
+
+### 5.4 P1 · 主链真实数据性能 —— 已修复 `[实跑]`+`[代码]`（根因与初版判断不同）
+- **初版判断被证伪**：初版归因"rank IC 逐窗计算"是错的。profile 实测 `rank_ic_series`
+  单次仅 0.46s，不是瓶颈。
+- **cProfile 真根因**：真实主链 653s，`_compute_metrics` 9 次占 611s（93%），其中
+  `subprocess_executor._jsonable` 被调用 **4.25 亿次**（`isinstance` 17 亿次）占 433s——
+  每个因子把 485×5415 面板字段逐元素递归转 JSON，9 因子放大。
+- **修复**：`_jsonable` 对数值 ndarray 改用 `.tolist()` 一次性 C 层转换（快 ~100x），
+  仅 datetime/object dtype 数组走递归 ISO 转换。runner 端 `np.asarray(dtype=float)` 还原，
+  数值逐位一致。
+- **证据**：定向 4 项（数值逐位一致 + ≥5x 加速守卫 + datetime 负向对照 + 混合环境）
+  全过；**真机主链 653s → 217s（3x），且从"12min 超时"变为"完整跑完 exit=0，
+  N=9/backtested=9"**。剩余 217s 主要是子进程冷启动（9 次 import + 面板 JSON 传输），
+  属架构性成本；`evaluate_batch` 一次子进程求多因子的进一步优化因 features 注入缺失
+  （batch 路径不传 features，扩展特征表达式会 NameError）暂不启用，另立专项。
+
+### 5.5 P6 / P7 · 审计口径澄清（非 bug）`[代码]`
+- **P6**：`smoke_connectivity.py` 探测的 provider 级 pinned_model（`deepseek-flash` /
+  `qwen-plus`）与 `config.py:80,94` **完全一致**；`qwen3.7-plus` 是画像级 `REASONING_MODEL`
+  覆盖（另一层次）。初版把两层模型名混为一谈。不改代码。
+- **P7**：`AuditedLLMClient.complete()` 每次调用按冻结路由表校验 provider
+  （`assert_route_honored`），与 client 实例身份无关；生产共享单实例是单 provider 场景的
+  设计选择，拆实例不改路由结果。不改代码。
+
+### 5.6 保留边界
+- **P5**：STUB 模式不晋升、不写 skill_graded → L7/治理拿不到评分，是设计纪律（STUB 产物
+  不计 N/不晋升），需 `--real` 多轮才端到端闭合，本次未测全链（成本高）。
+- **`--real` 全主链 / gvisor / 数据构建脚本**：仍未跑（真实 provider 多轮 / 需容器 / 会改写
+  生产数据），见 §3。
+
+### 5.7 整改后测试基线
+- 新增测试：P2 4 项 + P3 1 项 + P4 8 项 + P1 4 项 = 17 项。
+- 最终全量：`1553 passed / 5 skipped / 0 failed`（基线 1536 + 17，零回归）。
+- 测试临时产物已按纪律清理；代码改动为 `chain_verifier.py` / `verify_chain.py` /
+  `defensive_parser.py` / `subprocess_executor.py` + 样例库末行 + 4 个测试文件。

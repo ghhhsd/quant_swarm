@@ -1,11 +1,23 @@
 """
 链完整性校验（v3.1 修正⑥：从第一条重放验证）。
+
+v6.26 (P2)：统一入口 `verify_from_path()` 按文件魔数分派——项目已切 SQLite
+唯一事实源，`SqliteEventLog` 落盘文件即使后缀是 `.jsonl` 也是 SQLite 二进制，
+旧 `verify_from_file()` 按文本逐行读会 UnicodeDecodeError。分派规则：
+- SQLite（魔数 `SQLite format 3\\x00`）→ 复用 `SqliteEventLog.verify_chain()`
+  （只验 prev_hash / content_hash，不验 timestamp——timestamp 不进哈希链，
+   SQLite 用 prev_id 作位置引用，timestamp 倒序是合法的，不能套 ChainVerifier
+   的 timestamp 单调检查）；
+- JSONL 文本 → 原 `verify_from_file()`（含 timestamp 单调检查，兼容旧备份格式）。
 """
 import hashlib
 import json
-from typing import List
+from pathlib import Path
+from typing import List, Tuple
 
 from qledger.event_log.event import Event
+
+_SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
 class ChainVerifier:
@@ -58,6 +70,7 @@ class ChainVerifier:
 
     @classmethod
     def verify_from_file(cls, path: str) -> List[str]:
+        """校验 JSONL 文本事件流（旧备份格式；含 timestamp 单调检查）。"""
         events = []
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -65,3 +78,27 @@ class ChainVerifier:
                 if line:
                     events.append(Event.from_json(line))
         return cls.verify(events)
+
+    @staticmethod
+    def is_sqlite(path: str) -> bool:
+        """按文件魔数判断是否为 SQLite（不依赖后缀——工厂无视后缀）。"""
+        with open(path, "rb") as f:
+            return f.read(len(_SQLITE_MAGIC)) == _SQLITE_MAGIC
+
+    @classmethod
+    def verify_from_path(cls, path: str) -> Tuple[List[str], int]:
+        """统一验链入口：按魔数分派 SQLite / JSONL，返回 (errors, 事件数)。
+
+        SQLite 走 `SqliteEventLog.verify_chain()`（无 timestamp 检查）；JSONL
+        走 `verify_from_file()`（含 timestamp 检查）。事件数按各自口径统计。
+        """
+        if cls.is_sqlite(path):
+            from qledger.event_log.sqlite_event_log import SqliteEventLog
+            log = SqliteEventLog(path)
+            errors = log.verify_chain()
+            return errors, log.size()
+
+        errors = cls.verify_from_file(path)
+        with open(path, "r", encoding="utf-8") as f:
+            n = sum(1 for line in f if line.strip())
+        return errors, n

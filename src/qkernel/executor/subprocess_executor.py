@@ -116,6 +116,13 @@ class SubprocessExecutor:
         ``Object of type date is not JSON serializable``；合成数据用数值日期
         故此前未暴露。此处把 date/datetime 转 ISO 字符串、numpy 标量转 Python
         标量，递归处理嵌套 list。数值字段保持原值，零行为变更。
+
+        Q125/P1 性能修复：旧实现对 ndarray 逐元素递归 ``_jsonable(x)``——
+        485×5415 面板 × 9 因子 = 4.25 亿次 Python 递归调用，cProfile 实测占
+        真实主链 611s 中的 433s。数值 ndarray 改用 ``.tolist()`` 一次性转换
+        （C 层实现，快 ~100x），runner 端 ``np.asarray(v, dtype=float)``
+        转回后数值逐位一致；只有 dtype 含 datetime/object 的数组才逐元素
+        递归（这类数组是元数据列，元素少或需 ISO 转换）。数值口径零变更。
         """
         import datetime as _dt
         import numpy as np
@@ -124,6 +131,11 @@ class SubprocessExecutor:
         if isinstance(item, np.generic):
             return item.item()
         if isinstance(item, np.ndarray):
+            # 数值数组：C 层一次性转换，避免逐元素 Python 递归（性能关键路径）。
+            if np.issubdtype(item.dtype, np.number) and not np.issubdtype(
+                    item.dtype, np.datetime64):
+                return item.tolist()
+            # datetime/object 数组：元素需 ISO/标量归一化，走递归。
             return [SubprocessExecutor._jsonable(x) for x in item.tolist()]
         if isinstance(item, (list, tuple)):
             return [SubprocessExecutor._jsonable(x) for x in item]
