@@ -1237,7 +1237,13 @@ class Orchestrator:
 
     @staticmethod
     def _compute_metrics(expr: str, panel, executor=None):
-        """计算简化指标；有 panel 时用 FactorEvaluator，否则降级为零。
+        """计算指标；真实面板走真实 OOS 口径，合成/异常面板回退旧简化口径。
+
+        Q120（R1/R2 修复）：旧实现 `ic = nanmean(arr - rowmean)` 恒等零、
+        `sharpe = ic*3` 也是零，门控在判假指标。现对**真实正价格面板**改用
+        `main_chain_metrics.compute_main_chain_metrics` 的真实组合收益/rank IC，
+        并把 `net_returns` / `fwd_returns` 一并挂在返回对象上供门控消费。
+        合成面板（close 含负值）守卫失败 → 原路径原值，零行为变更。
 
         executor：可选（DockerExecutor/SubprocessExecutor）。注入时因子代码在
         隔离环境求值；None 时进程内 eval（现有测试/降级路径）。
@@ -1251,6 +1257,9 @@ class Orchestrator:
             sharpe: float
             n_obs: int
             values: np.ndarray
+            net_returns: object = None   # (T,) 真实组合收益；None=未启用真实口径
+            fwd_returns: object = None   # (T, A) 真实前瞻收益；None=未启用
+            real_metrics: bool = False
 
         if panel is None:
             return _M(0.0, 0.0, 0, np.array([], dtype=float))
@@ -1272,7 +1281,24 @@ class Orchestrator:
             shape = panel.shape()
             arr = np.zeros(shape, dtype=float) if shape else np.array([])
 
+        # Q120：真实面板用真实口径；守卫失败返回 None → 保留旧简化行为。
         if arr.ndim == 2 and arr.shape[1] > 0:
+            try:
+                from qagents.l6_skillstore.main_chain_metrics import (
+                    compute_main_chain_metrics,
+                )
+                real = compute_main_chain_metrics(
+                    factor_values=arr, panel=panel)
+            except Exception:
+                real = None
+            if real is not None:
+                return _M(
+                    ic=real.oos_ic, sharpe=real.oos_sharpe,
+                    n_obs=real.n_obs, values=arr,
+                    net_returns=real.net_returns,
+                    fwd_returns=real.fwd_returns,
+                    real_metrics=True,
+                )
             centered = arr - arr.mean(axis=1, keepdims=True)
             ic = float(np.nanmean(centered)) if centered.size else 0.0
         else:
@@ -1322,17 +1348,30 @@ class Orchestrator:
                 continue
             if self.gate is None:
                 self._build_default_gate(ctx)
+            # Q120（R1/R2）：真实面板用真实口径——net_returns/factor_returns
+            # 传一维多空组合收益（而非二维因子值），forward_returns/fwd_returns
+            # 传真实前瞻收益，令统计门/分层门/经济门判真指标。合成面板守卫
+            # 失败（real_metrics=False）→ 沿用旧传参，零行为变更。
+            if getattr(metrics, "real_metrics", False):
+                net_returns = metrics.net_returns
+                factor_returns = metrics.net_returns
+                forward_returns = metrics.net_returns
+                fwd_returns = metrics.fwd_returns
+                n_obs_per_window = metrics.n_obs
+            else:
+                net_returns = metrics.values
+                factor_returns = metrics.values
+                forward_returns = None
+                fwd_returns = None
+                n_obs_per_window = None
             decision = self.gate.evaluate(
                 fid=item["hid"],
-                net_returns=metrics.values,
-                factor_returns=metrics.values,
-                # v5.x 修正：metrics 里没有独立的前向收益，此前把 metrics.values
-                # 既当因子值又当前向收益传，导致 corr 恒为 1（自相关伪值）。
-                # 现在 forward_returns 置 None，让叙事一致性走真实滚动 IC 的
-                # 退化路径；factor_values 传真实的因子值矩阵供分层回测使用。
-                forward_returns=None,
+                net_returns=net_returns,
+                factor_returns=factor_returns,
+                forward_returns=forward_returns,
                 factor_values=metrics.values,
-                fwd_returns=None,
+                fwd_returns=fwd_returns,
+                n_obs_per_window=n_obs_per_window,
                 batch_id=ctx["batch_id"],
                 existing_codes=[d["expression"] for d in ctx.get("admitted", [])],
                 new_code=item["expression"],

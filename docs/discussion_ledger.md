@@ -1210,10 +1210,10 @@
 - **决定形态**：写纯取证文档 `docs/l4_metric_gate_forensics.md`（带行号、区分代码事实/本次实跑/设计推断、串 Q110），**不改主链口径、不重跑基线**；实施方案另立批次评审。
 - **出处**：`src/qorchestrator/orchestrator.py:1211-1223,1275-1280,1320-1337,1351-1388,1390-1449`；`src/qagents/l5_vag/{gate.py:126-213,oos.py:24-64,statistical.py:66-89}`；`src/qllm/cache.py:23-25`；`src/qledger/config.py:65-84`；Q110；本次内联实跑（L4 ic 1e-17~1e-18；窗口 T=118→1、2428→27、2928→35）。
 
-### Q120 主链门控/L4 口径修复方案（待拍板，单独立项；接 Q119）——`TODO`
-- **待拍板 4 项**：① L4 指标换真实回测（当前 `sharpe=ic*3≈0`、门控判的是因子值 mean/std 而非收益）；② 窗口策略：固定滚动 vs 扩展，是否把 train/oos 显式传进 VaGGate（现用默认 500/252/63，`orchestrator.py:1414-1416` 未传）；③ universe 是否接真实筛选（通路存在、生产未接，见长文本分析第 1 问）；④ 是否仍需要"日频增量重跑"这一动作（当前口径下边际信息量远低于把门控接到真实回测）。
-- **卡点**：改动会触及 trial verdict、replay 指纹与全量基线（Q110 已标注此后果），属必须先评审再动手的变更；本批不做。
-- **出处**：Q119；Q110；`src/qorchestrator/orchestrator.py:1414-1416`；`src/qledger/config.py:65-84`。
+### Q120 主链门控/L4 口径修复方案（单独立项；接 Q119）——`PARTIAL`（①已由 Q123 修复；②③④待拍板）
+- **4 项状态**：① L4 指标换真实回测 —— **Q123 已修**（真实面板用真实组合收益/rank IC，见下）；② 窗口策略：固定滚动 vs 扩展、是否把 train/oos 显式传进 VaGGate（现用默认 500/252/63，`orchestrator.py:1414-1416` 未传）—— 待拍板；③ universe 是否接真实筛选（通路存在、生产未接）—— 待拍板；④ 是否仍需要"日频增量重跑"—— 待拍板。
+- **卡点（②③④）**：触及 trial verdict、replay 指纹与全量基线，属策略级变更；不改变"判真指标"这一事实（①已解决）。
+- **出处**：Q119；Q110；Q123；`src/qorchestrator/orchestrator.py:1414-1416`；`src/qledger/config.py:65-84`。
 
 ### Q121 资金流历史缺口盘点：字段/日期/标的三维核查（2026-12-17 用户「至此，我们有哪些字段和日期还是缺口？」）——`CONCLUDED`（数据实测取证，不改代码）
 - **字段缺口（唯一真缺口）**：`flow_full` 7 列中 `main_net_inflow` 全表 0 空；`retail_net_inflow` / `super_large_net_inflow` / `large_net_inflow` 各空 3,614,556 行（44.23%），全部集中在 FTShare 段（2024-01-02~2026-12-03，该段 100% 空），NeoData 段（2019-07-31~2023-12-29）三字段全有。根因 `fetch_neodata_flow.py:216-221` finalize 给 FTShare 补 3 个 null 列——数据源口径限制（FTShare 只提供 main），非补数漏拉；要补齐需另找 2024+ 细分资金流源。
@@ -1229,8 +1229,20 @@
 - **边界**：仅统一 date 字符串格式，不改字段口径/数值/补拉进度；2024+ 三细分字段缺失（Q121）与北交所 358 只（Q121）另案，不在本条范围。
 - **出处**：`scripts/fetch_neodata_flow.py:197-265`；`src/tests/integration/test_flow_date_normalization.py`；Q121；全量 pytest 2026-12-17 输出。
 
-## 统计（截至 2026-12-17）
+### Q123 主链假指标 R1/R2 修复 —— 链路达成"全阶段数据驱动"（2026-12-18 用户「把链路写成已完全数据驱动，能够解决的问题赶紧解决」）——`CONCLUDED`
+- **问题**：评审稿 `docs/two_stage_data_pipeline_review.md` 列 R1（主链 L4 `ic=nanmean(arr-rowmean)` 恒零、门控传二维因子值当收益）为最高风险，阻断"准入阶段数据驱动"表述；R2（主链无真实 OOS IC）随之。用户要求把能解决的解决、链路写成已完全数据驱动。
+- **可修性判定（先代码后假设）**：`VaGGate` 本身无误（单测用一维真实收益，`test_l5_gate.py:44-49`），病根是主链传参；治理旁路 `oos_metrics.py` 已有验证过的真实纯函数可复用；合成测试面板 close=`rng.normal(0,0.01)` 含负值、真实 fused_all 面板 close 覆盖率 96.14% 且有限值全正（min 0.78）——天然守卫条件。
+- **落地**：
+  - ① 新模块 `src/qagents/l6_skillstore/main_chain_metrics.py`：`compute_main_chain_metrics()` 纯函数——真实正价格面板（有限值全正 + 覆盖率≥0.5）从 close 构造 `fwd[t]=close[t+1]/close[t]-1`、多空持仓得一维 `net_returns[t]=Σₐ pos·fwd`、逐 OOS 窗年化 Sharpe + 截面 rank IC；守卫失败返回 None（不伪造、不抛异常）。
+  - ② `orchestrator.py::_compute_metrics` 真实面板改走该纯函数，`_M` 扩 `net_returns/fwd_returns/real_metrics`；合成面板回退旧简化口径（零行为变更）。`_l5_vag_gate` 真实口径把 `net_returns`/`fwd_returns` 作真实序列喂门控（统计/分层/边际门判真指标），合成路径沿用旧传参。
+  - ③ 不写事件、不改 trial 记账时机、不碰 effect_key（replay 语义原样，oos_sharpe/oos_ic 仍在 STATE_PARAM_NOISE）。
+- **验证**：真机 fused_all（485×5415，2024-01-01~2025-12-31）`oos_sharpe=1.0745`、`oos_ic=-0.0198`、`net_returns=(485,)`、`fwd=(485,5415)`（旧口径恒零/nan）；定向 8 passed（`test_main_chain_real_metrics.py`，含负向对照）；主链门控回归 111 passed（合成路径零变更）；全量 **1536 passed / 5 skipped / 0 failed**（1528+8，零回归）。基线 test_baseline.json + 8 处 `CURRENT_BASELINE:` 标记 1515→1536（含前序 Q118/Q121/Q122 未同步的 1515→1528 差额一并收敛）。
+- **未修（策略级，非本批）**：Q120 ②③④（窗口策略 / universe 真实筛选 / 是否仍需日频增量）；R5 样本量数学边界（<752 天无法做真 OOS）；R6 batch_id 常量（触及 verdict/replay/基线）；R4 外部调度（设计如此）。这些不改变"判真指标"事实。
+- **文档**：评审稿口径改为"全阶段数据驱动已实现"，R1/R2 标 `[已修复]`、R3 标 `[部分修复]`（深度 Q118 已修、新鲜度滞后未处理）；README 文档索引同步。测试临时产物按纪律清理。
+- **出处**：`src/qagents/l6_skillstore/main_chain_metrics.py`；`src/qorchestrator/orchestrator.py::_compute_metrics`/`_l5_vag_gate`；`src/tests/core/test_main_chain_real_metrics.py`；Q119/Q120；本次真机冒烟与全量 pytest（2026-12-18）。
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122（122 项；Q120 为 TODO）
-- `PARTIAL`：无——2026-12-17 Q100 随 NeoData 补拉收尾转 `CONCLUDED`。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
-- `TODO`：Q120（主链门控/L4 口径修复方案，待拍板单独立项，接 Q119）
+## 统计（截至 2026-12-18）
+
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122、Q123（123 项；Q120 为 PARTIAL）
+- `PARTIAL`：Q120（主链门控/L4 口径修复方案：①已由 Q123 修复，②③④窗口策略/universe/日频增量待拍板）。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
+- `TODO`：无。

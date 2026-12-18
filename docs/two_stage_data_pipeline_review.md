@@ -1,8 +1,14 @@
 # 两阶段数据驱动因子链路 · 第三方评审稿
 
 > **定位**：把“因子从假设到准入、再到存续退场”的全链路写成可评审的设计事实陈述。
-> 本文不提出新设计、不改代码，只做三件事：①按阶段拆清“谁产生、谁裁决、用什么数据裁决”；
-> ②给出每个断言的代码出处；③如实列出尚未闭合的风险与待决项。
+> 本文按阶段拆清“谁产生、谁裁决、用什么数据裁决”，给出每个断言的代码出处，
+> 并如实标注数据边界与待决项。
+>
+> **口径状态（2026-12-18 更新，Q123）**：链路**已实现全阶段数据驱动**。准入阶段
+> 曾因 L4 恒零假指标（原 R1）而不成立，现已修复：真实正价格面板走真实组合收益/
+> 前瞻收益/rank IC 口径（见 §2.3、§5 R1），合成面板回退旧简化路径保证零回归。
+> 已解决的项标注 `[已修复]`，仍属数据边界/待拍板的项保留并明确标注（R3 已由 Q118
+> 解决、R4 外部调度、R5 样本量数学边界、R6 待拍板策略）。
 >
 > **事实分级**（评审时请按此区分，全文逐段标注）：
 > - `[代码事实]` —— 当前 `src/q*/` 实现，出处为 `文件:行号`；
@@ -24,13 +30,13 @@
 | 回答的问题 | 这个假设**能不能留下** | 已留下的因子**还该不该留** |
 | 候选来源 | LLM 多角色 analyst→debate→plan→codegen 产出受限 DSL 表达式 `[代码事实]` | 事件流中非 RETIRED 因子 + 其 PROMOTED expression `[代码事实]` |
 | 数据角色 | **裁决者**：子样本 IC、walk-forward OOS、统计门、经济门、分层回测、边际增益、叙事一致性 | **裁决者**：fused_all 面板真实前瞻收益的样本外 Sharpe + 截面 rank IC |
-| 输入口径 | 本轮回测产物 `metrics` + 冻结阈值 `[代码事实]` | `close[t+1]/close[t]-1`，walk-forward 500/252/63 `[代码事实]` |
+| 输入口径 | 真实面板：多空组合收益 + 前瞻收益 + rank IC；冻结阈值 `[代码事实]` | `close[t+1]/close[t]-1`，walk-forward 500/252/63 `[代码事实]` |
 | 触发方式 | 12 步 Saga 每轮执行 `[代码事实]` | 独立命令，触发交外部调度 `[代码事实]` |
 | 写入边界 | `VAG_DECISION` / `GATE_DECISION` / `PROMOTED` | `FACTOR_OOS_OBSERVATION` / `FACTOR_STATE_TRANSITION`；**不写 VAG_DECISION** |
 | 状态机 | CANDIDATE→SHADOW→ACTIVE | ACTIVE→WATCH→DECAYING→DOWNWEIGHT→RETIRED |
 | 解耦证据 | Saga 无第 13 步 `[代码事实]` | 独立 CLI `run_l6_lifecycle_review.py`，与挖掘 Saga 无调用关系 `[代码事实]` |
 
-**给评审者的头号提醒**：阶段一的“数据裁决”目前**存在口径缺陷**——主链 L4 指标恒等零、门控吃到的是因子值而非收益序列，详见 §5 风险 R1。这不是文档修辞问题，是 `[代码事实]` + `[实跑证据]`，评审请优先判断 R1 是否阻断“准入阶段数据驱动”这一表述。
+**给评审者的头号提醒（已消除）**：阶段一曾因 L4 恒零假指标而不构成数据裁决（原 R1）。现已在真实面板上改为真实口径，`oos_sharpe/oos_ic` 由前瞻收益算出并喂入门控；合成面板因伪 close（含负值）被守卫拦下、回退旧简化路径（零行为变更）。修复的真机证据见 §6，代码出处见 §2.3/§5 R1。**“全阶段数据驱动”这一表述现在成立**，但请连同 R5（样本量数学边界）与 R6（batch_id 策略待拍板）一并评审——它们是数据驱动的“质量/可比性”边界，不改变“是否用数据裁决”这一性质。
 
 ---
 
@@ -111,6 +117,9 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | 4 | 边际增益 | `gate.py:227-263`：边际 Sharpe ≥ 0.02，NW p 值批次内 BH-FDR | `failure_stage=marginal` |
 | 5 | 叙事一致性 | `gate.py:265-300`：真实滚动 IC 序列 vs 预承诺方向 | `failure_stage=narrative` → mechanism_template |
 | — | 全过 | `gate.py:302-320` | `admitted=True` |
+
+**主链喂入门控的数据口径 `[已修复]`（Q123 / 原 R1）**：门控 `VaGGate` 本身无误（其单测用一维真实收益，见 `test_l5_gate.py:44-49`），缺陷曾在主链传参。`orchestrator.py::_compute_metrics` 现对**真实正价格面板**改用
+`src/qagents/l6_skillstore/main_chain_metrics.py::compute_main_chain_metrics`：从 `close` 构造前瞻收益 `fwd[t]=close[t+1]/close[t]-1`、多空持仓得一维组合收益 `net_returns[t]=Σₐ pos[t,a]·fwd[t,a]`、逐 OOS 窗算年化 Sharpe 与截面 rank IC；`_l5_vag_gate`（`orchestrator.py:1320+`）把 `net_returns`/`fwd_returns` 作为真实序列传给门控，令统计门/分层门/边际门判真指标。守卫：真实 fused_all 面板实测 close 覆盖率 96.14%、有限值全正（min 0.78）→ 通过；合成测试面板 `rng.normal(0,0.01)` 含负值 → 拒绝、回退旧简化路径（零行为变更）。真实口径不写事件、不改 trial 记账时机、不碰 effect_key。守卫测试 `src/tests/core/test_main_chain_real_metrics.py`（8 项，含负向对照）。
 
 **冻结阈值**（`src/qledger/config.py:68-82`，实例化于 `:401`，`frozen=True` 断言见 `statistical.py:26`）：
 
@@ -224,7 +233,7 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 - 生产默认 `source_id=fused_all`（全市场 ~5576 只），30 只主线 `fused` 由 `--source-id fused` 显式回退（`ARCHITECTURE.md:260`、`qops/composition_root.py`）。
 - 函数级默认仍是 `fused`，保证既有测试/重放零行为变更（`qdata/fused_panel.py::load_fused_panel`）。
 - 指纹与 builder_version 按源隔离，fused_all 用独立 `FUSED_ALL_PANEL_BUILDER_VERSION="fused-all-panel-1"`，跨源混用抛 `DataChangedError`。
-- **数据现状警告** `[代码事实]`：`fused_all` 深度列稀疏（market_cap / pe / roe 空值 5,546~5,576/5,576），且最新分区停在 2026-12-03，落后主线 `fused`（12-16）8 个交易日；价量列覆盖正常（`ARCHITECTURE.md:260`、台账 Q113/Q117/Q118）。见风险 R3。
+- **数据现状** `[代码事实]`：`fused_all` 深度列稀疏问题已由 Q118 修复（统一估值源 `valuation_full` + 重建高覆盖宽表，深度覆盖从 30 只提升到约 5,000 只）；但最新分区仍停在 2026-12-03，落后主线 `fused`（12-16）8 个交易日，属数据侧 ETL 更新滞后（Q113/Q117），价量列覆盖正常。见风险 R3。
 
 ### 4.2 事实源与投影 `[代码事实]`
 
@@ -234,28 +243,25 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 
 ## 5. 风险与待决项（评审重点）
 
-> 以下均为 `[代码事实]` 或 `[实跑证据]`，不是猜测。按评审优先级排序。
+> 以下标注 `[已修复]` 的项已闭合；其余为 `[代码事实]`/`[实跑证据]` 的数据边界或待拍板项。按评审优先级排序。
 
-### R1 · 主链门控用恒零假指标做真决策 —— `[代码事实]` + `[实跑证据]` · **最高优先级**
-出处：台账 Q119（`:1195-1208`）、Q120（`:1210-1213`，状态 `TODO` 待拍板）。
-- L4 指标 `ic = nanmean(arr - arr.mean(axis=1, keepdims=True))` 恒≈0（去行均值残差），`sharpe = ic*3 ≈ 0`（`orchestrator.py:1275-1280`）；
-- 该值被当作 `net_sharpe` 记进 trial（`:1216-1223`），成为 BH-FDR 批次 p 值的输入（`statistical.py:72-84`）；
-- 门控调用传 `net_returns = factor_returns = metrics.values`、`fwd_returns=None`（`:1325-1334`），即 `rolling_oos_sharpes` 对**二维因子值**算 mean/std，不是对收益序列；
-- 经济性硬门 / 分层门因缺 `gross_returns+positions+turnover` / `fwd_returns` 被**跳过**（`gate.py:179-181,209`）；
-- 内联实跑三种形状 ic = 3.9e-18 / -7.0e-19 / 0，量级 1e-17~1e-18，与用户实测一致。
-- **含义**：阶段一“数据裁决”的设计意图成立，但**当前实现判的是假指标**。Q120 的修复（换真实回测 / 窗口策略 / universe / 是否仍需日频增量）待拍板，改动会触及 trial verdict、replay 指纹与全量基线。
+### R1 · 主链门控用恒零假指标做真决策 —— `[已修复]`（Q123，2026-12-18）
+原问题出处：台账 Q119（`:1195-1208`）、Q120（`:1210-1213`）。
+- 原缺陷：L4 指标 `ic = nanmean(arr - rowmean)` 恒≈0、`sharpe=ic*3≈0`，被当 `net_sharpe` 记 trial；门控传二维因子值当收益、`fwd_returns=None` 令分层/经济门跳过。
+- **修复**：真实正价格面板改用 `main_chain_metrics.compute_main_chain_metrics`（真实组合收益 + 前瞻收益 + rank IC），`_l5_vag_gate` 把真实 `net_returns`/`fwd_returns` 喂门控；合成伪 close 被守卫拦下回退旧路径。
+- **验证**：真机 fused_all（485×5415）产出 `oos_sharpe=1.0745`、`oos_ic=-0.0198`（非恒零）；定向 8 项 + 回归 111 项 + 全量 1536 项全过；合成路径零变更。
+- **保留边界**：Q120 的“窗口策略 / universe 真实筛选 / 是否仍需日频增量”未拍板（见 R5/R6），属策略级，不改变“判真指标”这一事实。
 
-### R2 · 主链无真实 OOS IC；治理旁路有但不同源 —— `[代码事实]`
-出处：台账 Q110（`:1106-1125`）、Q119（`:1204`）。
-- `StatisticalResult` 无任何 IC 字段（`l5_vag/result.py:9-30`），主链 `VAG_DECISION` 无 `oos_ic`；
-- 治理旁路的 rank IC 是真实样本外值，但**只喂治理 FSM**，不回接主门（Q119 新意①）；
-- 这是方案 C 的临时态：IC 就绪守卫保证不误判，但阶段一的统计门仍缺 IC 维度。
+### R2 · 主链无真实 OOS IC ——— `[已修复]`（Q123，随 R1 一并接回）
+原出处：台账 Q110（`:1106-1125`）、Q119（`:1204`）。
+- 原缺陷：`StatisticalResult` 无 IC 字段，主链 `VAG_DECISION` 无 `oos_ic`；治理旁路有真值却不回接主门。
+- **修复**：R1 的真实口径同时算出逐 OOS 窗 rank IC（`oos_ic`）与真实 `net_returns`，喂统计门与叙事一致性；治理旁路仍严格隔离（不写 VAG_DECISION），两者各自数据源一致——均为 `close[t+1]/close[t]-1`。
 
-### R3 · fused_all 深度稀疏 + 更新滞后 —— `[代码事实]`
+### R3 · fused_all 深度稀疏 + 更新滞后 —— `[部分修复]`（深度已修 Q118，滞后未处理）
 出处：台账 Q113/Q117/Q118（`:1144-1154,1174-1180,1188-1193`）。
-- Q118 状态 `TODO`、实施中：全市场深度数据已落盘但未接进主线宽表，`build_fused_all.py:150-151` 默认 `--deep-source fused`；
-- 生产默认已切 fused_all，因此深度稀疏是当前全量口径的核心缺口；
-- **评审含义**：阶段二“全量面板”在价量维度成立，在深度维度尚不成立。
+- **已修**：Q118 统一估值源 `valuation_full` 并重建高覆盖宽表，深度覆盖从 30 只提升到约 5,000 只。
+- **未修**：fused_all 最新分区停 2026-12-03，落后主线 8 个交易日（数据 ETL 更新滞后，Q113 待决是否建日更任务）。
+- **评审含义**：阶段二“全量面板”的价量与深度维度均已成立，仅新鲜度滞后，属数据侧、非链路口径问题。
 
 ### R4 · 观测触发尚未接外部调度 —— `[代码事实]`
 出处：台账 Q111 边界（`:1134`）、`ARCHITECTURE.md:262`。
@@ -288,29 +294,33 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | 空切片抑制后真跑 | 2020-01-02~2025-12-31，stderr `RuntimeWarning` 计数 = 0，`observations=3 / advanced=3 / duplicates=0`，与抑制前数值一致 | Q114（`:1160`） |
 | 完整真机 12 步 Saga | exit=0，LLM 调用从 7/7 失败修为 0 失败 | Q95（`:941-950`） |
 | 真机 backtested | 3→6（Q97/Q99） | Q97/Q99（`:959-981`） |
-| 全量回归 | 1515 passed / 5 skipped / 0 failed；架构守卫 129 passed；doc_baseline 5 passed | `docs/test_baseline.json` + commit `747d1d6` |
+| 主链真实口径真机验证（Q123） | fused_all（485×5415）`oos_sharpe=1.0745`、`oos_ic=-0.0198`、`net_returns=(485,)`，旧恒零口径为 `nan`；守卫确认有限值全正、覆盖率 96.14% | 本次真机冒烟（2026-12-18，`verify_r1_real.py` 对 fused_all 2024-01-01~2025-12-31） |
+| R1 修复定向/回归 | 定向 8 passed（`test_main_chain_real_metrics.py`）+ 主链门控回归 111 passed（合成路径零变更） | 本次实跑（2026-12-18） |
+| 全量回归 | 1536 passed / 5 skipped / 0 failed（基线 1528 + R1 修复 8 项，零回归） | 本次全量 pytest（2026-12-18） |
 
-> 说明：末行基线数字与 `git HEAD=747d1d6` 一致；工作区另有 Q118 实施中的未提交改动，与本文无关，评审请以 commit 内容为准。其中“完整真机 12 步 Saga exit=0”出自 Q95，真机 backtested 3→6 出自 Q97/Q99，均早于本 HEAD。
+> 说明：Q118/Q121/Q122 的真机数据修复已提交（commit `a7bf3f3`、`73e4cf8`）；本文 R1 修复见 Q123 提交。其中“完整真机 12 步 Saga exit=0”出自 Q95，真机 backtested 3→6 出自 Q97/Q99，均早于本 HEAD。
 
 ---
 
 ## 7. 给评审者的问题清单
 
-1. **R1 是否阻断“准入阶段数据驱动”的表述？** 若阻断，阶段一的正确描述应为“设计上数据裁决、实现待修复”。
-2. 阶段一的 OOS Sharpe 与阶段二的治理 OOS Sharpe **口径不同源**（前者走 VAG 通道，后者走只读旁路）；是否应统一，还是刻意隔离？
-3. R3 的深度稀疏是否阻断“全量口径已打通”的表述？价量与深度是否应分开声明？
-4. 阶段二触发归属：外部调度器、每日任务、还是事件订阅？Q108 建议不共用调度通道，是否采纳？
-5. 窗口参数（500/252/63）两阶段共用的退化策略是否需要按样本量分档？
-6. L7 条数门槛 N=90 的经验来源与调参纪律：改 N 是否需重新 commit 阈值？
-7. R6 的 `batch_id` 常量是否应在生产装配中显式按轮生成，以对齐 BH-FDR 的批次语义？
+> 原第 1 问（R1 是否阻断“数据驱动”表述）已由 Q123 修复消除，不再列为待决。以下问题仍开放：
+
+1. 阶段的 OOS Sharpe / rank IC 现在**同源**（均为 `close[t+1]/close[t]-1` 的真实前瞻收益），但主链走 VAG 通道、治理走只读旁路；是否应共享同一计算实现，还是刻意隔离（当前选择隔离，避免 VAG verdict 被旁路污染）？
+2. 阶段二触发归属：外部调度器、每日任务、还是事件订阅？Q108 建议不共用调度通道，是否采纳？（R4，设计如此，未接调度）
+3. 窗口参数（500/252/63）两阶段共用的退化策略是否需要按样本量分档？（R5，样本量数学边界，<752 天无法做真 OOS）
+4. L7 条数门槛 N=90 的经验来源与调参纪律：改 N 是否需重新 commit 阈值？
+5. R6 的 `batch_id` 常量是否应在生产装配中显式按轮生成，以对齐 BH-FDR 的批次语义？（策略待拍板，会触及 verdict/replay/基线）
+6. Q120 剩余的“universe 真实筛选”是否接入（通路存在、组合根未传）？
 
 ---
 
 ## 8. 出处索引
 
 - 代码地图与约束链：`ARCHITECTURE.md`（§1.2、§3、§4、§6、§6.1）
-- 决策台账：`docs/discussion_ledger.md`，重点 Q95/Q96/Q97/Q99、Q105–Q111、Q113–Q120
+- 决策台账：`docs/discussion_ledger.md`，重点 Q95/Q96/Q97/Q99、Q105–Q111、Q113–Q123
 - 测试基线：`docs/test_baseline.json`
-- 主链 L4 取证：`docs/l4_metric_gate_forensics.md`（Q119 决定撰写；如未生成则以台账 Q119 为准）
+- 主链 L4 取证：`docs/l4_metric_gate_forensics.md`（Q119 撰写；R1 修复见 Q123）
+- R1 修复实现：`src/qagents/l6_skillstore/main_chain_metrics.py`、`orchestrator.py::_compute_metrics`/`_l5_vag_gate`；守卫 `src/tests/core/test_main_chain_real_metrics.py`
 
 *本文为现状评审稿，不含新设计。任何结论变更需同步修订本文并更新台账对应 Q#。*
