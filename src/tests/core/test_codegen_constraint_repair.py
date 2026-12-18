@@ -215,11 +215,11 @@ def test_required_null_field_still_rejected():
 
 
 def test_debate_token_budget_prevents_real_truncation():
-    """Q96 真机两轮复跑：bear 在 512 与 1024 都恰好用满预算被截断。"""
+    """Q96/Q127 真机：1024 与 2048 都被用满截断（推理模型占掉大半预算）。"""
     from qagents.l2_agents.debate import DebateAgent
 
-    assert DebateAgent.max_tokens >= 2048, (
-        "真机辩论输出实测 1024/1024 截断，token 预算不足会再次产生非法 JSON")
+    assert DebateAgent.max_tokens >= 4096, (
+        "真机辩论输出 1024/2048 两轮均被截断，token 预算不足会再次产生非法 JSON")
 
 
 def test_optional_null_accepted_by_agent_schema_validator():

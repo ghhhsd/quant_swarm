@@ -310,6 +310,10 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | R1 修复定向/回归 | 定向 8 passed（`test_main_chain_real_metrics.py`）+ 主链门控回归 111 passed（合成路径零变更） | 本次实跑（2026-12-18） |
 | 全历史多窗真机（R5 规避坐实） | fused_all 2016-12-05~2026-12-15，面板 2436×5585，切 **27 窗**（非退化）；`ts_mean(close,5)` 的 `oos_sharpe=0.2956`、`oos_ic=-0.0196`；逐窗 `std=0.6293`、`sign_stable=False`（23 正/4 负）| 本次全历史冒烟（2026-12-18，`verify_full_history.py`，5m） |
 | 全量回归 | 1536 passed / 5 skipped / 0 failed（基线 1528 + R1 修复 8 项，零回归） | 本次全量 pytest（2026-12-18） |
+| 真实 LLM 主链（Q127，口径修好后首次完整跑） | fused_all 2023-01-01~2026-12-15，面板 957×5573；`N=9 / backtested=4 / promoted=0`，2 次门控裁决（statistical 与 layered_backtest 淘汰），exit=0，22m28s；4 个真实表达式来自 LLM（如 `-ts_std(returns,60)`、`ts_rank(returns,250)`） | 本次真机（2026-12-18，`real_main3.db`，Q127） |
+| 真实运行下游闭环 | 同一事件库：L6 真实面板治理 `observations=0`（因 promoted=0）；L7 真实 LLM 反思门槛 4≥1、`proposals=0`、锚点已写；`export_report` 按真实事件降级导出 exit=0 | 本次真机（Q127） |
+| Effect 读回重放 | RESUME 首跑写 107 条 Effect 快照；READ_ONLY 重建 exit=0 / `N=0`（读回不重复计数）/ 事件数 462→462 零 append | 本次真机（Q127，`real_resume.db`） |
+| Q127 全量回归 | 1577 passed / 5 skipped / 0 failed | 本次全量 pytest（2026-12-18） |
 
 > 说明：Q118/Q121/Q122 的真机数据修复已提交（commit `a7bf3f3`、`73e4cf8`）；本文 R1 修复见 Q123 提交。其中“完整真机 12 步 Saga exit=0”出自 Q95，真机 backtested 3→6 出自 Q97/Q99，均早于本 HEAD。
 

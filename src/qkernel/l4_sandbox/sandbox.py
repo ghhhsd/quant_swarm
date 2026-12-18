@@ -84,7 +84,7 @@ class SandboxLayer:
 
     def __init__(self,
                  executor_mode: Optional[ExecutorMode] = None,
-                 timeout_s: float = 30.0,
+                 timeout_s: float = 60.0,
                  runtime_config: Optional[RuntimeConfig] = None,
                  engine=None,
                  runtime_mode: Optional[RuntimeMode] = None):

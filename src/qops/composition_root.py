@@ -299,6 +299,7 @@ def main() -> int:
     orch = Orchestrator(
         event_log=event_log, llm=llm, panel=panel,
         replay_contexts=replay,   # 内部把 trial/llm context 下传惰性组件
+        runtime_mode=runtime_mode,  # Q127：STUB 世界硬守卫（不计 N / 不晋升）
     )
     total_budget = args.total_budget
 

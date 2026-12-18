@@ -256,6 +256,19 @@ class BaseAgent(ABC):
         return record
 
     @staticmethod
+    def _extract_json_object(output: str):
+        """从夹带裸文本/围栏标记的输出中提取首个可解析 JSON 对象；失败返回 None。"""
+        from qllm.defensive_parser import DefensiveParser, ParseError
+        for block in DefensiveParser._iter_json_candidates(output):
+            try:
+                data = DefensiveParser._lenient_json_loads(block)
+            except ParseError:
+                continue
+            if isinstance(data, dict):
+                return data
+        return None
+
+    @staticmethod
     def _parse_json_output(output: str, schema: dict,
                            inject: Optional[Dict[str, Any]] = None
                            ) -> Dict[str, Any]:
@@ -267,7 +280,15 @@ class BaseAgent(ABC):
         try:
             obj = json.loads(output)
         except json.JSONDecodeError as e:
-            raise AgentFailure(FailureType.SYNTAX, f"LLM 输出非合法 JSON: {e}")
+            # Q127：真实 LLM 会在合法 JSON 后夹带推理框架标记（如
+            # `</｜｜DSML｜｜ ...>`）或用 Markdown 围栏包裹；内核
+            # DefensiveParser 能提取并校验通过，但这里 raw output 再
+            # json.loads 会因 "Extra data" 报错。复用同一套候选块提取做
+            # 兜底：仍只接受第一个可解析的 JSON 块，仍由下方 schema 严格校验。
+            obj = BaseAgent._extract_json_object(output)
+            if obj is None:
+                raise AgentFailure(
+                    FailureType.SYNTAX, f"LLM 输出非合法 JSON: {e}")
         if inject:
             obj.update(inject)
         ok, reason = validate_schema(obj, schema)

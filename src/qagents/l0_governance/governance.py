@@ -142,6 +142,10 @@ class GovernanceLayer:
             derived = trial_mode_for(self.research_mode)
             if mode is _UNSET_MODE:
                 mode = derived
+            elif mode == "stub":
+                # Q127：STUB 世界是硬降级（永不计 N），允许优先于研究身份，
+                # 不算冲突；反之把 stub 冒充 production/exploratory 仍硬拒。
+                pass
             elif mode != derived:
                 raise ResearchModeViolation(
                     f"已绑定研究模式 {self.research_mode.value}（trial mode "

@@ -334,7 +334,11 @@ class Orchestrator:
                  prompt_gate=None,
                  skill_state_tracker=None,
                  batch_id: str = "batch_001",
-                 replay_contexts=None):
+                 replay_contexts=None,
+                 runtime_mode=None):
+        # Q127：运行世界（STUB/REAL）契约。None 保持旧行为（视同 REAL，
+        # 直接构造 Orchestrator 的测试零变更）；组合根显式传入 RuntimeMode。
+        self.runtime_mode = runtime_mode
         # Q84：可选 Effect 恢复聚合（ReplayContexts）。None = 零行为变更；
         # 注入后 _ensure_defaults 把 trial/llm context 传给惰性构造的组件，
         # 并把三处 context 存到 self 供入口/工具路径取用。
@@ -373,6 +377,12 @@ class Orchestrator:
         if agent_role not in self._bulkheads:
             self._bulkheads[agent_role] = Bulkhead(max_concurrent=4)
         return self._bulkheads[agent_role]
+
+    def _is_stub_world(self) -> bool:
+        """当前运行世界是否为 STUB（鸭子类型读 RuntimeMode.mode.value）。"""
+        mode = getattr(self.runtime_mode, "mode", None)
+        value = getattr(mode, "value", mode)
+        return value == "stub"
 
     def _append_flow(self, event_type: str, payload: dict,
                      scope: Optional[Dict[str, Any]] = None):
@@ -613,7 +623,10 @@ class Orchestrator:
 
         if self.sandbox is None:
             from qkernel.l4_sandbox.sandbox import SandboxLayer
-            self.sandbox = SandboxLayer()
+            if self.runtime_mode is not None:
+                self.sandbox = SandboxLayer(runtime_mode=self.runtime_mode)
+            else:
+                self.sandbox = SandboxLayer()
         ctx["sandbox"] = self.sandbox
 
         if self.skill_store is None:
@@ -1010,19 +1023,25 @@ class Orchestrator:
             },
         )
 
-    @staticmethod
-    def _narrative_meta(ctx: Dict[str, Any], hid: str) -> Dict[str, Any]:
-        """下游统一读取来源元数据；不得按 source 改变闸门行为。"""
+    def _narrative_meta(self, ctx: Dict[str, Any], hid: str) -> Dict[str, Any]:
+        """下游统一读取来源元数据；不得按 source 改变闸门行为。
+
+        Q127：STUB 世界统一把 trial mode 覆盖为 stub（硬降级、永不计 N）——
+        不再继续沿用 provenance 的 production/exploratory。
+        """
         record = ctx.get("narrative_by_hid", {}).get(hid)
         if record is None:
-            return {}
-        return {
+            return {"mode": "stub"} if self._is_stub_world() else {}
+        meta = {
             "provenance": record.provenance.to_dict(),
             "mode": record.provenance.mode.value,
             "post_hoc": bool(record.post_hoc),
             "suspected_post_hoc": bool(record.suspected_post_hoc),
             "cluster_id": record.cluster_id,
         }
+        if self._is_stub_world():
+            meta["mode"] = "stub"
+        return meta
 
     # 阶段 3
     def _l1_proxy_screen(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
@@ -1574,6 +1593,24 @@ class Orchestrator:
         shadow_threshold = float(
             getattr(ctx.get("thresholds"), "min_oos_sharpe", 0.3)
         )
+
+        # Q127：STUB 世界硬守卫。此前「STUB 不晋升」只是文档纪律，未接线——
+        # 真实数据 STUB 跑出 promoted=1（模板因子进入 ACTIVE）。桩输出必须是
+        # 降级产物：一律 retracted 留痕，不进 skill_store / 生命周期 / 因子池。
+        if self._is_stub_world():
+            for item in ctx.get("shadowed", []):
+                hid = item["hid"]
+                self._append_flow(flow_events.RETRACTED, {
+                    "hid": hid,
+                    "reason": "STUB 世界产物不得晋升（RunMode.STUB，桩输出不计 N）",
+                })
+                self._append_flow(flow_events.SHADOW_ENDED, {
+                    "hid": hid, "expression": item["expression"],
+                    "ends_at": time.time(), "decision": "retracted",
+                    "threshold": shadow_threshold,
+                })
+            ctx["promoted"] = []
+            return ctx
 
         for item in ctx.get("shadowed", []):
             hid = item["hid"]

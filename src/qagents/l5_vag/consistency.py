@@ -15,25 +15,28 @@ class NarrativeConsistencyChecker:
     def check_direction(self, narrative: Narrative,
                         factor_returns_corr: float) -> bool:
         if narrative.direction == Direction.LONG:
-            return factor_returns_corr > 0
+            return bool(factor_returns_corr > 0)
         elif narrative.direction == Direction.SHORT:
-            return factor_returns_corr < 0
+            return bool(factor_returns_corr < 0)
         else:
             return True
 
     def check_decay(self, narrative: Narrative,
                     ic_series: np.ndarray) -> bool:
+        # Q127：结果必须是 Python bool。numpy 2.x 下 np.bool_ 不可 JSON 序列化，
+        # 放行路径写 GATE_DECISION 事件时 content_hash json.dumps 直接 TypeError
+        # （真机候选通过全部前置门后首次暴露）。
         if narrative.decay == DecayPattern.UNKNOWN or len(ic_series) < 4:
             return True
         if narrative.decay == DecayPattern.PERSISTENT:
             ratio = abs(ic_series[-1]) / (abs(ic_series[0]) + 1e-9)
-            return ratio > 0.5
+            return bool(ratio > 0.5)
         if narrative.decay == DecayPattern.FAST_DECAY:
             ratio = abs(ic_series[-1]) / (abs(ic_series[0]) + 1e-9)
-            return ratio < 0.3
+            return bool(ratio < 0.3)
         if narrative.decay == DecayPattern.REGIME_DEPENDENT:
             cv = np.std(ic_series) / (abs(np.mean(ic_series)) + 1e-9)
-            return cv > 0.5
+            return bool(cv > 0.5)
         return True
 
     def check_condition(self, narrative: Narrative,

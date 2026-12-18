@@ -39,6 +39,16 @@ def suppress_empty_slice_warnings():
         yield
 
 
+def _referenced_names(code: str):
+    """提取表达式引用到的标识符集合；语法不合法时返回 None（调用方回退全量）。"""
+    import ast
+    try:
+        tree = ast.parse(code, mode="eval")
+    except Exception:  # noqa: BLE001 - 非法表达式交给下游求值报错
+        return None
+    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+
+
 class FactorEvaluator:
     """因子值计算器。
 
@@ -104,10 +114,27 @@ class FactorEvaluator:
             raise ValueError(f"表达式求值失败: {e}")
         return np.asarray(result, dtype=float)
 
+    def _fields_for_code(self, code: str) -> Dict[str, Any]:
+        """隔离求值只注入表达式实际引用的字段（Q127）。
+
+        旧实现把面板全部字段（真实 fused_all 18 列 × T×A）每次都经 JSON 传进
+        子进程：957×5573 面板单因子 payload 1.09GB，父进程序列化 20s + 子进程
+        传输/解析 40s，超过 30s 隔离超时直接失败（真机实测）。表达式只会读
+        自己引用的字段，按 AST 引用名裁剪后 payload 降到单字段 110MB（约 1/10），
+        数值与全量注入逐位一致；未引用字段缺席不影响合法表达式的语义，引用
+        不存在字段仍按原样在求值时 NameError 失败。语法不合法时回退全量字段，
+        让下游按原有错误路径报错。
+        """
+        names = _referenced_names(code)
+        if names is None:
+            return self.panel.fields
+        return {k: v for k, v in self.panel.fields.items() if k in names}
+
     def _evaluate_isolated(self, code: str, features: dict = None) -> np.ndarray:
         """通过 executor 在隔离环境求值，返回因子值矩阵。"""
         from qkernel.executor import RestrictedEnv
-        env = RestrictedEnv(self.panel.fields, features=features or {})
+        env = RestrictedEnv(self._fields_for_code(code),
+                            features=features or {})
         result = self._executor.execute(code, env.build_globals())
         if not result.ok:
             raise ValueError(f"隔离求值失败: {result.reason}")

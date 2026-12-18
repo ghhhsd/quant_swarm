@@ -174,3 +174,27 @@
 - 最终全量：`1553 passed / 5 skipped / 0 failed`（基线 1536 + 17，零回归）。
 - 测试临时产物已按纪律清理；代码改动为 `chain_verifier.py` / `verify_chain.py` /
   `defensive_parser.py` / `subprocess_executor.py` + 样例库末行 + 4 个测试文件。
+
+---
+
+## 6. Q127 追加：真实数据 × 真实 LLM 全入口复跑（2026-12-18）
+
+### 6.1 闭合项
+- **P5（--real 全主链）已闭合**：`.venv/Scripts/python scripts/run_agent_cycle.py --real --data-root D:/quant_data --source-id fused_all --start-date 2023-01-01 --end-date 2026-12-15 --rounds 1 --total-budget 9 --event-log D:/qs_realrun/real_main3.db`，exit=0 / 22m28s / 面板 957×5573；`N=9 / backtested=4 / promoted=0`。4 个真实表达式来自 LLM（`-ts_std(returns,60)`、`sign(1.0/amihud - (ts_mean(1.0/amihud,240) - ts_std(1.0/amihud,240)))`、`ts_rank(returns,250)`、`sign(-skewness_60)*(kurtosis_20-3)`）；2 次门控裁决分别因 statistical 与 layered_backtest 拒绝。`promoted=0` 是门控基于真实数据的裁决结果，不是链路断裂。
+- **下游闭环**：同一事件库上 L6（`observations=0`，因无晋升因子）、L7 `--real`（4 条评分达门槛，`proposals=0`，锚点已写）、`verify_chain`（447 条事件，`[OK]`）与 `export_report`（exit=0）均跑通。
+- **Effect 读回**：RESUME 首跑写 107 条 Effect；READ_ONLY 重建 exit=0、`N=0`、事件数 462→462 零 append；RESUME 幂等重放 exit=0、`N=0`、LLM 调用 74→74 无新增，Effect 读回 107 条（新增事件仅重算/审计类：`backtested` 3→6、`codegen_failed` 5→10）。普通（mode=off）首跑 Effect=0，READ_ONLY 在其上按设计 fail-closed（`StateWriteReplayStop`，零 append），不是 bug——读回重建须以带 Effect 的 run 为源。
+- **STUB 世界纪律**：STUB + 真实面板重跑 exit=0，`N=0 / backtested=7 / promoted=0`；34 条 trial 全部 `counted_in_n=False`，其中 25 条显式 `mode=stub`。此前（修复前）STUB 曾出现 `promoted=1`，现已由运行模式注入 + 4 项守卫锁死。
+
+### 6.2 本轮新发现并修复
+- **隔离求值超时（P8）**：真机首跑把 fused_all 全字段（18 列 × 957×5573）逐次 JSON 传入子进程，单因子 payload 约 1.09GB、父进程序列化 20s + 子进程解析 40s，超过 30s 隔离超时。修复：`FactorEvaluator._fields_for_code()` 按 AST 引用名裁剪字段（单字段约 110MB，数值逐位一致），`SandboxLayer` 默认超时 30s→60s。定向 6 项守卫。
+- **门控 payload 非 JSON 原生类型（P9）**：`NarrativeConsistencyChecker.check_decay()` 返回 `np.bool_`，numpy 2.x 下不可 `json.dumps`，候选通过全部门后写 `GATE_DECISION` 会 TypeError。修复：一致性检查返回 `bool`，`GateDecision.to_dict()` 增 `_json_safe()` 递归归一化（ndarray `.tolist()`）。定向 6 项守卫。
+- **L2 输出解析（P10）**：真实 LLM 在合法 JSON 后夹带推理框架标记导致 `json.loads` 报 `Extra data`；辩论角色推理 token 吃掉大部分预算、`finish_reason=length` 截断。修复：`BaseAgent._parse_json_output()` 失败后复用 `DefensiveParser` 候选块提取兜底（仍走原 schema 严格校验），`DebateAgent.max_tokens` 2048→4096。定向 5 项守卫。修复后 9 候选中 4 个成功编码并回测（修复前仅 1 个）。
+- **export_report 不可达（P11）**：审计原判"超时连锁、非独立 bug"被完整跑证伪——主链只写 `ablation_done` 摘要（`summary_only=true`），从不跑消融编排器，故主链库恒无 `cross_cutting_report`，导出脚本恒 exit=1。修复：消费者侧按真实事件（ablation/gate/backtest/grade/trial）降级出报告，明确标注"事件流降级、未推断补全"；空库仍显式失败；原事件存在时原路径零行为变更。定向 3 项守卫。
+
+### 6.3 未闭合边界（如实保留）
+- 5 个候选编码失败：1 个 schema 缺 `strength`（推理输出截断残留）、4 个 `budget_exceeded`（请求 3401/4200/756/699，剩余 421~1778）——属平台 token 配额与推理预算，不是代码 bug；2 个候选被裁判短路。
+- 3 个真机数值警告：`skew/kurtosis` 小样本 NaN 与 `Precision loss` 警告，均来自 `features/library.py` 的滚动统计，未导致失败；是否抑制另案。
+- R6 batch_id 常量、Q120 ②③④（窗口策略/universe/日频增量）仍待拍板；`evaluate_batch` features 缺失仍另立专项。
+
+### 6.4 测试基线
+- 本轮新增 24 项（纪律 4 + 隔离 6 + 门控 6 + 解析 5 + 导出 3），全量 `1577 passed / 5 skipped / 0 failed`。
