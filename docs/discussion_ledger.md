@@ -1249,8 +1249,16 @@
 - **产出**：评审稿 R5 措辞精确化（"取数窗口配置问题"非"数据不足"）、补全历史多窗证据行、§0 定位与 §7 第 3 问同步；不改代码/基线（纯验证+文档）。测试临时产物按纪律清理。
 - **出处**：`src/qagents/l5_vag/oos.py:24-46`；`src/qagents/l6_skillstore/main_chain_metrics.py:77-116`；`src/qagents/l5_vag/statistical.py:43-48`；`src/qagents/l5_vag/gate.py:132`；本次全历史冒烟（2026-12-18 `verify_full_history.py`）。
 
+### Q125 全入口真机审计 —— 找未接入真实数据/流程断开/设计问题（2026-12-18 用户「跑各种情况的真机测试，看哪里还有没接入真实数据或流程或设计存在问题」）——`PARTIAL`
+- **问题**：系统性真机实跑所有可运行入口，区分"代码存在"与"真机跑通接入真实数据"，定位断点。
+- **实跑结果**：PASS = 真实 provider 连通（2/2）、LLM 主链路（qwen3.7-plus 真实 HTTP）、L7 真实后端闭环（3 提案）、合成主链 12 步 Saga（N=9）、L6 治理命令（空库 0 观察）、L7 dry-run（门槛判定正确）。FAIL/受限 = 主链真实 fused_all 数据 >12min 未完（CPU 满载非死锁，卡 codegen 循环）、verify_chain 对 SQLite 报 UnicodeDecodeError、样例库 events.jsonl 链断裂、export_report 缺 cross_cutting_report（超时连锁）、L7 真实 LLM 偶发 JSON 解析失败（2 跑 1 失败 1 成功）。
+- **定位的问题**（详见 `docs/real_machine_audit_2026-12-18.md`）：P1 主链真实数据性能瓶颈（`orchestrator.py:1284-1301` 每因子算 `compute_main_chain_metrics`，`main_chain_metrics.py:100-116` 逐 27 窗 rank IC 全面板，Q123 引入的代价）；P2 `verify_chain.py` 未适配 SQLite 事实源（`chain_verifier.py:63` 按文本读 .db）；P3 样例库 events.jsonl 链断裂；P4 L7 真实 LLM 输出非确定性（解析器 `defensive_parser.py:145-159` 只容错尾逗号）；P5 STUB 不晋升→无 skill_graded→L7 空转（设计如此）；P6 连通探测模型名与生产路由不一致（已知边界）；P7 codegen/analyst 共用 LLM（L1 弱独立性债）。
+- **性质判定**：P1/P2/P3 是确定性工具/性能问题，可修；P4/P7 是真实 LLM 与已知设计债；P5/P6 是设计边界非 bug。未改代码（纯审计）；测试临时产物按纪律清理。
+- **状态说明**：`PARTIAL` —— 审计已完成并出报告，但 P1/P2/P3 尚未修复、未测 `--real` 全主链闭环，留待用户决定是否立项。
+- **出处**：`docs/real_machine_audit_2026-12-18.md`；本次实跑命令与输出（工作日志 `2026-12-18.md`）；`src/qops/composition_root.py`；`src/qorchestrator/orchestrator.py`；`scripts/verify_chain.py`；`src/qllm/defensive_parser.py`。
+
 ## 统计（截至 2026-12-18）
 
 - `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122、Q123、Q124（124 项；Q120 为 PARTIAL）
-- `PARTIAL`：Q120（主链门控/L4 口径修复方案：①已由 Q123 修复，②③④窗口策略/universe/日频增量待拍板）。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
+- `PARTIAL`：Q120（主链门控/L4 口径修复方案：①已由 Q123 修复，②③④窗口策略/universe/日频增量待拍板）、Q125（全入口真机审计：报告已出，P1 主链真实数据性能/P2 verify_chain 未适配 SQLite/P3 样例库链断裂未修，未测 --real 全主链）。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
 - `TODO`：无。
