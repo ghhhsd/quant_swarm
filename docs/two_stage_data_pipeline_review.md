@@ -315,6 +315,7 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | L7 `.env` 加载修复复跑 | Q127 中 `proposals=0` 实为 `run_l7_reflect.py` 未加载 `.env` 致 provider 回落无密钥 openai；补 `_load_env` 后以同样 4 条真实评分复跑产出 **3 条 Skill Learnings 提案**（codegen / debate-bear / analyst-fundamental），锚点 `n_proposals=3`；全量 1578 passed | 真机（Q128，2026-12-21） |
 | Effect 读回重放 | RESUME 首跑写 107 条 Effect 快照；READ_ONLY 重建 exit=0 / `N=0`（读回不重复计数）/ 事件数 462→462 零 append | 本次真机（Q127，`real_resume.db`） |
 | Q127 全量回归 | 1577 passed / 5 skipped / 0 failed | 本次全量 pytest（2026-12-18） |
+| OTel 风格只读观测页（Q129） | 真机 `--real` 主链 465 事件 → 1 trace（真实 `run_id`）/ 107 span（73 `llm:*` + 9 `agent_hop:*` + 24 `stage:*` + 1 `run`）/ 10 项 metrics，`verify_chain` OK；`attribution` 显式区分 6 条自带 `scope` 与 459 条 `run_phase_window` 归属；导出前后源库 sha256 不变 | 真机（2026-12-21，Q129，`scripts/observability_page.py`） |
 
 > 说明：Q118/Q121/Q122 的真机数据修复已提交（commit `a7bf3f3`、`73e4cf8`）；本文 R1 修复见 Q123 提交。其中“完整真机 12 步 Saga exit=0”出自 Q95，真机 backtested 3→6 出自 Q97/Q99，均早于本 HEAD。
 

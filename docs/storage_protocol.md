@@ -40,6 +40,12 @@
 - **科研语义的权威记录住 `event_log`（append-only）**，tracer 只携带指向该事件的关联 ID（`event_log_ref`），绝不作为权威存储。
 - 任何"这因子凭什么被 FDR 拒"的审计问题，答案必须在 `event_log`，不在 trace 里。
 - span 上的科研语义标签（`gate_decision` / `rejection_reason` / `narrative_hash`）只是**关联锚点**，用于从 trace 跳到 event_log，不是权威记录。
+- **只读观测页（Q129）**：`scripts/observability_page.py` 从 SQLite/JSONL 事件流投影 OTel 语义的
+  Trace（`run_id`）/ Span（`run` / `agent_hop:<hid>` / `llm:<role>` / `stage:*`）/ Metrics / Logs，
+  输出自包含 `index.html` 与 `otel_export.json`。每个 span 必带 `event_log_refs` 指向真实事件
+  （seq + event_type + content_hash 前缀），耗时、计数、属性全部取自真实事件字段；无 run scope
+  的事件仅在 `trace_id`/`hid` 唯一命中某 run 时标注 `attribution=trace_id_link` 后关联，绝不
+  按时间猜测归属。脚本对事实源严格只读，并在页面显式标注「OTel 只引用不持有」。
 
 ## 4. 事件流分段 + 链头
 

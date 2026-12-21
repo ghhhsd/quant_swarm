@@ -91,9 +91,11 @@ def _uses_argparse(tree: ast.Module) -> bool:
 
 
 def test_all_scripts_have_main_and_guard():
-    """结构守卫：48 脚本全部有 main() 与 __main__ guard（零遗漏）。"""
+    """结构守卫：脚本全部有 main() 与 __main__ guard（零遗漏）。"""
     files = _script_files()
-    assert len(files) == 50, f"脚本数漂移：期望 50，实得 {len(files)}"  # Q111 P1+P2 新增 run_l6_lifecycle_review.py / run_l7_reflect.py
+    # Q111 P1+P2 新增 run_l6_lifecycle_review.py / run_l7_reflect.py 至 50；
+    # Q129 新增 OTel 只读观测页 observability_page.py 至 51。
+    assert len(files) == 51, f"脚本数漂移：期望 51，实得 {len(files)}"
     bad: list[str] = []
     for p in files:
         tree = _parse(p)
