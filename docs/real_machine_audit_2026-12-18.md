@@ -181,7 +181,7 @@
 
 ### 6.1 闭合项
 - **P5（--real 全主链）已闭合**：`.venv/Scripts/python scripts/run_agent_cycle.py --real --data-root D:/quant_data --source-id fused_all --start-date 2023-01-01 --end-date 2026-12-15 --rounds 1 --total-budget 9 --event-log D:/qs_realrun/real_main3.db`，exit=0 / 22m28s / 面板 957×5573；`N=9 / backtested=4 / promoted=0`。4 个真实表达式来自 LLM（`-ts_std(returns,60)`、`sign(1.0/amihud - (ts_mean(1.0/amihud,240) - ts_std(1.0/amihud,240)))`、`ts_rank(returns,250)`、`sign(-skewness_60)*(kurtosis_20-3)`）；2 次门控裁决分别因 statistical 与 layered_backtest 拒绝。`promoted=0` 是门控基于真实数据的裁决结果，不是链路断裂。
-- **下游闭环**：同一事件库上 L6（`observations=0`，因无晋升因子）、L7 `--real`（4 条评分达门槛，`proposals=0`，锚点已写）、`verify_chain`（447 条事件，`[OK]`）与 `export_report`（exit=0）均跑通。
+- **下游闭环**：同一事件库上 L6（`observations=0`，因无晋升因子）、L7 `--real`（4 条评分达门槛，`proposals=0`，锚点已写）、`verify_chain`（447 条事件，`[OK]`）与 `export_report`（exit=0）均跑通。**Q128 更正**：此处 L7 `proposals=0` 并非「无正向信号」，而是 `run_l7_reflect.py` 未加载 `.env`，provider 回落无密钥 openai 导致调用失败被 best-effort 吞掉；补 `_load_env` 后以 4 条真实评分复跑产出 3 条提案。
 - **Effect 读回**：RESUME 首跑写 107 条 Effect；READ_ONLY 重建 exit=0、`N=0`、事件数 462→462 零 append；RESUME 幂等重放 exit=0、`N=0`、LLM 调用 74→74 无新增，Effect 读回 107 条（新增事件仅重算/审计类：`backtested` 3→6、`codegen_failed` 5→10）。普通（mode=off）首跑 Effect=0，READ_ONLY 在其上按设计 fail-closed（`StateWriteReplayStop`，零 append），不是 bug——读回重建须以带 Effect 的 run 为源。
 - **STUB 世界纪律**：STUB + 真实面板重跑 exit=0，`N=0 / backtested=7 / promoted=0`；34 条 trial 全部 `counted_in_n=False`，其中 25 条显式 `mode=stub`。此前（修复前）STUB 曾出现 `promoted=1`，现已由运行模式注入 + 4 项守卫锁死。
 

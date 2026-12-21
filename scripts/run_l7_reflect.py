@@ -23,7 +23,7 @@ from qagents.l7_agent_evolution.reflect_gate import (  # noqa: E402
     reflect_gate_decision,
     record_reflect_completed,
 )
-from qops.composition_root import build_llm  # noqa: E402
+from qops.composition_root import _load_env, build_llm  # noqa: E402
 
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -57,6 +57,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.dry_run:
         print("[l7-reflect] dry-run：门槛已达成，跳过执行")
         return 0
+
+    # 与主链 run_agent_cycle 同一套 .env 加载：否则 --real 下 provider 回落到
+    # 无密钥的 openai，调用失败被 best-effort 吞掉、proposals 恒为 0。
+    _load_env(os.path.join(_ROOT, ".env"))
 
     # 门槛达成 → 装配最小依赖执行 reflect。tracker 只需读 learnings 审计，
     # 用空 registry（reflect 的 step6 只查 get_all_learnings）。

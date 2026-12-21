@@ -312,6 +312,7 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | 全量回归 | 1536 passed / 5 skipped / 0 failed（基线 1528 + R1 修复 8 项，零回归） | 本次全量 pytest（2026-12-18） |
 | 真实 LLM 主链（Q127，口径修好后首次完整跑） | fused_all 2023-01-01~2026-12-15，面板 957×5573；`N=9 / backtested=4 / promoted=0`，2 次门控裁决（statistical 与 layered_backtest 淘汰），exit=0，22m28s；4 个真实表达式来自 LLM（如 `-ts_std(returns,60)`、`ts_rank(returns,250)`） | 本次真机（2026-12-18，`real_main3.db`，Q127） |
 | 真实运行下游闭环 | 同一事件库：L6 真实面板治理 `observations=0`（因 promoted=0）；L7 真实 LLM 反思门槛 4≥1、`proposals=0`、锚点已写；`export_report` 按真实事件降级导出 exit=0 | 本次真机（Q127） |
+| L7 `.env` 加载修复复跑 | Q127 中 `proposals=0` 实为 `run_l7_reflect.py` 未加载 `.env` 致 provider 回落无密钥 openai；补 `_load_env` 后以同样 4 条真实评分复跑产出 **3 条 Skill Learnings 提案**（codegen / debate-bear / analyst-fundamental），锚点 `n_proposals=3`；全量 1578 passed | 真机（Q128，2026-12-21） |
 | Effect 读回重放 | RESUME 首跑写 107 条 Effect 快照；READ_ONLY 重建 exit=0 / `N=0`（读回不重复计数）/ 事件数 462→462 零 append | 本次真机（Q127，`real_resume.db`） |
 | Q127 全量回归 | 1577 passed / 5 skipped / 0 failed | 本次全量 pytest（2026-12-18） |
 

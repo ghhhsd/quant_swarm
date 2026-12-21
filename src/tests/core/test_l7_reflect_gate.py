@@ -132,3 +132,37 @@ def test_l7_reflect_script_structure_and_help():
     )
     assert proc.returncode == 0, proc.stderr[-300:]
     assert "usage:" in (proc.stdout + proc.stderr).lower()
+
+
+def test_l7_reflect_real_loads_dotenv_before_build_llm(tmp_path, monkeypatch):
+    """--real 必须先加载 .env 再建 LLM，否则 provider 回落无密钥 openai。"""
+    import importlib.util
+
+    script = ROOT / "scripts" / "run_l7_reflect.py"
+    spec = importlib.util.spec_from_file_location("l7_reflect_under_test", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    log = create_event_log(str(tmp_path / "e.db"))
+    log.append("skill_graded", {"fid": "f1", "skill_score": 0.5})
+
+    order = []
+    monkeypatch.setattr(mod, "_load_env", lambda p: order.append(("env", p)))
+
+    class _Stop(Exception):
+        pass
+
+    def _fake_build_llm(*a, **kw):
+        order.append(("llm", kw.get("real")))
+        raise _Stop()
+
+    monkeypatch.setattr(mod, "build_llm", _fake_build_llm)
+    try:
+        mod.main(["--event-log", str(tmp_path / "e.db"),
+                  "--threshold", "1", "--real"])
+    except _Stop:
+        pass  # 期望在 build_llm 处中断，不调用真实 LLM
+
+    assert len(order) == 2, order
+    assert order[0][0] == "env" and str(order[0][1]).endswith(".env")
+    assert order[1] == ("llm", True)
