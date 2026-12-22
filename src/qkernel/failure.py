@@ -88,6 +88,11 @@ _CODEGEN_FAILURE_RULES = (
     ("schema_validation", (
         "schema 校验失败", "不在枚举", "期望 array", "期望 object",
         "缺少必填字段", "实际 str", "实际 dict",
+        # Q129/Q132 真机取证：DebateAgent 的 bear 回合输出无 JSON 块，
+        # base_agent 把 DefensiveParser 的 SchemaViolation / ParseError 包装成
+        # "LLM 调用失败: 未找到 JSON 块"，属输出格式校验失败而非传输故障。
+        # 关键词全部取自 defensive_parser.py 的实际异常文本。
+        "未找到 JSON 块", "JSON 解析失败", "SchemaViolation",
     )),
     ("budget_exceeded", (
         "Token 配额不足", "COST_BUDGET_EXCEEDED", "成本预算", "预算超限",

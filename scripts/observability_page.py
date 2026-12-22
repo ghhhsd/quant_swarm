@@ -68,6 +68,18 @@ LLM_EVENTS = {"llm_call_initiated", "llm_call_completed", "llm_call_failed",
               "llm_call_retried", "llm_call_redo"}
 ERROR_EVENTS = {"codegen_failed", "llm_call_failed", "saga_step_failed",
                 "cost_budget_exceeded", "provider_routing_violation"}
+# Q132：预算闸门按设计剪枝候选（不发 LLM 请求、不计 N、不晋升），与真失败
+# 在观测语义上解耦。仅认权威事件 codegen_failed 的 failure_category 标签，
+# 不改事件名、不改控制流、不隐藏原始日志（Logs 仍完整保留该事件）。
+BUDGET_PRUNED_CATEGORY = "budget_exceeded"
+
+
+def _is_budget_pruned(ev: Event) -> bool:
+    """是否为预算闸门剪枝产生的 codegen_failed（严格按 payload 分类标签）。"""
+    if ev.event_type != "codegen_failed":
+        return False
+    p = dict(ev.payload or {})
+    return str(p.get("failure_category") or "") == BUDGET_PRUNED_CATEGORY
 
 
 def load_events(path: Path, conn: Optional[sqlite3.Connection] = None) -> List[Tuple[int, Event]]:
@@ -285,11 +297,16 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
                     hop_records[hid].append((seq, ev))
         hop_span_by_hid: Dict[str, Dict[str, Any]] = {}
         for hid, recs in hop_records.items():
-            has_error = any(ev.event_type in ERROR_EVENTS for _, ev in recs)
+            pruned_by_budget = any(_is_budget_pruned(ev) for _, ev in recs)
+            real_error = any(ev.event_type in ERROR_EVENTS and not _is_budget_pruned(ev)
+                             for _, ev in recs)
             span = _make_span(run_id, f"hop:{hid}", f"agent_hop:{hid}",
                               "INTERNAL", root["span_id"], recs,
-                              "ERROR" if has_error else "OK")
+                              "ERROR" if real_error else "OK")
             attrs: Dict[str, Any] = {"hid": hid}
+            if pruned_by_budget:
+                attrs["outcome"] = ("error_and_budget_pruned" if real_error
+                                    else "budget_pruned")
             for _, ev in recs:
                 p = dict(ev.payload or {})
                 narrative = p.get("narrative") if isinstance(p.get("narrative"), dict) else {}
@@ -297,8 +314,8 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
                 attrs.update(_pick_attrs(
                     merged, ("family", "mechanism_family", "direction", "decay",
                              "expression", "ast_depth", "ic", "sharpe", "admitted",
-                             "failure_stage", "failure_type", "skill_score",
-                             "target_skill", "provenance", "mode")))
+                             "failure_stage", "failure_type", "failure_category",
+                             "skill_score", "target_skill", "provenance", "mode")))
                 if ev.event_type == "gate_decision" and "admitted" in p:
                     attrs["gate_admitted"] = p["admitted"]
             span["attributes"] = attrs
@@ -432,6 +449,9 @@ def _build_metrics(logs: List[Dict[str, Any]],
               and isinstance(e["payload"], dict)]
     proposals = [e for e in logs if "proposal" in e["event_type"]
                  and e["event_type"].endswith("_proposed")]
+    codegen_failed = [e["payload"] for e in logs
+                      if e["event_type"] == "codegen_failed"
+                      and isinstance(e["payload"], dict)]
 
     def dist(items: List[Dict[str, Any]], key: str) -> Dict[str, int]:
         return dict(Counter(str(i.get(key, "unknown")) for i in items))
@@ -446,6 +466,12 @@ def _build_metrics(logs: List[Dict[str, Any]],
          "description": "OTel 引用型 span 总数",
          "by_status": dict(Counter(
              s["status"] for t in traces for s in t["spans"]))},
+        {"name": "qs.codegen.failures", "unit": "1",
+         "value": by_type.get("codegen_failed", 0),
+         "description": "CODEGEN_FAILED 失败桶按 failure_category 细分（预算剪枝与真失败解耦）",
+         "by_category": dist(codegen_failed, "failure_category"),
+         "budget_pruned": sum(1 for p in codegen_failed
+                              if p.get("failure_category") == BUDGET_PRUNED_CATEGORY)},
         {"name": "qs.trials.total", "unit": "1", "value": len(trials),
          "description": "试验记录总数",
          "by_mode": dist(trials, "mode"),
@@ -635,6 +661,7 @@ function renderKpis(){
     ['Spans', DATA.resource['span.count'], ''],
     ['Events', DATA.resource['event.count'], ''],
     ['ERROR Spans', (mOf('qs.spans.total').by_status || {}).ERROR || 0, 'err'],
+    ['Budget Pruned', mOf('qs.codegen.failures').budget_pruned || 0, 'warn'],
     ['Backtested', mOf('qs.factors.backtested').value, ''],
     ['Promoted', mOf('qs.factors.promoted').value, 'ok'],
     ['L7 Proposals', mOf('qs.l7.proposals').value, 'warn'],

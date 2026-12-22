@@ -54,6 +54,7 @@
   SQLite 全程 `mode=ro` + `PRAGMA query_only=ON`，服务期持有唯一只读连接（锁串行化）：
   既能实时读到 WAL 中新提交，也避免反复开关连接触发 SQLite「最后一个连接关闭」的 WAL
   checkpoint 改写事实源主库字节；不实例化 `SqliteEventLog`、不执行任何写 SQL。
+- **失败分类与预算剪枝解耦（Q132）**：`classify_codegen_failure` 按 `defensive_parser.py` 真实异常文本把「未找到 JSON 块 / JSON 解析失败 / SchemaViolation」归入 `schema_validation`（不再误标 `provider_transport`）；观测页仅把 `codegen_failed` 且 `failure_category="budget_exceeded"` 的 hop span 标 `OK` + `outcome="budget_pruned"`，真失败仍 `ERROR`，混合 hop 标 `error_and_budget_pruned`。`qs.codegen.failures` 指标按 `by_category` 展示细分；原始事件与 `event_log_refs` 完整保留，span 语义始终可回退到权威事件流。
 
 ## 4. 事件流分段 + 链头
 

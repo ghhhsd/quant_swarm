@@ -318,6 +318,7 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | OTel 风格只读观测页（Q129） | 真机 `--real` 主链 465 事件 → 1 trace（真实 `run_id`）/ 107 span（73 `llm:*` + 9 `agent_hop:*` + 24 `stage:*` + 1 `run`）/ 10 项 metrics，`verify_chain` OK；`attribution` 显式区分 6 条自带 `scope` 与 459 条 `run_phase_window` 归属；导出前后源库 sha256 不变 | 真机（2026-12-21，Q129，`scripts/observability_page.py`） |
 | 观测页本地 HTTP 实时刷新（Q130） | `--serve` 仅 loopback 只读服务；`/api/model` + SSE `/stream` 按 `(COUNT, MAX(id), -wal)` 指纹增量推送，跑期新事件实时进入 Trace/Metrics/Logs，源库 sha256 不变；Node 模拟 DOM 与 CLI 端到端均验证通过 | 定向 11 passed + CLI/DOM 验证（2026-12-22，Q130） |
 | 失败 span 归因与辩论 `max_tokens` 定档（Q131） | Q129 归档 5 个 ERROR span 全部来自 `codegen_failed`（3 预算剪枝 + 1 无 JSON 块 + 1 AST 白名单）；真实 LLM 扫描 4096/6144/8192/12288 四档 24 次 + 4096 多轮 12 次，36/36 `stop`，completion 峰值 2180，故维持 `DebateAgent.max_tokens=4096`，升档零收益且线性放大预算扣减 | 真机 36 次调用 + 定向 23 passed（2026-12-22，Q131） |
+| 失败分类纠偏与预算剪枝观测解耦（Q132） | `classify_codegen_failure` 将「未找到 JSON 块 / JSON 解析失败 / SchemaViolation」归入 `schema_validation`（修 Q129 seq315 误标）；观测页仅把 `codegen_failed`+`budget_exceeded` hop 标 `OK`/`outcome=budget_pruned`，真失败仍 `ERROR`，新增 `qs.codegen.failures` 按类分布与 `Budget Pruned` KPI，原始事件与 `event_log_refs` 零隐藏 | 定向 40 passed + 负向对照 + 基线 1594（2026-12-22，Q132） |
 
 > 说明：Q118/Q121/Q122 的真机数据修复已提交（commit `a7bf3f3`、`73e4cf8`）；本文 R1 修复见 Q123 提交。其中“完整真机 12 步 Saga exit=0”出自 Q95，真机 backtested 3→6 出自 Q97/Q99，均早于本 HEAD。
 

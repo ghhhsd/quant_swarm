@@ -38,7 +38,13 @@ from qledger import events as flow_events
     # Q95/Q99 取证：provider 重试耗尽 / 传输故障
     ("LLM 调用失败: call failed after retries", "provider_transport"),
     ("call failed after retries", "provider_transport"),
-    # 预算闸门
+    # Q129 seq315 真机取证：DebateAgent bear 回合输出无 JSON 块，
+    # DefensiveParser 抛 SchemaViolation("未找到 JSON 块") 后被 base_agent 包装
+    ("LLM 调用失败: 未找到 JSON 块", "schema_validation"),
+    ("LLM 调用失败: JSON 解析失败: Expecting value", "schema_validation"),
+    ("SchemaViolation: 未找到 JSON 块", "schema_validation"),
+    # 预算闸门（Q129 seq376/391/406 真机文本）
+    ("Token 配额不足：请求 4200，剩余 3166", "budget_exceeded"),
     ("Token 配额不足: daily limit", "budget_exceeded"),
     ("COST_BUDGET_EXCEEDED", "budget_exceeded"),
 ])
@@ -52,6 +58,23 @@ def test_nested_prefix_does_not_misclassify_schema_as_provider():
     error = "LLM 调用失败: schema 校验失败: x.不在枚举 [...] 中"
     assert classify_codegen_failure(error) == "schema_validation"
     assert classify_codegen_failure(error) != "provider_transport"
+    # 新增 JSON 解析关键词不得误伤真实传输故障
+    assert classify_codegen_failure("LLM 调用失败: call failed after retries") == "provider_transport"
+    assert classify_codegen_failure("LLM 调用失败: Event loop is closed") == "provider_transport"
+
+
+def test_q129_five_real_error_texts_classify_to_actual_roots():
+    """Q129 归档 5 条真实 ERROR span 的 error 原文，逐条对齐真实根因。"""
+    cases = [
+        ("LLM 调用失败: 未找到 JSON 块", "schema_validation"),
+        ("LLM 生成的表达式未通过 AST 白名单（重试后仍失败）: 未声明字段: bid_ask_spread_quantile",
+         "dsl_whitelist"),
+        ("Token 配额不足：请求 4200，剩余 3166", "budget_exceeded"),
+        ("Token 配额不足：请求 4276，剩余 1661", "budget_exceeded"),
+        ("Token 配额不足：请求 4238，剩余 262", "budget_exceeded"),
+    ]
+    for error, expected in cases:
+        assert classify_codegen_failure(error) == expected
 
 
 def test_unrecognized_text_falls_back_to_unknown():

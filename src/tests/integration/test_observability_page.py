@@ -406,3 +406,72 @@ def test_static_export_never_enables_live_refresh(tmp_path):
     # 正向对照：服务模式同一模板切换为 true
     model = json.loads((out / "otel_export.json").read_text(encoding="utf-8"))
     assert "const LIVE = true" in mod.render_html(model, live=True)
+
+
+def test_budget_pruned_hop_decoupled_from_real_errors(tmp_path):
+    """Q132：预算剪枝是设计闸门生效，不得与真失败同标 ERROR；原始事件不隐藏。"""
+    db = tmp_path / "budget.db"
+    sys.path.insert(0, str(ROOT / "src"))
+    from qledger.event_log import SqliteEventLog
+    log = SqliteEventLog(str(db))
+    scope = {"run_id": "run-budget"}
+    log.append("run_mode_entered", {"mode": "real"}, scope=scope)
+    log.append("codegen_failed", {
+        "hid": "budget_pruned_0", "error": "Token 配额不足：请求 4200，剩余 3166",
+        "failure_category": "budget_exceeded",
+    }, scope=scope)
+    log.append("codegen_failed", {
+        "hid": "schema_fail_0", "error": "LLM 调用失败: 未找到 JSON 块",
+        "failure_category": "schema_validation",
+    }, scope=scope)
+    log.append("codegen_failed", {
+        "hid": "mixed_0", "error": "Token 配额不足：请求 4276，剩余 1661",
+        "failure_category": "budget_exceeded",
+    }, scope=scope)
+    log.append("codegen_failed", {
+        "hid": "mixed_0", "error": "LLM 调用失败: 未找到 JSON 块",
+        "failure_category": "schema_validation",
+    }, scope=scope)
+    log.append("cost_budget_exceeded", {"error": "daily cost cap"}, scope=scope)
+    log._conn.close()
+
+    code, out = _run(tmp_path, db, "budget_out")
+    assert code == 0
+    model = json.loads((out / "otel_export.json").read_text(encoding="utf-8"))
+    hop = {s["name"]: s for s in model["traces"][0]["spans"]
+           if s["name"].startswith("agent_hop:")}
+    assert hop["agent_hop:budget_pruned_0"]["status"] == "OK"
+    assert hop["agent_hop:budget_pruned_0"]["attributes"]["outcome"] == "budget_pruned"
+    assert hop["agent_hop:budget_pruned_0"]["attributes"]["failure_category"] == "budget_exceeded"
+    assert hop["agent_hop:schema_fail_0"]["status"] == "ERROR"
+    assert hop["agent_hop:mixed_0"]["status"] == "ERROR"
+    assert hop["agent_hop:mixed_0"]["attributes"]["outcome"] == "error_and_budget_pruned"
+
+    # OTel 红线：预算剪枝 span 仍须引用权威事件，原始日志完整保留
+    by_seq = {e["seq"]: e for e in model["logs"]}
+    for ref in hop["agent_hop:budget_pruned_0"]["event_log_refs"]:
+        assert ref["seq"] in by_seq
+        assert by_seq[ref["seq"]]["event_type"] == ref["event_type"]
+    assert sum(1 for e in model["logs"] if e["event_type"] == "codegen_failed") == 4
+
+    m = {x["name"]: x for x in model["metrics"]}
+    assert m["qs.codegen.failures"]["value"] == 4
+    assert m["qs.codegen.failures"]["budget_pruned"] == 2
+    assert m["qs.codegen.failures"]["by_category"] == {
+        "budget_exceeded": 2, "schema_validation": 2}
+    # 2 个真失败 hop + 1 个 cost_budget_exceeded stage span
+    assert m["qs.spans.total"]["by_status"]["ERROR"] == 3
+    assert model["traces"][0]["error_count"] == 3
+    assert "'Budget Pruned'" in (out / "index.html").read_text(encoding="utf-8")
+
+    # 负向对照：单独 cost_budget_exceeded 事件不得被当成预算剪枝
+    db2 = tmp_path / "cost_only.db"
+    SqliteEventLog(str(db2)).append("cost_budget_exceeded", {"error": "cap"},
+                                    scope={"run_id": "run-cost"})
+    code2, out2 = _run(tmp_path, db2, "cost_out")
+    assert code2 == 0
+    m2 = {x["name"]: x for x in json.loads(
+        (out2 / "otel_export.json").read_text(encoding="utf-8"))["metrics"]}
+    assert m2["qs.codegen.failures"]["value"] == 0
+    assert m2["qs.codegen.failures"]["budget_pruned"] == 0
+    assert m2["qs.spans.total"]["by_status"]["ERROR"] == 1
