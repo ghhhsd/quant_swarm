@@ -9,7 +9,7 @@
 5. v3.2：接口改为 run(narrative, commitment, debate)，只依赖数据对象。
 """
 from dataclasses import dataclass
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional, Tuple
 
 from qagents.l2_agents.base_agent import BaseAgent, AgentFailure
 from qagents.l2_agents.schema import CODEGEN_REPORT_SCHEMA, kernel_schema
@@ -52,6 +52,9 @@ class CodegenAgent(BaseAgent):
     # column 13"）。1024 给结构化输出留足预算；STUB/短输出零行为变更。
     max_tokens = 1024
     default_temperature = 0.3
+    # Q96 为 1 次；Q133 真机取证（bid_ask_spread_quantile 两次回灌后仍臆造）
+    # 提至 2 次纠错重试（总计最多 3 次调用），每行回灌累积被拒历史与非法字段。
+    repair_attempts = 2
 
     def _system_contract(self, schema=None) -> str:
         """Q96：schema 字段约束 + DSL 符号全集都注入 system 层（最高优先级）。
@@ -104,33 +107,31 @@ class CodegenAgent(BaseAgent):
 
         # 编码后必须过 AST 检查
         dsl_result = check_ast(obj["expression"])
-        # Q96 纠错闭环：AST 拒绝时把具体原因 + 完整符号清单回灌模型重试一次。
-        # 真机取证 4/9 因子因臆造符号（diff / ts_zscore / Skew_24m /
-        # bid_ask_spread）挂掉——这些是 prompt 清单不全 + 无反馈所致。STUB
-        # 后端首次必产出合法表达式，本分支不触发，replay 幂等零影响。
-        if not dsl_result.ok:
-            feedback_prompt = self._repair_prompt(prompt, obj["expression"],
-                                                  dsl_result.reason)
-            repair_record = self._call_llm(
-                feedback_prompt, temperature=self.default_temperature,
-                schema=CODEGEN_REPORT_SCHEMA)
-            repaired = self._parse_json_output(
-                repair_record.output, CODEGEN_REPORT_SCHEMA)
-            repaired_result = check_ast(repaired["expression"])
-            if repaired_result.ok:
-                obj, dsl_result = repaired, repaired_result
-            else:
-                # 重试仍失败：保留最终失败原因（含两次尝试，便于审计定位）。
+        # Q96/Q133 纠错闭环：AST 拒绝时把具体原因 + 完整符号清单 + 被拒历史
+        # 回灌模型，最多纠错 repair_attempts 次。真机取证 4/9 因子因臆造符号
+        # （diff / ts_zscore / Skew_24m / bid_ask_spread_quantile）挂掉；
+        # STUB 后端首次必产出合法表达式，本分支不触发，replay 幂等零影响。
+        tried: List[Tuple[str, str]] = []
+        attempts_left = self.repair_attempts
+        while not dsl_result.ok:
+            if attempts_left <= 0:
+                # 重试耗尽仍失败：保留最终失败原因（含最后一次尝试，便于审计定位）。
                 raise AgentFailure(
                     FailureType.SYNTAX,
                     f"LLM 生成的表达式未通过 AST 白名单（重试后仍失败）: "
-                    f"{repaired_result.reason}",
+                    f"{dsl_result.reason}",
                 )
-        if not dsl_result.ok:  # pragma: no cover - 上面已覆盖所有失败路径
-            raise AgentFailure(
-                FailureType.SYNTAX,
-                f"LLM 生成的表达式未通过 AST 白名单: {dsl_result.reason}",
-            )
+            tried.append((obj["expression"], dsl_result.reason))
+            feedback_prompt = self._repair_prompt(
+                prompt, obj["expression"], dsl_result.reason,
+                history=tried[:-1])
+            repair_record = self._call_llm(
+                feedback_prompt, temperature=self.default_temperature,
+                schema=CODEGEN_REPORT_SCHEMA)
+            obj = self._parse_json_output(
+                repair_record.output, CODEGEN_REPORT_SCHEMA)
+            dsl_result = check_ast(obj["expression"])
+            attempts_left -= 1
 
         return CodegenReport(
             hid=narrative.hid,
@@ -143,15 +144,34 @@ class CodegenAgent(BaseAgent):
         )
 
     @staticmethod
-    def _repair_prompt(original: str, bad_expr: str, reason: str) -> str:
-        """构造纠错 prompt：明确错误 + 完整合法符号 + 只改表达式的指令。"""
+    def _repair_prompt(original: str, bad_expr: str, reason: str,
+                       history: Optional[List[Tuple[str, str]]] = None) -> str:
+        """构造纠错 prompt：明确错误 + 完整合法符号 + 点名非法字段 + 累积历史。"""
+        import re
+        match = (
+            re.search(r"未声明字段:\s*([A-Za-z_][A-Za-z0-9_]*)", reason)
+            or re.search(r"未授权函数\s+([A-Za-z_][A-Za-z0-9_]*)", reason)
+        )
+        banned = ""
+        if match:
+            banned = (
+                f"\n被拒符号 `{match.group(1)}` 不在合法清单中；"
+                f"禁止使用与其相似的自造字段名或函数名，"
+                f"请从上方清单逐字复制合法字段或函数。\n"
+            )
+        tried = ""
+        if history:
+            rows = "\n".join(
+                f"- 第 {i + 1} 次被拒：`{expr}` → {why}"
+                for i, (expr, why) in enumerate(history))
+            tried = f"\n【此前已被拒绝的尝试，请勿重复】\n{rows}\n"
         return (
             f"{original}\n\n"
             f"【上一次输出被拒绝，请修正】\n"
             f"你上次给出的表达式 `{bad_expr}` 未通过校验，原因：{reason}\n"
             f"{dsl_contract_text()}\n"
             f"特别提醒：{reason}；不得以『上游称 observable』『未被禁止』"
-            f"『任务需要』为由保留被拒符号，清单外没有例外。\n"
+            f"『任务需要』为由保留被拒符号，清单外没有例外。{banned}{tried}"
             f"请仅用上表符号重写表达式，输出同样的 JSON（expression/family/"
             f"rationale），不要重复上次的错误。"
         )

@@ -16,14 +16,17 @@ v5.6 批次 B-1 修正（原 P0 语义 bug）：
 轮数上限由 L0 治理层配置提供。
 """
 from dataclasses import dataclass, field
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+import uuid
 
 from qagents.l2_agents.base_agent import BaseAgent, AgentFailure
 from qagents.l2_agents.schema import (
     DEBATE_TURN_SCHEMA, DEBATE_SUMMARY_SCHEMA, kernel_schema,
+    schema_contract_text,
 )
 from qagents.l1_favor.narrative import Narrative
 from qkernel.failure import FailureType
+from qledger.events import LLM_CALL_RETRIED
 
 
 @dataclass
@@ -102,30 +105,81 @@ class DebateAgent(BaseAgent):
     # 73 次调用上多扣约 299k，直接打穿 200k 单轮预算）。维持 4096。
     max_tokens = 4096
     default_temperature = 0.8  # 辩手温度略高，鼓励不同角度
+    # Q133：仅对内核 DefensiveParser 判定的输出格式错误做 1 次同 provider
+    # 回灌重试；传输故障/预算不足/两轮皆格式错误均不静默放行。
+    format_repair_attempts = 1
 
     def __init__(self, llm, governance, side: str):
         super().__init__(llm, governance)
         self.side = side  # "bull" / "bear"
         self.role = f"debate_{side}"
 
+    def _new_trace_id(self) -> str:
+        return f"{self.role}-r{uuid.uuid4().hex[:8]}"
+
+    @staticmethod
+    def _format_repair_prompt(original: str, reason: str,
+                              schema: Optional[dict] = None) -> str:
+        """把上次输出格式错误原因 + schema 字段约束回灌给同一角色。"""
+        contract = schema_contract_text(schema) if schema else ""
+        return (
+            f"{original}\n\n"
+            f"【上一次输出未通过结构化格式校验，请重新生成】\n"
+            f"具体原因：{reason}\n"
+            f"只输出一个完整的 JSON 对象：不要 Markdown 围栏、推理过程、"
+            f"解释文字或尾随标记。字段严格如下：\n{contract}\n"
+            f"仅输出 JSON 本身。"
+        )
+
     def run(self, narrative: Narrative, round_idx: int,
             history: List[DebateTurn]) -> DebateTurn:
         prompt = self._build_prompt(narrative, round_idx, history)
         # v5.6 B-5：内核 schema 剔除代码注入的 round_idx / side 字段。
-        record = self._call_llm(
-            prompt, temperature=0.8,
-            schema=kernel_schema(DEBATE_TURN_SCHEMA, "round_idx", "side"))
-        obj = self._parse_json_output(
-            record.output, DEBATE_TURN_SCHEMA,
-            inject={"round_idx": round_idx, "side": self.side},
-        )
-        return DebateTurn(
-            round_idx=round_idx,
-            side=self.side,
-            argument=obj["argument"],
-            strength=float(obj["strength"]),
-            rebuttal_target=obj.get("rebuttal_target", ""),
-        )
+        schema = kernel_schema(DEBATE_TURN_SCHEMA, "round_idx", "side")
+        trace_id = self._new_trace_id()
+        last_error = ""
+        for attempt in range(self.format_repair_attempts + 1):
+            cur_prompt = (prompt if attempt == 0 else
+                          self._format_repair_prompt(prompt, last_error, schema))
+            try:
+                record = self._call_llm(
+                    cur_prompt, temperature=0.8, schema=schema,
+                    trace_id=trace_id)
+            except AgentFailure as e:
+                if not e.format_error:
+                    raise
+                if attempt >= self.format_repair_attempts:
+                    raise AgentFailure(
+                        FailureType.LOGIC,
+                        f"{e.message}（格式回灌重试 "
+                        f"{self.format_repair_attempts} 次后仍失败）",
+                        format_error=True) from e
+                last_error = e.message
+                retry_trace = self._new_trace_id()
+                # 显式留痕：同 provider（冻结路由表按 role 解析，不切源）、
+                # 新 trace_id 与首次 trace_id 挂钩，绝不静默 fallback。
+                self.gov.event_log.append(LLM_CALL_RETRIED, {
+                    "trace_id": retry_trace,
+                    "retry_of": trace_id,
+                    "role": self.role,
+                    "reason": "schema_format_repair",
+                    "attempt_index": attempt + 1,
+                    "error": e.message[:300],
+                })
+                trace_id = retry_trace
+                continue
+            obj = self._parse_json_output(
+                record.output, DEBATE_TURN_SCHEMA,
+                inject={"round_idx": round_idx, "side": self.side},
+            )
+            return DebateTurn(
+                round_idx=round_idx,
+                side=self.side,
+                argument=obj["argument"],
+                strength=float(obj["strength"]),
+                rebuttal_target=obj.get("rebuttal_target", ""),
+            )
+        raise AssertionError("unreachable: format repair loop must return or raise")
 
     def _build_prompt(self, narrative: Narrative, round_idx: int,
                       history: List[DebateTurn]) -> str:

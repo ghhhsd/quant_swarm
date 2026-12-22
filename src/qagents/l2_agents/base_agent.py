@@ -36,10 +36,14 @@ except ImportError:  # pragma: no cover
 class AgentFailure(Exception):
     """Agent 失败异常，带 FailureType 供 L1 分流。"""
 
-    def __init__(self, failure_type: FailureType, message: str):
+    def __init__(self, failure_type: FailureType, message: str,
+                 format_error: bool = False):
         super().__init__(message)
         self.failure_type = failure_type
         self.message = message
+        # Q133：仅当内核 DefensiveParser 判定 LLM 输出结构非法时为 True，
+        # 供辩论层做一次同 provider 格式回灌重试；传输/预算错误恒 False。
+        self.format_error = format_error
 
 
 class BaseAgent(ABC):
@@ -180,7 +184,8 @@ class BaseAgent(ABC):
 
     def _call_llm(self, prompt: str, *, temperature: Optional[float] = None,
                   seed: Optional[int] = None,
-                  schema: Optional[dict] = None) -> LLMCallRecord:
+                  schema: Optional[dict] = None,
+                  trace_id: Optional[str] = None) -> LLMCallRecord:
         """调用审计 LLM。
 
         v5.6 B-5 审计溯源三件套：
@@ -199,7 +204,8 @@ class BaseAgent(ABC):
             raise AgentFailure(FailureType.DATA, f"Token 配额不足: {e}")
 
         # B-5-1：唯一 trace_id（seed 作为可复现标签保留，但不再作为唯一标识）。
-        trace_id = f"{self.role}-{seed if seed is not None else 'na'}-{uuid.uuid4().hex[:8]}"
+        # Q133：重试调用可显式传入与首次不同的 trace_id，便于观测页分别配对两次调用。
+        trace_id = trace_id or f"{self.role}-{seed if seed is not None else 'na'}-{uuid.uuid4().hex[:8]}"
         final_prompt = self._inject_session_memory(
             self._inject_learnings(prompt))
         # B-6：system 契约层 + 用户数据边界（防叙事注入）。
@@ -215,7 +221,15 @@ class BaseAgent(ABC):
                 schema=schema,  # B-5-3：内核 DefensiveParser 结构校验生效
             )
         except Exception as e:
-            raise AgentFailure(FailureType.LOGIC, f"LLM 调用失败: {e}")
+            # Q133：区分确定性输出格式错误与传输/预算错误。仅 DefensiveParser
+            # 的 SchemaViolation/ParseError 允许辩论层做同 provider 格式回灌重试；
+            # 传输故障仍按 audited_client.RetryPolicy 处理，绝不在此静默重试。
+            from qllm.defensive_parser import ParseError
+            from qllm.errors import SchemaViolation
+            is_format = isinstance(e, (SchemaViolation, ParseError))
+            raise AgentFailure(
+                FailureType.LOGIC, f"LLM 调用失败: {e}",
+                format_error=is_format) from e
 
         if not resp.ok:
             raise AgentFailure(

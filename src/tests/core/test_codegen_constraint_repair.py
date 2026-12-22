@@ -8,7 +8,7 @@ system 层无具体清单、schema 层无校验、违反后无反馈重试。
 Q96 三层修复（本测试固化）：
 1. DSL 符号全集从 qkernel.dsl 真相源生成（system 契约层最高优先级）；
 2. 手写清单改为指向 system 契约，杜绝"prompt 清单 < 白名单"漂移；
-3. AST 拒绝后把原因 + 完整清单回灌模型重试一次（self-repair）。
+3. AST 拒绝后把原因 + 完整清单 + 被拒历史回灌模型，最多纠错两次（Q133）。
 
 STUB 后端首次必产出合法表达式，纠错分支在 STUB 下不触发——replay 幂等零影响。
 """
@@ -126,7 +126,26 @@ def test_repair_exhausted_still_fails():
     with pytest.raises(AgentFailure) as ei:
         agent.run(n, commit, debate)
     assert "重试后仍失败" in ei.value.message
-    assert stub.i == 2
+    assert stub.i == 3, "Q133：首次 + 2 次纠错回灌耗尽后才拒绝"
+
+
+def test_repair_succeeds_on_third_attempt():
+    """Q133 真机取证：bid_ask_spread_quantile 两次回灌后纠回合法字段。"""
+    agent, stub = _make_agent([
+        _json("bid_ask_spread_quantile * 2"),
+        _json("ts_zscore(bid_ask_spread_quantile, 20)"),
+        _json("ts_mean(returns, 20)"),
+    ])
+    n, commit, debate = _fixtures()
+    report = agent.run(n, commit, debate)
+    assert report.expression == "ts_mean(returns, 20)"
+    assert stub.i == 3
+    assert len(report.llm_call_hashes) == 3
+    # 第 2 次回灌点名非法字段；第 3 次回灌累积列出此前被拒尝试
+    assert "被拒符号 `bid_ask_spread_quantile`" in stub.prompts[1]
+    assert "此前已被拒绝的尝试" in stub.prompts[2]
+    assert "bid_ask_spread_quantile * 2" in stub.prompts[2]
+    assert "被拒符号 `ts_zscore`" in stub.prompts[2]
 
 
 def test_stub_valid_first_attempt_no_retry():
@@ -252,3 +271,131 @@ def test_dsl_contract_overrides_upstream_observable_claims():
     assert "observable" in text and "没有例外" in text
     prompt = CodegenAgent._repair_prompt("orig", "bad_expr", "未声明字段: X")
     assert "未被禁止" in prompt and "没有例外" in prompt
+    # Q133：点名被拒字段 + 累积被拒历史，防止重复臆造同类符号
+    prompt2 = CodegenAgent._repair_prompt(
+        "orig", "bad_expr2", "未声明字段: bid_ask_spread_quantile",
+        history=[("bid_ask_spread_quantile * 2", "未声明字段: bid_ask_spread_quantile")])
+    assert "被拒符号 `bid_ask_spread_quantile`" in prompt2
+    assert "此前已被拒绝的尝试" in prompt2 and "bad_expr2" in prompt2
+
+
+# ---- Q133：辩论层输出格式回灌重试 -----------------------------------------
+def _make_debate_agent(complete_sync):
+    from qagents.l2_agents.debate import DebateAgent
+
+    AGENT_CAPABILITIES.setdefault("debate_bear", set()).add("llm_call")
+
+    class _FakeEventLog:
+        def __init__(self):
+            self.events = []
+
+        def append(self, event_type, payload, **kw):
+            self.events.append((event_type, dict(payload)))
+
+    class _FakeGov:
+        def __init__(self):
+            self.event_log = _FakeEventLog()
+
+        def consume_token(self, n):
+            pass
+
+    class _Facade:
+        def __init__(self, fn):
+            self.fn = fn
+
+        def complete_sync(self, *, messages, **kw):
+            return self.fn(messages, **kw)
+
+    gov = _FakeGov()
+    return DebateAgent(_Facade(complete_sync), gov, "bear"), gov
+
+
+def _ok_resp(text):
+    return types.SimpleNamespace(
+        ok=True, output=text, error="", snapshot_ref="",
+        fingerprint="", served_model="", eval_anchor="")
+
+
+def test_debate_format_repair_succeeds_and_records_retry():
+    """Q129 seq315 复现：无 JSON 块时同 provider 回灌一次并写 llm_call_retried。"""
+    from qledger.events import LLM_CALL_RETRIED
+    from qllm.errors import SchemaViolation
+
+    calls = []
+
+    def complete(messages, **kw):
+        calls.append((messages, dict(kw)))
+        if len(calls) == 1:
+            raise SchemaViolation("未找到 JSON 块")
+        return _ok_resp(json.dumps({
+            "argument": "vol clustering", "strength": 0.6,
+            "rebuttal_target": "",
+        }, ensure_ascii=False))
+
+    agent, gov = _make_debate_agent(complete)
+    turn = agent.run(_fixtures()[0], 0, [])
+    assert turn.argument == "vol clustering" and turn.strength == 0.6
+    assert len(calls) == 2
+    assert calls[0][1]["role"] == calls[1][1]["role"] == "debate_bear"
+    assert calls[0][1]["max_tokens"] == calls[1][1]["max_tokens"] == 4096
+    assert calls[0][1]["trace_id"] != calls[1][1]["trace_id"]
+
+    retries = [p for et, p in gov.event_log.events if et == LLM_CALL_RETRIED]
+    assert len(retries) == 1
+    assert retries[0]["retry_of"] == calls[0][1]["trace_id"]
+    assert retries[0]["trace_id"] == calls[1][1]["trace_id"]
+    assert retries[0]["reason"] == "schema_format_repair"
+    assert "未找到 JSON 块" in retries[0]["error"]
+    second_prompt = "\n".join(m["content"] for m in calls[1][0])
+    assert "未找到 JSON 块" in second_prompt
+    assert "仅输出 JSON 本身" in second_prompt
+    assert "argument" in second_prompt
+
+
+def test_debate_format_repair_does_not_retry_transport_or_budget():
+    """负向对照：传输故障与预算不足绝不触发格式回灌重试。"""
+    from qagents.l0_governance.quota import BudgetExceeded
+    from qagents.l2_agents.base_agent import AgentFailure
+    from qledger.events import LLM_CALL_RETRIED
+
+    for exc in (RuntimeError("call failed after retries"),
+                BudgetExceeded("Token", 4200, 3166)):
+        calls = []
+
+        def complete(messages, **kw):
+            calls.append(kw)
+            raise exc
+
+        agent, gov = _make_debate_agent(complete)
+        with pytest.raises(AgentFailure) as ei:
+            agent.run(_fixtures()[0], 0, [])
+        assert ei.value.format_error is False
+        assert len(calls) == 1
+        assert not [p for et, p in gov.event_log.events
+                    if et == LLM_CALL_RETRIED]
+
+
+def test_debate_format_repair_exhausted_still_fails():
+    """负向对照：回灌一次后仍格式错误，必须抛可分类失败（非恒真放行）。"""
+    from qagents.l2_agents.base_agent import AgentFailure
+    from qledger.events import LLM_CALL_RETRIED
+    from qllm.defensive_parser import ParseError
+    from qllm.errors import SchemaViolation
+
+    calls = []
+
+    def complete(messages, **kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise SchemaViolation("未找到 JSON 块")
+        raise ParseError("JSON 解析失败: Expecting value")
+
+    agent, gov = _make_debate_agent(complete)
+    with pytest.raises(AgentFailure) as ei:
+        agent.run(_fixtures()[0], 0, [])
+    assert ei.value.format_error is True
+    assert "格式回灌重试 1 次后仍失败" in ei.value.message
+    assert "JSON 解析失败" in ei.value.message
+    assert len(calls) == 2
+    assert len([p for et, p in gov.event_log.events
+                if et == LLM_CALL_RETRIED]) == 1
