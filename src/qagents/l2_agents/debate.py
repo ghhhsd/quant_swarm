@@ -94,6 +94,12 @@ class DebateAgent(BaseAgent):
     # Q127 真机复测：推理型 qwen 输出 2048 预算里 reasoning_tokens
     # 占 1407，content 仍被 finish_reason=length 截断（9 候选 6 个辩论挂掉）。
     # 4096 给推理 + 结构化论点留足余量；STUB 短输出零行为变更。
+    # Q131 真机扫描（4096/6144/8192/12288 四档 × bear/bull 共 24 次，
+    # 加 4096 档多轮带历史 12 次 = 36 次全 finish_reason=stop）：
+    # completion 峰值 2180（reasoning 峰值 923），4096 已有 1.88× 余量；
+    # 更高档位成功率零增益，却按 base_agent.py:195 的
+    # len(prompt)//2 + max_tokens 线性放大预算扣减（8192 相对 4096 在
+    # 73 次调用上多扣约 299k，直接打穿 200k 单轮预算）。维持 4096。
     max_tokens = 4096
     default_temperature = 0.8  # 辩手温度略高，鼓励不同角度
 
