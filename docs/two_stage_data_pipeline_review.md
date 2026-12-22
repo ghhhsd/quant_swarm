@@ -320,6 +320,7 @@ scripts/build_*.py → D:/quant_data/parquet/fused_all/   ← 生产默认全市
 | 失败 span 归因与辩论 `max_tokens` 定档（Q131） | Q129 归档 5 个 ERROR span 全部来自 `codegen_failed`（3 预算剪枝 + 1 无 JSON 块 + 1 AST 白名单）；真实 LLM 扫描 4096/6144/8192/12288 四档 24 次 + 4096 多轮 12 次，36/36 `stop`，completion 峰值 2180，故维持 `DebateAgent.max_tokens=4096`，升档零收益且线性放大预算扣减 | 真机 36 次调用 + 定向 23 passed（2026-12-22，Q131） |
 | 失败分类纠偏与预算剪枝观测解耦（Q132） | `classify_codegen_failure` 将「未找到 JSON 块 / JSON 解析失败 / SchemaViolation」归入 `schema_validation`（修 Q129 seq315 误标）；观测页仅把 `codegen_failed`+`budget_exceeded` hop 标 `OK`/`outcome=budget_pruned`，真失败仍 `ERROR`，新增 `qs.codegen.failures` 按类分布与 `Budget Pruned` KPI，原始事件与 `event_log_refs` 零隐藏 | 定向 40 passed + 负向对照 + 基线 1594（2026-12-22，Q132） |
 | 辩论格式回灌重试与 Codegen AST 纠错增强（Q133） | `AgentFailure.format_error` 精确标记 `DefensiveParser` 结构错误；`DebateAgent` 仅对此类错误做 1 次同 provider 回灌重试并写 `llm_call_retried`（`trace_id`/`retry_of`），传输/预算错误不重试；`CodegenAgent` AST 纠错由 1 次提至 2 次并回灌被拒符号与累积历史，AST 白名单不放宽；首次成功与 STUB/replay 零行为变更 | 定向 49 passed + 真机正向烟测（2 次调用零重试）+ 基线 1598（2026-12-22，Q133） |
+| 画像级 model 贯通真实 HTTP 请求（Q134） | `audited_client` 将 `effective_model` 写入 payload、`adapter.chat` 优先取 `payload["model"]`，消除此前 `REASONING_MODEL=qwen3.7-plus` 在指纹里正确但实际请求发成 provider `pinned_model=qwen-plus` 的纪律断点；缺省回落 provider 层，STUB/replay 零变更 | 定向 117 passed / 4 skipped + 旧行为负向对照 + 真机单调用 `served_model=qwen3.7-plus` + 基线 1600（2026-12-22，Q134） |
 
 > 说明：Q118/Q121/Q122 的真机数据修复已提交（commit `a7bf3f3`、`73e4cf8`）；本文 R1 修复见 Q123 提交。其中“完整真机 12 步 Saga exit=0”出自 Q95，真机 backtested 3→6 出自 Q97/Q99，均早于本 HEAD。
 

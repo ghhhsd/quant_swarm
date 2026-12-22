@@ -132,3 +132,106 @@ def test_profile_model_reaches_audited_client_stub(tmp_path):
     completed = [e for e in log.events
                  if e.event_type == "llm_call_completed"][0]
     assert completed.payload["served_model"] == "deepseek-reasoner"
+
+
+class _FakeHTTP:
+    """捕获真实 HTTP 请求体，不联网。"""
+
+    def __init__(self, served_model: str):
+        self.calls = []
+        self.served_model = served_model
+
+    async def post(self, url, json, headers, timeout):
+        self.calls.append({"url": url, "body": dict(json)})
+        return _FakeResponse(self.served_model)
+
+
+class _FakeResponse:
+    def __init__(self, served_model: str):
+        self.status_code = 200
+        self._body = {
+            "model": served_model,
+            "choices": [{"message": {"content": '{"ok": true}'}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1,
+                      "total_tokens": 2},
+        }
+
+    def json(self):
+        return self._body
+
+
+def test_profile_model_reaches_real_http_body(tmp_path):
+    """Q134：真实 HTTP 路径的 body['model'] 必须严格等于 .env 画像模型。
+
+    回归断点：此前 adapter.chat 只读 provider 层 cfg.effective_model()，
+    导致 REASONING_MODEL=qwen3.7-plus 在指纹里正确、实际请求却发成
+    pinned_model=qwen-plus（两个不同模型，违反 provider 纪律）。
+    """
+    from qledger.event_log import SqliteEventLog
+    from qllm import create_llm_client
+    from qllm.config import PROVIDERS
+
+    # 前提：真实配置中画像模型与 provider pinned_model 确实是两个不同模型
+    assert PROVIDERS["qwen"].pinned_model == "qwen-plus"
+    assert PROVIDERS["qwen"].pinned_model != "qwen3.7-plus"
+
+    env = {
+        "REASONING_PROVIDER": "qwen",
+        "REASONING_MODEL": "qwen3.7-plus",
+        "DIVERSE_PROVIDER": "deepseek",
+        "DIVERSE_MODEL": "deepseek-flash",
+        "DASHSCOPE_API_KEY": "dummy",
+        "DEEPSEEK_API_KEY": "dummy",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        log = SqliteEventLog(str(tmp_path / "events.jsonl"))
+        client = create_llm_client(event_log=log)
+        fake = _FakeHTTP(served_model="qwen3.7-plus")
+        client._http, client._http_loop = fake, None
+        resp = client.complete_sync(
+            messages=[{"role": "user", "content": "x"}],
+            role="narrator", trace_id="t-q134-reasoning",
+        )
+        assert resp.ok is True
+        assert len(fake.calls) == 1
+        assert fake.calls[0]["body"]["model"] == "qwen3.7-plus"
+        assert fake.calls[0]["body"]["model"] != PROVIDERS["qwen"].pinned_model
+        assert resp.served_model == "qwen3.7-plus"
+        completed = [e for e in log.events
+                     if e.event_type == "llm_call_completed"][0]
+        assert completed.payload["routing"]["model"] == fake.calls[0]["body"]["model"]
+        assert completed.payload["served_model"] == "qwen3.7-plus"
+
+        # 异构画像：debate_bear 走 diverse / deepseek-flash
+        fake2 = _FakeHTTP(served_model="deepseek-flash")
+        client._http, client._http_loop = fake2, None
+        resp2 = client.complete_sync(
+            messages=[{"role": "user", "content": "x"}],
+            role="debate_bear", trace_id="t-q134-diverse",
+        )
+        assert resp2.ok is True
+        assert fake2.calls[0]["body"]["model"] == "deepseek-flash"
+        assert completed.payload["routing"]["provider"] == "qwen"
+
+
+def test_profile_model_falls_back_to_provider_when_unset(tmp_path):
+    """负向对照：画像级 model 未配置时回落 provider 层，绝不发空模型名。"""
+    from qledger.event_log import SqliteEventLog
+    from qllm import create_llm_client
+
+    env = {
+        "REASONING_PROVIDER": "qwen",
+        "QWEN_MODEL": "qwen-max-2025-01-01",
+        "DASHSCOPE_API_KEY": "dummy",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        log = SqliteEventLog(str(tmp_path / "events.jsonl"))
+        client = create_llm_client(event_log=log)
+        fake = _FakeHTTP(served_model="qwen-max-2025-01-01")
+        client._http, client._http_loop = fake, None
+        resp = client.complete_sync(
+            messages=[{"role": "user", "content": "x"}],
+            role="narrator", trace_id="t-q134-fallback",
+        )
+        assert resp.ok is True
+        assert fake.calls[0]["body"]["model"] == "qwen-max-2025-01-01"

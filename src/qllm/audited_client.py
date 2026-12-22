@@ -399,7 +399,11 @@ class AuditedLLMClient:
                 max_tokens, trace_id=trace_id)
 
             # 5) 快照请求
+            # v6.12/Q134：把生效模型名显式传入 payload，使「指纹 / 血统 /
+            # 发往 API」严格同一字符串。此前 adapter 只读 cfg.effective_model()
+            # （provider 层），导致画像级 REASONING_MODEL 等在真机上被忽略。
             payload = {
+                "model": effective_model,
                 "messages": budget.messages,
                 "temperature": temperature,
                 "max_tokens": max_tokens,

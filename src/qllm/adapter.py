@@ -30,8 +30,12 @@ class OpenAICompatibleAdapter:
             "Authorization": f"Bearer {get_api_key(self.cfg)}",
             "Content-Type": "application/json",
         }
+        # v6.12/Q134：优先使用内核传入的画像级生效模型（与请求指纹逐位一致）；
+        # 缺省才回落 provider 层 cfg.effective_model()，防止画像级 .env 覆盖
+        # 在真实 HTTP 路径被静默忽略（如 REASONING_MODEL=qwen3.7-plus 被
+        # pinned_model=qwen-plus 顶替）。
         body = {
-            "model": self.cfg.effective_model(),
+            "model": payload.get("model") or self.cfg.effective_model(),
             "messages": payload["messages"],
             "temperature": payload.get("temperature", 0.0),
             "top_p": payload.get("top_p", 1.0),
