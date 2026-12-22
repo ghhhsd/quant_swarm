@@ -145,8 +145,11 @@ def run_step(name: str, cmd: list[str], log_dir: Path,
              retry_transient: bool = True) -> int:
     """执行一步；瞬时错误重试一次，日志落盘。"""
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"full_incremental_{name}.log"
     for attempt in (1, 2):
+        log_path = log_dir / (
+            f"full_incremental_{name}.log" if attempt == 1
+            else f"full_incremental_{name}_retry.log"
+        )
         t0 = time.time()
         with log_path.open("w", encoding="utf-8") as fh:
             proc = subprocess.run(cmd, cwd=str(_ROOT), stdout=fh,

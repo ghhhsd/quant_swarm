@@ -123,6 +123,31 @@ def test_pit_financials_asof_no_lookahead():
     assert out2["roe"].null_count() == 3
 
 
+def test_incremental_finalize_also_fetches(monkeypatch):
+    """回归守卫：--incremental --finalize 必须「先续拉再追加」，不得短路漏拉。
+
+    负向对照：旧版单独 --finalize 只落盘、不拉取（保持历史语义）。
+    """
+    calls = []
+    monkeypatch.setattr(ffa, "load_codes", lambda *a, **k: ["000001.SZ"])
+    monkeypatch.setattr(ffa, "fetch_phase", lambda *a, **k: calls.append("fetch") or 0)
+    monkeypatch.setattr(ffa, "finalize_phase", lambda *a, **k: calls.append("finalize") or 0)
+    monkeypatch.setattr(ffa, "DataLayout", lambda: type("L", (), {"ensure_dirs": lambda self: self, "events_dir": Path(".")})())
+    monkeypatch.setattr(ffa, "SqliteEventLog", lambda *a, **k: None)
+
+    monkeypatch.setattr(sys, "argv",
+                        ["fetch_ftshare_all.py", "--kind", "valuation",
+                         "--incremental", "--finalize"])
+    assert ffa.main() == 0
+    assert calls == ["fetch", "finalize"]
+
+    calls.clear()
+    monkeypatch.setattr(sys, "argv",
+                        ["fetch_ftshare_all.py", "--kind", "valuation", "--finalize"])
+    assert ffa.main() == 0
+    assert calls == ["finalize"]
+
+
 def test_full_market_steps_contain_no_30_only_scripts():
     """守卫：全量日更 4 步全部指向全量脚本，不再引用任何 30 只脚本。"""
     steps = fi._steps("20261222", 5000, skip_price=False)

@@ -289,7 +289,9 @@ def main() -> int:
     kinds = list(KIND_SPECS) if args.kind == "all" else [args.kind]
     end = args.end or today_yyyymmdd()
 
-    if args.finalize:
+    # 旧版 --finalize 单独调用只做落盘；路线 B 的
+    # --incremental --finalize 则先续拉再追加新分区（避免编排漏拉）。
+    if args.finalize and not args.incremental:
         expected = len(load_codes(layout, args.limit)) if args.limit else None
         for kind in kinds:
             rc = finalize_phase(kind, layout, event_log, verify=args.verify,
@@ -307,6 +309,13 @@ def main() -> int:
                          incremental=args.incremental)
         if rc and not args.resume:
             print(f"[{kind}] 有失败项，可用 --resume 重试")
+        if args.finalize:
+            expected = len(codes) if args.limit else None
+            frc = finalize_phase(kind, layout, event_log, verify=args.verify,
+                                 expected_assets=expected,
+                                 min_coverage=args.min_coverage)
+            if frc != 0:
+                return frc
     return 0
 
 
