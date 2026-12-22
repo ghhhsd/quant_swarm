@@ -3266,5 +3266,6 @@ LLM 后端 STUB 先跑通；replay 底座连根删除。
 ### 70.3 测试与调度
 
 - `src/tests/integration/test_incremental_coverage.py`、`test_incremental_fused_schema.py` 改写为全市场覆盖率/PIT as-of/22 列契约断言（含负向对照）；删除 `test_build_market_cap.py`；`test_qdata_cli_scripts.py` 脚本数守卫 51→41。
+- **实跑暴露并修复的两处缺陷（2026-12-23）**：① `fetch_ftshare_all.py --incremental --finalize` 被 `--finalize` 短路跳过续拉，改成「先续拉再追加」并加回归守卫（含旧语义负向对照）；② `build_fused_all.py` 的 `load_financials_pit()` 与 `load_deep()` 用 `(financials_full / 'date=*/*.parquet').parent.exists()` 判目录存在，字面 `date=*` 恒为 False，导致 210,436 行财务事件整表跳过、端到端回填 `verify_full_chain()` 报 `roe` 全空；改为 `source_parquet_dir('financials_full').exists()` 并加真实分区布局的回归守卫。修复后将本轮 5 个残缺新分区（12-16~12-22）备份移出重写，最终 `fused_all` 2026-12-22 为 5575×22、roe 非空 5205/5575，全链 5 表最新分区均达 12-22。
 - 调度合并：原 18:30 全市场价量自动化 `941a9c94...` 暂停，其职责并入 `f8dfbce6...`（改名「全市场每日增量拉取与融合追加（fused_all 路线B）」，18:30 触发），避免重复下载 dump。
 - 注意：历史章节（§5~§69）中列出的 30 只脚本为实施当时的历史记录，已被本节清退；当前脚本清单以 `scripts/` 实存 41 个为准。

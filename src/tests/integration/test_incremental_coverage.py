@@ -123,6 +123,32 @@ def test_pit_financials_asof_no_lookahead():
     assert out2["roe"].null_count() == 3
 
 
+def test_load_financials_pit_reads_glob_partitions(tmp_path):
+    """回归守卫：按 date=*/*.parquet 读取 financials_full，不得用 glob.parent.exists()。
+
+    负向对照：(fin_dir / 'date=*/*.parquet').parent 是字面 'date=*' 目录，
+    即使 fin_dir 存在也恒为 False，旧实现因此跳过全部 210,436 行财务事件。
+    """
+    fin_dir = tmp_path / "financials_full"
+    _write_partition(tmp_path, "financials_full", _date(2026, 10, 30),
+                     pl.DataFrame({
+                         "date": [_date(2026, 10, 30)],
+                         "asset": ["000002.SZ"],
+                         "report_date": ["2026-09-30"],
+                         "announce_date": ["2026-10-30"],
+                         "roe": [-0.228],
+                         "gross_margin": [0.21],
+                         "yoy_revenue_growth": [-0.05],
+                     }))
+    assert fin_dir.exists()
+    assert not (fin_dir / bfa.BASE_GLOB).parent.exists()  # 旧判据恒假
+
+    layout = type("L", (), {"source_parquet_dir": lambda self, name: tmp_path / name})()
+    fin = bfa.load_financials_pit(layout)
+    assert fin.height == 1
+    assert fin["roe"].to_list() == [-0.228]
+
+
 def test_incremental_finalize_also_fetches(monkeypatch):
     """回归守卫：--incremental --finalize 必须「先续拉再追加」，不得短路漏拉。
 

@@ -104,9 +104,11 @@ def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
 
     # 3) 财务三字段（roe/毛利率/营收增速）：优先全市场 PIT 表 financials_full
     #    （同花顺披露当时数值 + efinance 真实披露日），缺失时回落 fused 的 30 只。
-    fin_p = layout.source_parquet_dir("financials_full") / BASE_GLOB
+    fin_dir = layout.source_parquet_dir("financials_full")
+    fin_p = fin_dir / BASE_GLOB
     fin_cols = []
-    if fin_p.parent.exists():
+    # 不能用 glob 路径的 parent.exists()：parent 是字面 "date=*" 目录，恒为 False
+    if fin_dir.exists():
         fin_lf = pl.scan_parquet(str(fin_p))
         fin_cols = [c for c in FIN_COLS if c in fin_lf.collect_schema()]
         if fin_cols:
@@ -156,8 +158,9 @@ def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
 
 def load_financials_pit(layout: DataLayout) -> pl.DataFrame:
     """读 financials_full 事件表，按真实披露交易日排序用于 as-of 合并。"""
-    path = layout.source_parquet_dir("financials_full") / BASE_GLOB
-    if not path.parent.exists():
+    fin_dir = layout.source_parquet_dir("financials_full")
+    path = fin_dir / BASE_GLOB
+    if not fin_dir.exists():
         return pl.DataFrame()
     cols = ["date", "asset", "report_date", "announce_date", *FIN_COLS]
     fin = pl.scan_parquet(str(path))
