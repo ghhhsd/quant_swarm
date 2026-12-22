@@ -1,10 +1,10 @@
-# 量化科研多 Agent 自主进化系统（设计版本 CURRENT_VERSION: v6.24）
+# 量化科研多 Agent 自主进化系统（设计版本 CURRENT_VERSION: v6.26）
 
 全自动、具备自我进化与免疫机制的量化因子挖掘与策略迭代系统。
 通过 LLM 模拟对冲基金科研团队，实现完整的"假设 → 校验 → 编码 → 回测 → 演化 → 门控 → 验收 → 沉淀 → Agent 自进化"闭环。
 
 > 本文件描述**当前设计与实现状态**。设计正文见
-> `docs/factor_mining_implementation_plan.md`（最新章节 CURRENT_VERSION: §69 / CURRENT_VERSION: v6.24）。
+> `docs/factor_mining_implementation_plan.md`（最新章节 CURRENT_VERSION: §70 / CURRENT_VERSION: v6.26）。
 > 数据接入实施细节见 `docs/data_fill_strategy.md`（v6.24）。
 > 数据接入与因子研究彻底解耦见 `docs/data_research_decoupling_design.md`（阶段 1 已落地：中立包 `quant_panel` + 生产侧产物物化 + 研究侧只吃钉版本 Panel + 15 条可失败断言；阶段 2 已落地见该稿 §10：生产侧迁出为独立包 `quant_ingest`、`quant_swarm.core.data` 彻底删除、数据侧事件名与事件日志依赖一并切断、断言 B1–B8 全绿；阶段 3 已落地见该稿 §11：探索态双态门控 + N 计数守卫 + 产物 catalog 与保留/回收，断言 C1–C12 全绿；阶段 4 已落地见该稿 §12：多进程写入数据链的文件锁串行化底座，断言 D1–D5 全绿；A′ 切主链路已落地见 `docs/quant_ingest_convergence_review.md` §9：fused 单表直读 Panel、产物层物理删除、窗口内指纹重放校验，14 条断言全绿）。
 > 设计有任何变更时，必须同步更新本文件（见下方「维护约定」）。
@@ -388,6 +388,10 @@ quant_swarm/
 - **核心特性**：`scripts/fetch_incremental.py` 由 30 只增量改造为全市场日更编排（交易日检查 → `run_ths_daily.py` → `fetch_ftshare_all.py --incremental --finalize --verify` → `build_valuation_full.py --incremental` → `build_fused_all.py --incremental --deep-source ftshare_all` → `verify_full_chain()`）；解除 `fetch_ftshare_all.py` 写死 `END_DATE="20261203"`，深度源按缓存最大日期+1 续拉；`build_fused_all.py` 新增 PIT as-of 财务合并（`announce_date <= trade_date` 取最近一期，修复 Q118 遗留 `roe` 全空）；全链路 `append_partitioned` + 新分区覆盖率/空值断言，残缺拒写、旧分区不动。
 - **脚本清退**：删除 10 个有全量替代的 30 只脚本（`fetch_ftshare_series.py`、`fetch_tencent_history.py`、`fetch_wudao_price.py`、`fetch_history_series.py`、`fetch_zhitu_fundamental.py`、`build_market_cap.py`、`build_fused_zhitu.py`、`fuse_sources.py`、`unify_fused_hfq.py`、`fetch_12y_history.py`），删除旧测试 `test_build_market_cap.py`，`scripts/` 由 51→41 个，测试基线 `CURRENT_BASELINE: 1592 passed / 5 skipped / 0 failed`。历史章节中提到的 30 只脚本均为当时记录，以本节与 `docs/factor_mining_implementation_plan.md` §70 为准。
 - **未实现项**：`financials_full` 自身仍停在 11-13（全市场财报披露日源未日更，PIT as-of 会沿用最近已披露值，不编造）；同花顺 dump T+1 节奏导致当日日更最多拿到 T-1 价量；`market_daily_full`/`fused_full`/`fused_deep` 历史表保留不动。
+
+## 过渡归档清退（Q136，2026-12-22）
+
+- **目录结构变更**：物理删除 `archive/`（Q59 过渡留档 `archive/q59_dead_code_tests/` 40 文件，含 39 个依赖已删 `quant_swarm.*`/`quant_ingest`/`quant_panel` 旧包的测试）。这些用例本就不在 pytest `testpaths` 内，Q98/Q99 删除旧包后已不可运行；守卫 `src/tests/architecture/test_dead_code_guard.py` 相应由「断言归档存在」改为「断言 `archive/` 清零」（先红后绿），测试基线保持不变。
 
 ## 维护约定
 

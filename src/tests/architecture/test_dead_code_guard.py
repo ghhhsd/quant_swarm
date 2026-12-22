@@ -14,6 +14,11 @@ import + importlib 字面量」两类解析（初稿口径）必然把 narrator 
 （28 个纯死代码测试整档归档、16 个混合文件拆分后归档原文，主套件保留 69 个
 不依赖死模块的用例），再把余下 55 模块删除。`test_no_active_test_imports_deleted`
 守住主套件不再引用已删模块——这是"先迁测试再删"的可失败判据。
+
+Q136（2026-12-22 收尾）：Q98/Q99 已物理删除 `quant_swarm` 及 `quant_ingest`/
+`quant_panel` 旧包，归档测试 import 的模块全部不存在、已不可运行；原
+`test_archived_tests_are_outside_active_suite` 改为 `test_q59_archive_is_physically_removed`
+（断言归档目录整体清零，可失败判据：任何归档文件回流即变红）。
 """
 from __future__ import annotations
 
@@ -484,11 +489,11 @@ def test_no_active_test_imports_deleted():
     assert not offenders, f"主套件仍引用已删模块（须先迁测试）: {offenders}"
 
 
-def test_archived_tests_are_outside_active_suite():
-    """归档测试必须保留在主套件之外（pytest testpaths 不含 archive/）。"""
-    assert (ARCHIVE / "README.md").is_file(), "归档目录缺说明文件"
-    archived = sorted(p.relative_to(ARCHIVE).as_posix() for p in ARCHIVE.rglob("test_*.py"))
-    # Q59 接线阶段从归档迁回 5 个测试文件（experiment_anchor / referee_isolate /
-    # run_lifecycle / cost_benefit_feedback / run_context），44 → 39。
-    assert len(archived) >= 39, f"归档测试文件不足（应至少 39 个）: {len(archived)}"
+def test_q59_archive_is_physically_removed():
+    """Q136：Q59 过渡归档已物理清零，且主套件 testpaths 不含 archive/。
+
+    可失败判据：归档目录或任一归档文件回流即变红。
+    """
+    assert not (ROOT / "archive").exists(), "archive/ 目录应已在 Q136 整体删除"
+    assert not ARCHIVE.exists(), "Q59 归档目录不应残留"
     assert not ARCHIVE.is_relative_to(TESTS), "归档目录不能位于 pytest testpaths 内"
