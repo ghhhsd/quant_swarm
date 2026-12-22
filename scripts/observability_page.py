@@ -74,12 +74,26 @@ ERROR_EVENTS = {"codegen_failed", "llm_call_failed", "saga_step_failed",
 BUDGET_PRUNED_CATEGORY = "budget_exceeded"
 
 
-def _is_budget_pruned(ev: Event) -> bool:
+def _classify_failure(error_text: str) -> str:
+    """复用权威失败分类器，避免观测层重复实现口径（Q132）。"""
+    if not error_text:
+        return ""
+    try:
+        from qkernel.failure import classify_codegen_failure
+        return str(classify_codegen_failure(error_text))
+    except ImportError:
+        return ""
+
+
+def _is_budget_pruned_payload(event_type: str, payload: Dict[str, Any]) -> bool:
     """是否为预算闸门剪枝产生的 codegen_failed（严格按 payload 分类标签）。"""
-    if ev.event_type != "codegen_failed":
+    if event_type != "codegen_failed":
         return False
-    p = dict(ev.payload or {})
-    return str(p.get("failure_category") or "") == BUDGET_PRUNED_CATEGORY
+    return str((payload or {}).get("failure_category") or "") == BUDGET_PRUNED_CATEGORY
+
+
+def _is_budget_pruned(ev: Event) -> bool:
+    return _is_budget_pruned_payload(ev.event_type, dict(ev.payload or {}))
 
 
 def load_events(path: Path, conn: Optional[sqlite3.Connection] = None) -> List[Tuple[int, Event]]:
@@ -247,6 +261,7 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
 
     by_run: Dict[str, List[Tuple[int, Event]]] = defaultdict(list)
     logs: List[Dict[str, Any]] = []
+    logs_by_run: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
     for seq, ev in records:
         payload = dict(ev.payload or {})
@@ -282,8 +297,10 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
             "truncated": truncated,
             "payload": safe,
         })
+        logs_by_run[run_id].append(logs[-1])
 
     traces: List[Dict[str, Any]] = []
+    flows: Dict[str, Dict[str, Any]] = {}
     for run_id, run_records in by_run.items():
         root = _make_span(run_id, "root", "run", "INTERNAL", None, run_records)
         spans: List[Dict[str, Any]] = [root]
@@ -398,8 +415,50 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
             "event_count": len(run_records),
             "spans": spans,
         })
+        flows[run_id] = _build_flow_for_run(run_id, run_records, spans)
 
     traces.sort(key=lambda t: t["start_time"], reverse=True)
+    # 全局 seq→stage 合并（seq 在 append-only 事件流内唯一）
+    seq_to_stage: Dict[str, str] = {}
+    for f in flows.values():
+        seq_to_stage.update(f["seq_to_stage"])
+    for e in logs:
+        e["stage"] = seq_to_stage.get(str(e["seq"]), "")
+    runs = []
+    flow_by_run: Dict[str, Dict[str, Any]] = {}
+    for t in traces:
+        rid = t["run_id"]
+        f = flows[rid]
+        llm = [s for s in t["spans"] if s["name"].startswith("llm:")]
+        llm_completed = [e for e in logs_by_run[rid]
+                         if e["event_type"] == "llm_call_completed"]
+        runs.append({
+            "run_id": rid,
+            "start_time": t["start_time"], "end_time": t["end_time"],
+            "duration_ms": t["duration_ms"],
+            "event_count": t["event_count"], "span_count": t["span_count"],
+            "error_count": t["error_count"],
+            "first_seq": t["spans"][0]["event_log_refs"][0]["seq"] if t["spans"] and t["spans"][0]["event_log_refs"] else None,
+            "last_seq": max((r["seq"] for s in t["spans"] for r in s["event_log_refs"]), default=None),
+            "llm_calls": len(llm_completed),
+            "candidates": len(f["candidates"]),
+            "summary": {
+                "events": t["event_count"],
+                "spans": t["span_count"],
+                "error_spans": t["error_count"],
+                "budget_pruned": sum(1 for e in logs_by_run[rid]
+                                     if _is_budget_pruned_payload(e["event_type"], e["payload"])),
+                "llm_calls": len(llm_completed),
+                "llm_ms": round(sum(s["duration_ms"] for s in llm), 3),
+                "backtested": sum(1 for e in logs_by_run[rid] if e["event_type"] == "backtested"),
+                "promoted": sum(1 for e in logs_by_run[rid] if e["event_type"] == "promoted"),
+                "codegen_failed": sum(1 for e in logs_by_run[rid] if e["event_type"] == "codegen_failed"),
+                "l7_proposals": sum(1 for e in logs_by_run[rid]
+                                    if "proposal" in e["event_type"] and e["event_type"].endswith("_proposed")),
+            },
+        })
+        f.pop("seq_to_stage", None)
+        flow_by_run[rid] = f
     metrics = _build_metrics(logs, traces)
     all_spans = [s for t in traces for s in t["spans"]]
     return _json_finite({
@@ -412,6 +471,7 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
             "source.path": source_path,
             "event.count": len(records),
             "trace.count": len(traces),
+            "run.count": len(runs),
             "span.count": len(all_spans),
             "chain.verified": chain_check["verified"] if chain_check else None,
             "chain.events": chain_check["events"] if chain_check else None,
@@ -419,6 +479,8 @@ def build_otel_model(records: List[Tuple[int, Event]], source_path: str,
             "attribution.counts": dict(Counter(e["attribution"] for e in logs)),
         },
         "traces": traces,
+        "runs": runs,
+        "flow": flow_by_run,
         "metrics": metrics,
         "logs": logs,
     })
@@ -431,6 +493,260 @@ def _service_version() -> str:
             if line.startswith("version = "):
                 return line.split("=", 1)[1].strip().strip('"')
     return "unknown"
+
+
+# 与 src/qorchestrator/orchestrator.py:526-548 的 SagaExecutor.add_step 顺序恒等。
+# 仅作展示标签与排序骨架；每步是否存在/完成/跳过/失败，一律由真实事件派生。
+SAGA_STEP_ORDER: Tuple[Tuple[str, str], ...] = (
+    ("l0_freeze_and_invariants", "L0 冻结与不变量"),
+    ("l1_research_policy", "L1 研究策略"),
+    ("l1_narrator", "L1 叙事生成"),
+    ("l1_proxy_screen", "L1 代理粗筛"),
+    ("l2_agent_coding", "L2 多智能体编码"),
+    ("l4_sandbox_and_backtest", "L4 沙箱回测"),
+    ("l5_invariant_referees", "L5 不变量裁判"),
+    ("l5_vag_gate", "L5 VAG 准入"),
+    ("l5_ablation", "L5 消融对照"),
+    ("l6_shadow", "L6 影子观察"),
+    ("l6_promotion", "L6 晋升"),
+    ("l7_evolution_tick", "L7 学习演化"),
+)
+SAGA_STEP_LABELS = dict(SAGA_STEP_ORDER)
+_TAIL_STAGE = "_tail"
+
+
+def _stage_of_seq(run_records: List[Tuple[int, Event]]) -> Tuple[Dict[int, str], List[Dict[str, Any]]]:
+    """按真实 saga_step_started/completed/skipped/failed 的 seq 区间归属事件阶段。
+
+    区间来自权威事件，不按固定耗时或猜测推断；不在任何区间内的事件标空，
+    超过最后区间结束的事件归 `_tail`（run_phase_completed / run_context_closed）。
+    """
+    spans: Dict[str, Dict[str, Any]] = {}
+    for name, label in SAGA_STEP_ORDER:
+        spans[name] = {
+            "name": name, "label": label, "status": "pending",
+            "start_seq": None, "end_seq": None,
+            "start_time": None, "end_time": None,
+            "duration_ms": 0.0, "event_count": 0, "llm_count": 0,
+            "error_count": 0, "budget_pruned": 0, "event_types": {},
+        }
+    for seq, ev in run_records:
+        p = dict(ev.payload or {})
+        step = str(p.get("step") or "")
+        if step not in spans:
+            continue
+        st = spans[step]
+        if ev.event_type == "saga_step_started" and st["start_seq"] is None:
+            st["start_seq"] = seq
+            st["start_time"] = ev.timestamp
+        elif ev.event_type in ("saga_step_completed", "saga_step_skipped",
+                               "saga_step_failed"):
+            st["end_seq"] = seq
+            st["end_time"] = ev.timestamp
+            st["status"] = {"saga_step_completed": "completed",
+                            "saga_step_skipped": "skipped",
+                            "saga_step_failed": "failed"}[ev.event_type]
+            if ev.event_type == "saga_step_failed":
+                st["error"] = str(p.get("error") or "")[:300]
+            elif ev.event_type == "saga_step_skipped":
+                st["skip_reason"] = str(p.get("skip_reason") or "")[:300]
+
+    known = [st for st in spans.values() if st["start_seq"] is not None]
+    known.sort(key=lambda s: s["start_seq"])
+    last_end = max((s["end_seq"] or s["start_seq"]) for s in known) if known else 0
+    seq_to_stage: Dict[int, str] = {}
+    for st in known:
+        lo = st["start_seq"]
+        hi = st["end_seq"] if st["end_seq"] is not None else (
+            next((n["start_seq"] - 1 for n in known if n["start_seq"] > lo), last_end))
+        st["_lo"], st["_hi"] = lo, hi
+        for seq, _ in run_records:
+            if lo <= seq <= hi:
+                seq_to_stage[seq] = st["name"]
+    for seq, _ in run_records:
+        if seq > last_end and last_end > 0:
+            seq_to_stage.setdefault(seq, _TAIL_STAGE)
+    return seq_to_stage, known, spans
+
+
+def _build_flow_for_run(run_id: str,
+                        run_records: List[Tuple[int, Event]],
+                        run_spans: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """按代码流程派生三层视图：Saga 步骤 / 候选因子流水线 / LLM 原子耗时。
+
+    所有状态、指标、耗时均来自真实事件字段或真实 span 时间戳；缺失即标
+    pending/none，不补造。候选的 start→end 是 hid 生命周期跨度，不是独占耗时。
+    """
+    seq_to_stage, _, steps_by_name = _stage_of_seq(run_records)
+    # 完整 12 步骨架按代码顺序恒展示；未发生事件的步骤标 pending，不补造耗时
+    for st in steps_by_name.values():
+        lo, hi = st.pop("_lo", None), st.pop("_hi", None)
+        if lo is None:
+            continue
+        recs = [(seq, ev) for seq, ev in run_records if lo <= seq <= hi]
+        st["event_count"] = len(recs)
+        st["event_types"] = dict(Counter(ev.event_type for _, ev in recs).most_common())
+        st["llm_count"] = sum(1 for _, ev in recs if ev.event_type == "llm_call_completed")
+        st["error_count"] = sum(1 for _, ev in recs
+                                if ev.event_type in ERROR_EVENTS and not _is_budget_pruned(ev))
+        st["budget_pruned"] = sum(1 for _, ev in recs if _is_budget_pruned(ev))
+        if st["start_time"] is not None and st["end_time"] is not None:
+            st["duration_ms"] = round((st["end_time"] - st["start_time"]) * 1000.0, 3)
+
+    # 收尾事件（run_phase_completed / run_context_closed）单列，不混入 Saga 12 步
+    tail_recs = [(seq, ev) for seq, ev in run_records
+                 if seq_to_stage.get(seq) == _TAIL_STAGE]
+    stages = list(steps_by_name.values())
+    if tail_recs:
+        stages.append({
+            "name": _TAIL_STAGE, "label": "收尾与运行上下文关闭", "status": "completed",
+            "start_seq": tail_recs[0][0], "end_seq": tail_recs[-1][0],
+            "start_time": tail_recs[0][1].timestamp, "end_time": tail_recs[-1][1].timestamp,
+            "duration_ms": round((tail_recs[-1][1].timestamp - tail_recs[0][1].timestamp) * 1000.0, 3),
+            "event_count": len(tail_recs),
+            "event_types": dict(Counter(ev.event_type for _, ev in tail_recs).most_common()),
+            "llm_count": sum(1 for _, ev in tail_recs if ev.event_type == "llm_call_completed"),
+            "error_count": sum(1 for _, ev in tail_recs
+                               if ev.event_type in ERROR_EVENTS and not _is_budget_pruned(ev)),
+            "budget_pruned": 0,
+        })
+
+    # 候选因子：按 hid 聚合真实事件，逐阶段点亮状态
+    cand_recs: Dict[str, List[Tuple[int, Event]]] = defaultdict(list)
+    for seq, ev in run_records:
+        hid = _hop_key(dict(ev.payload or {}))
+        if hid:
+            cand_recs[hid].append((seq, ev))
+    candidates: List[Dict[str, Any]] = []
+    for hid, recs in sorted(cand_recs.items()):
+        c: Dict[str, Any] = {
+            "hid": hid, "family": "", "direction": "", "decay": "",
+            "expression": "", "ast_depth": None,
+            "proxy": None, "stages": {}, "outcome": "proposed",
+            "ic": None, "sharpe": None, "failure_category": "", "error": "",
+            "admitted": None, "failure_stage": "",
+            "start_seq": recs[0][0], "end_seq": recs[-1][0],
+            "event_count": len(recs),
+            "duration_ms": round((recs[-1][1].timestamp - recs[0][1].timestamp) * 1000.0, 3),
+            "span_semantics": "lifecycle_span",
+            "seqs": [seq for seq, _ in recs],
+        }
+        hop_state: Dict[str, str] = {}
+        for seq, ev in recs:
+            p = dict(ev.payload or {})
+            narrative = p.get("narrative") if isinstance(p.get("narrative"), dict) else {}
+            merged = {**narrative, **p}
+            for k in ("family", "direction", "decay", "expression", "ast_depth"):
+                if merged.get(k) is not None and c[k] in ("", None):
+                    c[k] = merged[k]
+            if ev.event_type == "proxy_screened":
+                c["proxy"] = {k: p.get(k) for k in ("passed", "reason", "stage", "proxy_score")}
+            elif ev.event_type == "agent_hop_completed":
+                role = str(p.get("role") or "")
+                key = {"analyst_technical": "analysts", "analyst_fundamental": "analysts",
+                       "debate": "debate", "plan_gate": "plan", "codegen": "codegen"}.get(role)
+                if key:
+                    err_text = str(p.get("error") or "")
+                    if p.get("ok"):
+                        hop_state[key] = "ok"
+                    elif _classify_failure(err_text) == BUDGET_PRUNED_CATEGORY:
+                        hop_state[key] = "budget_pruned"
+                    else:
+                        hop_state[key] = "error"
+                    if not p.get("ok") and err_text:
+                        c["error"] = err_text[:300]
+            elif ev.event_type == "codegen_failed":
+                hop_state["codegen"] = "budget_pruned" if _is_budget_pruned(ev) else "error"
+                c["failure_category"] = str(p.get("failure_category") or "")
+                c["error"] = str(p.get("error") or c["error"])[:300]
+            elif ev.event_type == "l2_encoded":
+                hop_state.setdefault("codegen", "ok")
+                c["expression"] = str(p.get("expression") or c["expression"])
+                c["ast_depth"] = p.get("ast_depth", c["ast_depth"])
+            elif ev.event_type == "backtested":
+                hop_state["backtest"] = "ok"
+                if p.get("ic") is not None:
+                    c["ic"] = p["ic"]
+                if p.get("sharpe") is not None:
+                    c["sharpe"] = p["sharpe"]
+            elif ev.event_type == "referee_vote_cast":
+                hop_state["referee"] = "ok"
+            elif ev.event_type in ("gate_decision", "vag_decision"):
+                key = "vag" if ev.event_type == "vag_decision" else "gate"
+                hop_state[key] = "admitted" if p.get("admitted") else "rejected"
+                c["admitted"] = bool(p.get("admitted")) if "admitted" in p else c["admitted"]
+                c["failure_stage"] = str(p.get("failure_stage") or c["failure_stage"])
+            elif ev.event_type == "promoted":
+                hop_state["promoted"] = "ok"
+        c["stages"] = hop_state
+        if hop_state.get("promoted") == "ok":
+            c["outcome"] = "promoted"
+        elif hop_state.get("vag") == "admitted":
+            c["outcome"] = "vag_admitted"
+        elif hop_state.get("vag") == "rejected" or hop_state.get("gate") == "rejected":
+            c["outcome"] = "gate_rejected"
+        elif hop_state.get("backtest") == "ok":
+            c["outcome"] = "backtested"
+        elif hop_state.get("codegen") == "budget_pruned":
+            c["outcome"] = "budget_pruned"
+        elif hop_state.get("codegen") == "error":
+            c["outcome"] = "codegen_failed"
+        elif c["proxy"] and c["proxy"].get("passed") is False:
+            c["outcome"] = "screened_out"
+        candidates.append(c)
+
+    # LLM 原子耗时（真实 llm:* span 首末时间，不混入 agent_hop 生命周期跨度）
+    llm_spans = [s for s in run_spans if s["name"].startswith("llm:")]
+    role_agg: Dict[str, Dict[str, Any]] = {}
+    llm_rows: List[Dict[str, Any]] = []
+    for s in llm_spans:
+        role = s["name"][4:]
+        a = s["attributes"]
+        refs = s["event_log_refs"]
+        rec = {
+            "role": role, "duration_ms": s["duration_ms"], "status": s["status"],
+            "provider": a.get("provider", ""), "served_model": a.get("served_model") or a.get("model") or "",
+            "input_tokens": a.get("input_tokens"), "output_tokens": a.get("output_tokens"),
+            "start_time": s["start_time"], "start_seq": refs[0]["seq"] if refs else None,
+        }
+        llm_rows.append(rec)
+        agg = role_agg.setdefault(role, {
+            "role": role, "calls": 0, "total_ms": 0.0, "max_ms": 0.0,
+            "input_tokens": 0, "output_tokens": 0, "providers": set(), "models": set(),
+        })
+        agg["calls"] += 1
+        agg["total_ms"] += s["duration_ms"]
+        agg["max_ms"] = max(agg["max_ms"], s["duration_ms"])
+        agg["input_tokens"] += int(a.get("input_tokens") or 0)
+        agg["output_tokens"] += int(a.get("output_tokens") or 0)
+        if a.get("provider"):
+            agg["providers"].add(str(a["provider"]))
+        if rec["served_model"]:
+            agg["models"].add(str(rec["served_model"]))
+    roles = []
+    for r in role_agg.values():
+        total = r.pop("total_ms")
+        r["total_ms"] = round(total, 3)
+        r["avg_ms"] = round(total / r["calls"], 3)
+        r["max_ms"] = round(r["max_ms"], 3)
+        r["providers"] = sorted(r.pop("providers"))
+        r["models"] = sorted(r.pop("models"))
+        roles.append(r)
+    roles.sort(key=lambda r: -r["total_ms"])
+
+    return {
+        "run_id": run_id,
+        "steps": stages,
+        "candidates": candidates,
+        "llm_roles": roles,
+        "llm_calls": llm_rows,
+        "seq_to_stage": {str(k): v for k, v in seq_to_stage.items()},
+        "semantics": {
+            "step_interval": "真实 saga_step_started/completed/skipped/failed 的 seq 区间",
+            "candidate_duration": "hid 生命周期跨度（含其它候选执行时间），非独占耗时",
+            "llm_duration": "真实 llm_call_initiated→completed/failed 时间戳差（原子调用耗时）",
+        },
+    }
 
 
 def _build_metrics(logs: List[Dict[str, Any]],
@@ -516,7 +832,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>quant-swarm · OpenTelemetry 风格观测台</title>
+<title>quant-swarm · 运行流程观测台</title>
 <style>
 :root{
   --bg:#0b1020; --panel:#121a2e; --panel2:#18233c; --line:#263450;
@@ -525,109 +841,138 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
-header{padding:16px 22px;background:linear-gradient(90deg,#131d38,#0f172b);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
-header h1{margin:0;font-size:18px;letter-spacing:.3px}
+header{padding:14px 22px;background:linear-gradient(90deg,#131d38,#0f172b);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header h1{margin:0;font-size:17px;letter-spacing:.3px}
 header h1 span{color:var(--accent)}
 .meta{color:var(--muted);font-family:var(--mono);font-size:11px}
-.banner{padding:9px 22px;background:#152440;border-bottom:1px solid var(--line);color:#bcd0f5;font-size:12px}
+.banner{padding:8px 22px;background:#152440;border-bottom:1px solid var(--line);color:#bcd0f5;font-size:12px}
 .banner b{color:var(--warn)}
-main{padding:18px 22px 40px;max-width:1680px;margin:0 auto}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:18px}
-.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-.kpi .label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
-.kpi .value{font-size:24px;font-weight:600;margin-top:3px;font-family:var(--mono)}
-.kpi.ok .value{color:var(--ok)} .kpi.err .value{color:var(--err)} .kpi.warn .value{color:var(--warn)}
-section{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px;overflow:hidden}
-.sec-head{padding:11px 16px;background:var(--panel2);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
-.sec-head h2{margin:0;font-size:14px;font-weight:600}
+main{padding:16px 22px 40px;max-width:1680px;margin:0 auto}
 select,input[type=text],button{background:#0d1529;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:5px 9px;font:12px var(--mono)}
 button{cursor:pointer} button:hover{border-color:var(--accent);color:var(--accent)}
 .sel-wrap{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.pad{padding:14px 16px}
-.muted{color:var(--muted)}
-.mono{font-family:var(--mono)}
+label.lbl{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:8px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:10px 12px}
+.kpi .label{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.5px}
+.kpi .value{font-size:20px;font-weight:600;margin-top:2px;font-family:var(--mono)}
+.kpi .sub{color:var(--muted);font-size:10px;font-family:var(--mono)}
+.kpi.ok .value{color:var(--ok)} .kpi.err .value{color:var(--err)} .kpi.warn .value{color:var(--warn)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:14px;overflow:hidden}
+.sec-head{padding:10px 16px;background:var(--panel2);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.sec-head h2{margin:0;font-size:14px;font-weight:600}
+.sec-head h2 em{color:var(--muted);font-style:normal;font-size:11px;font-weight:400;margin-left:8px}
+.pad{padding:12px 16px}
+.muted{color:var(--muted)} .mono{font-family:var(--mono)}
+.note{font-size:11px;color:var(--muted);padding:0 16px 10px}
+.steps{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;padding:12px 16px}
+.step{background:#0e162b;border:1px solid var(--line);border-radius:6px;padding:9px 11px;cursor:pointer;position:relative}
+.step:hover{border-color:var(--accent)} .step.active{border-color:var(--accent);background:#1a2b50}
+.step::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:6px 0 0 6px;background:var(--otel)}
+.step.completed::before{background:var(--ok)} .step.failed::before{background:var(--err)}
+.step.skipped::before{background:var(--warn)} .step.pending::before{background:var(--line)}
+.step .s-top{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.step .s-name{font-size:12px;font-weight:600}
+.step .s-code{font:10px var(--mono);color:var(--muted);margin-top:2px}
+.step .s-stat{font:10px var(--mono);color:var(--muted);margin-top:6px;display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-block;padding:1px 6px;border-radius:10px;font-size:10px;font-family:var(--mono);border:1px solid var(--line);white-space:nowrap}
+.pill.ok,.pill.completed,.pill.admitted,.pill.promoted{color:var(--ok);border-color:#1d6f68}
+.pill.error,.pill.failed,.pill.rejected,.pill.codegen_failed{color:var(--err);border-color:#8c3535}
+.pill.warn,.pill.budget_pruned,.pill.skipped{color:var(--warn);border-color:#8a6a22}
+.pill.pending,.pill.none{color:var(--muted)}
 table{width:100%;border-collapse:collapse;font-size:12px}
 th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:600;background:#101830;position:sticky;top:0}
 tr:hover td{background:#1a2642}
-.scroll{max-height:480px;overflow:auto}
-.wf-row{display:grid;grid-template-columns:280px 1fr 90px;gap:10px;align-items:center;padding:5px 12px;border-bottom:1px solid #1d2942;cursor:pointer;font-size:12px}
-.wf-row:hover{background:#1a2642} .wf-row.active{background:#233763}
-.wf-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono)}
-.wf-track{position:relative;height:15px;background:#0d1529;border-radius:3px}
-.wf-bar{position:absolute;top:2px;height:11px;min-width:3px;border-radius:2px;background:var(--otel)}
-.wf-bar.ERROR{background:var(--err)} .wf-bar.CLIENT{background:#38bdf8} .wf-bar.root{background:#a78bfa}
-.wf-dur{text-align:right;font-family:var(--mono);color:var(--muted)}
-.pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:10px;font-family:var(--mono);border:1px solid var(--line)}
-.pill.OK{color:var(--ok);border-color:#1d6f68} .pill.ERROR{color:var(--err);border-color:#8c3535}
-.detail{background:#0e162b;border-top:1px solid var(--line);padding:12px 16px}
+.scroll{max-height:440px;overflow:auto}
+.detail{background:#0e162b;border-top:1px solid var(--line);padding:10px 16px}
 .detail h3{margin:0 0 8px;font-size:13px;color:var(--accent)}
-.kv{display:grid;grid-template-columns:180px 1fr;gap:4px 12px;font-family:var(--mono);font-size:11px}
+.kv{display:grid;grid-template-columns:170px 1fr;gap:4px 12px;font-family:var(--mono);font-size:11px}
 .kv .k{color:var(--muted);word-break:break-all} .kv .v{word-break:break-all}
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
-.metric{background:#0e162b;border:1px solid var(--line);border-radius:6px;padding:10px 12px}
-.metric .m-name{font-family:var(--mono);color:var(--accent);font-size:12px}
-.metric .m-val{font-family:var(--mono);font-size:20px;font-weight:600;margin:3px 0}
-.metric .m-desc{color:var(--muted);font-size:11px}
-.bar-row{display:grid;grid-template-columns:150px 1fr 45px;gap:6px;align-items:center;font-size:11px;margin-top:3px}
-.bar-bg{background:#1b2742;height:7px;border-radius:3px;overflow:hidden}
-.bar-fg{height:100%;background:var(--accent)}
-pre{background:#090e1c;border:1px solid var(--line);border-radius:5px;padding:10px;overflow:auto;max-height:360px;font:11px/1.45 var(--mono);white-space:pre-wrap;word-break:break-all}
-.logrow{cursor:pointer}
+pre{background:#090e1c;border:1px solid var(--line);border-radius:5px;padding:10px;overflow:auto;max-height:320px;font:11px/1.45 var(--mono);white-space:pre-wrap;word-break:break-all}
+.logrow{cursor:pointer} .candrow{cursor:pointer}
 .ref-link{color:var(--accent);cursor:pointer;text-decoration:underline}
-.empty{padding:22px;text-align:center;color:var(--muted)}
+.empty{padding:20px;text-align:center;color:var(--muted)}
+.bar-bg{background:#1b2742;height:7px;border-radius:3px;overflow:hidden;min-width:60px}
+.bar-fg{height:100%;background:var(--accent)}
+.stage-cell{display:flex;gap:3px;flex-wrap:wrap}
 </style>
 </head>
 <body>
 <header>
-  <h1><span>OTel</span> 风格观测台 · quant-swarm</h1>
-  <div class="meta" id="resourceMeta"></div>
+  <h1><span>quant-swarm</span> · 运行流程观测台</h1>
+  <div class="sel-wrap">
+    <label class="lbl" for="runSelect">Run ID</label>
+    <select id="runSelect" style="min-width:330px"></select>
+    <span class="meta" id="runMeta"></span>
+  </div>
   <div class="sel-wrap" id="liveBar" style="display:none">
     <span class="pill" id="liveStatus">连接中…</span>
     <button id="pauseBtn" type="button">暂停</button>
   </div>
 </header>
 <div class="banner">
-  <b>OTel 只引用不持有</b>：span / metrics 是 sampled、ephemeral 的观测投影；
-  权威记录住 append-only 事件流，点击任意 <span class="mono">event_log_ref</span> 可回到原始事件。
-  本页只读，不写入事件库。事件归属 <span class="mono">attribution</span>：
-  <span class="mono">scope</span>=事件自带 run_id、
-  <span class="mono">trace_id_link</span>=经真实 trace_id/hid 锚点关联、
-  <span class="mono">run_phase_window</span>=唯一落入真实 run 时间窗（均可在 Logs 详情核验）。
+  <b>OTel 只引用不持有</b>：权威记录住 append-only 事件流，本页只读投影；点击任意 <span class="mono">seq / content_hash</span> 回到原始事件。
+  流程按 <span class="mono">SagaExecutor.add_step</span> 的代码顺序与真实 <span class="mono">saga_step_*</span> 事件区间展开；
+  <span class="mono">agent_hop</span> 跨度含其它候选执行时间，原子耗时请看「LLM 调用耗时」。
 </div>
 <main>
   <div class="kpis" id="kpis"></div>
 
   <section>
     <div class="sec-head">
-      <h2>Trace 瀑布图（按 run_id）</h2>
+      <h2>① Saga 代码流程 <em>点击阶段可过滤候选与原始事件</em></h2>
       <div class="sel-wrap">
-        <label class="muted" for="traceSelect">Trace</label>
-        <select id="traceSelect"></select>
-        <span class="meta" id="traceMeta"></span>
+        <button id="clearStage" type="button">显示全部阶段</button>
+        <span class="meta" id="stepMeta"></span>
       </div>
     </div>
-    <div id="waterfall"></div>
-    <div class="detail" id="spanDetail"><span class="muted">点击任一 span 查看关联属性与 event_log_ref。</span></div>
-  </section>
-
-  <section>
-    <div class="sec-head"><h2>Metrics（OTel 风格计量 · 全部来自真实事件字段）</h2></div>
-    <div class="pad"><div class="metric-grid" id="metrics"></div></div>
+    <div class="steps" id="steps"></div>
   </section>
 
   <section>
     <div class="sec-head">
-      <h2>Logs / Events（权威事件流只读视图）</h2>
+      <h2>② 候选因子流水线 <em>按真实 hid 聚合；状态来自权威事件</em></h2>
+      <span class="meta" id="candMeta"></span>
+    </div>
+    <div class="scroll"><table><thead><tr>
+      <th style="width:220px">hid / 机制</th>
+      <th style="width:270px">阶段（叙事→粗筛→L2→回测→裁判→准入）</th>
+      <th>表达式 / 指标 / 失败原因</th>
+      <th style="width:110px">结果</th>
+      <th style="width:90px">跨度*</th>
+    </tr></thead><tbody id="candidates"></tbody></table></div>
+    <div class="note">* 跨度 = 该 hid 首末事件时间差（生命周期跨度，含其它候选执行时间），非独占耗时。</div>
+    <div class="detail" id="candDetail"><span class="muted">点击候选行查看事件引用与耗时分解。</span></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>③ LLM 调用耗时（原子耗时） <em>来自真实 llm_call span 时间戳</em></h2>
+      <span class="meta" id="llmMeta"></span>
+    </div>
+    <div class="scroll"><table><thead><tr>
+      <th style="width:140px">角色</th><th style="width:70px">调用数</th>
+      <th style="width:220px">总耗时 / 占比</th>
+      <th style="width:80px">均值</th><th style="width:80px">最大</th>
+      <th style="width:150px">tokens (in/out)</th><th>provider / served_model</th>
+    </tr></thead><tbody id="llmRoles"></tbody></table></div>
+    <div class="detail" id="llmDetail"><span class="muted">点击角色查看单次调用明细。</span></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>④ 原始事件流（只读） <em>权威事实源，可回溯每条投影</em></h2>
       <div class="sel-wrap">
-        <input type="text" id="logFilter" placeholder="按关键字 / hid / seq 过滤" style="width:260px">
+        <input type="text" id="logFilter" placeholder="关键字 / hid / #seq" style="width:240px">
         <select id="logType"></select>
         <span class="meta" id="logCount"></span>
       </div>
     </div>
     <div class="scroll"><table><thead><tr>
-      <th style="width:60px">seq</th><th style="width:170px">时间</th>
-      <th style="width:210px">event_type</th><th>payload 摘要 / 全文</th>
+      <th style="width:60px">seq</th><th style="width:160px">时间</th>
+      <th style="width:200px">event_type</th><th style="width:150px">Saga 阶段</th>
+      <th>payload 摘要</th>
     </tr></thead><tbody id="logs"></tbody></table></div>
   </section>
 </main>
@@ -636,151 +981,198 @@ pre{background:#090e1c;border:1px solid var(--line);border-radius:5px;padding:10
 let DATA = JSON.parse(document.getElementById('otel-data').textContent);
 const LIVE = __LIVE_MODE__;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmtMs = ms => ms < 1000 ? ms.toFixed(1) + ' ms' : (ms/1000).toFixed(2) + ' s';
+const fmtMs = ms => ms == null ? '-' : (ms < 1000 ? ms.toFixed(1) + ' ms' : (ms/1000).toFixed(2) + ' s');
 const fmtTime = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {hour12:false}) : '-';
+const fmtNum = v => v == null ? '-' : (typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(5)) : String(v));
 const $ = id => document.getElementById(id);
-let currentTrace = 0, currentTraceId = null, currentSpan = null, currentSpanId = null;
+const urlRun = (() => { try { return new URL(location.href).searchParams.get('run_id'); } catch(e) { return null; } })();
+let currentRunId = DATA.runs && DATA.runs.some(r => r.run_id === urlRun) ? urlRun
+  : (DATA.runs && DATA.runs.length ? DATA.runs[0].run_id : null);
+let currentStage = '', currentCand = null, currentRole = null;
 const expandedSeqs = new Set();
+const runOf = () => (DATA.runs || []).find(r => r.run_id === currentRunId) || null;
+const flowOf = () => (DATA.flow || {})[currentRunId] || null;
+const stageLabel = name => {
+  const f = flowOf(); if (!f) return name;
+  const s = f.steps.find(x => x.name === name);
+  return s ? s.label : (name === '_tail' ? '收尾' : name);
+};
 
-function renderResourceMeta(){
-  $('resourceMeta').textContent = [
-    'service=' + DATA.resource['service.name'],
-    'version=' + DATA.resource['service.version'],
-    'events=' + DATA.resource['event.count'],
-    'traces=' + DATA.resource['trace.count'],
-    'spans=' + DATA.resource['span.count'],
-    'chain=' + (DATA.resource['chain.verified'] === true ? 'OK' : (DATA.resource['chain.verified'] === false ? 'BROKEN' : '未校验')),
-    'source=' + DATA.resource['source.path']
-  ].join('  |  ');
+function syncUrl(){
+  try {
+    const u = new URL(location.href);
+    if (currentRunId) u.searchParams.set('run_id', currentRunId);
+    history.replaceState(null, '', u.toString());
+  } catch(e) {}
+}
+
+function renderRunSelect(){
+  const sel = $('runSelect');
+  sel.innerHTML = (DATA.runs || []).map(r =>
+    `<option value="${esc(r.run_id)}">${esc(r.run_id)} · ${r.event_count} events · ${fmtMs(r.duration_ms)}</option>`).join('')
+    || '<option value="">（无 run 事件）</option>';
+  if (!DATA.runs || !DATA.runs.some(r => r.run_id === currentRunId)) currentRunId = null;
+  sel.value = currentRunId || '';
+  sel.onchange = () => {
+    currentRunId = sel.value || null; currentStage = '';
+    currentCand = null; currentRole = null; expandedSeqs.clear();
+    syncUrl(); renderAll();
+  };
+  const r = runOf();
+  $('runMeta').textContent = r ? `span=${r.span_count} error=${r.error_count} seq=#${r.first_seq}..#${r.last_seq}` : '';
+  $('resourceMeta') && ($('resourceMeta').textContent = '');
 }
 
 function renderKpis(){
-  const mOf = n => DATA.metrics.find(m => m.name === n) || {value:0};
+  const r = runOf(), s = r ? r.summary : null;
+  const chain = DATA.resource['chain.verified'];
   const kpis = [
-    ['Traces', DATA.resource['trace.count'], ''],
-    ['Spans', DATA.resource['span.count'], ''],
-    ['Events', DATA.resource['event.count'], ''],
-    ['ERROR Spans', (mOf('qs.spans.total').by_status || {}).ERROR || 0, 'err'],
-    ['Budget Pruned', mOf('qs.codegen.failures').budget_pruned || 0, 'warn'],
-    ['Backtested', mOf('qs.factors.backtested').value, ''],
-    ['Promoted', mOf('qs.factors.promoted').value, 'ok'],
-    ['L7 Proposals', mOf('qs.l7.proposals').value, 'warn'],
-    ['Chain', DATA.resource['chain.verified'] === true ? 'OK' : (DATA.resource['chain.verified'] === false ? 'BROKEN' : 'N/A'),
-     DATA.resource['chain.verified'] === false ? 'err' : 'ok']
+    ['Events', s ? s.events : 0, '', r ? `seq #${r.first_seq}..#${r.last_seq}` : ''],
+    ['Run 时长', r ? fmtMs(r.duration_ms) : '-', '', s ? `${s.spans} spans` : ''],
+    ['Saga 步骤', (flowOf() ? flowOf().steps.filter(x => x.status !== 'pending').length : 0), 'ok', '按代码顺序'],
+    ['LLM 调用', s ? s.llm_calls : 0, '', s ? fmtMs(s.llm_ms) + ' 总计' : ''],
+    ['候选因子', r ? r.candidates : 0, '', s ? `回测 ${s.backtested}` : ''],
+    ['真失败', s ? (s.codegen_failed - s.budget_pruned) : 0, 'err', 'ERROR span ' + (s ? s.error_spans : 0)],
+    ['Budget Pruned', s ? s.budget_pruned : 0, 'warn', '设计闸门剪枝'],
+    ['Promoted', s ? s.promoted : 0, 'ok', 'L7 提案 ' + (s ? s.l7_proposals : 0)],
+    ['Chain', chain === true ? 'OK' : (chain === false ? 'BROKEN' : 'N/A'), chain === false ? 'err' : 'ok', '']
   ];
-  $('kpis').innerHTML = kpis.map(([l,v,c]) =>
-    `<div class="kpi ${c}"><div class="label">${esc(l)}</div><div class="value">${esc(v)}</div></div>`).join('');
+  $('kpis').innerHTML = kpis.map(([l,v,c,sub]) =>
+    `<div class="kpi ${c}"><div class="label">${esc(l)}</div><div class="value">${esc(v)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`).join('');
 }
 
-function renderTraces(){
-  const sel = $('traceSelect');
-  sel.innerHTML = DATA.traces.map((t,i) =>
-    `<option value="${i}">${esc(t.run_id)} · ${t.event_count} events · ${t.span_count} spans</option>`).join('')
-    || '<option value="0">（无事件）</option>';
-  const restored = currentTraceId ? DATA.traces.findIndex(t => t.run_id === currentTraceId) : -1;
-  currentTrace = restored >= 0 ? restored : 0;
-  currentTraceId = DATA.traces.length ? DATA.traces[currentTrace].run_id : null;
-  sel.value = String(currentTrace);
-  sel.onchange = () => { currentTrace = +sel.value; currentTraceId = DATA.traces.length ? DATA.traces[currentTrace].run_id : null; currentSpan = null; currentSpanId = null; renderWaterfall(); };
-  if (DATA.traces.length){
-    const t = DATA.traces[currentTrace] || DATA.traces[0];
-    $('traceMeta').textContent = `span=${t.span_count} error=${t.error_count} duration=${fmtMs(t.duration_ms)}`;
-  } else $('traceMeta').textContent = '';
-}
-
-function renderWaterfall(){
-  const t = DATA.traces[currentTrace];
-  const box = $('waterfall');
-  if (!t || !t.spans.length){ box.innerHTML = '<div class="empty">暂无 trace / span 数据</div>'; return; }
-  const idMap = new Map(t.spans.map(s => [s.span_id, s]));
-  const depthOf = s => { let d=0, p=s.parent_span_id, guard=0;
-    while(p && idMap.has(p) && guard++ < 20){ d++; p = idMap.get(p).parent_span_id; } return d; };
-  const t0 = t.start_time, total = Math.max((t.end_time - t0) * 1000, 1e-6);
-  const rows = t.spans.map(s => {
-    const left = Math.max(0, Math.min(100, ((s.start_time - t0) * 1000) / total * 100));
-    const width = Math.max(0.4, Math.min(100 - left, (s.duration_ms / total) * 100));
-    const d = depthOf(s);
-    return `<div class="wf-row" data-sid="${esc(s.span_id)}">
-      <div class="wf-name" style="padding-left:${d*14}px" title="${esc(s.name)}">${esc(s.name)}</div>
-      <div class="wf-track"><div class="wf-bar ${esc(s.status)} ${s.kind==='INTERNAL'&&d===0?'root':''}"
-        style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%"></div></div>
-      <div class="wf-dur">${esc(fmtMs(s.duration_ms))}</div>
-    </div>`;
-  }).join('');
-  box.innerHTML = rows;
-  currentSpan = currentSpanId ? t.spans.find(s => s.span_id === currentSpanId) || null : null;
-  box.querySelectorAll('.wf-row').forEach(el => {
-    if (currentSpan && el.dataset.sid === currentSpan.span_id) el.classList.add('active');
+function renderSteps(){
+  const f = flowOf();
+  const box = $('steps');
+  if (!f || !f.steps.length){ box.innerHTML = '<div class="empty">当前 run 无 Saga 步骤事件</div>'; $('stepMeta').textContent = ''; return; }
+  box.innerHTML = f.steps.map(st =>
+    `<div class="step ${esc(st.status)} ${currentStage === st.name ? 'active' : ''}" data-stage="${esc(st.name)}">
+      <div class="s-top"><span class="s-name">${esc(st.label)}</span><span class="pill ${esc(st.status)}">${esc(st.status)}</span></div>
+      <div class="s-code">${esc(st.name)} · ${st.start_seq != null ? '#' + st.start_seq + '..#' + st.end_seq : '未发生'}</div>
+      <div class="s-stat"><span>⏱ ${esc(fmtMs(st.duration_ms))}</span><span>events ${st.event_count}</span><span>llm ${st.llm_count}</span>
+        ${st.error_count ? `<span class="pill error">err ${st.error_count}</span>` : ''}
+        ${st.budget_pruned ? `<span class="pill warn">pruned ${st.budget_pruned}</span>` : ''}</div>
+    </div>`).join('');
+  box.querySelectorAll('.step').forEach(el => {
     el.onclick = () => {
-      currentSpan = t.spans.find(s => s.span_id === el.dataset.sid);
-      currentSpanId = currentSpan ? currentSpan.span_id : null;
-      renderSpanDetail();
-      box.querySelectorAll('.wf-row').forEach(r => r.classList.remove('active'));
-      el.classList.add('active');
+      const st = f.steps.find(x => x.name === el.dataset.stage);
+      if (!st || st.start_seq == null) return;
+      currentStage = currentStage === el.dataset.stage ? '' : el.dataset.stage;
+      renderSteps(); renderCandidates(); renderLogs();
     };
   });
-  renderSpanDetail();
+  $('stepMeta').textContent = currentStage ? `已筛选：${stageLabel(currentStage)} (#${(f.steps.find(s=>s.name===currentStage)||{}).start_seq}..#${(f.steps.find(s=>s.name===currentStage)||{}).end_seq})` : `${f.steps.length} 步 · 点击任一步过滤`;
+  $('clearStage').onclick = () => { currentStage = ''; renderSteps(); renderCandidates(); renderLogs(); };
 }
 
-function renderSpanDetail(){
-  const s = currentSpan;
-  if (!s){ $('spanDetail').innerHTML = '<span class="muted">点击任一 span 查看关联属性与 event_log_ref。</span>'; return; }
-  const attrs = Object.entries(s.attributes || {}).map(([k,v]) =>
-    `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join('');
-  const refs = (s.event_log_refs || []).map(r =>
-    `<span class="pill">#${r.seq} ${esc(r.event_type)} <span class="ref-link" data-seq="${r.seq}">${esc(r.content_hash)}</span></span> `).join(' ');
-  $('spanDetail').innerHTML = `
-    <h3>${esc(s.name)} <span class="pill ${esc(s.status)}">${esc(s.status)}</span>
-      <span class="pill">${esc(s.kind)}</span></h3>
-    <div class="kv"><div class="k">trace_id / span_id</div><div class="v">${esc(s.trace_id)} / ${esc(s.span_id)}</div>
-      <div class="k">start → end</div><div class="v">${esc(fmtTime(s.start_time))} → ${esc(fmtTime(s.end_time))} (${esc(fmtMs(s.duration_ms))})</div></div>
-    <div style="margin:10px 0 6px;color:#93a4c4">attributes（关联锚点，非权威存储）</div>
-    <div class="kv">${attrs || '<div class="muted">（无）</div>'}</div>
-    <div style="margin:10px 0 6px;color:#93a4c4">event_log_refs（权威事件引用）</div>
-    <div>${refs || '<span class="muted">（无）</span>'}</div>`;
-  $('spanDetail').querySelectorAll('.ref-link').forEach(el => el.onclick = () => {
-    $('logFilter').value = '#' + el.dataset.seq + ' ';
-    $('logType').value = '';
-    renderLogs();
-    $('logs').scrollIntoView({behavior:'smooth', block:'nearest'});
+const STAGE_LABELS = [['narrative','叙事'],['proxy','粗筛'],['analysts','分析'],['debate','辩论'],['plan','计划'],['codegen','编码'],['backtest','回测'],['referee','裁判'],['gate','VAG'],['promoted','晋升']];
+function pillFor(v){
+  if (v == null) return '<span class="pill none">—</span>';
+  const cls = (v === true || v === 'ok' || v === 'admitted' || v === 'promoted') ? 'ok'
+    : (v === 'budget_pruned') ? 'warn'
+    : (v === false || v === 'error' || v === 'rejected' || v === 'codegen_failed') ? 'error' : '';
+  const txt = v === true ? 'ok' : (v === false ? 'no' : String(v));
+  return `<span class="pill ${cls}">${esc(txt)}</span>`;
+}
+
+function renderCandidates(){
+  const f = flowOf();
+  const all = f ? f.candidates : [];
+  const rows = currentStage ? all.filter(c => c.seqs.some(q => (DATA.logs.find(e => e.seq === q) || {}).stage === currentStage)) : all;
+  $('candMeta').textContent = `${rows.length} / ${all.length} 候选`;
+  $('candidates').innerHTML = rows.length ? rows.map(c => {
+    const st = c.stages || {};
+    const badges = STAGE_LABELS.map(([k,label]) => pillFor(st[k])).join('');
+    const desc = c.error ? `<span class="pill error">${esc(c.failure_category || 'error')}</span> ${esc(c.error)}`
+      : (c.expression ? `<span class="mono">${esc(c.expression)}</span> <span class="muted">${c.ast_depth != null ? 'depth=' + c.ast_depth : ''} ic=${fmtNum(c.ic)} sharpe=${fmtNum(c.sharpe)}</span>`
+        : '<span class="muted">—</span>');
+    return `<tr class="candrow" data-hid="${esc(c.hid)}"><td class="mono"><b>${esc(c.hid)}</b><div class="muted">${esc(c.family || '-')} / ${esc(c.direction || '-')} / ${esc(c.decay || '-')}</div></td>
+      <td><div class="stage-cell">${badges}</div></td>
+      <td class="mono">${desc}</td>
+      <td>${pillFor(c.outcome)}</td>
+      <td class="mono muted">${esc(fmtMs(c.duration_ms))}</td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty">当前阶段无候选事件</td></tr>';
+  $('candidates').querySelectorAll('.candrow').forEach(el => {
+    const c = all.find(x => x.hid === el.dataset.hid);
+    el.onclick = () => { currentCand = currentCand === c.hid ? null : c.hid; renderCandDetail(); };
   });
+  renderCandDetail();
 }
 
-function renderMetrics(){
-  $('metrics').innerHTML = DATA.metrics.map(m => {
-    const parts = [];
-    for (const [k,v] of Object.entries(m)){
-      if (!['name','unit','value','description'].includes(k) && v && typeof v === 'object'){
-        const entries = Object.entries(v).sort((a,b)=>b[1]-a[1]).slice(0,10);
-        const max = Math.max(1, ...entries.map(e=>e[1]));
-        parts.push(`<div style="margin-top:8px;color:#93a4c4">${esc(k)}</div>` +
-          entries.map(([ek,ev]) => `<div class="bar-row"><span class="mono" title="${esc(ek)}">${esc(ek).slice(0,24)}</span>
-            <div class="bar-bg"><div class="bar-fg" style="width:${(ev/max*100).toFixed(1)}%"></div></div>
-            <span class="mono">${esc(ev)}</span></div>`).join(''));
-      }
-    }
-    return `<div class="metric"><div class="m-name">${esc(m.name)}</div>
-      <div class="m-val">${esc(m.value)} <span class="muted" style="font-size:11px">${esc(m.unit)}</span></div>
-      <div class="m-desc">${esc(m.description)}</div>${parts.join('')}</div>`;
+function renderCandDetail(){
+  const f = flowOf(); const box = $('candDetail');
+  const c = f && (f.candidates || []).find(x => x.hid === currentCand);
+  if (!c){ box.innerHTML = '<span class="muted">点击候选行查看事件引用与耗时分解。</span>'; return; }
+  const refs = c.seqs.map(q => {
+    const e = DATA.logs.find(x => x.seq === q); if (!e) return '';
+    return `<span class="pill">#${q} ${esc(e.event_type)} <span class="ref-link" data-seq="${q}">${esc(e.content_hash.slice(0,12))}</span></span> `;
   }).join('');
+  box.innerHTML = `<h3>${esc(c.hid)} <span class="pill ${esc(c.outcome)}">${esc(c.outcome)}</span></h3>
+    <div class="kv"><div class="k">生命周期跨度*</div><div class="v">${esc(fmtMs(c.duration_ms))} (seq #${c.start_seq}..#${c.end_seq}, ${c.event_count} events)</div>
+      <div class="k">表达式 / IC / Sharpe</div><div class="v">${esc(c.expression || '-')} | ic=${fmtNum(c.ic)} | sharpe=${fmtNum(c.sharpe)}</div>
+      <div class="k">失败分类 / 原因</div><div class="v">${esc(c.failure_category || '-')} ${esc(c.error || '')}</div></div>
+    <div style="margin:10px 0 6px;color:#93a4c4">event_log_refs（权威事件引用）</div><div>${refs}</div>`;
+  bindRefLinks(box);
+}
+
+function renderLlmRoles(){
+  const f = flowOf();
+  const roles = f ? f.llm_roles : [];
+  const totalMs = roles.reduce((a,r) => a + r.total_ms, 0) || 1;
+  const calls = f ? f.llm_calls : [];
+  const shown = currentStage ? [] : calls; // LLM 表按 run 全局展示，阶段过滤见下方日志
+  $('llmMeta').textContent = `${roles.reduce((a,r) => a + r.calls, 0)} calls · ${fmtMs(totalMs)} 原子耗时合计`;
+  $('llmRoles').innerHTML = roles.length ? roles.map(r =>
+    `<tr class="candrow" data-role="${esc(r.role)}"><td class="mono"><b>${esc(r.role)}</b></td>
+      <td class="mono">${r.calls}</td>
+      <td><div class="mono">${esc(fmtMs(r.total_ms))} (${(r.total_ms/totalMs*100).toFixed(1)}%)</div><div class="bar-bg"><div class="bar-fg" style="width:${(r.total_ms/totalMs*100).toFixed(1)}%"></div></div></td>
+      <td class="mono">${esc(fmtMs(r.avg_ms))}</td><td class="mono">${esc(fmtMs(r.max_ms))}</td>
+      <td class="mono muted">${r.input_tokens} / ${r.output_tokens}</td>
+      <td class="mono muted">${esc(r.providers.join(','))} / ${esc(r.models.join(','))}</td></tr>`).join('')
+    : '<tr><td colspan="7" class="empty">当前 run 无 LLM 调用</td></tr>';
+  $('llmRoles').querySelectorAll('.candrow').forEach(el => {
+    el.onclick = () => { currentRole = currentRole === el.dataset.role ? null : el.dataset.role; renderLlmDetail(); };
+  });
+  renderLlmDetail();
+}
+
+function renderLlmDetail(){
+  const f = flowOf(); const box = $('llmDetail');
+  const role = currentRole;
+  const rows = f ? f.llm_calls.filter(x => x.role === role) : [];
+  if (!role || !rows.length){ box.innerHTML = '<span class="muted">点击角色查看单次调用明细。</span>'; return; }
+  box.innerHTML = `<h3>${esc(role)} · ${rows.length} 次调用</h3>
+    <div class="scroll"><table><thead><tr><th style="width:80px">seq</th><th style="width:110px">耗时</th><th style="width:170px">开始时间</th><th style="width:170px">provider / served_model</th><th>tokens (in/out)</th></tr></thead>
+    <tbody>${rows.map(x => `<tr><td class="mono"><span class="ref-link" data-seq="${x.start_seq}">#${x.start_seq}</span></td>
+      <td class="mono">${esc(fmtMs(x.duration_ms))}</td><td class="mono">${esc(fmtTime(x.start_time))}</td>
+      <td class="mono">${esc(x.provider)} / ${esc(x.served_model || '-')}</td>
+      <td class="mono muted">${x.input_tokens == null ? '-' : x.input_tokens} / ${x.output_tokens == null ? '-' : x.output_tokens}</td></tr>`).join('')}</tbody></table></div>`;
+  bindRefLinks(box);
+}
+
+function scopeLogs(){
+  const q = ($('logFilter').value || '').trim().toLowerCase();
+  const tp = $('logType').value;
+  return DATA.logs.filter(e => e.run_id === currentRunId &&
+    (!currentStage || e.stage === currentStage) &&
+    (!tp || e.event_type === tp) &&
+    (!q || String(e.seq).includes(q) || e.event_type.toLowerCase().includes(q) ||
+      JSON.stringify(e.payload).toLowerCase().includes(q)));
 }
 
 function renderLogs(){
-  const q = ($('logFilter').value || '').trim().toLowerCase();
-  const tp = $('logType').value;
-  const rows = DATA.logs.filter(e => (!tp || e.event_type === tp) &&
-    (!q || String(e.seq).includes(q) || e.event_type.toLowerCase().includes(q) ||
-      JSON.stringify(e.payload).toLowerCase().includes(q)));
-  $('logCount').textContent = `显示 ${rows.length} / ${DATA.logs.length} 条`;
+  const rows = scopeLogs();
+  $('logCount').textContent = `显示 ${rows.length} / ${DATA.logs.filter(e => e.run_id === currentRunId).length} 条（当前 run）`;
   const max = 300;
   $('logs').innerHTML = (rows.length ? rows.slice(0,max).map(e => {
     const brief = JSON.stringify(e.payload);
     return `<tr class="logrow" data-seq="${e.seq}"><td class="mono">#${e.seq}</td>
       <td class="mono">${esc(fmtTime(e.timestamp))}</td>
       <td class="mono">${esc(e.event_type)}</td>
-      <td class="mono muted">${esc(brief.length > 220 ? brief.slice(0,220)+' …' : brief)}</td></tr>`;
-  }).join('') : '<tr><td colspan="4" class="empty">无匹配事件</td></tr>') +
-    (rows.length > max ? `<tr><td colspan="4" class="empty">仅渲染前 ${max} 条，请用过滤缩小范围</td></tr>` : '');
+      <td class="mono muted">${esc(stageLabel(e.stage) || '-')}</td>
+      <td class="mono muted">${esc(brief.length > 200 ? brief.slice(0,200)+' …' : brief)}</td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty">无匹配事件</td></tr>') +
+    (rows.length > max ? `<tr><td colspan="5" class="empty">仅渲染前 ${max} 条，请用过滤缩小范围</td></tr>` : '');
   $('logs').querySelectorAll('.logrow').forEach(el => {
     const seq = +el.dataset.seq;
     el.onclick = () => {
@@ -788,8 +1180,7 @@ function renderLogs(){
       if (!e) return;
       const next = el.nextElementSibling;
       if (next && next.classList.contains('detail-row')){ next.remove(); expandedSeqs.delete(seq); return; }
-      expandedSeqs.add(seq);
-      appendLogDetail(el, e);
+      expandedSeqs.add(seq); appendLogDetail(el, e);
     };
     if (expandedSeqs.has(seq)){
       const e = DATA.logs.find(x => x.seq === seq);
@@ -800,12 +1191,20 @@ function renderLogs(){
 
 function appendLogDetail(el, e){
   const tr = document.createElement('tr'); tr.className = 'detail-row';
-  tr.innerHTML = `<td colspan="4"><div class="detail"><h3>#${e.seq} ${esc(e.event_type)}
-    <span class="pill">run=${esc(e.run_id)}</span></h3>
+  tr.innerHTML = `<td colspan="5"><div class="detail"><h3>#${e.seq} ${esc(e.event_type)}
+    <span class="pill">run=${esc(e.run_id)}</span> <span class="pill">stage=${esc(stageLabel(e.stage) || '-')}</span></h3>
     <div class="kv"><div class="k">content_hash</div><div class="v">${esc(e.content_hash)}</div>
-      <div class="k">run_id / attribution</div><div class="v">${esc(e.run_id)} / ${esc(e.attribution || 'scope')}</div></div>
+      <div class="k">attribution</div><div class="v">${esc(e.attribution || 'scope')}</div></div>
     <pre>${esc(JSON.stringify(e.payload, null, 2))}</pre></div></td>`;
   el.after(tr);
+}
+
+function bindRefLinks(root){
+  root.querySelectorAll('.ref-link').forEach(el => el.onclick = () => {
+    currentStage = ''; $('logFilter').value = '#' + el.dataset.seq + ' '; $('logType').value = '';
+    renderSteps(); renderLogs();
+    $('logs').scrollIntoView({behavior:'smooth', block:'nearest'});
+  });
 }
 
 function renderTypeOptions(){
@@ -816,8 +1215,8 @@ function renderTypeOptions(){
 }
 
 function renderAll(){
-  renderResourceMeta(); renderKpis(); renderTraces(); renderWaterfall();
-  renderMetrics(); renderTypeOptions(); renderLogs();
+  renderRunSelect(); renderKpis(); renderSteps(); renderCandidates();
+  renderLlmRoles(); renderTypeOptions(); renderLogs();
 }
 
 renderTypeOptions();
@@ -883,7 +1282,6 @@ if (LIVE){
 </body>
 </html>
 """
-
 
 def _chain_check(records: List[Tuple[int, Event]], is_sqlite: bool) -> Dict[str, Any]:
     """复用事实源同一套验链算法，不打开写连接。"""

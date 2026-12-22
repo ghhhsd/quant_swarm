@@ -475,3 +475,109 @@ def test_budget_pruned_hop_decoupled_from_real_errors(tmp_path):
     assert m2["qs.codegen.failures"]["value"] == 0
     assert m2["qs.codegen.failures"]["budget_pruned"] == 0
     assert m2["qs.spans.total"]["by_status"]["ERROR"] == 1
+
+
+def test_run_id_selection_is_global_and_flow_steps_follow_code(tmp_path):
+    """Q138：run_id 切换必须作用于全流程视图，而非仅切瀑布图；Saga 步骤按代码顺序。"""
+    sys.path.insert(0, str(ROOT / "src"))
+    from qledger.event_log import SqliteEventLog
+    db = tmp_path / "multi_run.db"
+    log = SqliteEventLog(str(db))
+    for rid, hid in (("run-A", "volatility_0"), ("run-B", "momentum_0")):
+        scope = {"run_id": rid}
+        log.append("saga_step_started", {"step": "l0_freeze_and_invariants"}, scope=scope)
+        log.append("saga_step_completed", {"step": "l0_freeze_and_invariants"}, scope=scope)
+        log.append("saga_step_started", {"step": "l2_agent_coding"}, scope=scope)
+        log.append("narrative_committed", {"hid": hid, "narrative": {
+            "hid": hid, "mechanism_family": hid.split("_")[0], "direction": "short"}},
+            scope=scope)
+        log.append("proxy_screened", {"hid": hid, "passed": True}, scope=scope)
+        log.append("codegen_failed", {"hid": hid, "error": "Token 配额不足",
+                                      "failure_category": "budget_exceeded"}, scope=scope)
+        log.append("saga_step_completed", {"step": "l2_agent_coding"}, scope=scope)
+    log._conn.close()
+
+    code, out = _run(tmp_path, db, "multi_out")
+    assert code == 0
+    model = json.loads((out / "otel_export.json").read_text(encoding="utf-8"))
+    mod = _load_script()
+    assert len(model["runs"]) == 2
+    assert {r["run_id"] for r in model["runs"]} == {"run-A", "run-B"}
+    assert set(model["flow"]) == {"run-A", "run-B"}
+    for rid, hid in (("run-A", "volatility_0"), ("run-B", "momentum_0")):
+        r = next(x for x in model["runs"] if x["run_id"] == rid)
+        assert r["summary"]["events"] == 7
+        assert r["summary"]["budget_pruned"] == 1
+        f = model["flow"][rid]
+        assert [s["name"] for s in f["steps"]] == [s[0] for s in mod.SAGA_STEP_ORDER]
+        assert [s["status"] for s in f["steps"]] == [
+            "completed" if i in (0, 4) else "pending" for i in range(12)]
+        assert [c["hid"] for c in f["candidates"]] == [hid]
+        assert f["candidates"][0]["outcome"] == "budget_pruned"
+        assert f["candidates"][0]["span_semantics"] == "lifecycle_span"
+    assert {e["run_id"] for e in model["logs"]} == {"run-A", "run-B"}
+    stage_map = {str(e["seq"]): e["stage"] for e in model["logs"]}
+    assert set(stage_map.values()) <= {"l0_freeze_and_invariants", "l2_agent_coding"}
+    for rid in ("run-A", "run-B"):
+        steps = model["flow"][rid]["steps"]
+        s0, s1 = steps[0], steps[4]
+        assert (s0["name"], s1["name"]) == ("l0_freeze_and_invariants", "l2_agent_coding")
+        assert stage_map[str(s0["start_seq"])] == "l0_freeze_and_invariants"
+        assert stage_map[str(s0["end_seq"])] == "l0_freeze_and_invariants"
+        assert stage_map[str(s1["start_seq"])] == "l2_agent_coding"
+        assert stage_map[str(s1["end_seq"])] == "l2_agent_coding"
+
+    html = (out / "index.html").read_text(encoding="utf-8")
+    # 锁定前端是按 run_id 全局切换（非旧版仅切 waterfall）
+    assert "u.searchParams.set('run_id', currentRunId)" in html
+    assert "DATA.logs.filter(e => e.run_id === currentRunId" in html
+    assert "const urlRun" in html
+    assert "① Saga 代码流程" in html and "② 候选因子流水线" in html
+    assert "③ LLM 调用耗时" in html and "④ 原始事件流" in html
+    # 负向对照：空库时 run 索引与流程投影均为空，不编造步骤
+    empty_db = tmp_path / "empty2.db"
+    SqliteEventLog(str(empty_db))._conn.close()
+    code2, out2 = _run(tmp_path, empty_db, "empty2_out")
+    assert code2 == 0
+    empty_model = json.loads((out2 / "otel_export.json").read_text(encoding="utf-8"))
+    assert empty_model["runs"] == [] and empty_model["flow"] == {}
+
+
+def test_flow_llm_costs_are_atomic_and_budget_pruned_not_real_error(tmp_path):
+    """Q138：原子 LLM 耗时与候选生命周期跨度分离；预算剪枝不混入真失败。"""
+    db = tmp_path / "flow.db"
+    sys.path.insert(0, str(ROOT / "src"))
+    from qledger.event_log import SqliteEventLog
+    log = SqliteEventLog(str(db))
+    scope = {"run_id": "run-flow"}
+    log.append("saga_step_started", {"step": "l2_agent_coding"}, scope=scope)
+    log.append("saga_step_completed", {"step": "l2_agent_coding"}, scope=scope)
+    log.append("agent_hop_completed", {"hid": "ok_0", "role": "codegen", "ok": False,
+                                       "error": "Token 配额不足: token 配额不足：请求 4200，剩余 3166"}, scope=scope)
+    log.append("codegen_failed", {"hid": "ok_0", "error": "Token 配额不足",
+                                  "failure_category": "budget_exceeded"}, scope=scope)
+    log.append("llm_call_initiated", {"trace_id": "ok_0:codegen:x1", "provider": "qwen"})
+    time.sleep(0.01)
+    log.append("llm_call_completed", {"trace_id": "ok_0:codegen:x1", "provider": "qwen",
+                                      "served_model": "qwen3.7-plus",
+                                      "usage": {"input_tokens": 100, "output_tokens": 40}}, scope=scope)
+    log.append("l2_encoded", {"hid": "ok_0", "expression": "ts_std(returns, 30)",
+                              "ast_depth": 3}, scope=scope)
+    log._conn.close()
+
+    code, out = _run(tmp_path, db, "flow_out")
+    assert code == 0
+    model = json.loads((out / "otel_export.json").read_text(encoding="utf-8"))
+    f = model["flow"]["run-flow"]
+    c = f["candidates"][0]
+    assert c["stages"]["codegen"] == "budget_pruned"
+    assert c["outcome"] == "budget_pruned"
+    assert c["span_semantics"] == "lifecycle_span"
+    assert f["semantics"]["llm_duration"].startswith("真实 llm_call_initiated")
+    roles = {r["role"]: r for r in f["llm_roles"]}
+    assert roles["codegen"]["calls"] == 1
+    assert roles["codegen"]["total_ms"] > 0
+    assert roles["codegen"]["models"] == ["qwen3.7-plus"]
+    assert roles["codegen"]["output_tokens"] == 40
+    assert len(f["llm_calls"]) == 1
+    assert f["llm_calls"][0]["start_seq"] in c["seqs"] or f["llm_calls"][0]["start_seq"] > 0
