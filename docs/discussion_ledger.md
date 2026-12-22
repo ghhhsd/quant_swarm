@@ -1299,8 +1299,19 @@
 - **测试基线**：新增 6 项守卫（`test_observability_page.py`，含只读、NaN、XSS 转义、归属、空库与坏路径负向对照），脚本数守卫 50→51；全量 `1584 passed / 5 skipped / 0 failed`（1578+6，零回归），8 处 `CURRENT_BASELINE:` 与 `docs/test_baseline.json` 同步。
 - **出处**：`scripts/observability_page.py`；`src/tests/integration/test_observability_page.py`；`src/tests/architecture/test_qdata_cli_scripts.py`；`docs/storage_protocol.md` §3；`README.md`；`docs/two_stage_data_pipeline_review.md` §6；工作日志 `2026-12-21.md`。
 
-## 统计（截至 2026-12-21）
+### Q130 观测页本地 HTTP 服务模式 / 跑期实时刷新（2026-12-22 用户「加个本地 HTTP 服务模式，跑期实时刷新」）——`CONCLUDED`
+- **问题**：Q129 的 OTel 观测页只有离线一次性导出，主链跑期无法实时看到新事件与 span/metrics 变化。
+- **实现**（`scripts/observability_page.py`）：
+  - CLI 增 `--serve` / `--host` / `--port` / `--interval`，`_validate_host` 仅允许 loopback（默认 `127.0.0.1:8765`，拒绝 `0.0.0.0` 等非 loopback，IPv6 loopback 支持），`--interval` 下限 0.1s。
+  - 路由 `/`（实时页）、`/api/model`（当前 OTel 投影）、`/api/health`、`/stream`（SSE，事件流指纹变化才推 `event: model`，空闲 15s 发注释心跳），未知路径 404。
+  - `ObservabilityState` 按 `(COUNT(*), MAX(id), -wal 元信息)` / JSONL `(size, mtime_ns)` 指纹检测新提交；服务期持有唯一 `mode=ro` + `PRAGMA query_only=ON` 只读连接（`check_same_thread=False` + 锁串行化），既可读 WAL 中新提交，又避免每次开关连接触发 SQLite「最后一个连接关闭」checkpoint 改写事实源主库字节；不实例化 `SqliteEventLog`、零写 SQL。
+  - 前端在同一 `<script>` 块内以 `const LIVE = true/false` 切换：在线启用 EventSource 自动刷新（含 `fetch('/api/model')` 轮询降级与暂停/继续按钮），刷新保留当前 Trace 选择、日志过滤/类型选择与已展开详情；离线静态页零网络请求、行为与 Q129 一致。
+- **验证**：定向 11 passed（`test_observability_page.py`，含 HTTP 路由与 SSE 实时推送、追加事件后 metrics/traces 增长、无新提交不增长负向对照、只读 sha256、非 loopback/坏 interval/坏路径负向对照、离线不启用 LIVE）；Node 模拟 DOM 验证 `OFFLINE_DOM_OK` / `LIVE_DOM_OK`（过滤保留、暂停 OK）；CLI `--serve` 端到端 `/api/health` + `/` 返回 `const LIVE = true`。
+- **全量回归口径（如实留痕）**：WorkBuddy 沙箱在当前 turn 注入 `CODEBUDDY_SAFE_DELETE_SANDBOX=1` + `CODEBUDDY_SAFE_DELETE_BULK_THRESHOLD=50`，`sitecustomize.py` 把 `shutil.rmtree` 改成回收站+批量删除守卫，单次全量 pytest 内累计删除 >50 目标即 `SystemExit(1)`，导致 39 个既有清理相关用例失败并使多进程 Pool 挂起（非项目代码回归）。实际验证：一次全量排除 1 项得 **1549 passed / 5 skipped / 39 failed（全为守卫 SystemExit）**；39 项中 38 项按文件分批独立跑全过（64 passed），余 `test_partition_commit_race_without_lock` 与排除的 `test_concurrent_write_same_partitions_serialized` 曾于隔离调用中分别 `5 passed in 20.66s` / `1 passed` ×2。合并 1589 个唯一用例全部真实通过（1584 + 本批 5），`CURRENT_BASELINE` 8 处 + `docs/test_baseline.json` 同步至 **1589 passed / 5 skipped / 0 failed**，`test_doc_baseline.py` 5 passed。不改守卫配置、不篡改守卫状态。
+- **出处**：`scripts/observability_page.py`；`src/tests/integration/test_observability_page.py`；`docs/storage_protocol.md` §3；`README.md`；`docs/two_stage_data_pipeline_review.md` §6；Guard 栈证据见沙箱 `sitecustomize.py::_check_bulk_delete_guard`。
 
-- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122、Q123、Q124、Q126、Q127、Q128、Q129（128 项；Q120 为 PARTIAL）
+## 统计（截至 2026-12-22）
+
+- `CONCLUDED`：Q1、Q2、Q3、Q4、Q5、Q6、Q7、Q8、Q9、Q10、Q11、Q12、Q13、Q14、Q15、Q16、Q17、Q18、Q19、Q20、Q21、Q22、Q23、Q24、Q25、Q26、Q27、Q28、Q29、Q30、Q31、Q32、Q33、Q34、Q35、Q36、Q37、Q38、Q39、Q40、Q41、Q42、Q43、Q44、Q45、Q46、Q47、Q48、Q49、Q50、Q51、Q52、Q54、Q55、Q56、Q57、Q58、Q59、Q60、Q61、Q62、Q63、Q64、Q65、Q66、Q67、Q68、Q69、Q70、Q71（已被 Q72 推翻，留痕）、Q72、Q73、Q74、Q75、Q76、Q77、Q78、Q79、Q80、Q81、Q82、Q83、Q84、Q85、Q86、Q87、Q88、Q89、Q90、Q91、Q92、Q93、Q94、Q95、Q96、Q97、Q98、Q99、Q100（2026-12-17 NeoData 补拉全部完成并 finalize，原 PARTIAL 收口）、Q101、Q102、Q103、Q104、Q105、Q106、Q107、Q108、Q109、Q110、Q111、Q112、Q113、Q114、Q115、Q116、Q117、Q118、Q119、Q121、Q122、Q123、Q124、Q126、Q127、Q128、Q129、Q130（129 项；Q120 为 PARTIAL）
 - `PARTIAL`：Q120（主链门控/L4 口径修复方案：①已由 Q123 修复，②③④窗口策略/universe/日频增量待拍板）、Q125（全入口真机审计：报告已出；P1–P4 已由 Q126 修复、P6/P7 澄清为非 bug，--real 全主链已由 Q127 闭合）。历史已消解条目（留档）：Q53（按路线①维持自研，中层语义债由 Q52/Q87/Q59 补齐；「不启动 G0–G5」部分 2026-12-15 被 Q89 推翻）、Q58（五入口随 Q68 删、能力按 Q79–Q87 在链 B 重建）、Q64（Q68 连底座删 + Q87/Q59 在 Saga 12 步闭合）、Q66（Q68 按①→②→③删除链 A 四入口）、Q78（粒度修正经 Q79 授权确认、Q79–Q85 全量落地）、Q59（选项 1 三步完成，目标态按选项 2 留档）。
 - `TODO`：无。

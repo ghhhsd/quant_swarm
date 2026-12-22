@@ -9,19 +9,32 @@
 
 用法：
     python scripts/observability_page.py --path events.db --out-dir ./observability
+    python scripts/observability_page.py --path events.db --serve --port 8765
 
-输出：
+离线模式输出：
     index.html      自包含离线观测页面（Trace 瀑布 / Span 详情 / Metrics / Logs）
     otel_export.json OTel 风格结构化导出，便于外部采集或二次分析
+
+本地 HTTP 服务模式（--serve，跑期实时刷新）：
+    仅绑定 loopback，只读事件流（SQLite mode=ro / JSONL 只读查询），
+    通过指纹检测新事件并经 SSE (/stream) 推送投影更新，绝不写事实源。
+    /            实时页面（内嵌当前投影 + EventSource 自动更新）
+    /api/model   当前 OTel 投影 JSON
+    /api/health  服务健康与事件数
+    /stream      SSE，事件流有新提交时推送 model 帧
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import math
 import sqlite3
 import sys
-from urllib.parse import quote
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote, urlsplit
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -57,25 +70,29 @@ ERROR_EVENTS = {"codegen_failed", "llm_call_failed", "saga_step_failed",
                 "cost_budget_exceeded", "provider_routing_violation"}
 
 
-def load_events(path: Path) -> List[Tuple[int, Event]]:
+def load_events(path: Path, conn: Optional[sqlite3.Connection] = None) -> List[Tuple[int, Event]]:
     """按魔数只读 SQLite / JSONL 事件流，返回 (提交序号, Event) 列表。
 
     SQLite 必须用 `mode=ro` URI 直连，禁止实例化 `SqliteEventLog`——后者
     构造时会执行 PRAGMA journal_mode=WAL / CREATE TABLE / TRIGGER，对事实源
     产生字节级写入，违反观测层只读红线（Q129 守卫锁定）。
+    可选传入长期持有的只读 `conn`（服务模式复用，避免每次关闭连接时触发
+    SQLite「最后一个连接关闭」的 WAL checkpoint）。
     """
     if not path.exists():
         raise FileNotFoundError(f"事件流不存在: {path}")
     if ChainVerifier.is_sqlite(str(path)):
-        uri = "file:" + quote(path.resolve().as_posix(), safe="/:") + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True)
-        try:
-            rows = conn.execute(
-                "SELECT event_type, payload, timestamp, prev_hash, content_hash "
-                "FROM events ORDER BY id"
-            ).fetchall()
-        finally:
-            conn.close()
+        sql = ("SELECT event_type, payload, timestamp, prev_hash, content_hash "
+               "FROM events ORDER BY id")
+        if conn is None:
+            uri = "file:" + quote(path.resolve().as_posix(), safe="/:") + "?mode=ro"
+            conn = sqlite3.connect(uri, uri=True)
+            try:
+                rows = conn.execute(sql).fetchall()
+            finally:
+                conn.close()
+        else:
+            rows = conn.execute(sql).fetchall()
         events = [Event(event_type=r[0], payload=json.loads(r[1]),
                         timestamp=r[2], prev_hash=r[3], content_hash=r[4])
                   for r in rows]
@@ -455,11 +472,17 @@ def _build_metrics(logs: List[Dict[str, Any]],
     ]
 
 
-def render_html(model: Dict[str, Any]) -> str:
-    """生成自包含离线页面；内嵌 JSON 对 </ 做转义防止提前闭合 script。"""
+def render_html(model: Dict[str, Any], live: bool = False) -> str:
+    """生成页面；内嵌 JSON 对 </ 做转义防止提前闭合 script。
+
+    离线模式（默认）完全自包含、无网络请求；live=True 供本地 HTTP 服务
+    在同一 script 块内启用 SSE 自动刷新，不新增外部脚本或样式链接。
+    """
     embedded = json.dumps(model, ensure_ascii=False, allow_nan=False,
                           default=str).replace("</", "<\\/")
-    return _HTML_TEMPLATE.replace("__OTEL_DATA__", embedded)
+    return (_HTML_TEMPLATE
+            .replace("__OTEL_DATA__", embedded)
+            .replace("__LIVE_MODE__", "true" if live else "false"))
 
 
 _HTML_TEMPLATE = r"""<!DOCTYPE html>
@@ -491,7 +514,8 @@ main{padding:18px 22px 40px;max-width:1680px;margin:0 auto}
 section{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px;overflow:hidden}
 .sec-head{padding:11px 16px;background:var(--panel2);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
 .sec-head h2{margin:0;font-size:14px;font-weight:600}
-select,input[type=text]{background:#0d1529;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:5px 9px;font:12px var(--mono)}
+select,input[type=text],button{background:#0d1529;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:5px 9px;font:12px var(--mono)}
+button{cursor:pointer} button:hover{border-color:var(--accent);color:var(--accent)}
 .sel-wrap{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pad{padding:14px 16px}
 .muted{color:var(--muted)}
@@ -532,6 +556,10 @@ pre{background:#090e1c;border:1px solid var(--line);border-radius:5px;padding:10
 <header>
   <h1><span>OTel</span> 风格观测台 · quant-swarm</h1>
   <div class="meta" id="resourceMeta"></div>
+  <div class="sel-wrap" id="liveBar" style="display:none">
+    <span class="pill" id="liveStatus">连接中…</span>
+    <button id="pauseBtn" type="button">暂停</button>
+  </div>
 </header>
 <div class="banner">
   <b>OTel 只引用不持有</b>：span / metrics 是 sampled、ephemeral 的观测投影；
@@ -579,44 +607,54 @@ pre{background:#090e1c;border:1px solid var(--line);border-radius:5px;padding:10
 </main>
 <script id="otel-data" type="application/json">__OTEL_DATA__</script>
 <script>
-const DATA = JSON.parse(document.getElementById('otel-data').textContent);
+let DATA = JSON.parse(document.getElementById('otel-data').textContent);
+const LIVE = __LIVE_MODE__;
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtMs = ms => ms < 1000 ? ms.toFixed(1) + ' ms' : (ms/1000).toFixed(2) + ' s';
 const fmtTime = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {hour12:false}) : '-';
 const $ = id => document.getElementById(id);
-let currentTrace = 0, currentSpan = null;
+let currentTrace = 0, currentTraceId = null, currentSpan = null, currentSpanId = null;
+const expandedSeqs = new Set();
 
-$('resourceMeta').textContent = [
-  'service=' + DATA.resource['service.name'],
-  'version=' + DATA.resource['service.version'],
-  'events=' + DATA.resource['event.count'],
-  'traces=' + DATA.resource['trace.count'],
-  'spans=' + DATA.resource['span.count'],
-  'chain=' + (DATA.resource['chain.verified'] === true ? 'OK' : (DATA.resource['chain.verified'] === false ? 'BROKEN' : '未校验')),
-  'source=' + DATA.resource['source.path']
-].join('  |  ');
+function renderResourceMeta(){
+  $('resourceMeta').textContent = [
+    'service=' + DATA.resource['service.name'],
+    'version=' + DATA.resource['service.version'],
+    'events=' + DATA.resource['event.count'],
+    'traces=' + DATA.resource['trace.count'],
+    'spans=' + DATA.resource['span.count'],
+    'chain=' + (DATA.resource['chain.verified'] === true ? 'OK' : (DATA.resource['chain.verified'] === false ? 'BROKEN' : '未校验')),
+    'source=' + DATA.resource['source.path']
+  ].join('  |  ');
+}
 
-const mOf = n => DATA.metrics.find(m => m.name === n) || {value:0};
-const kpis = [
-  ['Traces', DATA.resource['trace.count'], ''],
-  ['Spans', DATA.resource['span.count'], ''],
-  ['Events', DATA.resource['event.count'], ''],
-  ['ERROR Spans', (mOf('qs.spans.total').by_status || {}).ERROR || 0, 'err'],
-  ['Backtested', mOf('qs.factors.backtested').value, ''],
-  ['Promoted', mOf('qs.factors.promoted').value, 'ok'],
-  ['L7 Proposals', mOf('qs.l7.proposals').value, 'warn'],
-  ['Chain', DATA.resource['chain.verified'] === true ? 'OK' : (DATA.resource['chain.verified'] === false ? 'BROKEN' : 'N/A'),
-   DATA.resource['chain.verified'] === false ? 'err' : 'ok']
-];
-$('kpis').innerHTML = kpis.map(([l,v,c]) =>
-  `<div class="kpi ${c}"><div class="label">${esc(l)}</div><div class="value">${esc(v)}</div></div>`).join('');
+function renderKpis(){
+  const mOf = n => DATA.metrics.find(m => m.name === n) || {value:0};
+  const kpis = [
+    ['Traces', DATA.resource['trace.count'], ''],
+    ['Spans', DATA.resource['span.count'], ''],
+    ['Events', DATA.resource['event.count'], ''],
+    ['ERROR Spans', (mOf('qs.spans.total').by_status || {}).ERROR || 0, 'err'],
+    ['Backtested', mOf('qs.factors.backtested').value, ''],
+    ['Promoted', mOf('qs.factors.promoted').value, 'ok'],
+    ['L7 Proposals', mOf('qs.l7.proposals').value, 'warn'],
+    ['Chain', DATA.resource['chain.verified'] === true ? 'OK' : (DATA.resource['chain.verified'] === false ? 'BROKEN' : 'N/A'),
+     DATA.resource['chain.verified'] === false ? 'err' : 'ok']
+  ];
+  $('kpis').innerHTML = kpis.map(([l,v,c]) =>
+    `<div class="kpi ${c}"><div class="label">${esc(l)}</div><div class="value">${esc(v)}</div></div>`).join('');
+}
 
 function renderTraces(){
   const sel = $('traceSelect');
   sel.innerHTML = DATA.traces.map((t,i) =>
     `<option value="${i}">${esc(t.run_id)} · ${t.event_count} events · ${t.span_count} spans</option>`).join('')
     || '<option value="0">（无事件）</option>';
-  sel.onchange = () => { currentTrace = +sel.value; currentSpan = null; renderWaterfall(); };
+  const restored = currentTraceId ? DATA.traces.findIndex(t => t.run_id === currentTraceId) : -1;
+  currentTrace = restored >= 0 ? restored : 0;
+  currentTraceId = DATA.traces.length ? DATA.traces[currentTrace].run_id : null;
+  sel.value = String(currentTrace);
+  sel.onchange = () => { currentTrace = +sel.value; currentTraceId = DATA.traces.length ? DATA.traces[currentTrace].run_id : null; currentSpan = null; currentSpanId = null; renderWaterfall(); };
   if (DATA.traces.length){
     const t = DATA.traces[currentTrace] || DATA.traces[0];
     $('traceMeta').textContent = `span=${t.span_count} error=${t.error_count} duration=${fmtMs(t.duration_ms)}`;
@@ -643,13 +681,18 @@ function renderWaterfall(){
     </div>`;
   }).join('');
   box.innerHTML = rows;
-  box.querySelectorAll('.wf-row').forEach(el => el.onclick = () => {
-    currentSpan = t.spans.find(s => s.span_id === el.dataset.sid);
-    renderSpanDetail();
-    box.querySelectorAll('.wf-row').forEach(r => r.classList.remove('active'));
-    el.classList.add('active');
+  currentSpan = currentSpanId ? t.spans.find(s => s.span_id === currentSpanId) || null : null;
+  box.querySelectorAll('.wf-row').forEach(el => {
+    if (currentSpan && el.dataset.sid === currentSpan.span_id) el.classList.add('active');
+    el.onclick = () => {
+      currentSpan = t.spans.find(s => s.span_id === el.dataset.sid);
+      currentSpanId = currentSpan ? currentSpan.span_id : null;
+      renderSpanDetail();
+      box.querySelectorAll('.wf-row').forEach(r => r.classList.remove('active'));
+      el.classList.add('active');
+    };
   });
-  if (currentSpan) renderSpanDetail();
+  renderSpanDetail();
 }
 
 function renderSpanDetail(){
@@ -711,26 +754,104 @@ function renderLogs(){
       <td class="mono muted">${esc(brief.length > 220 ? brief.slice(0,220)+' …' : brief)}</td></tr>`;
   }).join('') : '<tr><td colspan="4" class="empty">无匹配事件</td></tr>') +
     (rows.length > max ? `<tr><td colspan="4" class="empty">仅渲染前 ${max} 条，请用过滤缩小范围</td></tr>` : '');
-  $('logs').querySelectorAll('.logrow').forEach(el => el.onclick = () => {
-    const e = DATA.logs.find(x => x.seq === +el.dataset.seq);
-    if (!e) return;
-    const next = el.nextElementSibling;
-    if (next && next.classList.contains('detail-row')){ next.remove(); return; }
-    const tr = document.createElement('tr'); tr.className = 'detail-row';
-    tr.innerHTML = `<td colspan="4"><div class="detail"><h3>#${e.seq} ${esc(e.event_type)}
-      <span class="pill">run=${esc(e.run_id)}</span></h3>
-      <div class="kv"><div class="k">content_hash</div><div class="v">${esc(e.content_hash)}</div>
-        <div class="k">run_id / attribution</div><div class="v">${esc(e.run_id)} / ${esc(e.attribution || 'scope')}</div></div>
-      <pre>${esc(JSON.stringify(e.payload, null, 2))}</pre></div></td>`;
-    el.after(tr);
+  $('logs').querySelectorAll('.logrow').forEach(el => {
+    const seq = +el.dataset.seq;
+    el.onclick = () => {
+      const e = DATA.logs.find(x => x.seq === seq);
+      if (!e) return;
+      const next = el.nextElementSibling;
+      if (next && next.classList.contains('detail-row')){ next.remove(); expandedSeqs.delete(seq); return; }
+      expandedSeqs.add(seq);
+      appendLogDetail(el, e);
+    };
+    if (expandedSeqs.has(seq)){
+      const e = DATA.logs.find(x => x.seq === seq);
+      if (e) appendLogDetail(el, e);
+    }
   });
 }
 
-$('logType').innerHTML = '<option value="">全部类型</option>' +
-  [...new Set(DATA.logs.map(e => e.event_type))].sort().map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+function appendLogDetail(el, e){
+  const tr = document.createElement('tr'); tr.className = 'detail-row';
+  tr.innerHTML = `<td colspan="4"><div class="detail"><h3>#${e.seq} ${esc(e.event_type)}
+    <span class="pill">run=${esc(e.run_id)}</span></h3>
+    <div class="kv"><div class="k">content_hash</div><div class="v">${esc(e.content_hash)}</div>
+      <div class="k">run_id / attribution</div><div class="v">${esc(e.run_id)} / ${esc(e.attribution || 'scope')}</div></div>
+    <pre>${esc(JSON.stringify(e.payload, null, 2))}</pre></div></td>`;
+  el.after(tr);
+}
+
+function renderTypeOptions(){
+  const prev = $('logType').value;
+  $('logType').innerHTML = '<option value="">全部类型</option>' +
+    [...new Set(DATA.logs.map(e => e.event_type))].sort().map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+  if ([...$('logType').options].some(o => o.value === prev)) $('logType').value = prev;
+}
+
+function renderAll(){
+  renderResourceMeta(); renderKpis(); renderTraces(); renderWaterfall();
+  renderMetrics(); renderTypeOptions(); renderLogs();
+}
+
+renderTypeOptions();
 $('logFilter').oninput = renderLogs;
 $('logType').onchange = renderLogs;
-renderTraces(); renderWaterfall(); renderMetrics(); renderLogs();
+renderAll();
+
+if (LIVE){
+  $('liveBar').style.display = 'flex';
+  let es = null, poll = null, paused = false;
+  const modelSig = m => [m.resource['event.count'], m.resource['trace.count'],
+                         m.resource['span.count'], m.resource['chain.verified']].join('|');
+  let lastSig = modelSig(DATA);
+  function setLiveStatus(text, cls){
+    const el = $('liveStatus');
+    el.textContent = text;
+    el.className = 'pill ' + (cls || 'OK');
+  }
+  function applyModel(next){
+    const sig = modelSig(next);
+    if (sig === lastSig) return;
+    lastSig = sig;
+    DATA = next;
+    renderAll();
+  }
+  function disconnect(){
+    if (es){ es.close(); es = null; }
+    if (poll){ clearInterval(poll); poll = null; }
+  }
+  function connect(){
+    if (paused) return;
+    if (typeof EventSource === 'undefined'){
+      setLiveStatus('轮询中…', 'OK');
+      poll = setInterval(async () => {
+        try {
+          const r = await fetch('/api/model', {cache:'no-store'});
+          if (r.ok) applyModel(await r.json());
+        } catch(e){ setLiveStatus('重连中…', 'ERROR'); }
+      }, 1500);
+      return;
+    }
+    es = new EventSource('/stream');
+    es.onopen = () => setLiveStatus('实时已连接 · events=' + DATA.resource['event.count'], 'OK');
+    es.addEventListener('model', ev => {
+      try {
+        const next = JSON.parse(ev.data);
+        applyModel(next);
+        setLiveStatus('实时已连接 · events=' + DATA.resource['event.count'] +
+          ' · ' + new Date().toLocaleTimeString('zh-CN', {hour12:false}), 'OK');
+      } catch(e){ setLiveStatus('数据解析失败', 'ERROR'); }
+    });
+    es.onerror = () => setLiveStatus('重连中…', 'ERROR');
+  }
+  $('pauseBtn').onclick = () => {
+    paused = !paused;
+    $('pauseBtn').textContent = paused ? '继续' : '暂停';
+    if (paused){ disconnect(); setLiveStatus('已暂停 · events=' + DATA.resource['event.count']); }
+    else connect();
+  };
+  connect();
+}
 </script>
 </body>
 </html>
@@ -749,14 +870,247 @@ def _chain_check(records: List[Tuple[int, Event]], is_sqlite: bool) -> Dict[str,
         return {"verified": False, "events": 0, "errors": [str(e)[:300]]}
 
 
+class ObservabilityState:
+    """只读事件流的实时投影缓存：仅指纹变化才从权威事件流重建模型。
+
+    指纹读取同样走 SQLite `mode=ro` 或 stat()，不实例化写句柄。
+    SQLite WAL 模式下新事件可能只落 `-wal` 而不改主库 mtime，因此同时
+    读取 `COUNT(*)/MAX(id)` 与 `-wal` 文件元信息，保证跑期不漏新提交。
+    """
+
+    def __init__(self, path: Path, verify: bool = True):
+        if not path.exists():
+            raise FileNotFoundError(f"事件流不存在: {path}")
+        self.path = path
+        self.verify = verify
+        self.is_sqlite = ChainVerifier.is_sqlite(str(path))
+        self._lock = threading.Lock()
+        self._fingerprint: Optional[Tuple[Any, ...]] = None
+        self._model: Optional[Dict[str, Any]] = None
+        # 服务期持有唯一只读连接：连续读能看见 WAL 中新提交，同时避免每次
+        # 开/关连接触发 SQLite「最后一个连接关闭」checkpoint 改写事实源字节。
+        self._ro_conn: Optional[sqlite3.Connection] = None
+        if self.is_sqlite:
+            uri = "file:" + quote(path.resolve().as_posix(), safe="/:") + "?mode=ro"
+            # 服务线程与创建线程不同，且所有访问由 self._lock 串行化
+            self._ro_conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            self._ro_conn.execute("PRAGMA query_only = ON")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._ro_conn is not None:
+                self._ro_conn.close()
+                self._ro_conn = None
+
+    def _current_fingerprint(self) -> Tuple[Any, ...]:
+        if self.is_sqlite:
+            assert self._ro_conn is not None
+            row = self._ro_conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(id), 0) FROM events").fetchone()
+            wal = self.path.with_name(self.path.name + "-wal")
+            try:
+                wst = wal.stat()
+                wal_sig = (wst.st_size, wst.st_mtime_ns)
+            except FileNotFoundError:
+                wal_sig = (0, 0)
+            return (int(row[0]), int(row[1]), wal_sig)
+        st = self.path.stat()
+        return (st.st_size, st.st_mtime_ns)
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            try:
+                fp = self._current_fingerprint()
+            except (sqlite3.Error, OSError) as e:
+                return {"error": f"事件流暂不可读: {e}"}
+            if fp == self._fingerprint and self._model is not None:
+                return self._model
+            try:
+                records = load_events(self.path, conn=self._ro_conn)
+                check = (_chain_check(records, self.is_sqlite)
+                         if self.verify else None)
+                model = build_otel_model(records, str(self.path), check)
+            except (sqlite3.Error, OSError, ValueError, json.JSONDecodeError) as e:
+                return {"error": f"事件流读取失败: {e}"}
+            self._fingerprint = fp
+            self._model = model
+            return model
+
+
+class ObservabilityHandler(BaseHTTPRequestHandler):
+    """本地只读观测 HTTP 处理器（由 create_server 绑定 state/interval）。"""
+
+    state: ObservabilityState
+    interval: float = 1.0
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return  # 保持控制台整洁；错误通过 HTTP 状态码体现
+
+    def _send(self, code: int, body: str, content_type: str,
+              extra_headers: Optional[Dict[str, str]] = None) -> None:
+        raw = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, code: int, obj: Dict[str, Any]) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False, allow_nan=False,
+                                    default=str), "application/json; charset=utf-8")
+
+    def do_GET(self) -> None:
+        route = urlsplit(self.path).path
+        if route in ("/", "/index.html"):
+            model = self.state.snapshot()
+            if "error" in model:
+                self._json(503, model)
+            else:
+                self._send(200, render_html(model, live=True),
+                           "text/html; charset=utf-8")
+        elif route == "/api/model":
+            model = self.state.snapshot()
+            self._json(503 if "error" in model else 200, model)
+        elif route == "/api/health":
+            model = self.state.snapshot()
+            self._json(200, {
+                "ok": "error" not in model,
+                "path": str(self.state.path),
+                "events": model.get("resource", {}).get("event.count"),
+                "error": model.get("error"),
+            })
+        elif route == "/stream":
+            self._stream()
+        else:
+            self._json(404, {"error": f"未知路径: {route}"})
+
+    def _stream(self) -> None:
+        """SSE：每次事件流指纹变化推送完整 OTel 投影；空闲发注释心跳。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        last_sig: Optional[Tuple[Any, ...]] = None
+        idle = 0.0
+        try:
+            while True:
+                model = self.state.snapshot()
+                if "error" in model:
+                    frame = json.dumps(model, ensure_ascii=False, default=str)
+                    self.wfile.write(f"event: error\ndata: {frame}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                    return
+                sig = (model["resource"]["event.count"],
+                       model["resource"]["span.count"],
+                       model["resource"]["chain.verified"])
+                if sig != last_sig:
+                    last_sig = sig
+                    idle = 0.0
+                    frame = json.dumps(model, ensure_ascii=False,
+                                       allow_nan=False, default=str)
+                    self.wfile.write((
+                        f"event: model\nid: {model['resource']['event.count']}\n"
+                        f"data: {frame}\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                else:
+                    idle += self.interval
+                    if idle >= 15.0:
+                        idle = 0.0
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                deadline = time.monotonic() + self.interval
+                while time.monotonic() < deadline:
+                    time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+
+def _validate_host(host: str) -> str:
+    """本地只读服务禁止绑定非 loopback 地址。"""
+    if host.lower() == "localhost":
+        return "127.0.0.1"
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError as e:
+        raise ValueError(f"无效监听地址: {host}") from e
+    if not addr.is_loopback:
+        raise ValueError(f"本地观测服务只允许 loopback 地址，拒绝: {host}")
+    return str(addr)
+
+
+def create_server(path: str, host: str = "127.0.0.1", port: int = 8765,
+                  interval: float = 1.0, verify: bool = True) -> ThreadingHTTPServer:
+    """创建只读观测 HTTP 服务实例（不阻塞，供测试或嵌入调用）。"""
+    bind = _validate_host(host)
+    if interval < 0.1:
+        raise ValueError("--interval 不得小于 0.1 秒")
+    state = ObservabilityState(Path(path), verify=verify)
+    handler = type("BoundObservabilityHandler", (ObservabilityHandler,),
+                   {"state": state, "interval": float(interval)})
+    if ":" in bind:
+        import socket
+        class _IPv6Server(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+        cls: type[ThreadingHTTPServer] = _IPv6Server
+    else:
+        cls = ThreadingHTTPServer
+    server = cls((bind, int(port)), handler)
+    server.daemon_threads = True
+    server.observability_state = state  # type: ignore[attr-defined]
+    return server
+
+
+def serve(path: str, host: str, port: int, interval: float,
+          verify: bool = True) -> int:
+    server = create_server(path, host, port, interval, verify)
+    bound_host, bound_port = server.server_address[:2]
+    print(f"[OK] 本地观测服务已启动: http://{bound_host}:{bound_port}/")
+    print(f"[INFO] 只读事件流: {path} | 刷新间隔: {interval}s | Ctrl+C 退出")
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
+        server.server_close()
+        server.observability_state.close()  # type: ignore[attr-defined]
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="生成 OpenTelemetry 风格只读观测页面")
     ap.add_argument("--path", default="events.db", help="SQLite / JSONL 事件流路径")
-    ap.add_argument("--out-dir", default="observability", help="输出目录")
+    ap.add_argument("--out-dir", default="observability", help="离线输出目录")
     ap.add_argument("--no-verify", action="store_true", help="跳过链完整性校验")
+    ap.add_argument("--serve", action="store_true",
+                    help="启动本地 HTTP 服务模式（仅 loopback，跑期实时刷新）")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="服务监听地址，仅允许 loopback（默认 127.0.0.1）")
+    ap.add_argument("--port", type=int, default=8765, help="服务监听端口（默认 8765）")
+    ap.add_argument("--interval", type=float, default=1.0,
+                    help="事件流检查间隔秒（默认 1.0，下限 0.1）")
     args = ap.parse_args()
 
     src = Path(args.path)
+    if not src.exists():
+        print(f"[ERROR] 事件流不存在: {src}", file=sys.stderr)
+        return 1
+    if args.serve:
+        try:
+            return serve(str(src), args.host, args.port, args.interval,
+                         verify=not args.no_verify)
+        except (FileNotFoundError, ValueError, OSError) as e:
+            print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+
     try:
         records = load_events(src)
     except (FileNotFoundError, ValueError) as e:

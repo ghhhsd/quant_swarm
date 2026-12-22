@@ -46,6 +46,14 @@
   （seq + event_type + content_hash 前缀），耗时、计数、属性全部取自真实事件字段；无 run scope
   的事件仅在 `trace_id`/`hid` 唯一命中某 run 时标注 `attribution=trace_id_link` 后关联，绝不
   按时间猜测归属。脚本对事实源严格只读，并在页面显式标注「OTel 只引用不持有」。
+- **本地 HTTP 服务 / 跑期实时刷新（Q130）**：同一脚本加 `--serve` 即进入只读服务模式，仅绑定
+  loopback（默认 `127.0.0.1:8765`，拒绝非 loopback）。`/` 返回带 `EventSource` 的实时页，
+  `/api/model` 返回当前投影，`/api/health` 健康检查，`/stream` 以 SSE 推送新事件后的完整投影；
+  页面保留当前 Trace 选择、日志过滤与展开行，支持暂停/继续。服务按 `(COUNT(*), MAX(id), -wal 元信息)`
+  指纹检测新提交，**仅指纹变化时**才从权威事件流重建投影，span/metrics 始终是派生的可丢弃视图。
+  SQLite 全程 `mode=ro` + `PRAGMA query_only=ON`，服务期持有唯一只读连接（锁串行化）：
+  既能实时读到 WAL 中新提交，也避免反复开关连接触发 SQLite「最后一个连接关闭」的 WAL
+  checkpoint 改写事实源主库字节；不实例化 `SqliteEventLog`、不执行任何写 SQL。
 
 ## 4. 事件流分段 + 链头
 

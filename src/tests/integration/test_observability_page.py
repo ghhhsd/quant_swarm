@@ -12,8 +12,13 @@ import hashlib
 import importlib.util
 import json
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "observability_page.py"
@@ -79,6 +84,10 @@ def _seed(db: Path) -> None:
     log.append("skill_graded", {
         "fid": "volatility_0", "target_skill": "codegen", "skill_score": 0.0,
     }, scope=scope)
+    # SQLite WAL：显式关闭写连接，让写侧遗留 WAL 在取 sha256 前完成 checkpoint；
+    # 否则只读观测连接成为最后一个关闭的连接，SQLite 自身会在关闭时 checkpoint
+    # 写回主库，造成字节级只读断言误报（事件内容零变化）。
+    log._conn.close()
 
 
 def test_otel_model_projects_real_traces_spans_and_metrics(tmp_path):
@@ -216,3 +225,184 @@ def test_empty_and_bad_path_negative_controls(tmp_path):
 
     code, _ = _run(tmp_path, tmp_path / "missing.db", "missing_out")
     assert code == 1
+
+
+def _start_server(mod, db: Path, interval: float = 0.1):
+    """在后台线程启动只读观测服务，绑定随机 loopback 端口。"""
+    server = mod.create_server(str(db), host="127.0.0.1", port=0,
+                               interval=interval, verify=True)
+    thread = threading.Thread(target=server.serve_forever,
+                              kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    return server, f"http://{host}:{port}"
+
+
+def _stop_server(server) -> None:
+    server.shutdown()
+    server.server_close()
+    server.observability_state.close()
+
+
+def _get(url: str) -> tuple[int, bytes]:
+    try:
+        with urllib.request.urlopen(url, timeout=6) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def _append(db: Path, event_type: str, payload: dict, run_id: str) -> None:
+    sys.path.insert(0, str(ROOT / "src"))
+    from qledger.event_log import SqliteEventLog
+    log = SqliteEventLog(str(db))
+    log.append(event_type, payload, scope={"run_id": run_id})
+    log._conn.close()
+
+
+def test_http_service_exposes_live_page_and_model_api(tmp_path):
+    db = tmp_path / "serve.db"
+    _seed(db)
+    mod = _load_script()
+    server, base = _start_server(mod, db)
+    try:
+        code, static_out = _run(tmp_path, db, "static_out")
+        assert code == 0
+        offline = json.loads((static_out / "otel_export.json").read_text(encoding="utf-8"))
+
+        status, body = _get(base + "/")
+        assert status == 200
+        html = body.decode("utf-8")
+        assert "const LIVE = true" in html
+        assert "new EventSource('/stream')" in html
+        assert html.count("</script>") == 2  # 实时逻辑与离线页同为单 script 块
+        assert "<script src=" not in html and "<link " not in html
+
+        status, body = _get(base + "/api/model")
+        assert status == 200
+        live = json.loads(body.decode("utf-8"))
+        assert live["resource"]["event.count"] == offline["resource"]["event.count"] == 10
+        assert live["resource"]["trace.count"] == offline["resource"]["trace.count"]
+        assert live["resource"]["span.count"] == offline["resource"]["span.count"]
+        assert live["resource"]["chain.verified"] is True
+        assert len(live["logs"]) == len(offline["logs"]) == 10
+
+        status, body = _get(base + "/api/health")
+        assert status == 200
+        health = json.loads(body.decode("utf-8"))
+        assert health["ok"] is True and health["events"] == 10
+
+        status, _ = _get(base + "/unknown")
+        assert status == 404
+    finally:
+        _stop_server(server)
+
+
+def test_http_service_refreshes_projection_when_events_appended(tmp_path):
+    db = tmp_path / "live.db"
+    sys.path.insert(0, str(ROOT / "src"))
+    from qledger.event_log import SqliteEventLog
+    SqliteEventLog(str(db))._conn.close()
+    mod = _load_script()
+    server, base = _start_server(mod, db)
+    try:
+        status, body = _get(base + "/api/model")
+        assert status == 200
+        empty = json.loads(body.decode("utf-8"))
+        assert empty["resource"]["event.count"] == 0 and empty["traces"] == []
+
+        _seed(db)
+        status, body = _get(base + "/api/model")
+        assert status == 200
+        seeded = json.loads(body.decode("utf-8"))
+        assert seeded["resource"]["event.count"] == 10
+        assert seeded["resource"]["trace.count"] == 1
+        assert {e["event_type"] for e in seeded["logs"]} >= {"backtested", "gate_decision"}
+        assert next(m for m in seeded["metrics"] if m["name"] == "qs.events.total")["value"] == 10
+        before_sha = hashlib.sha256(db.read_bytes()).hexdigest()
+
+        # 负向对照：无新提交时不得凭空增长
+        _, again = _get(base + "/api/model")
+        again_model = json.loads(again.decode("utf-8"))
+        assert again_model["resource"]["event.count"] == 10
+        assert again_model["logs"][-1]["seq"] == seeded["logs"][-1]["seq"]
+
+        _append(db, "promoted", {"fid": "momentum_0", "mode": "real"}, "run-live-2")
+        _append(db, "run_phase_completed", {"run_id": "run-live-2"}, "run-live-2")
+        status, body = _get(base + "/api/model")
+        assert status == 200
+        grown = json.loads(body.decode("utf-8"))
+        assert grown["resource"]["event.count"] == 12
+        assert grown["resource"]["trace.count"] == 2
+        assert any(e["event_type"] == "promoted" for e in grown["logs"])
+        assert next(m for m in grown["metrics"] if m["name"] == "qs.factors.promoted")["value"] == 1
+        assert hashlib.sha256(db.read_bytes()).hexdigest() == before_sha
+    finally:
+        _stop_server(server)
+
+
+def test_sse_stream_pushes_model_on_new_events(tmp_path):
+    db = tmp_path / "sse.db"
+    sys.path.insert(0, str(ROOT / "src"))
+    from qledger.event_log import SqliteEventLog
+    log = SqliteEventLog(str(db))
+    log.append("run_mode_entered", {"mode": "real"}, scope={"run_id": "run-sse"})
+    log._conn.close()
+    mod = _load_script()
+    server, base = _start_server(mod, db, interval=0.1)
+    try:
+        with urllib.request.urlopen(base + "/stream", timeout=8) as resp:
+            assert resp.headers.get("Content-Type", "").startswith("text/event-stream")
+
+            def read_model_frame():
+                event_name = None
+                while True:
+                    line = resp.readline().decode("utf-8").rstrip("\n")
+                    if line.startswith("event: "):
+                        event_name = line[7:]
+                    elif line.startswith("data: ") and event_name == "model":
+                        return json.loads(line[6:])
+                    elif not line:
+                        event_name = None
+
+            first = read_model_frame()
+            assert first["resource"]["event.count"] == 1
+            _append(db, "direction_selected", {"families": ["volatility"]}, "run-sse")
+            second = read_model_frame()
+            assert second["resource"]["event.count"] == 2
+            assert any(e["event_type"] == "direction_selected" for e in second["logs"])
+    finally:
+        _stop_server(server)
+
+
+def test_serve_rejects_non_loopback_bad_interval_and_bad_path(tmp_path, monkeypatch):
+    db = tmp_path / "guard.db"
+    _seed(db)
+    mod = _load_script()
+    with pytest.raises(ValueError, match="loopback"):
+        mod.create_server(str(db), host="0.0.0.0")
+    with pytest.raises(ValueError, match="interval"):
+        mod.create_server(str(db), interval=0.01)
+    # 正向对照：loopback 允许（证明非恒拒）
+    ok = mod.create_server(str(db), host="127.0.0.1", port=0)
+    ok.server_close()
+    ok.observability_state.close()
+
+    monkeypatch.setattr(sys, "argv", [
+        "observability_page.py", "--serve", "--path", str(tmp_path / "missing.db")])
+    assert mod.main() == 1
+
+
+def test_static_export_never_enables_live_refresh(tmp_path):
+    db = tmp_path / "static.db"
+    _seed(db)
+    mod = _load_script()
+    code, out = _run(tmp_path, db, "static_out")
+    assert code == 0
+    html = (out / "index.html").read_text(encoding="utf-8")
+    assert "const LIVE = false" in html
+    assert "if (LIVE){" in html
+    assert "new EventSource('/stream')" in html  # 仅在 LIVE 分支内执行
+    # 正向对照：服务模式同一模板切换为 true
+    model = json.loads((out / "otel_export.json").read_text(encoding="utf-8"))
+    assert "const LIVE = true" in mod.render_html(model, live=True)
