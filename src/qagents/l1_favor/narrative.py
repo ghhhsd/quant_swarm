@@ -34,6 +34,10 @@ class Narrative:
     decay: DecayPattern
     economic_logic: str
     falsifiable_statement: str
+    # Q139：叙事显式声明所依赖的合法字段/特征，进入 content_hash 受预承诺锁定。
+    # 默认空列表兼容手工构造叙事与用户自由文本；AutonomousExplorer 的 LLM 叙事
+    # 必须由 Narrator 产出非空且全部 ∈ EXTENDED_ALLOWED_FIELDS 的声明。
+    observable_fields: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -44,6 +48,7 @@ class Narrative:
             "decay": self.decay.value,
             "economic_logic": self.economic_logic,
             "falsifiable_statement": self.falsifiable_statement,
+            "observable_fields": list(self.observable_fields),
         }
 
     def content_hash(self) -> str:

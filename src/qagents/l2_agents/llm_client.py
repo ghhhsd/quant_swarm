@@ -142,10 +142,19 @@ class StubLLMClient(LLMClient):
                 if f in prompt:
                     family = f
                     break
+            # Q139：stub 叙事必须显式声明 DSL 合法字段，与真实 Narrator 契约一致
+            # （STUB 不计 N、不晋升，但必须能过叙事门与粗筛，保持 replay 幂等）。
+            family_fields = {
+                "momentum": ["returns"],
+                "volatility": ["returns", "close"],
+                "value": ["pe_ratio", "pb_ratio"],
+                "liquidity": ["turnover", "volume"],
+            }.get(family, ["returns"])
             output = json.dumps({
                 "direction": "long",
                 "conditions": ["正常市场", "流动性充足"],
                 "decay": "persistent",
+                "observable_fields": family_fields,
                 "economic_logic": (
                     f"{family} 机制：可观测变量与收益存在稳定的经济联系，"
                     "在资金约束下被逐步定价"

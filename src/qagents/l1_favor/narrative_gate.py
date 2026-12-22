@@ -68,6 +68,13 @@ class NarrativeGate:
         if not narrative.conditions:
             return self._fail(narrative, "生效条件不能为空")
 
+        # Q139 断口 2：叙事声明的可观测字段必须全部 ∈ DSL 合法清单，
+        # 与 AST 校验器 / dsl_contract_text() 共用同一真相源。
+        from qagents.l1_favor.facts import FactChecker
+        obs = FactChecker().check_narrative_observability(narrative)
+        if not obs.ok:
+            return self._fail(narrative, obs.reason)
+
         # 2) 哈希 commit（回测前锁定）
         try:
             commitment = self.committer.commit(narrative)

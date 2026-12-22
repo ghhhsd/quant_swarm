@@ -21,6 +21,7 @@ from qledger import events as flow_events
 from qledger.event_log import SqliteEventLog
 from qllm import AuditedLLMClient, Priority
 from qkernel.research.research_policy import ResearchPolicyResult
+from qkernel.dsl import dsl_contract_text  # Q139：与 codegen/AST 同一符号真相源
 from qagents.l1_favor.narrative import (
     Narrative, Direction, DecayPattern,
 )
@@ -112,27 +113,47 @@ class Narrator:
 
     def _call_llm(self, family: str, hid: str,
                   policy_result: ResearchPolicyResult) -> str:
+        # Q139 断口 1：叙事生成阶段就把 DSL 合法符号全集注入 system 契约，
+        # 并要求显式声明 observable_fields。此前 narrator 只有一条裸 user
+        # message，模型不知道数据契约里有什么，才写出「买卖价差 10% 分位」
+        # 这类清单外变量，直到 codegen AST 才暴露。
+        system = (
+            "你是量化研究流水线中的叙事生成角色。不可违反的约束：\n"
+            "1. 只输出一个 JSON 对象，不输出其他文字。\n"
+            "2. economic_logic 中涉及的可观测变量必须逐字来自下方清单；"
+            "禁止使用清单外的字段名或自造符号，也不得声称清单外变量可观测。\n"
+            "3. 若研究直觉需要清单外数据，请改用清单内等价代理字段或特征，"
+            "并在 economic_logic 中说明这是代理。\n"
+            "4. 必须在 JSON 中输出 observable_fields 字符串数组，"
+            "逐字列举本叙事实际依赖的合法字段或特征（至少一个，不得为空）。\n"
+            + dsl_contract_text()
+        )
         prompt = (
             f"请为研究方向 {family} 生成一条可证伪的经济学叙事。\n"
             f"必须包含三要素：\n"
             f"1. mechanism_family：机制族（填 {family}）\n"
-            f"2. economic_logic：经济学逻辑，说明可观测变量与预期收益符号\n"
+            f"2. economic_logic：经济学逻辑，说明可观测变量与预期收益符号；"
+            f"可观测变量必须来自 system 契约中的合法清单\n"
             f"3. falsifiable_statement：明确的证伪条件\n"
             f"另需给出 direction(long/short/neutral)、conditions(生效条件列表)、"
-            f"decay(persistent/fast_decay/regime_dependent)。\n"
+            f"decay(persistent/fast_decay/regime_dependent)、"
+            f"observable_fields(合法字段/特征数组，至少一个)。\n"
             f"只输出 JSON，不要输出其他文字。\n"
             f"policy_hash={policy_result.policy_hash} hid={hid}"
         )
         try:
             resp = self.llm.complete_sync(
-                messages=[{"role": "user", "content": prompt}],
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
                 role="narrator",
                 trace_id=f"narrator:{hid}",
                 priority=Priority.ANALYST,
                 temperature=self.DEFAULT_TEMPERATURE,
             )
             return resp.output or ""
-        except Exception as e:
+        except Exception:
             return ""
 
     @staticmethod
@@ -153,6 +174,14 @@ class Narrator:
         conditions = obj.get("conditions") or []
         if not isinstance(conditions, list):
             conditions = [str(conditions)]
+        # Q139：自主叙事必须显式声明非空 observable_fields；缺失即拒绝解析，
+        # 由 propose 写 NARRATIVE_PROPOSED(passed=false) 留痕，不进叙事门。
+        raw_fields = obj.get("observable_fields")
+        if not isinstance(raw_fields, list) or not raw_fields:
+            return None
+        observable_fields = list(dict.fromkeys(str(f) for f in raw_fields))
+        if not all(observable_fields):
+            return None
         return Narrative(
             hid=hid,
             mechanism_family=family,
@@ -161,6 +190,7 @@ class Narrator:
             decay=decay,
             economic_logic=str(obj.get("economic_logic", "")),
             falsifiable_statement=str(obj.get("falsifiable_statement", "")),
+            observable_fields=observable_fields,
         )
 
     def _record_trial(self, hid: str, policy_result: ResearchPolicyResult,

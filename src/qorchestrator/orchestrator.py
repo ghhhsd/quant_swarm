@@ -1046,6 +1046,8 @@ class Orchestrator:
     # 阶段 3
     def _l1_proxy_screen(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         from qledger.trial_counter import ScreeningLevel
+        from qagents.l1_favor.facts import FactChecker
+        from qagents.l5_vag.proxy_screener import ProxyScore
         screener = ctx["proxy_screener"]
         gov = ctx["gov"]
         # 去重参照物：显式传入优先；否则从 FactorMemory 的 active 因子投影。
@@ -1065,14 +1067,33 @@ class Orchestrator:
 
         for narrative, commitment in zip(ctx["narratives"],
                                         ctx["commitments"]):
-            code = ctx.get("narrative_code_fn", lambda n: n.mechanism_family)(
-                narrative)
-            score = screener.screen(
-                hid=narrative.hid, code=code, known_codes=known_codes,
-                subsample_ic_fn=ic_fn,
-                family=narrative.mechanism_family,
-                regime=ctx.get("regime", "sideways"),
-            )
+            # Q139 断口 3：去重键优先取叙事显式声明的合法字段，而非粗粒度的
+            # mechanism_family；冷启动无子样本 IC 函数时，字段集即真实去重依据。
+            code_fn = ctx.get("narrative_code_fn")
+            if code_fn is not None:
+                code, code_source = code_fn(narrative), "narrative_code_fn"
+            elif getattr(narrative, "observable_fields", []) and ic_fn is None:
+                code = "observable_fields:" + ",".join(
+                    sorted(set(narrative.observable_fields)))
+                code_source = "observable_fields"
+            else:
+                code, code_source = narrative.mechanism_family, "mechanism_family"
+
+            # 兜底可观测性校验：防绕过叙事门的注入叙事进入 L2。
+            obs = FactChecker().check_narrative_observability(narrative)
+            if not obs.ok:
+                score = ProxyScore(
+                    hid=narrative.hid, stage="unobservable", passed=False,
+                    dedup_distance=1.0, subsample_ic=None,
+                    classifier_score=None, reason=obs.reason,
+                )
+            else:
+                score = screener.screen(
+                    hid=narrative.hid, code=code, known_codes=known_codes,
+                    subsample_ic_fn=ic_fn,
+                    family=narrative.mechanism_family,
+                    regime=ctx.get("regime", "sideways"),
+                )
             gov.record_trial(
                 ctx["batch_id"], narrative.hid, 0.0, 0,
                 screening_level=ScreeningLevel.PROXY_SCREENED,
@@ -1086,6 +1107,7 @@ class Orchestrator:
                 "hid": narrative.hid, "passed": score.passed,
                 "stage": score.stage, "reason": score.reason,
                 "dedup_skipped": not known_codes,
+                "code_source": code_source,
                 "proxy_score": (score.subsample_ic
                                 if score.subsample_ic is not None
                                 else score.dedup_distance),

@@ -8,7 +8,7 @@ import re
 
 from qagents.l1_favor.narrative import Narrative, Direction
 from qpanel import DATA_CONTRACT
-from qkernel.dsl.functions import ALLOWED_FUNCS
+from qkernel.dsl.functions import ALLOWED_FUNCS, EXTENDED_ALLOWED_FIELDS
 from qkernel.features.library import FEATURE_LIBRARY, FEATURE_NAMES
 
 
@@ -112,6 +112,26 @@ class FactChecker:
                 f"窗口参数 {max(used_windows)} 超过合理上限 500",
             )
         return FactCheckResult(True, "data_observability", "ok")
+
+    def check_narrative_observability(self, narrative: Narrative) -> FactCheckResult:
+        """校验叙事显式声明的字段是否全部在 DSL 白名单内（Q139）。
+
+        与 AST 校验器 / dsl_contract_text() 共用 EXTENDED_ALLOWED_FIELDS 单一真相源。
+        空声明兼容用户自由文本与历史叙事，非空时逐项白名单校验；
+        这样「买卖价差 10% 分位」这类清单外变量在 L1 就会被确定性拒绝，
+        不会白跑 analyst + debate + plan_gate 才在 codegen AST 暴露。
+        """
+        declared = list(getattr(narrative, "observable_fields", []) or [])
+        if not declared:
+            return FactCheckResult(True, "narrative_observability", "未显式声明字段")
+        unknown = sorted({str(f) for f in declared} - EXTENDED_ALLOWED_FIELDS)
+        if unknown:
+            return FactCheckResult(
+                False, "narrative_observability",
+                f"叙事声明了清单外字段: {unknown}；"
+                f"请改用 DSL 合法清单内的等价字段或特征",
+            )
+        return FactCheckResult(True, "narrative_observability", "ok")
 
     def check_economic_prior(self, narrative: Narrative) -> FactCheckResult:
         family = narrative.mechanism_family
