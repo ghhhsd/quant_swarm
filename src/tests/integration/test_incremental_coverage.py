@@ -1,12 +1,11 @@
 """
-增量拉取新交易日覆盖率测试（v6.5，2026-12-02）。
+路线 B 全市场日更覆盖率与 PIT 断言测试（2026-12-22）。
 
-回归根因：腾讯多日区间查询在收盘后可能只对少数标的返回最新交易日行情
-（12-01 为 3/30，12-02 为 11/30），直接落盘会产生残缺分区；
-append_partitioned 只写不存在分区，残缺分区会锁死后续回填。
-
-这些是可失败断言：覆盖度退化立即红，含负向对照与回退分支。
+回归根因：多源日更若只拉到部分标的，append_partitioned 会把残缺结果写成
+占位分区并永久阻塞后续回填；financials_full 按披露日精确 join 则使日频
+面板 roe 全空。本文件为两条链路的**可失败断言**，含负向对照。
 """
+import importlib.util
 import sys
 from datetime import date as _date
 from pathlib import Path
@@ -18,64 +17,121 @@ _SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-from fetch_incremental import refetch_new_days  # noqa: E402
-
-DAY = _date(2026, 12, 2)
-OLD_DAY = _date(2026, 12, 1)
+import fetch_incremental as fi  # noqa: E402
+import fetch_ftshare_all as ffa  # noqa: E402
 
 
-def _price(d: _date, n: int) -> pl.DataFrame:
+def _load(filename: str):
+    spec = importlib.util.spec_from_file_location(
+        Path(filename).stem, _SCRIPTS / filename)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+bfa = _load("build_fused_all.py")
+
+DAY = _date(2026, 12, 22)
+OLD = _date(2026, 12, 21)
+
+
+def _panel(d: _date, n: int, *, null_close: bool = False) -> pl.DataFrame:
     return pl.DataFrame({
         "date": [d] * n,
         "asset": [f"{i:06d}.SZ" for i in range(n)],
-        "close": [float(i + 1) for i in range(n)],
+        "close": [None if null_close and i == 0 else float(i + 1) for i in range(n)],
         "volume": [100.0 + i for i in range(n)],
+        "roe": [0.05 + i * 0.001 for i in range(n)],
     })
 
 
-class _FakeSource:
-    def __init__(self, df: pl.DataFrame):
-        self.df = df
-        self.calls = []
-
-    def load_history(self, codes, start, end, adjust):
-        self.calls.append((start, end, adjust))
-        return self.df
+def _write_partition(root: Path, source: str, d: _date, df: pl.DataFrame):
+    p = root / source / f"date={d.isoformat()}"
+    p.mkdir(parents=True, exist_ok=True)
+    df.write_parquet(p / "data.parquet")
 
 
-def test_precise_single_day_replaces_sparse_multi_day():
-    """正例：单日 30 行替换多日 11 行，旧分区行不被改写。"""
-    multi = pl.concat([_price(OLD_DAY, 1), _price(DAY, 11)], how="vertical")
-    fake = _FakeSource(_price(DAY, 30))
-    codes = [f"{i:06d}" for i in range(30)]
-
-    out = refetch_new_days(
-        multi, {OLD_DAY}, codes, lambda: fake
-    )
-
-    assert fake.calls == [("2026-12-02", "2026-12-02", "qfq")]
-    assert out.filter(pl.col("date") == DAY).height == 30
-    assert out.filter(pl.col("date") == OLD_DAY).height == 1
-    assert out.filter(pl.col("date") == DAY)["close"].max() == 30.0
+def test_ftshare_coverage_rejects_sparse_partition(tmp_path):
+    """负向对照：新分区宽度不足阈值必须拒写（证明断言可失败）。"""
+    out = tmp_path / "ftshare_valuation_all"
+    (out / "date=2026-12-21").mkdir(parents=True)
+    with pytest.raises(ValueError, match="拒写残缺分区"):
+        ffa.assert_new_partition_coverage(_panel(DAY, 100), out, 5000, 0.8)
 
 
-def test_negative_sparse_precise_refuses_write():
-    """负向对照：单日与多日都残缺时必须拒绝，证明断言有效。"""
-    multi = _price(DAY, 11)
-    fake = _FakeSource(_price(DAY, 11))
-    codes = [f"{i:06d}" for i in range(30)]
+def test_ftshare_coverage_accepts_full_and_skips_existing(tmp_path):
+    """正例：新分区达标、既有分区跳过；返回仅新日期列表。"""
+    out = tmp_path / "ftshare_valuation_all"
+    p = out / "date=2026-12-21"
+    p.mkdir(parents=True, exist_ok=True)
+    _panel(OLD, 10).write_parquet(p / "data.parquet")
+    df = pl.concat([_panel(OLD, 5000), _panel(DAY, 4200)], how="vertical")
+    new = ffa.assert_new_partition_coverage(df, out, 5000, 0.8)
+    assert new == [DAY]
 
-    with pytest.raises(RuntimeError, match="覆盖率不足"):
-        refetch_new_days(multi, set(), codes, lambda: fake)
+
+def test_fused_quality_rejects_low_rows_and_null_close(tmp_path):
+    """负向对照：低行数与关键列空值均须拒绝落盘。"""
+    out = tmp_path / "fused_all"
+    with pytest.raises(ValueError, match="全市场下限"):
+        bfa.assert_new_partition_quality(_panel(DAY, 100), out, 5000)
+    with pytest.raises(ValueError, match="含空值"):
+        bfa.assert_new_partition_quality(_panel(DAY, 5000, null_close=True), out, 5000)
 
 
-def test_falls_back_to_multi_when_precise_is_worse():
-    """边界：单日比多日更差时保留多日结果，不误删数据。"""
-    multi = _price(DAY, 11)
-    fake = _FakeSource(_price(DAY, 5))
-    codes = [f"{i:06d}" for i in range(10)]  # 阈值 9
+def test_verify_full_chain_positive_and_negative(tmp_path):
+    """正例链通过；fused_all 停更或残缺时严格失败。"""
+    for name in ("market_daily", "ftshare_valuation_all",
+                 "ftshare_capital_flow_all", "valuation_full", "fused_all"):
+        _write_partition(tmp_path, name, DAY, _panel(DAY, 5000))
+    rep = fi.verify_full_chain(tmp_path, DAY, 5000)
+    assert rep["fused_all_rows"] == 5000
+    assert rep["roe_nonnull"] == 5000
 
-    out = refetch_new_days(multi, set(), codes, lambda: fake)
+    _write_partition(tmp_path, "fused_all", DAY, _panel(DAY, 100))
+    with pytest.raises(RuntimeError, match="残缺分区"):
+        fi.verify_full_chain(tmp_path, DAY, 5000)
 
-    assert out.height == 11
-    assert out["close"].max() == 11.0
+    _write_partition(tmp_path, "fused_all", DAY,
+                     _panel(DAY, 5000).with_columns(pl.lit(None).cast(pl.Float64).alias("roe")))
+    with pytest.raises(RuntimeError, match="roe 全空"):
+        fi.verify_full_chain(tmp_path, DAY, 5000)
+
+
+def test_pit_financials_asof_no_lookahead():
+    """PIT as-of：披露前不可见、披露日可见、旧期不被未来数据覆盖。"""
+    chunk = pl.DataFrame({
+        "date": [_date(2026, 1, 5), _date(2026, 1, 10), _date(2026, 4, 20)],
+        "asset": ["600519.SH"] * 3,
+        "roe": [None, None, None],
+    })
+    fin = pl.DataFrame({
+        "date": [_date(2026, 1, 10), _date(2026, 4, 20)],
+        "asset": ["600519.SH", "600519.SH"],
+        "report_date": ["2025-09-30", "2025-12-31"],
+        "announce_date": ["2026-01-10", "2026-04-20"],
+        "roe": [0.10, 0.25],
+        "gross_margin": [0.50, 0.55],
+        "yoy_revenue_growth": [0.02, 0.03],
+    })
+    out = bfa.apply_financials_pit(chunk, fin)
+    assert out["roe"].to_list() == [None, 0.10, 0.25]
+    assert out["report_date"].to_list() == [None, "2025-09-30", "2025-12-31"]
+    # 负向对照：把披露日推到 chunk 之后，披露前必须仍为 null
+    future = fin.with_columns(pl.lit(_date(2027, 1, 1)).alias("date"))
+    out2 = bfa.apply_financials_pit(chunk, future)
+    assert out2["roe"].null_count() == 3
+
+
+def test_full_market_steps_contain_no_30_only_scripts():
+    """守卫：全量日更 4 步全部指向全量脚本，不再引用任何 30 只脚本。"""
+    steps = fi._steps("20261222", 5000, skip_price=False)
+    names = [n for n, _ in steps]
+    assert names == ["price", "depth", "valuation", "fuse"]
+    for _, cmd in steps:
+        script = Path(cmd[1]).name
+        assert "30" not in script
+        assert script in {
+            "run_ths_daily.py", "fetch_ftshare_all.py",
+            "build_valuation_full.py", "build_fused_all.py",
+        }

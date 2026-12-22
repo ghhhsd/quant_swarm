@@ -207,3 +207,45 @@ def test_negative_control_semaphore_is_loop_bound():
     # locked() 本身不 await，仅证明状态跨 loop 保留；真正的绑定失效由上面的
     # 回归测试覆盖（修复前 asyncio.run(one_call()) 第二次必抛 Event loop is closed）。
     assert asyncio.run(reused()) is True
+
+
+def test_rate_limiter_bulkhead_across_threads_and_loops():
+    """Q135：多线程各自 asyncio.run 共享同一 bulkhead，不突破并发上限。
+
+    负向对照：Q95 旧实现按 loop 重建 asyncio.Semaphore，多线程各自新建 loop
+    时每个线程各拿一份新 semaphore，6 线程可同时进入 max_concurrency=2 的闸，
+    peak 会冲到 6；本断言 lock 住 peak <= 2 且确能触及 2。
+    """
+    import threading
+
+    limiter = RateLimiter()
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+
+    def worker():
+        nonlocal active, peak
+
+        async def one():
+            nonlocal active, peak
+            await limiter.acquire("qwen", rpm=100000, max_concurrency=2)
+            try:
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                await asyncio.sleep(0.03)
+            finally:
+                with lock:
+                    active -= 1
+                limiter.release("qwen")
+
+        asyncio.run(one())
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+    assert all(not t.is_alive() for t in threads), "跨线程 acquire 发生死锁或超时"
+    assert peak <= 2, f"跨 loop 共享 bulkhead 被突破：峰值 {peak} > 2"
+    assert peak == 2, f"并发充足时应触及上限 2，实际峰值 {peak}"

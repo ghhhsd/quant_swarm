@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Optional, Dict, Any
 import hashlib
 import json
+import threading
 
 
 @dataclass
@@ -66,15 +67,18 @@ class StubLLMClient(LLMClient):
         self.model = model
         self._seed = seed
         self._counter = 0
+        self._counter_lock = threading.Lock()  # Q135：并发 analyst 共用桩计数器
 
     def complete(self, prompt: str, *, role: str,
                  temperature: float = 0.7,
                  max_tokens: int = 1024,
                  seed: Optional[int] = None) -> LLMCallRecord:
-        self._counter += 1
+        with self._counter_lock:
+            self._counter += 1
+            counter = self._counter
         s = seed if seed is not None else self._seed
         h = int(hashlib.md5(
-            f"{prompt}{role}{s}{self._counter}".encode()).hexdigest(), 16)
+            f"{prompt}{role}{s}{counter}".encode()).hexdigest(), 16)
 
         # 按角色生成确定性输出（真实 LLM 的输出格式在此模拟）
         if role.startswith("analyst"):

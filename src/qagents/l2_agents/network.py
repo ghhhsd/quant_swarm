@@ -11,10 +11,12 @@ v3.2 接口变更：
 - 旧：run(favor: FavorResult) —— 依赖 L1 的"通过状态"
 - 新：run(narrative, commitment) —— 只依赖叙事 + 承诺
 """
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Callable
 import hashlib
 import json
+import threading
 import uuid
 
 from qledger import events as flow_events
@@ -74,7 +76,8 @@ class MultiAgentNetwork:
                  learnings_provider=None,
                  learning_trace=None,
                  session_memory_provider=None,
-                 session_memory_trace=None):
+                 session_memory_trace=None,
+                 enable_analyst_parallel: bool = True):
         self.gov = governance
         event_log = getattr(governance, "event_log", None)
         self._event_log = event_log
@@ -103,6 +106,10 @@ class MultiAgentNetwork:
         self.session_memory_trace = session_memory_trace
         self.learning_pairs: Dict[str, List[tuple]] = {}
         self.all_calls: List[LLMCallRecord] = []
+        # Q135：analyst 并发下 span 登记与权威事件写入保持互斥串行，
+        # 保证 append-only 哈希链、AGENT_HOP_* 配对与观测页只读投影顺序确定。
+        self._hop_order_lock = threading.Lock()
+        self.enable_analyst_parallel = enable_analyst_parallel
 
     @staticmethod
     def _hop_fingerprint(value: Any) -> str:
@@ -119,15 +126,17 @@ class MultiAgentNetwork:
 
         span 只持有 event_log_ref；输入/输出指纹与成败住事件流。
         """
-        span = self._tracer.start_agent_hop(hid, role, trace_id=self.trace_id)
-        if self._event_log is not None:
-            started = self._event_log.append(flow_events.AGENT_HOP_STARTED, {
-                "hid": hid, "role": role, "trace_id": self.trace_id,
-                "span_id": span.span_id,
-                "input_fingerprint": self._hop_fingerprint(
-                    hid if input_value is None else input_value),
-            })
-            span.set_event_log_ref(started.content_hash)
+        with self._hop_order_lock:
+            span = self._tracer.start_agent_hop(
+                hid, role, trace_id=self.trace_id)
+            if self._event_log is not None:
+                started = self._event_log.append(flow_events.AGENT_HOP_STARTED, {
+                    "hid": hid, "role": role, "trace_id": self.trace_id,
+                    "span_id": span.span_id,
+                    "input_fingerprint": self._hop_fingerprint(
+                        hid if input_value is None else input_value),
+                })
+                span.set_event_log_ref(started.content_hash)
         ok = True
         error = ""
         try:
@@ -138,14 +147,15 @@ class MultiAgentNetwork:
             error = str(e)
             raise
         finally:
-            if self._event_log is not None:
-                self._event_log.append(flow_events.AGENT_HOP_COMPLETED, {
-                    "hid": hid, "role": role, "trace_id": self.trace_id,
-                    "span_id": span.span_id, "ok": ok, "error": error,
-                    "output_fingerprint": self._hop_fingerprint(
-                        locals().get("result")),
-                })
-            span.end()
+            with self._hop_order_lock:
+                if self._event_log is not None:
+                    self._event_log.append(flow_events.AGENT_HOP_COMPLETED, {
+                        "hid": hid, "role": role, "trace_id": self.trace_id,
+                        "span_id": span.span_id, "ok": ok, "error": error,
+                        "output_fingerprint": self._hop_fingerprint(
+                            locals().get("result")),
+                    })
+                span.end()
 
     @classmethod
     def from_single_client(cls, governance: GovernanceLayer,
@@ -197,14 +207,29 @@ class MultiAgentNetwork:
         self.learning_pairs = self._inject_learnings_to(all_agents)
         self._inject_session_memory_to(all_agents)
 
-        analysts = [
-            self._trace_hop(
-                narrative.hid, "analyst_technical",
-                lambda a=tech: a.run(narrative), input_value=narrative.hid),
-            self._trace_hop(
-                narrative.hid, "analyst_fundamental",
-                lambda a=fund: a.run(narrative), input_value=narrative.hid),
-        ]
+        # Q135：技术面与基本面分析师互不依赖（都不读对方输出），并发执行
+        # LLM 调用以消除串行等待；结果仍按固定顺序汇总，保证下游辩论输入
+        # 与事件血统确定性。并发仅作用于两个 analyst，debate/plan/codegen
+        # 保持原有严格顺序（bear 依赖 bull 本轮论点）。
+        analyst_jobs = (
+            ("analyst_technical", lambda a=tech: a.run(narrative)),
+            ("analyst_fundamental", lambda a=fund: a.run(narrative)),
+        )
+        if self.enable_analyst_parallel:
+            with ThreadPoolExecutor(
+                    max_workers=2, thread_name_prefix="qs-analyst") as pool:
+                futures = [
+                    pool.submit(self._trace_hop, narrative.hid, role, fn,
+                                input_value=narrative.hid)
+                    for role, fn in analyst_jobs
+                ]
+                analysts = [f.result() for f in futures]
+        else:
+            analysts = [
+                self._trace_hop(narrative.hid, role, fn,
+                                input_value=narrative.hid)
+                for role, fn in analyst_jobs
+            ]
 
         # 2) 多空辩论
         session = DebateSession(

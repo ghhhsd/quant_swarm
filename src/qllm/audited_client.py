@@ -18,6 +18,7 @@ v5.5 修正（接口对齐）：
 """
 import asyncio
 import os
+import threading
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Optional
@@ -138,35 +139,44 @@ class AuditedLLMClient:
         # Q95：complete_sync 每次 asyncio.run 新建 loop，httpx.AsyncClient 的
         # 连接池绑定首次请求的 loop，跨 loop 复用抛 'Event loop is closed'。
         self._http_loop = None
+        # Q135：多线程并发下各 asyncio.run 持有独立 loop，按 loop 缓存各自
+        # client，避免两线程互相把 _http 置 None 而反复重建连接池。
+        self._http_by_loop: Dict[Any, Any] = {}
+        self._http_lock = threading.RLock()
 
     def _get_http(self):
-        """懒加载 httpx.AsyncClient；跨事件循环自动重建（Q95 真机同步链修复）。
+        """懒加载 httpx.AsyncClient；跨事件循环按 loop 复用（Q95 + Q135）。
 
-        同一 loop 内复用同一 client（连接保持）；loop 变化时丢弃旧 client
-        引用（旧 loop 已关、不能 aclose，交给 GC）并新建，避免连接池绑定
-        死循环导致后续真机调用全部失败。STUB 路径不调用本方法，零行为变更。
+        同一 loop 内复用同一 client（连接保持）；不同 loop 各有独立 client，
+        旧 loop 关闭后其 client 不 aclose、交给 GC，避免连接池绑定死循环。
+        _http_loop is None 表示外部注入（测试 mock / 自定义 client），尊重注入。
+        STUB 路径不调用本方法，零行为变更。
         """
         import asyncio
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             loop = None
-        # _http_loop is None 表示由外部注入（测试 mock / 自定义 client），
-        # 尊重注入、不因 loop 变化丢弃（保持可注入性）。
-        if (self._http is not None and self._http_loop is not None
-                and loop is not None and self._http_loop is not loop):
-            self._http = None  # 旧 loop 已关闭，不 aclose（会再抛 Event loop is closed）
-        if self._http is None:
+        with self._http_lock:
+            if self._http is not None and self._http_loop is None:
+                return self._http
+            if loop is not None and loop in self._http_by_loop:
+                self._http = self._http_by_loop[loop]
+                self._http_loop = loop
+                return self._http
             try:
                 import httpx
             except ImportError as e:
                 raise RuntimeError(
                     "真实 LLM 调用需要 httpx，请先安装：pip install httpx"
                 ) from e
-            self._http = httpx.AsyncClient(
+            client = httpx.AsyncClient(
                 limits=httpx.Limits(max_connections=64))
+            if loop is not None:
+                self._http_by_loop[loop] = client
+            self._http = client
             self._http_loop = loop
-        return self._http
+            return self._http
 
     def _try_replay(self, *, fp: "RequestFingerprint", provider: str,
                     effective_model: str, trace_id: str,

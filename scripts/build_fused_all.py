@@ -14,11 +14,20 @@
       这是"已知覆盖"而不是"全市场估值已补齐"，不可对外宣称估值完整。
     - 按年分块处理，避免 1,000 万行 × 21 列一次性载入撑爆内存。
 
+路线 B（2026-12-22 用户拍板）：
+    - --incremental：只处理 market_daily 中 fused_all 尚不存在的日期分区，
+      走 append_partitioned 追加，旧分区不动；写入前做全市场宽度/空值断言。
+    - financials_full 由「披露日精确 join」改为 PIT as-of 合并
+      （announce_date <= trade_date 取最近一期，绝不前视、不手工 ffill），
+      修复 Q118 未覆盖的 roe/gross_margin/yoy_revenue_growth 全空缺口。
+
 用法：
     python scripts/build_fused_all.py            # 首次全量落盘
+    python scripts/build_fused_all.py --incremental --deep-source ftshare_all
     python scripts/build_fused_all.py --dry-run  # 只统计不落盘
 """
 import argparse
+import datetime as dt
 import json
 import sys
 from pathlib import Path
@@ -145,6 +154,84 @@ def load_deep(layout: DataLayout, deep_source: str = "fused") -> pl.DataFrame:
     return deep
 
 
+def load_financials_pit(layout: DataLayout) -> pl.DataFrame:
+    """读 financials_full 事件表，按真实披露交易日排序用于 as-of 合并。"""
+    path = layout.source_parquet_dir("financials_full") / BASE_GLOB
+    if not path.parent.exists():
+        return pl.DataFrame()
+    cols = ["date", "asset", "report_date", "announce_date", *FIN_COLS]
+    fin = pl.scan_parquet(str(path))
+    schema = fin.collect_schema()
+    cols = [c for c in cols if c in schema]
+    if not all(c in cols for c in ("date", "asset")):
+        return pl.DataFrame()
+    return fin.select(cols).collect().sort("date")
+
+
+def apply_financials_pit(chunk: pl.DataFrame, fin: pl.DataFrame) -> pl.DataFrame:
+    """PIT as-of 合并财务三字段：只取 announce_date <= trade_date 的最近一期。
+
+    不 ffill 单条事件、不编造未来值；report_date/announce_date 随值一起落盘，
+    保证下游因子可审计。 financials_full 的 date 已对齐到「不早于真实披露日」
+    的首个交易日（build_financials_full.py:6），故 join_asof(strategy="backward")
+    严格满足无前视。
+    """
+    if fin.is_empty():
+        return chunk
+    need = ["date", "asset", "report_date", "announce_date", *FIN_COLS]
+    have = [c for c in need if c in fin.columns]
+    right = (
+        fin.filter(pl.col("date") <= chunk["date"].max())
+        .select(have).rename({"date": "_fin_date"})
+        .sort("_fin_date")
+    )
+    grid = chunk.select(["date", "asset"]).unique().sort(["date", "asset"])
+    pit = grid.join_asof(
+        right, left_on="date", right_on="_fin_date",
+        by="asset", strategy="backward",
+    ).select(["date", "asset"] + [c for c in have if c not in ("date", "asset")])
+    out = chunk.join(pit, on=KEYS, how="left", suffix="_pit")
+    updates = []
+    drop_cols = []
+    for c in have:
+        if c in ("date", "asset"):
+            continue
+        if c in chunk.columns:
+            # 右表同名列被 join 加 _pit 后缀，PIT as-of 优先，旧精确值兜底
+            updates.append(pl.coalesce(pl.col(f"{c}_pit"), pl.col(c)).alias(c))
+            drop_cols.append(f"{c}_pit")
+        # 否则右表列已原名进入 out，无需额外更新
+    return out.with_columns(updates).drop(drop_cols)
+
+
+def existing_partition_dates(out_dir: Path) -> set[dt.date]:
+    dates: set[dt.date] = set()
+    for p in out_dir.glob("date=*"):
+        try:
+            dates.add(dt.date.fromisoformat(p.name.split("=", 1)[1]))
+        except ValueError:
+            continue
+    return dates
+
+
+def assert_new_partition_quality(joined: pl.DataFrame, out_dir: Path,
+                                 min_rows: int) -> list[dt.date]:
+    """新分区写入前检查宽度与关键列无空值；残缺则拒写。"""
+    existing = existing_partition_dates(out_dir)
+    new_dates = sorted({d for d in joined["date"].to_list() if d not in existing})
+    if not new_dates:
+        return []
+    for d in new_dates:
+        part = joined.filter(pl.col("date") == d)
+        if part.height < min_rows:
+            raise ValueError(
+                f"新分区 {d} 仅 {part.height} 行 < 全市场下限 {min_rows}，拒写残缺分区")
+        for col in ("date", "asset", "close", "volume"):
+            if col in part.columns and part[col].is_null().any():
+                raise ValueError(f"新分区 {d} 关键列 {col} 含空值，拒写残缺分区")
+    return new_dates
+
+
 def year_chunks(lf: pl.LazyFrame) -> list[int]:
     years = lf.select(pl.col("date").dt.year().alias("y")).unique().collect()
     return sorted(years["y"].to_list())
@@ -158,28 +245,45 @@ def main() -> int:
     ap.add_argument("--out", default=OUT_ID, help="输出 source_id")
     ap.add_argument("--deep-source", choices=["fused", "ftshare_all"],
                     default="fused", help="深度字段来源，v6.25 新增 ftshare_all")
+    ap.add_argument("--incremental", action="store_true",
+                    help="只追加输出表尚不存在的日期分区（路线 B 日更）")
+    ap.add_argument("--pit-financials", action="store_true", default=True,
+                    help="financials_full 按 PIT as-of 合并（默认开启）")
+    ap.add_argument("--no-pit-financials", dest="pit_financials",
+                    action="store_false", help="关闭 PIT 财务合并（旧精确 join 行为）")
+    ap.add_argument("--min-rows", type=int, default=5000,
+                    help="新分区全市场行数下限，低于该值拒写残缺分区")
     args = ap.parse_args()
 
     layout = DataLayout().ensure_dirs()
     event_log = SqliteEventLog(
         str(layout.events_dir / "fused_all_events.db"))
     base_lf = pl.scan_parquet(str(layout.source_parquet_dir(args.base) / BASE_GLOB))
+    out_dir = layout.source_parquet_dir(args.out)
+    existing = existing_partition_dates(out_dir)
+    batch_id = f"{args.out}_{'incremental' if args.incremental else 'full'}"
+    if args.incremental and existing:
+        base_lf = base_lf.filter(~pl.col("date").is_in(sorted(existing)))
     deep = load_deep(layout, args.deep_source)
+    fin = load_financials_pit(layout) if args.pit_financials else pl.DataFrame()
 
     print(f"[base] market_daily schema={base_lf.collect_schema()}")
     print(f"[deep] {args.deep_source} 深度字段 {deep.height} 行 / "
-          f"{len(deep.columns)} 列")
+          f"{len(deep.columns)} 列，PIT财务合并={args.pit_financials} ({fin.height} 事件行)")
     for col in ("market_cap", "pe_ratio", "pb_ratio", "main_net_inflow"):
         if col in deep.columns:
             print(f"       {col} 覆盖 {deep[col].is_not_null().mean():.1%}")
 
     years = year_chunks(base_lf)
-    print(f"[plan] {len(years)} 个年度分块: {years[0]}~{years[-1]}")
+    if not years:
+        print(f"[noop] 无待追加新日期分区（既有 {len(existing)} 个分区）")
+        return 0
+    print(f"[plan] {len(years)} 个年度分块: {years[0]}~{years[-1]}，"
+          f"写入模式={batch_id}")
 
     if args.dry_run:
         return 0
 
-    out_dir = layout.source_parquet_dir(args.out)
     source = ParquetDataSource(str(out_dir), event_log=event_log)
     total_rows = 0
     total_assets: set[str] = set()
@@ -187,14 +291,28 @@ def main() -> int:
     for i, year in enumerate(years):
         chunk = base_lf.filter(pl.col("date").dt.year() == year).collect()
         joined = chunk.join(deep, on=KEYS, how="left")
-        total_rows += joined.height
-        total_assets.update(joined["asset"].to_list())
-        if i == 0:
-            source.write_partitioned(joined, batch_id=f"{args.out}_full")
-        else:
-            source.append_partitioned(joined, batch_id=f"{args.out}_full")
-        print(f"[{i+1}/{len(years)}] {year}: {joined.height} 行 -> {args.out}")
+        if args.pit_financials:
+            joined = apply_financials_pit(joined, fin)
+        new_dates = assert_new_partition_quality(joined, out_dir, args.min_rows)
+        if not new_dates:
+            continue
+        to_write = joined.filter(pl.col("date").is_in(new_dates))
+        source.append_partitioned(to_write, batch_id=batch_id)
+        total_rows += to_write.height
+        total_assets.update(to_write["asset"].to_list())
+        print(f"[{i+1}/{len(years)}] {year}: {to_write.height} 行 / "
+              f"{len(new_dates)} 个新分区 -> {args.out}")
 
+    import pyarrow.parquet as pq
+    all_files = sorted(out_dir.glob("date=*/*.parquet"))
+    total_all = sum(pq.ParquetFile(f).metadata.num_rows for f in all_files)
+    old_manifest = {}
+    mpath = out_dir / "manifest.json"
+    if args.incremental and mpath.exists():
+        try:
+            old_manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old_manifest = {}
     manifest = {
         "source_id": args.out,
         "base": args.base,
@@ -203,15 +321,21 @@ def main() -> int:
             resolve_valuation_dir(layout).name
             if args.deep_source == "ftshare_all" else None
         ),
+        "pit_financials": args.pit_financials,
+        "incremental": args.incremental,
         "deep_columns": [c for c in DEEP_COLS if c in deep.columns],
-        "rows": total_rows,
-        "assets": len(total_assets),
+        "rows": total_all,
+        "append_rows": total_rows,
+        "append_assets": len(total_assets),
+        "assets": (old_manifest.get("assets", len(total_assets))
+                   if args.incremental else len(total_assets)),
         "years": [years[0], years[-1]],
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[done] {total_rows} 行 / {len(total_assets)} 只 -> {out_dir}")
+    print(f"[done] 追加 {total_rows} 行 / {len(total_assets)} 只，"
+          f"表内合计 {total_all} 行 -> {out_dir}")
     return 0
 
 

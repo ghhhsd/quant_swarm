@@ -3243,3 +3243,28 @@ LLM 后端 STUB 先跑通；replay 底座连根删除。
 - `docs/idempotent_replay_design.md` 的 Q58 方案稿随链 A 删除历史留档，
   不再代表当前实施路径；Q53/Q58/Q59 保持 PARTIAL。
 - 测试基线：见 `docs/test_baseline.json` 与各 `CURRENT_BASELINE:` 标记。
+
+---
+
+## §70 路线 B：全市场日更链路与 30 只脚本清退（2026-12-22，Q135）
+
+### 70.1 决策与依据
+
+- 用户拍板「路线 B」：把 30 只补数脚本全部改为全量；已有全量同功能脚本的直接删除。承接 Q112/Q113/Q115/Q116/Q118 与评审稿 R3「深度已修、新鲜度滞后未处理」。
+- 决策前代码事实：生产默认入口已切 `fused_all`（Q115，`qops/composition_root.py::_PRODUCTION_SOURCE_ID`），但 `scripts/fetch_ftshare_all.py:54` 写死 `END_DATE="20261203"`、`fetch_incremental.py:58` 硬编码 30 只、`build_fused_all.py` 无 `--incremental`；实测 `fused_all` 停 12-15、`valuation_full` 停 12-07、`financials_full` 停 11-13。
+
+### 70.2 落地实现
+
+| 脚本 | 处置 | 全量替代 / 新增能力 |
+|---|---|---|
+| `fetch_incremental.py` | **改造为全量日更编排** | 4 步串联 `run_ths_daily.py` → `fetch_ftshare_all.py --incremental --finalize --verify` → `build_valuation_full.py --incremental` → `build_fused_all.py --incremental --deep-source ftshare_all`；末步 `verify_full_chain()` 校验日期/≥5000 行/关键列无空/PIT roe 非空；瞬时错误重试一次；保留 `--days` 兼容旧调度 |
+| `fetch_ftshare_all.py` | 升级日更 | 解除 `END_DATE` 写死（`--end` 默认当天）；`--incremental` 仅拉「缓存最大日期+1~end」并 `os.replace` 原子合并；`--finalize` 统一 `append_partitioned` 且新分区覆盖率断言（默认 80%），残缺拒写；标的池改读当前 `market_daily` |
+| `build_valuation_full.py` | 升级日更 | 新增 `--incremental` 只追加新分区；写盘改 `append_partitioned`，旧分区不动 |
+| `build_fused_all.py` | 升级日更 + PIT 修复 | 新增 `--incremental`（只处理基底新日期）与 `assert_new_partition_quality()`；`financials_full` 从披露日精确 join 改为 `apply_financials_pit()` 的 `join_asof(strategy="backward")` 无前视合并（修复 Q118 遗留的 `roe` 全空） |
+| `fetch_ftshare_series.py` / `fetch_tencent_history.py` / `fetch_wudao_price.py` / `fetch_history_series.py` / `fetch_zhitu_fundamental.py` / `build_market_cap.py` / `build_fused_zhitu.py` / `fuse_sources.py` / `unify_fused_hfq.py` / `fetch_12y_history.py` | **删除（10 个）** | 分别由 `fetch_ftshare_all.py` / `run_ths_daily.py` / `fetch_ths_financials.py` + `build_financials_full.py` / `build_valuation_full.py` / `build_fused_all.py` / `fetch_ths_early_history.py` 覆盖 |
+
+### 70.3 测试与调度
+
+- `src/tests/integration/test_incremental_coverage.py`、`test_incremental_fused_schema.py` 改写为全市场覆盖率/PIT as-of/22 列契约断言（含负向对照）；删除 `test_build_market_cap.py`；`test_qdata_cli_scripts.py` 脚本数守卫 51→41。
+- 调度合并：原 18:30 全市场价量自动化 `941a9c94...` 暂停，其职责并入 `f8dfbce6...`（改名「全市场每日增量拉取与融合追加（fused_all 路线B）」，18:30 触发），避免重复下载 dump。
+- 注意：历史章节（§5~§69）中列出的 30 只脚本为实施当时的历史记录，已被本节清退；当前脚本清单以 `scripts/` 实存 41 个为准。

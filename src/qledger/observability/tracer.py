@@ -16,6 +16,7 @@ span 只挂 event_ref；协作轨迹可在观测面板上按图查看，权威�
 """
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+import threading
 import time
 import uuid
 
@@ -60,6 +61,7 @@ class Tracer:
 
     def __init__(self):
         self._spans: List[Span] = []
+        self._lock = threading.Lock()  # Q135：并发 analyst 下 span 登记互斥
 
     def start_span(self, name: str,
                    trace_id: Optional[str] = None,
@@ -71,7 +73,8 @@ class Tracer:
             start_time=time.time(),
             parent_span_id=parent_span_id,
         )
-        self._spans.append(span)
+        with self._lock:
+            self._spans.append(span)
         return span
 
     def start_agent_hop(self, hid: str, role: str,

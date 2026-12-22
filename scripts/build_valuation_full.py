@@ -62,9 +62,22 @@ def load_ak_valuation(ak_dir: Path) -> pl.DataFrame:
     ])
 
 
+def _existing_dates(out_dir: Path) -> set:
+    import datetime as dt
+    out = set()
+    for p in out_dir.glob("date=*"):
+        try:
+            out.add(dt.date.fromisoformat(p.name.split("=", 1)[1]))
+        except ValueError:
+            continue
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--incremental", action="store_true",
+                    help="只追加 valuation_full 尚不存在的日期分区（路线 B 日更）")
     args = ap.parse_args()
 
     # 1) FTShare 2018+ 主表
@@ -115,13 +128,35 @@ def main() -> int:
         str(layout.events_dir / "valuation_full_events.db"))
     out_dir = layout.source_parquet_dir(OUT_ID)
     source = ParquetDataSource(str(out_dir), event_log=event_log)
+    existing = _existing_dates(out_dir)
+    if args.incremental and existing:
+        final = final.filter(~pl.col("date").is_in(sorted(existing)))
+        print(f"[inc] 跳过 {len(existing)} 个既有分区，待追加 {final.height} 行")
+        if final.is_empty():
+            return 0
+    # append_partitioned：已存在分区跳过、旧分区不动，保证幂等与分区不可变
     for y, grp in final.group_by(pl.col("date").dt.year(), maintain_order=True):
-        source.write_partitioned(grp, batch_id=f"{OUT_ID}_{y[0]}")
+        source.append_partitioned(grp, batch_id=f"{OUT_ID}_{y[0]}")
+    all_dates = sorted(existing | set(final["date"].to_list()))
+    import pyarrow.parquet as pq
+    total_rows = sum(
+        pq.ParquetFile(f).metadata.num_rows
+        for f in sorted(out_dir.glob("date=*/*.parquet"))
+    )
+    old_manifest = {}
+    mpath = out_dir / "manifest.json"
+    if args.incremental and mpath.exists():
+        try:
+            old_manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old_manifest = {}
     manifest = {
         "source_id": OUT_ID,
-        "rows": final.height,
-        "assets": final["asset"].n_unique(),
-        "date_range": [str(final["date"].min()), str(final["date"].max())],
+        "rows": total_rows,
+        "append_rows": final.height if args.incremental else None,
+        "assets": (old_manifest.get("assets", final["asset"].n_unique())
+                   if args.incremental else final["asset"].n_unique()),
+        "date_range": [str(all_dates[0]), str(all_dates[-1])],
         "pe/market_cap": "FTShare(2018+) + AKShare百度(1991起)，零偏差对拍",
         "pb_ratio": "仅 FTShare 2018+；2010-2017 留空(AKShare除权日口径缺陷)",
     }

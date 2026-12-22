@@ -27,10 +27,9 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "scripts"
 SRC = ROOT / "src"
 
-# 实测（2026-12-15）：6 个脚本不用 argparse，--help 被当普通参数走真机路径，
-# 冒烟守卫对其豁免，仅做结构守卫。出处：本机 48 脚本 --help 统计（42 OK / 6 非 argparse）。
+# 实测（2026-12-22，路线 B 删除 10 个 30 只脚本后）：5 个脚本不用 argparse，
+# --help 被当普通参数走真机路径，冒烟守卫对其豁免，仅做结构守卫。
 NON_ARGPARSE = frozenset({
-    "fetch_wudao_price.py",       # sys.argv 手动解析
     "finalize_deep_pipeline.py",  # 顶层轮询任务
     "smoke_l7_real_llm.py",       # 位置参数 role
     "smoke_llm_main.py",          # 位置参数 role
@@ -93,9 +92,9 @@ def _uses_argparse(tree: ast.Module) -> bool:
 def test_all_scripts_have_main_and_guard():
     """结构守卫：脚本全部有 main() 与 __main__ guard（零遗漏）。"""
     files = _script_files()
-    # Q111 P1+P2 新增 run_l6_lifecycle_review.py / run_l7_reflect.py 至 50；
-    # Q129 新增 OTel 只读观测页 observability_page.py 至 51。
-    assert len(files) == 51, f"脚本数漂移：期望 51，实得 {len(files)}"
+    # Q111 P1+P2 至 50；Q129 observability_page.py 至 51；
+    # Q135 路线 B 删除 10 个 30 只脚本（均有全量替代）→ 41。
+    assert len(files) == 41, f"脚本数漂移：期望 41，实得 {len(files)}"
     bad: list[str] = []
     for p in files:
         tree = _parse(p)
@@ -127,7 +126,8 @@ def test_argparse_scripts_help_smoke():
         combined = proc.stdout + proc.stderr
         if "usage:" not in combined.lower():
             failures.append(f"{p.name}: 无 usage 输出")
-    assert checked >= 38, f"冒烟覆盖不足：仅检查 {checked} 个脚本"
+    # Q135 路线 B 删除 10 个 30 只脚本后实测 argparse 脚本 32 个
+    assert checked >= 30, f"冒烟覆盖不足：仅检查 {checked} 个脚本"
     assert not failures, f"--help 冒烟失败：{failures}"
 
 
@@ -138,9 +138,9 @@ def test_script_root_bootstrap_is_explicit():
         src = p.read_text(encoding="utf-8")
         if '"src"' in src and "__file__" in src and ("parents[1]" in src or "dirname" in src):
             rooted.append(p.name)
-    # 2026-12-15 实测 18 个（用 parents[1]/"src" 或 dirname(dirname(__file__))）。
+    # 2026-12-15 实测 18 个；Q135 路线 B 删除 10 个 30 只脚本后为 17 个。
     # 此断言不是恒真：收编物理迁移后如不显式更新，数量变化会被抓住。
-    assert len(rooted) >= 18, f"项目根自举脚本数异常下降：{len(rooted)}"
+    assert len(rooted) >= 15, f"项目根自举脚本数异常下降：{len(rooted)}"
     assert len(rooted) <= 30, f"项目根自举脚本数异常上升：{len(rooted)}"
 
 
